@@ -9,6 +9,9 @@ same application under other variables. The proof is about the rule in a model, 
 is in [`proofs/reuse`](../proofs/reuse/README.md), which says what is left out, and Diesis checks it
 with every change.
 
+A stated recursor whose type or rule has a variable without a binder is refused at once. Before, a small invalid file with a
+large variable number there could keep the checker busy for minutes and take gigabytes.
+
 ## Changes in 1.7.1
 
 **This version repairs wrong verdicts. Please update.** Every earlier version accepts some invalid
