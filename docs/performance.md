@@ -55,6 +55,32 @@ All 505 tests of the current Arena run give the expected outcome with the native
 the .NET build with every round handed out from its start. The default test suite has 4,141 tests and the V5
 suite for Lean 4.38.0-rc1 has 5,557. All pass.
 
+## Changes for 2.0.0 (not released)
+
+Counts of native runs over Mathlib (Lean 4.38.0-rc1) in user mode. In the second row eight workers take
+turns in a fixed order, so that a repeat gives the same count.
+
+| Workers | 1.7.0 | Now | Reduction |
+| --- | ---: | ---: | ---: |
+| One | 113.36 billion | 112.51 billion | 0.75% |
+| Eight, in turns | 107.40 billion | 106.61 billion | 0.73% |
+
+Sixteen pairs of whole runs with eight workers, both builds at the same moment, show no difference in time:
+the means are within 0.4% of each other, with an error of 3 to 6% on a busy machine. The peak memory is the same.
+
+Each part was counted alone, with one worker, against 1.7.0:
+
+- **Terms and plans, 0.24%.** A value computed for the first time has methods of its own, and so have the
+  rare long applications. Loops over the arguments of a wide application do less for each one.
+- **Comparison of two values, 0.21%.** Pairs that are not two applications have a branch of their own, and the
+  first differing argument is looked up again, not carried along.
+- **Captured values, 0.17%.** The search for a closure compares the first candidate in place. The rest of a
+  chain, a full table and a new view of an environment have methods of their own.
+- **Environments, 0.13%.** A plan of at most 32 words runs in a frame of that size, not of 64, which has to be
+  cleared at every entry. Terms without variables have a method of their own.
+
+The same questions are asked in the same order as before, and no result is kept that was not kept before.
+
 ## Diesis 1.7.0
 
 Two rounds of changes on the source of 1.6.0. Counts are whole native runs over
