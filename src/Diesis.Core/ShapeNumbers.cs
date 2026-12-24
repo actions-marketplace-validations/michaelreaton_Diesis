@@ -376,7 +376,12 @@ internal static class ShapeNumbers
 
     // Says that a later term is named by this one.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static void Repeat(nint term, ref ulong words) => Unsafe.As<ulong, uint>(ref Unsafe.Add(ref words, term)) |= Repeated;
+    private static void Repeat(nint term, ref ulong words)
+    {
+        // Written out, for the one instruction that a compound assignment does not become.
+        uint name = Unsafe.As<ulong, uint>(ref Unsafe.Add(ref words, term)) | Repeated;
+        Unsafe.As<ulong, uint>(ref Unsafe.Add(ref words, term)) = name;
+    }
 
     // Names a term. Its support is in the other half already.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

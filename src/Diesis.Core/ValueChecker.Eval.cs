@@ -1468,7 +1468,7 @@ internal sealed partial class ValueChecker
         // An expression can read the same locals at different depths.
         // A lookup still checks the length for hits within a call.
         int slot = (int)(expr.Value & RevMemoMask);
-        if (node.Tag == ExprKind.App) return EvalRevMiss(expr, in node, revEnv, subId, revEpoch, slot);
+        if (node.Tag == ExprKind.App) return EvalRevMiss(expr, in node, revEnv, subId, revEpoch);
         if (node.Tag == ExprKind.Proj)
         {
             uint rLen = (uint)revEnv.Length;
@@ -1486,107 +1486,151 @@ internal sealed partial class ValueChecker
     private uint EvalRevCollision(ExprId expr, ReadOnlySpan<uint> revEnv, uint subId)
         => Eval(expr, MaterializeRevEnv(revEnv, expr), subId);
 
-    private uint EvalRevMiss(ExprId expr, in Node node, ReadOnlySpan<uint> revEnv, uint subId, uint revEpoch, int slot)
+    // The value of an application over the registers. This method asks for one that an earlier
+    // call made, see RevApp. It calls nothing except as its last step, so a value that is
+    // there costs no frame. None of the methods that it goes on with is marked against
+    // inlining if it ends in a call itself: the last call of one so marked is never a jump.
+    private uint EvalRevMiss(ExprId expr, in Node node, ReadOnlySpan<uint> revEnv, uint subId, uint revEpoch)
+    {
+        ulong number = ShapeNumber(expr.Value);
+        uint support = (uint)(number >> 32);
+        // A word below that of variable zero names no captured value.
+        if ((long)number < (long)ShapeNumbers.Support || node.LooseBVars > (uint)revEnv.Length || _scratchDepth != 0)
+            return EvalRevForCall(expr, in node, revEnv, subId, revEpoch);
+        if (BitOperations.PopCount(support) > RevAppCaptures)
+            return EvalRevWide(expr, in node, revEnv, subId, revEpoch);
+        uint sub = (node.Flags & ExprTraits.HasLevelParam) != 0 ? subId : ValueStore.EmptySub;
+        uint rep = (uint)number & ShapeNumbers.Name;
+        ulong term = ((ulong)rep << 32) | _generation;
+        ref uint top = ref Unsafe.Add(ref MemoryMarshal.GetReference(revEnv), (nint)(uint)revEnv.Length - 1);
+        ulong first = Unsafe.Add(ref top, -(nint)BitOperations.TrailingZeroCount(support)), second = 0;
+        if ((support &= support - 1) != 0)
+        {
+            first |= (ulong)Unsafe.Add(ref top, -(nint)BitOperations.TrailingZeroCount(support)) << 32;
+            if ((support &= support - 1) != 0)
+            {
+                second = Unsafe.Add(ref top, -(nint)BitOperations.TrailingZeroCount(support));
+                if ((support &= support - 1) != 0)
+                    second |= (ulong)Unsafe.Add(ref top, -(nint)BitOperations.TrailingZeroCount(support)) << 32;
+            }
+        }
+        uint hash = (uint)ShapeHash(ShapeHash(rep ^ (sub << 16), first), second);
+        ref RevApp known = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_revApps), (nint)(hash & RevAppMask));
+        if (known.First == first && known.Term == term && known.Second == second && known.Sub == sub && (int)known.Value >= 0)
+            return known.Value;
+        if (_revAppMark == _lastRevAppMark)
+            return EvalRevForCall(expr, in node, revEnv, subId, revEpoch);
+        known.Term = term;
+        known.First = first;
+        known.Second = second;
+        known.Sub = sub;
+        known.Value = NextPending();
+        return EvalRevKept(expr, revEnv, subId, revEpoch, ref known.Value);
+    }
+
+    // As above for a term with more captured values.
+    private uint EvalRevWide(ExprId expr, in Node node, ReadOnlySpan<uint> revEnv, uint subId, uint revEpoch)
+    {
+        ulong number = ShapeNumber(expr.Value);
+        uint support = (uint)(number >> 32);
+        if (BitOperations.PopCount(support) > WideRevApp.Captures || _revAppMark == _lastRevAppMark)
+            return EvalRevForCall(expr, in node, revEnv, subId, revEpoch);
+        uint sub = (node.Flags & ExprTraits.HasLevelParam) != 0 ? subId : ValueStore.EmptySub;
+        ulong term = ((ulong)((uint)number & ShapeNumbers.Name) << 32) | _generation;
+        ref uint top = ref Unsafe.Add(ref MemoryMarshal.GetReference(revEnv), (nint)(uint)revEnv.Length - 1);
+        ref uint kept = ref WideRevAppPlace(term, support, ref top, sub);
+        return (int)kept >= 0 ? kept : EvalRevKept(expr, revEnv, subId, revEpoch, ref kept);
+    }
+
+    // The place holds the mark of this call, and its value takes the place of the mark.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private uint EvalRevKept(ExprId expr, ReadOnlySpan<uint> revEnv, uint subId, uint revEpoch, ref uint kept)
+    {
+        uint pending = kept;
+        uint res = EvalRevParts(expr, in _a[expr], revEnv, subId, revEpoch);
+        // Unless its own parts took the place in the meantime.
+        if (kept == pending) kept = res;
+        return res;
+    }
+
+    // Any other term is remembered for the call only.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private uint EvalRevForCall(ExprId expr, in Node node, ReadOnlySpan<uint> revEnv, uint subId, uint revEpoch)
+    {
+        ref RevMemoSlot ms = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_revMemo), (nint)(expr.Value & RevMemoMask));
+        if (ms.Epoch == revEpoch && ms.Len == (uint)revEnv.Length)
+        {
+            if (ms.ExprId == expr.Value) return ms.Val;
+            return EvalRevCollision(expr, revEnv, subId);
+        }
+        uint res = EvalRevParts(expr, in node, revEnv, subId, revEpoch);
+        ms = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_revMemo), (nint)(expr.Value & RevMemoMask));
+        ms.Epoch = revEpoch;
+        ms.ExprId = expr.Value;
+        ms.Len = (uint)revEnv.Length;
+        ms.Val = res;
+        return res;
+    }
+
+    // In its callers, which keep little: a program that is not there yet is made by another method.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private uint EvalRevParts(ExprId expr, in Node node, ReadOnlySpan<uint> revEnv, uint subId, uint revEpoch)
+    {
+        ref readonly ApplicationCode code = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_programs), (nint)(expr.Value & ProgramMask));
+        if (code.Key != ProgramKey(expr))
+            return EvalRevUnplanned(expr, in node, revEnv, subId, revEpoch);
+        if ((long)code.Operands > 0)
+            return GatherRegisterApp(code.Head, code.Operands, revEnv, subId);
+        // A plan that lacks a register returns the term to this
+        // method. Read such a term by its parts, which ends in the
+        // error for the missing variable instead of a loop.
+        if (node.LooseBVars <= (uint)revEnv.Length && code.Operands > RevPlanTag && code.Operands < RevPlanSeen1)
+            return ExecTelePlan(in _telePlans[(uint)code.Operands], expr, revEnv, subId, revEpoch);
+        return EvalRevUnplanned(expr, in node, revEnv, subId, revEpoch);
+    }
+
+    private uint EvalRevUnplanned(ExprId expr, in Node node, ReadOnlySpan<uint> revEnv, uint subId, uint revEpoch)
+    {
+        ApplicationCode code = Program(expr, in node);
+        if ((long)code.Operands > 0)
+            return GatherRegisterApp(code.Head, code.Operands, revEnv, subId);
+        if (node.LooseBVars <= (uint)revEnv.Length && (code.Operands == 0 || (code.Operands >= RevPlanSeen1 && code.Operands < RevPlanUncompilable))
+            && TryCompileRevAppPlan(expr, code.Operands) is uint revPlanId && revPlanId != 0)
+            return ExecTelePlan(in _telePlans[revPlanId], expr, revEnv, subId, revEpoch);
+        if (_a.Kind(code.Head) == ExprKind.Const)
+            return EvalNeutral(expr, in node, code.Head, in _a[code.Head], new RegisterArgs(revEnv, revEpoch), subId);
+        ExprId fnExpr = new ExprId(node.A);
+        if (_a.Kind(fnExpr) != ExprKind.App)
+            return EvalRevApp1(fnExpr, new ExprId(node.B), revEnv, subId, revEpoch);
+        // Two arguments need no buffer of expressions or values.
+        return _a.Kind(_a.AppFn(fnExpr)) != ExprKind.App
+            ? EvalRevApp2(expr, fnExpr, revEnv, subId, revEpoch)
+            : EvalRevAppMulti(expr, fnExpr, revEnv, subId, revEpoch);
+    }
+
 #else
     private uint EvalRevCompound(ExprId expr, in Node node, ReadOnlySpan<uint> revEnv, uint subId, uint revEpoch)
-#endif
     {
-#if !DIESIS_V5
         if (node.LooseBVars == 0)
             return Eval(expr, ValueStore.EmptyEnv, subId);
-#endif
-#if !DIESIS_V5
         switch (node.Tag)
         {
             case ExprKind.App:
-#endif
             {
                 uint rLen = (uint)revEnv.Length;
-#if !DIESIS_V5
                 int slot = unchecked((int)(((expr.Value * 0x9E3779B1u) ^ (rLen * 0x85EBCA77u)) & RevMemoMask));
-#endif
-#if DIESIS_V5
-                // Ask for a value that an earlier call made, see RevApp.
-                ref uint kept = ref Unsafe.NullRef<uint>();
-                uint pending = 0;
-                ulong number = ShapeNumber(expr.Value);
-                uint support = (uint)(number >> 32);
-                // A word below that of variable zero names no captured value.
-                if ((long)number >= (long)ShapeNumbers.Support && node.LooseBVars <= rLen && _scratchDepth == 0)
-                {
-                    uint sub = (node.Flags & ExprTraits.HasLevelParam) != 0 ? subId : ValueStore.EmptySub;
-                    uint rep = (uint)number & ShapeNumbers.Name;
-                    ulong term = ((ulong)rep << 32) | _generation;
-                    ref uint top = ref Unsafe.Add(ref MemoryMarshal.GetReference(revEnv), (nint)rLen - 1);
-                    if (BitOperations.PopCount(support) <= RevAppCaptures)
-                    {
-                        ulong first = Unsafe.Add(ref top, -(nint)BitOperations.TrailingZeroCount(support)), second = 0;
-                        if ((support &= support - 1) != 0)
-                        {
-                            first |= (ulong)Unsafe.Add(ref top, -(nint)BitOperations.TrailingZeroCount(support)) << 32;
-                            if ((support &= support - 1) != 0)
-                            {
-                                second = Unsafe.Add(ref top, -(nint)BitOperations.TrailingZeroCount(support));
-                                if ((support &= support - 1) != 0)
-                                    second |= (ulong)Unsafe.Add(ref top, -(nint)BitOperations.TrailingZeroCount(support)) << 32;
-                            }
-                        }
-                        uint hash = (uint)ShapeHash(ShapeHash(rep ^ (sub << 16), first), second);
-                        ref RevApp known = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_revApps), (nint)(hash & RevAppMask));
-                        if (known.First == first && known.Term == term && known.Second == second && known.Sub == sub && (int)known.Value >= 0)
-                            return known.Value;
-                        if (_revAppMark != _lastRevAppMark)
-                        {
-                            pending = NextPending();
-                            known.Term = term;
-                            known.First = first;
-                            known.Second = second;
-                            known.Sub = sub;
-                            known.Value = pending;
-                            kept = ref known.Value;
-                        }
-                    }
-                    else if (BitOperations.PopCount(support) <= WideRevApp.Captures && _revAppMark != _lastRevAppMark)
-                    {
-                        kept = ref WideRevAppPlace(term, support, ref top, sub);
-                        if ((int)kept >= 0) return kept;
-                        pending = kept;
-                    }
-                }
-                ref RevMemoSlot ms = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_revMemo), slot);
-                // Any other term is remembered for the call only.
-                if (pending == 0 && ms.Epoch == revEpoch && ms.Len == rLen)
-                {
-                    if (ms.ExprId == expr.Value) return ms.Val;
-                    return EvalRevCollision(expr, revEnv, subId);
-                }
-#else
                 ref RevMemoSlot ms = ref _revMemo[slot];
                 if (ms.Epoch == revEpoch && ms.Len == rLen)
                 {
                     if (ms.ExprId == expr.Value) return ms.Val;
                     return Eval(expr, MaterializeRevEnv(revEnv, expr), subId);
                 }
-#endif
                 ExprId fnExpr = new ExprId(node.A);
                 uint res;
 #if DIESIS_V2
                 ApplicationCode code = Program(expr, in node);
                 if ((long)code.Operands > 0)
                     res = RunApplication(code, ValueStore.EmptyEnv, subId, revEnv, reverse: true);
-#if DIESIS_V5
-                // A plan that lacks a register returns the term to this
-                // method. Read such a term by its parts, which ends in the
-                // error for the missing variable instead of a loop.
-                else if (node.LooseBVars <= rLen && code.Operands > RevPlanTag && code.Operands < RevPlanSeen1)
-                    res = ExecTelePlan(in _telePlans[(uint)code.Operands], expr, revEnv, subId, revEpoch);
-                else if (node.LooseBVars <= rLen && (code.Operands == 0 || (code.Operands >= RevPlanSeen1 && code.Operands < RevPlanUncompilable))
-                    && TryCompileRevAppPlan(expr, code.Operands) is uint revPlanId && revPlanId != 0)
-                    res = ExecTelePlan(in _telePlans[revPlanId], expr, revEnv, subId, revEpoch);
-                else if (_a.Kind(code.Head) == ExprKind.Const)
-                    res = EvalNeutral(expr, in node, code.Head, in _a[code.Head],
-                        new RegisterArgs(revEnv, revEpoch), subId);
-#endif
                 else
 #endif
                 if (_a.Kind(fnExpr) != ExprKind.App)
@@ -1595,40 +1639,18 @@ internal sealed partial class ValueChecker
                 }
                 else
                 {
-#if DIESIS_V5
-                    // Two arguments need no buffer of expressions or values.
-                    res = _a.Kind(_a.AppFn(fnExpr)) != ExprKind.App
-                        ? EvalRevApp2(expr, fnExpr, revEnv, subId, revEpoch)
-                        : EvalRevAppMulti(expr, fnExpr, revEnv, subId, revEpoch);
-#else
                     res = EvalRevAppMulti(expr, fnExpr, revEnv, subId, revEpoch);
-#endif
                 }
 
-#if DIESIS_V5
-                if (pending != 0)
-                {
-                    // Unless its own parts took the place in the meantime.
-                    if (kept == pending) kept = res;
-                    return res;
-                }
-                ms = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_revMemo), slot);
-                ms.Epoch = revEpoch;
-                ms.ExprId = expr.Value;
-                ms.Len = rLen;
-                ms.Val = res;
-#else
                 ms = ref _revMemo[slot];
                 ms.Epoch = revEpoch;
                 ms.ExprId = expr.Value;
                 ms.Len = rLen;
                 ms.Val = res;
-#endif
                 return res;
             }
+#endif
 #if DIESIS_V5
-    }
-
     [MethodImpl(MethodImplOptions.NoInlining)]
     private uint EvalRevMissNonApp(ExprId expr, in Node node, ReadOnlySpan<uint> revEnv, uint subId, uint revEpoch, int slot)
     {
@@ -1852,11 +1874,55 @@ internal sealed partial class ValueChecker
     // term reads them into the frame of its representative, which has the
     // layout that Representative gives it. Any other term, and one whose
     // registers do not reach, takes the frame of its own.
-    [MethodImpl(MethodImplOptions.NoInlining)]
+    // Not marked against inlining, which would make each of the last calls keep this frame.
     private uint EvalRevLambdaSlow(ExprId expr, ReadOnlySpan<uint> revEnv, uint sub, bool namesVariable)
     {
-        if (TryNumbered(expr.Value, out uint rep, out ulong support) && rep != expr.Value && support != 0
-            && ReferenceEquals(_store.Shapes, this)
+        if (!TryNumbered(expr.Value, out uint rep, out ulong support) || !ReferenceEquals(_store.Shapes, this))
+            return EvalPlainLambda(expr, revEnv, sub, namesVariable);
+        if (rep != expr.Value && support != 0)
+            return EvalCopiedLambda(expr, revEnv, sub, namesVariable);
+        return rep == expr.Value
+            ? EvalOwnLambda(expr, revEnv, sub, namesVariable)
+            : EvalPlainLambda(expr, revEnv, sub, namesVariable);
+    }
+
+    // The term is its own representative, so the store need not ask whether it is a copy.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private uint EvalOwnLambda(ExprId expr, ReadOnlySpan<uint> revEnv, uint sub, bool namesVariable)
+    {
+        uint env = ValueStore.EmptyEnv;
+        ref readonly Node node = ref _a[expr];
+        uint loose = node.LooseBVars;
+        if (loose != 0 && revEnv.Length != 0)
+        {
+            if (loose > (uint)revEnv.Length) ThrowLooseBound(revEnv.Length);
+            uint support = _a.SupportAt(expr.Value, node.Flags);
+            if ((support & ExprArena.SupportWideBit) == 0 && loose <= 31)
+                env = DenseSupport(loose, support)
+                    ? _store.TryRegisterFrame(revEnv[^(int)loose..], support)
+                    : _store.TryRegisterSparseFrame(revEnv[^(int)loose..], support);
+            if (env == ValueStore.EmptyEnv) env = MaterializeOwnFrame(expr, revEnv);
+        }
+        return _store.MkLam(expr, env, sub, namesVariable, canonical: true);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private uint MaterializeOwnFrame(ExprId expr, ReadOnlySpan<uint> revEnv)
+    {
+        ref readonly Node node = ref _a[expr];
+        uint loose = node.LooseBVars;
+        uint support = _a.SupportAt(expr.Value, node.Flags);
+        return MaterializeRevEnvSlow(revEnv, expr, loose, support, (support & ExprArena.SupportWideBit) != 0 || loose > 31);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private uint EvalPlainLambda(ExprId expr, ReadOnlySpan<uint> revEnv, uint sub, bool namesVariable)
+        => _store.MkLam(expr, MaterializeRevEnv(revEnv, expr), sub, namesVariable);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private uint EvalCopiedLambda(ExprId expr, ReadOnlySpan<uint> revEnv, uint sub, bool namesVariable)
+    {
+        if (TryNumbered(expr.Value, out uint rep, out ulong support)
             && 64 - BitOperations.LeadingZeroCount(support) <= revEnv.Length)
         {
             ExprId source = new ExprId(rep);
@@ -1868,7 +1934,7 @@ internal sealed partial class ValueChecker
                 return _store.MkLam(source, frame, sub, namesVariable);
             }
         }
-        return _store.MkLam(expr, MaterializeRevEnv(revEnv, expr), sub, namesVariable);
+        return EvalPlainLambda(expr, revEnv, sub, namesVariable);
     }
 
     // Variable k of the representative takes the value that the copy reads
@@ -2405,54 +2471,62 @@ internal sealed partial class ValueChecker
     private void KeepAsClosure(ExprId expr, in Node node, uint env, uint sub, uint value)
         => _store.ForceClosure(DemandNode(expr, in node, env, sub, create: true), value);
 
-    private uint EvalCompound(ExprId expr, in Node start, uint envId, uint subId)
+    // Lets are rare here. Their loop has a frame of its own.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private uint EvalLets(ExprId expr, in Node start, uint envId, uint subId)
     {
+        EnsureStack();
         ref readonly Node node = ref start;
-        if (node.Tag == ExprKind.LetE)
+        do
         {
-            EnsureStack();
-            do
-            {
-                ExprId body = new ExprId(node.C);
-                uint val = _a.UsesBVar0(body) ? Eval(new ExprId(node.B), envId, subId) : ValueStore.DummyVal;
-                envId = _store.EnvPush(envId, val);
-                expr = body;
-                node = ref _a[expr];
-            } while (node.Tag == ExprKind.LetE);
-            if (node.Tag == ExprKind.App) return EvalApp(expr, in node, envId, subId);
-            if (node.Tag is not (ExprKind.ForallE or ExprKind.Proj))
-                return EvalLeaf(expr, in node, envId, subId);
-        }
+            ExprId body = new ExprId(node.C);
+            uint val = _a.UsesBVar0(body) ? Eval(new ExprId(node.B), envId, subId) : ValueStore.DummyVal;
+            envId = _store.EnvPush(envId, val);
+            expr = body;
+            node = ref _a[expr];
+        } while (node.Tag == ExprKind.LetE);
+        if (node.Tag == ExprKind.App) return EvalApp(expr, in node, envId, subId);
+        if (node.Tag is ExprKind.ForallE or ExprKind.Proj) return EvalCompound(expr, in node, envId, subId);
+        return EvalLeaf(expr, in node, envId, subId);
+    }
 
-        bool closed = node.LooseBVars == 0;
+    private uint EvalCompound(ExprId expr, in Node node, uint envId, uint subId)
+    {
+        if (node.Tag == ExprKind.LetE) return EvalLets(expr, in node, envId, subId);
+
         uint effSub = (node.Flags & ExprTraits.HasLevelParam) != 0 ? subId : ValueStore.EmptySub;
-        int closure = 0;
-        if (closed)
-        {
-            uint valuePlusOne = _store.EvalClosedPlus1(expr, effSub);
-            if (valuePlusOne != 0) return valuePlusOne - 1;
-        }
-        else
-        {
-            closure = DemandNode(expr, in node, envId, effSub, create: true);
-            uint forced = _store.Graph[closure].ValuePlusOne;
-            if (forced != 0) return forced - 1;
-        }
+        if (node.LooseBVars == 0) return EvalClosedCompound(expr, in node, effSub);
+        int closure = DemandNode(expr, in node, envId, effSub, create: true);
+        uint forced = _store.Graph[closure].ValuePlusOne;
+        if (forced != 0) return forced - 1;
 
         EnsureStack();
         uint result;
         if (node.Tag == ExprKind.Proj)
         {
-            uint target = Eval(new ExprId(node.C), closed ? ValueStore.EmptyEnv : envId, effSub);
+            uint target = Eval(new ExprId(node.C), envId, effSub);
             result = _store.MkProj(new NameId((int)node.A), node.B, target);
         }
-        else
-        {
-            result = EvalForall(in node, closed ? ValueStore.EmptyEnv : envId, effSub);
-        }
+        else result = EvalForall(in node, envId, effSub);
+        _store.ForceClosure(closure, result);
+        return result;
+    }
 
-        if (closed) _store.PutEvalClosed(expr, effSub, result);
-        else _store.ForceClosure(closure, result);
+    // The same for a term without variables, which has a table of its own.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private uint EvalClosedCompound(ExprId expr, in Node node, uint effSub)
+    {
+        uint known = _store.EvalClosedPlus1(expr, effSub);
+        if (known != 0) return known - 1;
+        EnsureStack();
+        uint result;
+        if (node.Tag == ExprKind.Proj)
+        {
+            uint target = Eval(new ExprId(node.C), ValueStore.EmptyEnv, effSub);
+            result = _store.MkProj(new NameId((int)node.A), node.B, target);
+        }
+        else result = EvalForall(in node, ValueStore.EmptyEnv, effSub);
+        _store.PutEvalClosed(expr, effSub, result);
         return result;
     }
 #else

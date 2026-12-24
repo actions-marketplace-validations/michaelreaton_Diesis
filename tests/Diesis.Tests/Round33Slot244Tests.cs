@@ -18,7 +18,7 @@ public sealed class Round33Slot244Tests
 {
     private const BindingFlags Hidden = BindingFlags.Instance | BindingFlags.NonPublic;
 
-    private delegate uint Evaluator(ExprId term, in Node node, ReadOnlySpan<uint> registers, uint sub, uint epoch, int slot);
+    private delegate uint Evaluator(ExprId term, in Node node, ReadOnlySpan<uint> registers, uint sub, uint epoch);
     private delegate uint Closed(ExprId term, uint env, uint sub);
     private delegate int Compile(ExprId root);
     private delegate int Arity(in Node node, bool check);
@@ -150,7 +150,7 @@ public sealed class Round33Slot244Tests
 
     private static uint Value(Bench b, ExprId term, uint[] registers, uint sub)
         => b.Arena[term].Tag == ExprKind.App && b.Arena[term].LooseBVars != 0
-            ? b.EvalRevMiss(term, in b.Arena[term], registers, sub, b.NextEpoch(), 0)
+            ? b.EvalRevMiss(term, in b.Arena[term], registers, sub, b.NextEpoch())
             : throw new InvalidOperationException("Only open applications are used here.");
 
     private static uint[] Registers(Bench b, uint[] functions, int f, int pair) => [functions[f], b.Atom(pair >> 1), b.Atom(pair & 1)];

@@ -1270,6 +1270,14 @@ internal sealed partial class ValueChecker
     }
 
 #if DIESIS_V5
+    // The same with a word of the caller's frame as the marker.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private void BurnHere(ref int local)
+    {
+        EnsureStack(ref Unsafe.As<int, uint>(ref local));
+        if (++_fuelBurned > _burnLimit) BurnAtLimit();
+    }
+
     // A step that recurses only through calls that look at the stack themselves.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private void BurnOnly()

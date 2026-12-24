@@ -343,7 +343,7 @@ public sealed class Round32SubstitutedAppTests
     }
 
     private delegate bool Matcher(uint actual, ExprId pattern, ReadOnlySpan<uint> registers, uint sub);
-    private delegate uint Evaluator(ExprId term, in Node node, ReadOnlySpan<uint> registers, uint sub, uint epoch, int slot);
+    private delegate uint Evaluator(ExprId term, in Node node, ReadOnlySpan<uint> registers, uint sub, uint epoch);
 
     [Fact]
     public void A_pattern_that_was_evaluated_before_matches_no_other_value()
@@ -365,7 +365,7 @@ public sealed class Round32SubstitutedAppTests
                 // A match may be missed, but only the pattern's own value is one.
                 for (int j = 0; j < 6; j++)
                     Assert.False(matches(Value(i, j), pattern, Registers(j, i + 6), sub));
-                Assert.Equal(Value(i, i + 1), evaluate(pattern, in w.Arena[pattern], Registers(i, i + 1), sub, ++epoch, 0));
+                Assert.Equal(Value(i, i + 1), evaluate(pattern, in w.Arena[pattern], Registers(i, i + 1), sub, ++epoch));
             }
             Assert.Equal(followed, pattern.Equals(w.G(w.G(w.V(0)), w.V(1))) || pattern.Equals(w.G(b.Terms[0], w.V(1))));
             Assert.False(matches(Value(0, 1), pattern, Registers(0, 1), sub));

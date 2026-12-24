@@ -78,6 +78,9 @@ internal sealed partial class ValueChecker
 #endif
         bool outerAbsent = _absentRead;
         _absentRead = false;
+#if DIESIS_V5
+        BurnHere(ref slot);
+#endif
         bool equal = IsDefEqBody(t, s);
         bool hadAbsent = _absentRead;
         _absentRead = outerAbsent | hadAbsent;
@@ -144,7 +147,9 @@ internal sealed partial class ValueChecker
 #endif
     private bool IsDefEqBody(uint t, uint s)
     {
+#if !DIESIS_V5
         Burn();
+#endif
 
 #if DIESIS_V5
         // IsDefEq already handled identical ids. QuickIsDefEq only applies
@@ -152,12 +157,13 @@ internal sealed partial class ValueChecker
         ref ValNode nodesBase0 = ref MemoryMarshal.GetArrayDataReference(_store.Nodes);
         ref readonly ValNode left = ref Unsafe.Add(ref nodesBase0, (nuint)t);
         ref readonly ValNode right = ref Unsafe.Add(ref nodesBase0, (nuint)s);
-        ValKind leftKind = left.Kind;
-        ValKind rightKind = right.Kind;
-        // Three pairs in four are two applications, which neither check concerns.
-        bool applications = leftKind == ValKind.NeuApp && rightKind == ValKind.NeuApp;
-        if (!applications)
+        // Three pairs in four are two applications. Nothing is kept over
+        // the calls that the others need, so the common way writes nothing to the stack.
+        if (left.Kind != ValKind.NeuApp || right.Kind != ValKind.NeuApp)
         {
+            ValKind leftKind = Unsafe.Add(ref nodesBase0, (nuint)t).Kind;
+            ValKind rightKind = Unsafe.Add(ref nodesBase0, (nuint)s).Kind;
+            // QuickIsDefEq only applies when both values have non-neutral kinds (Sort..ForallLam <= 7).
             if (((byte)leftKind | (byte)rightKind) <= (byte)ValKind.ForallLam)
             {
                 Verdict quick = QuickIsDefEq(t, s);
@@ -176,6 +182,16 @@ internal sealed partial class ValueChecker
                         && (leftApp ? PowerExceedsLiteral(t, s) : PowerExceedsLiteral(s, t))) return false;
                 }
             }
+
+            // Read again, for what ran before can have moved the values.
+            nodesBase0 = ref MemoryMarshal.GetArrayDataReference(_store.Nodes);
+            ref readonly ValNode first = ref Unsafe.Add(ref nodesBase0, (nuint)t);
+            ref readonly ValNode second = ref Unsafe.Add(ref nodesBase0, (nuint)s);
+            uint known = first.Memo.WhnfPlus1;
+            if (known != 0 && known == second.Memo.WhnfPlus1) return true;
+            if (first.Kind == ValKind.NeuProj && second.Kind == ValKind.NeuProj && first.A == second.A && first.B == second.B
+                && ArgumentsEqualWithinSteps(t, s, null)) return true;
+            return IsDefEqBodyTail(t, s, null);
         }
 
         uint wt = left.Memo.WhnfPlus1;
@@ -195,15 +211,14 @@ internal sealed partial class ValueChecker
         ref readonly ValNode right = ref _store.Nodes[s];
 #endif
 #if DIESIS_V5
-        ConstantInfo? knownSameDelta = null;
-        if (applications && left.A == right.A && left.C == right.C)
+        if (left.A == right.A && left.C == right.C)
 #else
         if (left.Kind == ValKind.NeuApp && right.Kind == ValKind.NeuApp
             && left.A == right.A && left.C == right.C)
 #endif
         {
 #if DIESIS_V5
-            int firstDiff = _store.FirstDiffCongruent(in left, in right, out var miss);
+            int firstDiff = _store.FirstDiffCongruent(in left, in right);
             if (firstDiff < 0) return true;
             ref readonly ValNode head = ref _store.Nodes[left.A];
             if (head.Kind == ValKind.NeuConst)
@@ -215,7 +230,7 @@ internal sealed partial class ValueChecker
                     {
                         if (info.Kind is ConstantKind.Inductive or ConstantKind.Constructor or ConstantKind.Axiom
                             && VisibleNotProof(info, (int)left.C))
-                            return CompareRigidSpines(t, s, info, firstDiff, in miss);
+                            return CompareRigidSpines(t, s, info, firstDiff);
                         if (info.IsDeltaCandidate)
                         {
                             // Only reuse the actual result of unfolding each application.
@@ -224,7 +239,7 @@ internal sealed partial class ValueChecker
                             uint delta = left.Memo.DeltaOrDomain;
                             if (delta >= 2 && delta == right.Memo.DeltaOrDomain) return true;
                             if (ArgumentsEqualWithinSteps(t, s, info, firstDiff)) return true;
-                            knownSameDelta = info;
+                            return IsDefEqBodyTail(t, s, info);
                         }
                     }
                     if (info.Kind == ConstantKind.Recursor)
@@ -237,7 +252,7 @@ internal sealed partial class ValueChecker
             else if (head.Kind == ValKind.NeuLocal && head.B != ValueStore.DummyVal
                 && TypeValIsStaticallyNotProp(head.B))
             {
-                return CompareRigidSpines(t, s, null, firstDiff, in miss);
+                return CompareLocalSpines(t, s, firstDiff);
             }
             else if (head.Kind == ValKind.NeuProj && ArgumentsEqualWithinSteps(t, s, null, firstDiff))
             {
@@ -250,11 +265,6 @@ internal sealed partial class ValueChecker
 #endif
         }
 #if DIESIS_V5
-        else if (!applications)
-        {
-            if (leftKind == ValKind.NeuProj && rightKind == ValKind.NeuProj && left.A == right.A && left.B == right.B
-                && ArgumentsEqualWithinSteps(t, s, null)) return true;
-        }
         else if (left.C == right.C)
         {
             // left.A != right.A here; SameDefinitionApplied holds only for matching NeuProj heads.
@@ -276,7 +286,7 @@ internal sealed partial class ValueChecker
 #endif
 
 #if DIESIS_V5
-        return IsDefEqBodyTail(t, s, knownSameDelta);
+        return IsDefEqBodyTail(t, s, null);
     }
 
     // The rules after the congruence checks. Most comparisons end before
@@ -532,9 +542,9 @@ internal sealed partial class ValueChecker
 #if DIESIS_V5
     // The head is rigid and not a proof. Until the first recursive comparison
     // the visibility, type-shape and proof-mask checks cannot change the
-    // conversion table, so consume the first outstanding probe directly.
+    // conversion table, so it starts at the first difference that was found.
     [MethodImpl(NativeCode.Inline)]
-    private bool CompareRigidSpines(uint t, uint s, ConstantInfo? family, int start, in ValueStore.SpineMiss miss)
+    private bool CompareRigidSpines(uint t, uint s, ConstantInfo? family, int start)
     {
         ref ValNode left = ref _store.Nodes[t];
         ref ValNode right = ref _store.Nodes[s];
@@ -544,15 +554,9 @@ internal sealed partial class ValueChecker
             right.Memo.WhnfCorePlus1 = s + 1;
         }
         ulong mask = family is not null && _proofArgumentsMasked ? VisibleProofMask(family) : 0;
-        if (start < 64 && ((mask >> start) & 1) != 0)
-            ProofArgumentsNotCompared++;
-        else if (!IsDefEqMiss(miss.Left, miss.Right, miss.Pair, miss.Slot, miss.Prior))
-            return CompareAfterApp(t, s);
-
-        // Recursion can replace any slot. Probe the remaining pairs afresh.
         int count = (int)left.C;
         uint[] args = _store.SpinePool;
-        for (int pos = start + 1; pos < count; pos++)
+        for (int pos = start; pos < count; pos++)
         {
             uint x = args[left.B + (uint)pos], y = args[right.B + (uint)pos];
             if (x == y) continue;
@@ -562,6 +566,10 @@ internal sealed partial class ValueChecker
         }
         return true;
     }
+
+    // The same for a head that is a variable, which is seldom.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool CompareLocalSpines(uint t, uint s, int start) => CompareRigidSpines(t, s, null, start);
 
     // Speculation runs backwards. Later recursive checks can replace the
     // first unresolved entry before we reach it, so probe it again here.
@@ -1996,7 +2004,7 @@ internal sealed partial class ValueChecker
             if (ntn.Kind == ValKind.NeuApp && nsn.Kind == ValKind.NeuApp
                 && ntn.A == nsn.A && ntn.C == nsn.C)
             {
-                int firstDiff = _store.FirstDiffCongruent(in ntn, in nsn, out var miss);
+                int firstDiff = _store.FirstDiffCongruent(in ntn, in nsn);
                 if (firstDiff < 0) return Verdict.Equal;
                 uint delta = ntn.Memo.DeltaOrDomain;
                 if (delta >= 2 && delta == nsn.Memo.DeltaOrDomain) return Verdict.Equal;
@@ -2009,7 +2017,7 @@ internal sealed partial class ValueChecker
                         { Kind: ConstantKind.Inductive or ConstantKind.Constructor or ConstantKind.Axiom } rigid
                     && rigid.LevelParams.Length == _store.LevelListLen[head.B]
                     && VisibleNotProof(rigid, (int)ntn.C))
-                    return Decided(CompareRigidSpines(tn, sn, rigid, firstDiff, in miss));
+                    return Decided(CompareRigidSpines(tn, sn, rigid, firstDiff));
             }
 
             bool chain = false;

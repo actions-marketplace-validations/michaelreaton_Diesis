@@ -1643,7 +1643,7 @@ internal sealed partial class ValueStore
     /// call for one term passes the same.
     /// </remarks>
     [MethodImpl(NativeCode.Inline)]
-    public uint MkLam(ExprId lamExpr, uint trimmedEnvId, uint subId, bool namesVariable)
+    public uint MkLam(ExprId lamExpr, uint trimmedEnvId, uint subId, bool namesVariable, bool canonical = false)
     {
         uint hash = Hash4((uint)ValKind.Lam, lamExpr.Value, trimmedEnvId, subId);
 #if DIESIS_V5
@@ -1657,7 +1657,7 @@ internal sealed partial class ValueStore
             if (n.A == lamExpr.Value && n.B == trimmedEnvId && n.C == subId)
                 return first.Id;
         }
-        return MkLamSlow(lamExpr, trimmedEnvId, subId, namesVariable, hash);
+        return MkLamSlow(lamExpr, trimmedEnvId, subId, namesVariable, hash, canonical);
     }
 
     [MethodImpl(NativeCode.InlineOnlyThere)]
@@ -2910,13 +2910,17 @@ internal sealed partial class ValueStore
             case 6: return InternApp6(head, args[0], args[1], args[2], args[3], args[4], args[5], headClosed: true);
             case 7: return InternApp7(head, args[0], args[1], args[2], args[3], args[4], args[5], args[6], headClosed: true);
             case 8: return InternApp8(head, args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7], headClosed: true);
-            default:
-            {
-                var key = new SpineHash(head, args.Length);
-                foreach (uint arg in args) key.Add(arg);
-                return InternSpine(head, args, key, headClosed: true);
-            }
+            default: return LongConstantApplication(head, args);
         }
+    }
+
+    // Apart, for the values it would keep on the stack of every short application.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private uint LongConstantApplication(uint head, ReadOnlySpan<uint> args)
+    {
+        var key = new SpineHash(head, args.Length);
+        foreach (uint arg in args) key.Add(arg);
+        return InternSpine(head, args, key, headClosed: true);
     }
 
     // Accumulate the same fingerprint while evaluating the operands or
@@ -4498,16 +4502,19 @@ internal sealed partial class ValueStore
     [MethodImpl(NativeCode.Inline)]
     internal void SyncFlatEnv(uint envId)
     {
+        if (!TryBuildFlatEnv(envId)) SyncFlatEnvOther(envId);
+    }
+
+    // The usual case alone. False means that nothing was changed.
+    [MethodImpl(NativeCode.Inline)]
+    private bool TryBuildFlatEnv(uint envId)
+    {
         ref EnvNode envBase = ref MemoryMarshal.GetArrayDataReference(Envs);
         ref readonly EnvNode head = ref Unsafe.Add(ref envBase, (nuint)envId);
         int left = (int)(head.Meta >> 3);
         uint parent = head.A;
         if (envId == _alt.EnvId || head.IsFrame || parent == _flat.EnvId || _flat.EnvId == 0
-            || (uint)(left - 1) >= (uint)_flatStride)
-        {
-            SyncFlatEnvOther(envId);
-            return;
-        }
+            || (uint)(left - 1) >= (uint)_flatStride) return false;
 
         // The current view moves to the second place. The new one takes the
         // half of the buffer that the second one had.
@@ -4538,6 +4545,7 @@ internal sealed partial class ValueStore
         }
         _flat.BaseStart = start;
         _flat.BaseLen = length;
+        return true;
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -6148,7 +6156,7 @@ internal sealed partial class ValueStore
     internal Conversion LookupConversion(ulong pair, out int slot)
     {
         slot = (int)(BucketHash(pair) & DefEqPosMask);
-        ref readonly ConversionEntry e = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_conversions), slot);
+        ref readonly ConversionEntry e = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_conversions), (nint)(uint)slot);
         return e.Pair == pair && (e.Stamp == _epoch || e.Stamp >= _failuresFrom) ? e.Result : Conversion.Unknown;
     }
 
@@ -6157,7 +6165,7 @@ internal sealed partial class ValueStore
     {
         // _conversions is a readonly fixed-size array, so `slot` computed from
         // `BucketHash(pair) & DefEqPosMask` remains valid across arbitrary recursion.
-        Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_conversions), slot) = new ConversionEntry
+        Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_conversions), (nint)(uint)slot) = new ConversionEntry
         {
             Pair = pair, Result = result,
             Stamp = result == Conversion.Equal ? _epoch : _declEpoch | FailureStamp,
@@ -6177,15 +6185,9 @@ internal sealed partial class ValueStore
 #if DIESIS_V5
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal int FirstDiffCongruent(in ValNode left, in ValNode right)
-        => FirstDiffCongruent(in left, in right, out _);
-
-    internal readonly record struct SpineMiss(uint Left, uint Right, ulong Pair, int Slot, Conversion Prior);
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal int FirstDiffCongruent(in ValNode left, in ValNode right, out SpineMiss miss)
     {
-        int count = (int)left.C;
-        if (count == 0) { miss = default; return -1; }
+        nint count = (nint)left.C;
+        if (count == 0) return -1;
         ref uint pool = ref MemoryMarshal.GetArrayDataReference(SpinePool);
         ref uint lPtr = ref Unsafe.Add(ref pool, (nint)left.B);
         ref uint rPtr = ref Unsafe.Add(ref pool, (nint)right.B);
@@ -6195,12 +6197,8 @@ internal sealed partial class ValueStore
             uint b = Unsafe.Add(ref rPtr, i);
             if (a == b) continue;
             ulong pair = ConversionKey(a, b);
-            Conversion prior = LookupConversion(pair, out int slot);
-            if (prior == Conversion.Equal) continue;
-            miss = new SpineMiss(a, b, pair, slot, prior);
-            return (int)i;
+            if (LookupConversion(pair) != Conversion.Equal) return (int)i;
         }
-        miss = default;
         return -1;
     }
 

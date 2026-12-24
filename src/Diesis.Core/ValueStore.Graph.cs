@@ -212,69 +212,108 @@ internal sealed partial class ValueStore
     // ends at any of its values lies in the buffer.
     internal int FindOrAddCaptured(uint expr, uint env, ulong support, bool create)
     {
-        if (env != _flat.EnvId)
-        {
-            if (Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(Envs), (nint)env).IsFrame) goto Other;
-            SyncFlatEnv(env);
-            if (env != _flat.EnvId) goto Other;
-        }
+        if (env != _flat.EnvId) return FindOrAddCapturedNewView(expr, env, support, create);
         if (!PicksBlocks) goto Other;
-        // Nothing is held over the calls above, so the two places stay in registers.
-        ref uint staged = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_captures), (nint)_captureCount + 1);
-        ref uint end = ref staged;
+        // Every call here ends the method, and the two halves of the support are
+        // read one after the other. Few enough values are alive at any time to
+        // need no saved register.
+        ref uint end = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_captures), (nint)_captureCount + 1);
+        // The cut looks at eight bits of the count only.
+        ulong near = _flat.PushLen >= 64 ? support : LowBits(support, _flat.PushLen);
+        if (near != 0)
         {
-            int pushed = _flat.PushLen;
-            int above = 63 - BitOperations.LeadingZeroCount(support) - pushed;
-            ulong near = support, far = 0;
-            ref uint held = ref Unsafe.NullRef<uint>();
-            if (above >= 0)
+            ref ulong lanes = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_pickedLanes), 256);
+            ref uint block = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_flatPool), (nint)_flat.Top - 7);
+            do
             {
-                // The highest position is below 64, and so is the number of pushes.
-                near = LowBits(support, pushed);
-                far = support >> pushed;
-                int first = _flat.BaseStart;
-                if (above >= _flat.BaseLen)
-                {
-                    // A sparse frame lists pairs of a position and a value. The
-                    // ranks of the wanted positions among those it has give the
-                    // pairs, and the value is the second word of each.
-                    ref readonly EnvNode frame = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(Envs), (nint)_flat.BaseEnv);
-                    ulong has = frame.Meta >> EnvNode.SparseShift;
-                    if (!frame.IsSparse || above >= EnvNode.SparseWidth || (far & ~has) != 0) goto Other;
-                    far = System.Runtime.Intrinsics.X86.Bmi2.X64.ParallelBitDeposit(
-                        System.Runtime.Intrinsics.X86.Bmi2.X64.ParallelBitExtract(far, has), 0xAAAA_AAAA_AAAA_AAAAUL);
-                    first = (int)frame.A;
-                }
-                // Whole blocks are read, which the end of the pool may not hold.
-                if (first > EnvPool.Length - MaxCaptures) goto Other;
-                held = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(EnvPool), (nint)first);
+                uint set = (byte)near;
+                PickBlock(ref block, ref lanes, set, ref end);
+                end = ref Unsafe.Add(ref end, (nint)(uint)BitOperations.PopCount(set));
+                block = ref Unsafe.Subtract(ref block, 8);
+            } while ((near >>= 8) != 0);
+        }
+        // Read again: a value kept over the loop above would need a saved register.
+        int pushed = _flat.PushLen;
+        ulong far = support >> pushed;
+        if (far != 0 && pushed < 64)
+        {
+            int above = 63 - BitOperations.LeadingZeroCount(far);
+            int first = _flat.BaseStart;
+            if (above >= _flat.BaseLen)
+            {
+                // A sparse frame lists pairs of a position and a value. The
+                // ranks of the wanted positions among those it has give the
+                // pairs, and the value is the second word of each.
+                ref readonly EnvNode frame = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(Envs), (nint)_flat.BaseEnv);
+                ulong has = frame.Meta >> EnvNode.SparseShift;
+                if (!frame.IsSparse || above >= EnvNode.SparseWidth || (far & ~has) != 0) goto Other;
+                far = System.Runtime.Intrinsics.X86.Bmi2.X64.ParallelBitDeposit(
+                    System.Runtime.Intrinsics.X86.Bmi2.X64.ParallelBitExtract(far, has), 0xAAAA_AAAA_AAAA_AAAAUL);
+                first = (int)frame.A;
             }
+            // Whole blocks are read, which the end of the pool may not hold.
+            if (first > EnvPool.Length - MaxCaptures) goto Other;
+            ref uint held = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(EnvPool), (nint)first);
             ref ulong lanes = ref MemoryMarshal.GetArrayDataReference(_pickedLanes);
-            if (near != 0)
-            {
-                ref uint block = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_flatPool), (nint)_flat.Top - 7);
-                do
-                {
-                    uint set = (byte)near;
-                    PickBlock(ref block, ref Unsafe.Add(ref lanes, 256), set, ref end);
-                    end = ref Unsafe.Add(ref end, (nint)(uint)BitOperations.PopCount(set));
-                    block = ref Unsafe.Subtract(ref block, 8);
-                } while ((near >>= 8) != 0);
-            }
-            while (far != 0)
+            do
             {
                 uint set = (byte)far;
                 PickBlock(ref held, ref lanes, set, ref end);
                 end = ref Unsafe.Add(ref end, (nint)(uint)BitOperations.PopCount(set));
                 held = ref Unsafe.Add(ref held, 8);
-                far >>= 8;
-            }
+            } while ((far >>= 8) != 0);
         }
 
-        return FindOrAddStaged(expr, ref staged, ref end, create);
+        ref uint staged = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_captures), (nint)_captureCount + 1);
+        uint hash = WordsHash(unchecked(expr * 0x9E3779B1u), ref staged, ref end);
+        int count = (int)(Unsafe.ByteOffset(ref staged, ref end) >>> 2);
+        int id = Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_graphIndex), (nint)(hash & (uint)(_graphIndex.Length - 1)));
+        if (id != 0)
+        {
+            ref readonly Closure n = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(Graph), (nuint)(uint)id);
+            if (n.Expr == expr && n.Sub == CaptureTag
+                && SameBlocks(ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_captures), (nint)(n.Env & ~CaptureTag) + 1),
+                    ref staged, count)) return id;
+            return FindOrAddBehind(expr, create, hash, count, id);
+        }
+        return create ? AddCaptured(expr, hash, count, ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_graphIndex), (nint)(hash & (uint)(_graphIndex.Length - 1)))) : 0;
 
     Other:
         return FindOrAddCapturedOneByOne(expr, env, support, create);
+    }
+
+    // The search goes on behind the first node of a chain.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private int FindOrAddBehind(uint expr, bool create, uint hash, int count, int id)
+    {
+        ref uint staged = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_captures), (nint)_captureCount + 1);
+        ref Closure graph = ref MemoryMarshal.GetArrayDataReference(Graph);
+        while ((id = Unsafe.Add(ref graph, (nuint)(uint)id).Previous) != 0)
+        {
+            ref readonly Closure n = ref Unsafe.Add(ref graph, (nuint)(uint)id);
+            if (n.Expr == expr && n.Sub == CaptureTag
+                && SameBlocks(ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_captures), (nint)(n.Env & ~CaptureTag) + 1),
+                    ref staged, count)) return id;
+        }
+        return create ? AddCaptured(expr, hash, count, ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_graphIndex), (nint)(hash & (uint)(_graphIndex.Length - 1)))) : 0;
+    }
+
+    // The same after the view of the environment was built.
+    private int FindOrAddCapturedNewView(uint expr, uint env, ulong support, bool create)
+    {
+        if (Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(Envs), (nint)env).IsFrame) return FindOrAddCapturedOneByOne(expr, env, support, create);
+        if (!TryBuildFlatEnv(env)) return FindOrAddCapturedBehindView(expr, env, support, create);
+        return FindOrAddCaptured(expr, env, support, create);
+    }
+
+    // The same for an environment whose view takes more than a plain walk.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private int FindOrAddCapturedBehindView(uint expr, uint env, ulong support, bool create)
+    {
+        SyncFlatEnvOther(env);
+        return env == _flat.EnvId
+            ? FindOrAddCaptured(expr, env, support, create)
+            : FindOrAddCapturedOneByOne(expr, env, support, create);
     }
 
     // The same for an environment that does not lie in blocks.
@@ -342,19 +381,34 @@ internal sealed partial class ValueStore
     {
         int start = _captureCount;
         int next = start + 1 + count;
-        if (_captures.Length - next <= CaptureRoom) GrowCaptures(next);
+        if (_captures.Length - next <= CaptureRoom || _graphCount + 1 == Graph.Length) return AddCapturedAfterGrowth(expr, hash, count);
         // Behind the count this is still a staged word.
         Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_captures), (nint)start) = hash;
-        if (_graphCount + 1 == Graph.Length)
-        {
-            // Growth replaces the index, so the place comes before the array.
-            uint bucket = GrowGraph(new ExprId(expr), (uint)start | CaptureTag, CaptureTag);
-            head = ref _graphIndex[bucket];
-        }
         int added = ++_graphCount;
         _captureCount = next;
         Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(Graph), (nuint)(uint)added) =
             new Closure { Expr = expr, Env = (uint)start | CaptureTag, Sub = CaptureTag, Previous = head };
+        head = added;
+        return added;
+    }
+
+    // The same where one of the arrays is full. The key stays staged, because a
+    // grown pool keeps the words up to the end of the key.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private int AddCapturedAfterGrowth(uint expr, uint hash, int count)
+    {
+        int start = _captureCount;
+        int next = start + 1 + count;
+        if (_captures.Length - next <= CaptureRoom) GrowCaptures(next);
+        // Behind the count this is still a staged word.
+        _captures[start] = hash;
+        uint bucket = hash & (uint)(_graphIndex.Length - 1);
+        // Growth replaces the index, so the place comes before the array.
+        if (_graphCount + 1 == Graph.Length) bucket = GrowGraph(new ExprId(expr), (uint)start | CaptureTag, CaptureTag);
+        ref int head = ref _graphIndex[bucket];
+        int added = ++_graphCount;
+        _captureCount = next;
+        Graph[added] = new Closure { Expr = expr, Env = (uint)start | CaptureTag, Sub = CaptureTag, Previous = head };
         head = added;
         return added;
     }

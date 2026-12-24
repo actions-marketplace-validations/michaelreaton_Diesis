@@ -507,7 +507,15 @@ internal sealed partial class ValueChecker
     private const int EnvPlanMisses = 8;
     private const int EnvPlanRefused = int.MinValue;
     private const int EnvPlanWidth = 64;
+    private const int NarrowEnvPlanWidth = 32;
     private readonly EnvPlan[] _envPlans = LargePages.NewArray<EnvPlan>((int)EnvPlanMask + 1);
+
+    // Most plans fit in this one, and the frame of a call is set to zero at every entry.
+    [InlineArray(NarrowEnvPlanWidth)]
+    private struct NarrowEnvPlanRegisters
+    {
+        private uint _first;
+    }
 
     [InlineArray(EnvPlanWidth)]
     private struct EnvPlanRegisters
@@ -548,6 +556,20 @@ internal sealed partial class ValueChecker
         // step counts. Keep the original path for explicit traversal limits.
         if (_maxTraverseSteps != TypeChecker.NoLimit) return ValueStore.DummyVal;
         TelePlan plan = Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_telePlans), (nint)id);
+        int count = plan.MinRegs;
+        if (count + plan.OpCount > NarrowEnvPlanWidth) return TryRunWideEnvPlan(in plan, envId, sub);
+        Unsafe.SkipInit(out NarrowEnvPlanRegisters registers);
+        ref uint first = ref Unsafe.As<NarrowEnvPlanRegisters, uint>(ref registers);
+        if (!_store.TryReadBindings(envId, ref first, count, NarrowEnvPlanWidth)) return ValueStore.DummyVal;
+        _traverseSteps += plan.OpCount;
+        if (_traverseSteps > _maxTraverseSteps) ThrowTraverseCeiling();
+        return ExecTelePlanUnified(in plan, sub, ref Unsafe.Add(ref first, count));
+    }
+
+    // The same for a plan that needs the full width. The caller has looked at the limit.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private uint TryRunWideEnvPlan(in TelePlan plan, uint envId, uint sub)
+    {
         int count = plan.MinRegs;
         Unsafe.SkipInit(out EnvPlanRegisters registers);
         ref uint first = ref Unsafe.As<EnvPlanRegisters, uint>(ref registers);
@@ -783,12 +805,16 @@ internal sealed partial class ValueChecker
     private byte CompilePlanWideApp<T>(ref PlanCompiler c, uint expr, int argCount, int level) where T : struct
     {
         uint head = expr;
-        for (int i = 0; i < argCount; i++)
+        ref uint waiting = ref Unsafe.Add(ref c.Waiting, c.WaitingTop);
+        ref uint end = ref Unsafe.Add(ref waiting, argCount);
+        c.WaitingTop += argCount;
+        do
         {
             ref readonly Node node = ref PlanNode<T>(ref c.Loaded, c.Arena, head);
-            Unsafe.Add(ref c.Waiting, c.WaitingTop++) = node.B;
+            waiting = node.B;
+            waiting = ref Unsafe.Add(ref waiting, 1);
             head = node.A;
-        }
+        } while (Unsafe.IsAddressLessThan(ref waiting, ref end));
         bool isConst = PlanNode<T>(ref c.Loaded, c.Arena, head).Tag == ExprKind.Const;
         byte headSlot = 0;
         if (!isConst)
@@ -1000,20 +1026,23 @@ internal sealed partial class ValueChecker
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private uint EvalPlanConstHead(uint payload, byte flags, uint sub)
+    private uint EvalPlanConstHead(ValueStore store, uint payload, byte flags, uint sub)
     {
         if ((flags & TeleFlagHasLevelParam) != 0)
         {
-            if (_store.TryGetEvalConst(new ExprId(payload), sub, out uint cached))
+            if (store.TryGetEvalConst(new ExprId(payload), sub, out uint cached))
                 return cached;
             return EvalPlanConstSlow(new ExprId(payload), sub);
         }
         if ((flags & TeleFlagMono) != 0)
-            return _store.MkConstMono(new NameId((int)payload));
-        if (_store.TryGetEvalConst(new ExprId(payload), ValueStore.EmptySub, out uint c0))
+            return store.MkConstMono(new NameId((int)payload));
+        if (store.TryGetEvalConst(new ExprId(payload), ValueStore.EmptySub, out uint c0))
             return c0;
         return EvalPlanConstSlow(new ExprId(payload), ValueStore.EmptySub);
     }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private uint EvalPlanConstHead(uint payload, byte flags, uint sub) => EvalPlanConstHead(_store, payload, flags, sub);
 
     private uint ExecTelePlan(in TelePlan plan, ExprId rootExpr, ReadOnlySpan<uint> revEnv, uint sub, uint revEpoch)
     {
@@ -1102,19 +1131,22 @@ internal sealed partial class ValueChecker
     {
         // Compiled operations never change, and a table that grows leaves the
         // old one as it was. So this reference survives nested compilation.
+        // Values are numbers of one store. A closed reduction on the way uses another one and
+        // puts this one back before it returns, so it is the same during the whole plan.
+        ValueStore store = _store;
         ref TeleOp op = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_teleOps), plan.OpStart);
         while (true)
         {
             uint val;
             if (op.Kind <= TeleOpKind.AppConstN)
             {
-                uint fn = EvalPlanConstHead(op.A, op.ArityOrFlags, sub);
+                uint fn = EvalPlanConstHead(store, op.A, op.ArityOrFlags, sub);
                 TeleOpKind kind = op.Kind;
                 if (kind == TeleOpKind.AppConst2)
                 {
                     uint a0 = ReadSlot(op.Arg0, ref origin);
                     uint a1 = ReadSlot((byte)op.B, ref origin);
-                    val = _store.InternApp2(fn, a0, a1, headClosed: true);
+                    val = store.InternApp2(fn, a0, a1, headClosed: true);
                 }
                 else if (kind == TeleOpKind.AppConst3)
                 {
@@ -1122,7 +1154,7 @@ internal sealed partial class ValueChecker
                     uint b = op.B;
                     uint a1 = ReadSlot((byte)b, ref origin);
                     uint a2 = ReadSlot((byte)(b >> 8), ref origin);
-                    val = _store.InternApp3(fn, a0, a1, a2, headClosed: true);
+                    val = store.InternApp3(fn, a0, a1, a2, headClosed: true);
                 }
                 else if (kind == TeleOpKind.AppConstN)
                 {
@@ -1135,7 +1167,7 @@ internal sealed partial class ValueChecker
                     uint a1 = ReadSlot((byte)b, ref origin);
                     uint a2 = ReadSlot((byte)(b >> 8), ref origin);
                     uint a3 = ReadSlot((byte)(b >> 16), ref origin);
-                    val = _store.InternApp4(fn, a0, a1, a2, a3, headClosed: true);
+                    val = store.InternApp4(fn, a0, a1, a2, a3, headClosed: true);
                 }
                 else if (kind == TeleOpKind.AppConst5)
                 {
@@ -1145,12 +1177,12 @@ internal sealed partial class ValueChecker
                     uint a2 = ReadSlot((byte)(b >> 8), ref origin);
                     uint a3 = ReadSlot((byte)(b >> 16), ref origin);
                     uint a4 = ReadSlot((byte)(b >> 24), ref origin);
-                    val = _store.InternApp5(fn, a0, a1, a2, a3, a4, headClosed: true);
+                    val = store.InternApp5(fn, a0, a1, a2, a3, a4, headClosed: true);
                 }
                 else // AppConst1
                 {
                     uint a0 = ReadSlot(op.Arg0, ref origin);
-                    val = _store.InternApp1(fn, a0, headClosed: true);
+                    val = store.InternApp1(fn, a0, headClosed: true);
                 }
             }
             else
@@ -1168,7 +1200,7 @@ internal sealed partial class ValueChecker
                         val = ExecPlanLam(new ExprId(op.A), op.ArityOrFlags, ref origin, sub);
                         break;
                     case TeleOpKind.MonoConst:
-                        val = _store.MkConstMono(new NameId((int)op.A));
+                        val = store.MkConstMono(new NameId((int)op.A));
                         break;
                     case TeleOpKind.Sort:
                         val = op.A == 0
@@ -1180,7 +1212,7 @@ internal sealed partial class ValueChecker
                         uint effSub = op.ArityOrFlags != 0 ? sub : ValueStore.EmptySub;
                         // The lookup takes the address of its answer, which
                         // must not pin the result of every operation to memory.
-                        uint c1 = _store.EvalClosedPlus1(new ExprId(op.A), effSub);
+                        uint c1 = store.EvalClosedPlus1(new ExprId(op.A), effSub);
                         val = c1 != 0 ? c1 - 1 : Eval(new ExprId(op.A), ValueStore.EmptyEnv, effSub);
                         break;
                     }
@@ -1197,7 +1229,7 @@ internal sealed partial class ValueChecker
                         break;
                     }
                     case TeleOpKind.ForallConst:
-                        val = _store.MkForallConst(
+                        val = store.MkForallConst(
                             ReadSlot(op.Arg0, ref origin),
                             ReadSlot((byte)op.B, ref origin));
                         break;
@@ -1207,12 +1239,12 @@ internal sealed partial class ValueChecker
                             new ExprId(op.A), op.ArityOrFlags, ref origin, sub);
                         break;
                     case TeleOpKind.Proj:
-                        val = _store.MkProj(new NameId((int)op.A), op.B, ReadSlot(op.Arg0, ref origin));
+                        val = store.MkProj(new NameId((int)op.A), op.B, ReadSlot(op.Arg0, ref origin));
                         break;
                     case TeleOpKind.PolyConst:
                     {
                         uint effSub = op.ArityOrFlags != 0 ? sub : ValueStore.EmptySub;
-                        val = _store.TryGetEvalConst(new ExprId(op.A), effSub, out uint known)
+                        val = store.TryGetEvalConst(new ExprId(op.A), effSub, out uint known)
                             ? known
                             : EvalPlanConstSlow(new ExprId(op.A), effSub);
                         break;
@@ -1347,13 +1379,15 @@ internal sealed partial class ValueChecker
         Span<uint> vals = _leafScratch.AsSpan(0, arity);
         var key = new ValueStore.SpineHash(fn, arity);
         ref uint dstBase = ref MemoryMarshal.GetReference(vals);
-        for (int k = 0; k < arity; k++)
+        // An index as wide as an address needs no step of its own for each of the three uses.
+        nint count = arity;
+        for (nint k = 0; k < count; k++)
         {
             uint v = ReadSlot(Unsafe.Add(ref argBase, k), ref origin);
             Unsafe.Add(ref dstBase, k) = v;
             key.Add(v);
         }
-        return _store.InternSpine(fn, vals[..arity], key, headClosed: true);
+        return _store.InternSpine(fn, vals, key, headClosed: true);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]

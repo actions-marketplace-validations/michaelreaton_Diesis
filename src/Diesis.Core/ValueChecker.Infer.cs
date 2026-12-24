@@ -549,7 +549,6 @@ internal sealed partial class ValueChecker
     [MethodImpl(MethodImplOptions.NoInlining)]
     private uint VerifyOpenAppNoDemandResolve(ExprId expr, in Node node, uint envId, ref ValueStore.ExactClosure exactSlot)
     {
-        EnsureStack();
         int closure = DemandNode(expr, in node, envId, ValueStore.EmptySub, create: true);
         exactSlot = new ValueStore.ExactClosure { Expr = expr.Value, Env = envId, Epoch = _store.Epoch, Closure = closure };
         ref readonly ValueStore.Closure entry = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_store.Graph), closure);
@@ -565,6 +564,7 @@ internal sealed partial class ValueChecker
         }
 
     Check:
+        EnsureStack();
         int outerMax = _subtreeMaxOrder;
         _subtreeMaxOrder = -1;
         bool outerAbsent = _absentRead;
@@ -666,7 +666,6 @@ internal sealed partial class ValueChecker
     [MethodImpl(MethodImplOptions.NoInlining)]
     private uint VerifyOpenAppDemandResolve(ExprId expr, in Node node, uint envId, out uint available, ref ValueStore.ExactClosure exactSlot)
     {
-        EnsureStack();
         available = ValueStore.DummyVal;
         int closure = DemandNode(expr, in node, envId, ValueStore.EmptySub, create: true);
         exactSlot = new ValueStore.ExactClosure { Expr = expr.Value, Env = envId, Epoch = _store.Epoch, Closure = closure };
@@ -685,6 +684,8 @@ internal sealed partial class ValueChecker
         }
 
     Check:
+        // What comes before is not recursive. Every way down passes here.
+        EnsureStack();
         if (CheckOnly(expr).Expr == expr.Value && CanStageCheck)
         {
             uint known = RecentCheck(expr, in node, envId);
