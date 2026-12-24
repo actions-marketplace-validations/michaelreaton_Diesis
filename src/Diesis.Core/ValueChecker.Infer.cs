@@ -1605,10 +1605,45 @@ internal sealed partial class ValueChecker
             int arity = kept.Arity;
             return register >= (uint)arity ? LooseArgument(register) : Unsafe.Add(ref regs, arity - 1 - (int)register);
         }
-        if (tag != (byte)ExprKind.Sort) return EvalCompoundInFrame(ref regs, ref kept);
-        CountStep();
-        uint level = tele.RetPayload;
-        return level == 0 ? PropVal() : MkSort(EvalLevel(new LevelId((int)level), kept.Sub));
+        if (tag == (byte)ExprKind.Sort)
+        {
+            CountStep();
+            return tele.RetPayload == 0 ? PropVal() : ResultOfHead(kept.Head, tele.RetPayload, kept.Sub, default);
+        }
+        return EvalCompoundInFrame(ref regs, ref kept);
+    }
+
+    // A sort or a constant at the end of a telescope reads no argument. So it depends only on
+    // the head as it is written, levels included, and is kept for the head during a session.
+    private struct HeadResult
+    {
+        // The head above, the session below. No session is 0.
+        internal ulong Key;
+        internal uint Value;
+    }
+
+    // Stands for the level of a result that is a constant.
+    private const uint NoLevel = uint.MaxValue;
+
+    private readonly HeadResult[] _headResults = LargePages.NewArray<HeadResult>(16384);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private uint ResultOfHead(uint head, uint level, uint sub, ExprId constant)
+    {
+        HeadResult[] results = _headResults;
+        ref HeadResult slot = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(results), (nint)(head & (uint)(results.Length - 1)));
+        // A scratch store numbers its values on its own.
+        return slot.Key == ((ulong)head << 32 | _generation) && _scratchDepth == 0 ? slot.Value : MakeResultOfHead(head, level, sub, constant, ref slot);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private uint MakeResultOfHead(uint head, uint level, uint sub, ExprId constant, ref HeadResult slot)
+    {
+        uint value = level != NoLevel ? MkSort(EvalLevel(new LevelId((int)level), sub)) : EvalConst(constant, in _a[constant], sub);
+        // A term made during the run can give its number back to another one.
+        if (_scratchDepth == 0 && head < (uint)_a.LoadedNodes.Length)
+            slot = new HeadResult { Key = (ulong)head << 32 | _generation, Value = value };
+        return value;
     }
 
     // Not marked NoInlining: the runtime never leaves such a method by a jump, and
@@ -1632,6 +1667,11 @@ internal sealed partial class ValueChecker
                 CountPlan(in plan);
                 return RunPlan(in plan, kept.Sub, ref Unsafe.Add(ref regs, arity));
             }
+        }
+        else if (tele.RetTag == (byte)ExprKind.Const)
+        {
+            CountStep();
+            return ResultOfHead(kept.Head, NoLevel, kept.Sub, tele.RetExpr);
         }
         return EvalTelescopeReturnCompound(kept.Tele, MemoryMarshal.CreateReadOnlySpan(ref regs, arity), kept.Sub, kept.RevEpoch);
     }

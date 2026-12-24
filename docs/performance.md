@@ -62,8 +62,8 @@ turns in a fixed order, so that a repeat gives the same count.
 
 | Workers | 1.7.0 | Now | Reduction |
 | --- | ---: | ---: | ---: |
-| One | 113.36 billion | 107.13 billion | 5.50% |
-| Eight, in turns | 107.40 billion | 101.56 billion | 5.43% |
+| One | 113.36 billion | 107.07 billion | 5.55% |
+| Eight, in turns | 107.40 billion | 101.51 billion | 5.48% |
 
 **Names of bound variables, 1.8%.** The kernel gives the copies of a term one number, so that work on one
 serves the others. Terms read from a file were copies only if the names written at their binders agreed too.
@@ -98,6 +98,10 @@ from its type alone. Both were kept in tables of each worker, where another cons
 constant. The values for level parameters are found by the names of the parameters, so constants with the same names share them, and
 the check that every level is declared takes two shorter ways. Every answer is the one given before. In 16 pairs of runs on a busy
 machine neither time nor memory changed measurably.
+
+**Results that read no argument, 0.06%.** When the type of a function ends in a sort or a constant, the result of applying it is the
+same whatever the arguments are. It is now kept for the function as it is written, with its levels, and looked up there. The table
+takes 256 KB for each checker.
 
 **The common case first, 0.58%.** Methods that are called millions of times saved their registers and then found the answer in a
 table. A short method now looks at the first place, compares the whole key, and hands every other case to the full method. The value
