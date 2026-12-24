@@ -1760,9 +1760,9 @@ internal sealed partial class ValueChecker
                         BurnAtLimit();
                         node = ref _a[arg];
                     }
-                    actual = NeedsValue<TMode>(ref binders, i)
-                        ? VerifyOpenAppDemand(arg, in node, envId, out Unsafe.Add(ref regs, i))
-                        : VerifyOpenAppNoDemand<TSyntax>(arg, in node, envId, ref kept.Loaded, ref kept.Root);
+                    if (NeedsValue<TMode>(ref binders, i))
+                        actual = VerifyOpenAppDemand(arg, in node, envId, out Unsafe.Add(ref regs, i));
+                    else actual = VerifyOpenAppNoDemand<TSyntax>(arg, in node, envId, ref kept.Loaded, ref kept.Root);
                 }
             }
             else if (node.Tag == ExprKind.BVar)

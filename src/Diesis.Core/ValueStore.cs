@@ -1599,6 +1599,10 @@ internal sealed partial class ValueStore
     }
 
 #if DIESIS_V5
+    // Zero if the number is not small or has no value yet.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal uint KnownSmallNat(ulong n) => n < SmallNatLimit ? _smallNatVals[n] : 0;
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     private uint InternSmallNat(uint n)
     {

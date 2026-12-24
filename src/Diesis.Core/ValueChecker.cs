@@ -142,6 +142,15 @@ internal sealed partial class ValueChecker
         }
     }
 
+    // A trial begins where none is going on, so its deadline can only bring the limits down.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private void BeginTrial(long deadline)
+    {
+        _deadline = deadline;
+        _boundLimit = Math.Min(_boundLimit, deadline);
+        _burnLimit = Math.Min(_burnLimit, deadline);
+    }
+
     [MethodImpl(NativeCode.Inline)]
     private void RefreshBurnLimit()
     {

@@ -1251,8 +1251,6 @@ internal sealed partial class ValueChecker
             // The common levels are read here, as EvalLevelNormal would read
             // them. It keeps every other level and the successor of a maximum.
             ref readonly LevelSubNode by = ref _store.Subs[subId];
-            int p0 = by.Param0, p1 = by.Param1, p2 = by.Param2;
-            LevelId v0 = by.Val0, v1 = by.Val1, v2 = by.Val2;
             LevelArena levels = _lv;
             for (int i = 0; i < len; i++)
             {
@@ -1260,9 +1258,9 @@ internal sealed partial class ValueChecker
                 LevelId mapped;
                 LevelKind kind = levels.Inspect(level, out LevelTraits traits, out int name, out _);
                 if (kind != LevelKind.Param) mapped = EvalWrittenLevel(level, kind, traits, subId);
-                else if (name == p0) mapped = v0;
-                else if (name == p1) mapped = v1;
-                else if (name == p2) mapped = v2;
+                else if (name == by.Param0) mapped = by.Val0;
+                else if (name == by.Param1) mapped = by.Val1;
+                else if (name == by.Param2) mapped = by.Val2;
                 else mapped = EvalLevelNormal(level, subId);
                 Unsafe.Add(ref dstBase, i) = mapped;
             }
@@ -2192,10 +2190,19 @@ internal sealed partial class ValueChecker
     }
 
 #if DIESIS_V5
-    // The literal is a 40-byte struct with a reference. Copied here, it gave
-    // every leaf evaluation a zeroed frame slot and a vector-register epilog.
+    // Nearly every literal is a small number that has its value already. It is read
+    // where it lies: the literal is a 40-byte struct with a reference, and copied
+    // here it gave every evaluation a zeroed frame slot and a vector-register epilog.
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private uint EvalLiteral(ExprId expr) => _store.MkLiteral(_a.Literal(expr));
+    private uint EvalLiteral(ExprId expr)
+    {
+        ref readonly LiteralValue lit = ref _a.LiteralInPlace(expr);
+        uint known = lit.Kind == LiteralKind.Nat && !lit.IsBig ? _store.KnownSmallNat(lit.Small) : 0;
+        return known != 0 ? known : MakeLiteral(expr);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private uint MakeLiteral(ExprId expr) => _store.MkLiteral(_a.Literal(expr));
 
 #endif
 #if DIESIS_V5

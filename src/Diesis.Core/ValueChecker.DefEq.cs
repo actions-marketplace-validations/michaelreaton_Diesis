@@ -76,14 +76,20 @@ internal sealed partial class ValueChecker
             return false;
         }
 #endif
+#if DIESIS_V5
+        // Nearly always nothing absent was read so far. Then what the mark says after the
+        // comparison is about this comparison alone, and it already stands as the outer one needs it.
+        if (_absentRead) return IsDefEqMarkAside(t, s, pair, slot, prior);
+        BurnHere(ref slot);
+        bool equal = IsDefEqBody(t, s);
+        bool hadAbsent = _absentRead;
+#else
         bool outerAbsent = _absentRead;
         _absentRead = false;
-#if DIESIS_V5
-        BurnHere(ref slot);
-#endif
         bool equal = IsDefEqBody(t, s);
         bool hadAbsent = _absentRead;
         _absentRead = outerAbsent | hadAbsent;
+#endif
         if (!equal) _comparisonFailed = true;
 
 #if DIESIS_V5
@@ -128,6 +134,18 @@ internal sealed partial class ValueChecker
 #endif
         return equal;
     }
+
+#if DIESIS_V5
+    // What the outer comparison read is no reason to forget the result of this one.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool IsDefEqMarkAside(uint t, uint s, ulong pair, int slot, ValueStore.Conversion prior)
+    {
+        _absentRead = false;
+        bool equal = IsDefEqMiss(t, s, pair, slot, prior);
+        _absentRead = true;
+        return equal;
+    }
+#endif
 
     // For b >= 2, b^n has at least n+1 bits. This can disprove a
     // comparison even when the exponent is too large for native reduction.
@@ -640,16 +658,9 @@ internal sealed partial class ValueChecker
         ref readonly ValNode head = ref Unsafe.Add(ref nodesBase, (nuint)app.A);
         if (!info.IsDeltaCandidate || _store.LevelListLen[head.B] != info.LevelParams.Length) return false;
 
-        ExprId body = info.Value!.Value;
-        uint binders = 0;
-        while (_a[body].Tag == ExprKind.Lam)
-        {
-            body = new ExprId(_a[body].B);
-            binders++;
-        }
-        if (binders > app.C || _a[body].Tag != ExprKind.App) return false;
-        ref readonly Node bodyHead = ref _a[_a.AppHead(body)];
-        if (bodyHead.Tag != ExprKind.Const || new NameId((int)bodyHead.A) != recursorInfo.Name) return false;
+        int applied = System.Threading.Volatile.Read(ref info.AppliedBelowBinders), binders = info.BindersAbove;
+        if (applied == 0) applied = FindAppliedBelowBinders(info, out binders);
+        if (applied != recursorInfo.Name.Value || (uint)binders > app.C) return false;
 
         uint delta = app.Memo.DeltaOrDomain;
         if (delta == 0) return UnfoldVisible(call, info, head.B, (int)app.B, (int)app.C) == recursor;
@@ -662,20 +673,37 @@ internal sealed partial class ValueChecker
     private bool WrittenWith(uint call, ConstantInfo info, ConstantInfo other)
     {
         if (info.Kind != ConstantKind.Definition || other.Kind == ConstantKind.Recursor) return false;
+        // Mostly another constant stands there, which one number shows.
+        int applied = System.Threading.Volatile.Read(ref info.AppliedBelowBinders), binders = info.BindersAbove;
+        if (applied == 0) applied = FindAppliedBelowBinders(info, out binders);
+        if (applied != other.Name.Value) return false;
         ref readonly ValNode app = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_store.Nodes), (nuint)call);
-        if (app.Kind != ValKind.NeuApp) return false;
-        ExprId body = info.Value!.Value;
-        if (_a[body].Tag == ExprKind.Lam)
-        {
-            // A body still a lambda takes more arguments than there are.
-            CallCode code = Call(body, (int)app.C);
-            if (code.Count == 0) return false;
-            body = code.Body;
-        }
+        // With fewer arguments the call is still a function.
+        return app.Kind == ValKind.NeuApp && (uint)binders <= Math.Min(app.C, MostBindersOfCall);
+    }
+
+    // The most binders that Call binds at once.
+    private const uint MostBindersOfCall = 32;
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private int FindAppliedBelowBinders(ConstantInfo info, out int binders)
+    {
+        ExprId root = info.Value!.Value, body = root;
+        for (binders = 0; _a[body].Tag == ExprKind.Lam; binders++) body = new ExprId(_a[body].B);
+        int applied = -1;
         ref readonly Node node = ref _a[body];
-        if (node.Tag != ExprKind.App) return false;
-        ref readonly Node head = ref _a[new ExprId(node.C)];
-        return head.Tag == ExprKind.Const && new NameId((int)head.A) == other.Name;
+        if (node.Tag == ExprKind.App)
+        {
+            ref readonly Node head = ref _a[new ExprId(node.C)];
+            if (head.Tag == ExprKind.Const) applied = (int)head.A;
+        }
+        // Scratch syntax expires on rollback, so nothing read from it is kept.
+        if (root.Value < (uint)_a.ScratchStart)
+        {
+            info.BindersAbove = (ushort)Math.Min(binders, ushort.MaxValue);
+            System.Threading.Volatile.Write(ref info.AppliedBelowBinders, applied);
+        }
+        return applied;
     }
 
     // One unfolding brings both sides to one head, with their arguments in the
@@ -1238,6 +1266,27 @@ internal sealed partial class ValueChecker
     }
 
 #if DIESIS_V5
+    // The first position before the last where two different constants are applied, or -1.
+    // Families can clash only from there on, and mostly there is no such position.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private int FirstOtherConstants(uint t, uint s, int start)
+    {
+        ref ValNode nodes = ref MemoryMarshal.GetArrayDataReference(_store.Nodes);
+        ref uint pool = ref MemoryMarshal.GetArrayDataReference(_store.SpinePool);
+        ref readonly ValNode left = ref Unsafe.Add(ref nodes, (nuint)t);
+        ref uint x = ref Unsafe.Add(ref pool, (nuint)left.B);
+        ref uint y = ref Unsafe.Add(ref pool, (nuint)Unsafe.Add(ref nodes, (nuint)s).B);
+        for (nint i = start, last = (nint)left.C - 1; i < last; i++)
+        {
+            uint a = Unsafe.Add(ref x, i), b = Unsafe.Add(ref y, i);
+            if (a == b) continue;
+            ref readonly ValNode na = ref Unsafe.Add(ref nodes, (nuint)a);
+            ref readonly ValNode nb = ref Unsafe.Add(ref nodes, (nuint)b);
+            if (na.Kind == ValKind.NeuApp && nb.Kind == ValKind.NeuApp && na.A != nb.A) return (int)i;
+        }
+        return -1;
+    }
+
     /// <summary>
     /// Whether two arguments at one position are applications of different inductive types,
     /// such as the two carriers of <c>toAddMonoid (A := Submodule R M) S</c> and
@@ -1278,24 +1327,40 @@ internal sealed partial class ValueChecker
 #endif
 
 #if DIESIS_V5
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private bool ArgumentsClash(uint t, uint s, ConstantInfo? definition, int start)
+    {
+        if (definition is null || FirstOtherConstants(t, s, start) is not (>= 0 and int from) || !FamiliesClash(t, s, from)) return false;
+        // Record it as any other failure, so unfolding does not try the arguments again.
+        SameHeadArgumentChecks++;
+        _store.PutArgFail(t, s);
+        return true;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private bool ArgumentsEqualWithinSteps(uint t, uint s, ConstantInfo? definition, int start = 0)
 #else
     private bool ArgumentsEqualWithinSteps(uint t, uint s)
 #endif
     {
+#if DIESIS_V5
+        // A pair that failed is remembered itself, and is seldom met here again. Only what is
+        // not remembered, in eager mode or after reading something absent, needs this question.
+        if ((_eagerReduce || _absentMet) && _store.HasArgFail(t, s)) return false;
+
+#else
         if (_store.HasArgFail(t, s)) return false;
 
+#endif
 #if DIESIS_V5
-        if (definition is not null && (uint)start + 1 < _store.Nodes[t].C && FamiliesClash(t, s, start))
-        {
-            // Record it as any other failure, so unfolding does not try the arguments again.
-            SameHeadArgumentChecks++;
-            _store.PutArgFail(t, s);
-            return false;
-        }
+        // The outermost attempt needs a frame of its own kind, so it is told apart here, before there is any.
+        return _earlyDeadline == long.MaxValue ? TryEarlyArguments(t, s, definition, start) : NestedArgumentsEqual(t, s, definition, start);
+    }
 
-        if (_earlyDeadline == long.MaxValue)
-            return TryEarlyArguments(t, s, definition, start);
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool NestedArgumentsEqual(uint t, uint s, ConstantInfo? definition, int start)
+    {
+        if (ArgumentsClash(t, s, definition, start)) return false;
         SameHeadArgumentChecks++;
         if (definition is null ? IsDefEqArgs(t, s)
             : CompareDefinitionSpines(t, s, definition, start))
@@ -1312,6 +1377,7 @@ internal sealed partial class ValueChecker
     [MethodImpl(MethodImplOptions.NoInlining)]
     private bool TryEarlyArguments(uint t, uint s, ConstantInfo? definition, int start)
     {
+        if (ArgumentsClash(t, s, definition, start)) return false;
 #else
         if (_earlyDeadline != long.MaxValue)
         {
@@ -1334,7 +1400,11 @@ internal sealed partial class ValueChecker
 
         SameHeadArgumentChecks++;
         long startFuel = _fuelBurned;
+#if DIESIS_V5
+        BeginTrial(startFuel > long.MaxValue - left ? long.MaxValue - 1 : startFuel + left);
+#else
         _earlyDeadline = startFuel > long.MaxValue - left ? long.MaxValue - 1 : startFuel + left;
+#endif
 
         bool equal;
         bool finished = true;
@@ -1486,7 +1556,7 @@ internal sealed partial class ValueChecker
         ref readonly ValNode head = ref Unsafe.Add(ref nodesBase, (nuint)n.A);
         if (head.Kind != ValKind.NeuConst) return head.Kind == ValKind.NeuProj;
         info ??= FindConstant(new NameId((int)head.A));
-        return info is not null && info.IsDeltaCandidate && OnlyProjects(val, info);
+        return info is not null && info.IsDeltaCandidate && (uint)ProjectionOf(info).Arity - 1 < n.C;
     }
 
     // Whether the value is a call of a definition that projects one argument.
@@ -1517,7 +1587,7 @@ internal sealed partial class ValueChecker
         if (left <= 0) return Verdict.Different;
         left = Math.Min(left, TrialSteps);
         long startFuel = _fuelBurned;
-        _earlyDeadline = startFuel > long.MaxValue - left ? long.MaxValue - 1 : startFuel + left;
+        BeginTrial(startFuel > long.MaxValue - left ? long.MaxValue - 1 : startFuel + left);
         int latestRead = _subtreeMaxOrder;
         Verdict met;
         try

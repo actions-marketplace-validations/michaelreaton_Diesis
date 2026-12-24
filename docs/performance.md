@@ -62,14 +62,23 @@ turns in a fixed order, so that a repeat gives the same count.
 
 | Workers | 1.7.0 | Now | Reduction |
 | --- | ---: | ---: | ---: |
-| One | 113.36 billion | 109.99 billion | 2.97% |
-| Eight, in turns | 107.40 billion | 104.21 billion | 2.97% |
+| One | 113.36 billion | 109.49 billion | 3.42% |
+| Eight, in turns | 107.40 billion | 103.77 billion | 3.38% |
 
 **Names of bound variables, 1.8%.** The kernel gives the copies of a term one number, so that work on one
 serves the others. Terms read from a file were copies only if the names written at their binders agreed too.
 No rule reads such a name, and terms the kernel builds itself never had it as part of their identity. It is
 no longer compared, and everything else still is. In 57 pairs of whole runs with eight workers, both builds at the same
 moment, this took 1.5% less time, with a 95% interval of 0.5 to 2.5%, and the peak memory was 0.14% lower.
+
+**Questions before a comparison, 0.46%.** Before two values are compared in full, cheap questions can settle the answer:
+whether the pair failed before, whether two chains of projections meet, whether the arguments are of different families.
+Each question was left out in turn and the run counted. Nearly all of them save far more than they cost: without the memory of failed
+pairs a run is 9.6% dearer, without the chains 4.0%. So they stay, and are asked more cheaply. The largest part, 0.22%, is that the
+constant a definition applies below its binders is now kept with the definition, not looked up at each question. Small
+literals are read in place. None of this adds a way to answer "equal". In 61 pairs of runs on a busy machine
+no difference in time could be shown: the mean was 0.7% slower, with a 95% interval from 2.2% slower to 0.7% faster.
+The peak memory was the same.
 
 **Types that nobody reads, 0.45%.** When the constant part of an application, `f a` in `fun x => f a x`, is checked once
 for all its uses, only the values of its arguments are wanted afterwards. Its type was built all the same and is now left out.

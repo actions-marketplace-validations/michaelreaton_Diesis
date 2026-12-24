@@ -862,6 +862,17 @@ public sealed class ExprArena
         return own < 0 ? _baseLiterals![index] : _literals[own];
     }
 
+#if DIESIS_V5
+    // The same in its place, for a reader that needs one word of it. Good until a literal is added.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal ref readonly LiteralValue LiteralInPlace(ExprId e)
+    {
+        int index = (int)Field(e, ExprKind.Lit).A;
+        int own = index - _forkLiterals;
+        return ref CollectionsMarshal.AsSpan(own < 0 ? _baseLiterals! : _literals)[own < 0 ? index : own];
+    }
+
+#endif
     /// <summary>
     /// The binder name recorded for this node, or anonymous if none was supplied.
     /// </summary>

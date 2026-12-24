@@ -118,6 +118,12 @@ public sealed class ConstantInfo
     // value alone and never changes, so threads that work it out at the same
     // time store equal objects. All its fields are written before it is stored.
     internal ProjectionCode? Projection;
+
+    // The constant that the value applies below all its binders, by number, and how many
+    // binders those are: 0 until someone asks, -1 if there is none. A function of
+    // the value alone, like the above. The number of binders, at most 65,535, is written first.
+    internal int AppliedBelowBinders;
+    internal ushort BindersAbove;
 #endif
 
     public bool IsDeltaCandidate
