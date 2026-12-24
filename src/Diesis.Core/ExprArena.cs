@@ -437,6 +437,7 @@ public sealed class ExprArena
         _projections = parent._projections;
         _projectionCount = parent._projectionCount;
         _shapeNumbers = parent._shapeNumbers;
+        _wideNames = parent._wideNames;
         _maskWords = parent._maskWords;
         _masked = parent._masked;
         _forkOf = parent;
@@ -695,7 +696,7 @@ public sealed class ExprArena
             if (_bulkLevels is not null)
                 levelSideTableBytes += (long)_bulkLevels.Length * Unsafe.SizeOf<BulkLevelEntry>();
             levelSideTableBytes += ((long)_firstConstants.Length + _projections.Length) * UIntBytes;
-            levelSideTableBytes += (long)Math.Max(_shapeNumbers.Length, _maskWords.Length) * sizeof(ulong);
+            levelSideTableBytes += (long)Math.Max(_shapeNumbers.Length, _maskWords.Length) * sizeof(ulong) + _wideNames.Bytes;
 #endif
             long literalSideTableBytes = checked(
                 (long)_literals.Capacity * Unsafe.SizeOf<LiteralValue>()
@@ -1092,6 +1093,11 @@ public sealed class ExprArena
     /// </summary>
     internal ulong[] LoadedShapes => _shapeNumbers;
 
+    // The names of the wide terms among those, which their words point to.
+    private ShapeNumbers.WideNames _wideNames = ShapeNumbers.WideNames.None;
+
+    internal ShapeNumbers.WideNames LoadedWideShapes => _wideNames;
+
     // The support masks of the first _masked terms are in the high halves of these words, and
     // those of all others in the blocks. The words are made together with the storage for the
     // terms, by the reader for the terms it enters itself and by MaskTo for the rest, and
@@ -1151,13 +1157,13 @@ public sealed class ExprArena
         {
             if (slots >= _loaded.Length && follower is not null)
             {
-                words = follower.Finish(_loaded, _masked);
+                words = follower.Finish(_loaded, _masked, out _wideNames);
             }
             else
             {
                 if (slots < _loaded.Length) slots = ShapeNumbers.SlotsFor(_loaded.Length);
                 if (!MayNumber(_loaded.Length)) return false;
-                words = ShapeNumbers.Number(_loaded, _maskWords, _masked, slots);
+                words = ShapeNumbers.Number(_loaded, _maskWords, _masked, slots, out _wideNames);
             }
         }
         catch (OutOfMemoryException) { return false; }
@@ -1423,6 +1429,7 @@ public sealed class ExprArena
         _supportBlocks = supports;
         // The words go with the first loaded term that is taken back.
         _shapeNumbers = _maskWords = [];
+        _wideNames = ShapeNumbers.WideNames.None;
         _masked = 0;
 #endif
         _blocks = restored;

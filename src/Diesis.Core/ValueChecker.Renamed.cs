@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #if DIESIS_V5
+using System;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -118,6 +119,12 @@ internal sealed partial class ValueChecker
     {
         ulong number = ShapeNumber(expr.Value);
         if ((long)number >= 0) return BitOperations.PopCount(number >> 32);
+        if (HasWideName(number))
+        {
+            ReadWide(number, out _, out ulong wide);
+            if (wide != 0) return BitOperations.PopCount(wide);
+            return TryFarSupport(expr.Value, out ReadOnlySpan<ulong> far) ? CountPlaces(far) : 0;
+        }
         ref readonly ShapeMemo memo = ref ShapeMemoSlot(expr.Value);
         if (memo.Expr == expr.Value && memo.Support != 0) return BitOperations.PopCount(memo.Support);
         return _a[expr].LooseBVars > 64 ? CountPlaces(GetWideSupport(expr)) : 0;

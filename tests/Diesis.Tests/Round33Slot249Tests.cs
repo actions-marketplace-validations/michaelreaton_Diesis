@@ -152,10 +152,10 @@ public sealed class Round33Slot249Tests
     {
         Export t = Random(seed, 3_000, width);
         ExprArena a = t.Load(1).Exprs;
-        ulong[] numbers = ShapeNumbers.Number(a.LoadedNodes, slots);
+        ulong[] numbers = ShapeNumbers.Number(a.LoadedNodes, [], 0, slots != 0 ? slots : ShapeNumbers.SlotsFor(a.LoadedNodes.Length), out ShapeNumbers.WideNames wide);
         Assert.Equal(a.LoadedNodes.Length, numbers.Length);
         var named = new HashSet<uint>();
-        int copies = 0, known = 0, unknown = 0;
+        int copies = 0, known = 0, unknown = 0, wideCopies = 0;
         for (uint id = 0; id < (uint)t.Terms; id++)
         {
             ulong word = numbers[id];
@@ -164,6 +164,18 @@ public sealed class Round33Slot249Tests
             {
                 unknown++;
                 Assert.True(width >= 31, $"{id} reads no far variable");
+                // With fewer slots than terms nothing more is claimed.
+                if (slots != 0) { Assert.Equal(id, (uint)word & ShapeNumbers.Name); continue; }
+                Assert.NotEqual(0u, (uint)word & ShapeNumbers.Named);
+                ShapeNumbers.WideName entry = wide.Entries[(uint)word & (ShapeNumbers.Named - 1)];
+                Assert.Equal(loose.Aggregate(0UL, (bits, v) => bits | 1UL << v), entry.Support);
+                if (a[new ExprId(id)].Tag == ExprKind.BVar) { Assert.Equal(ShapeNumbers.Name, entry.Name); continue; }
+                Assert.True(entry.Name <= id);
+                if (entry.Name == id) continue;
+                wideCopies++;
+                named.Add(entry.Name);
+                Assert.NotEqual(0u, (uint)word & ShapeNumbers.Repeated);
+                Assert.Equal(Copy(a, id), Copy(a, entry.Name));
                 continue;
             }
             known++;
@@ -183,9 +195,10 @@ public sealed class Round33Slot249Tests
         }
         for (uint id = 0; id < (uint)t.Terms; id++)
             if (a[new ExprId(id)].Tag != ExprKind.BVar)
-                Assert.Equal(named.Contains(id), ((uint)numbers[id] & ShapeNumbers.Repeated) != 0);
+                Assert.Equal(named.Contains(id) || (slots == 0 && (long)numbers[id] < 0 && wide.Entries[(uint)numbers[id] & (ShapeNumbers.Named - 1)].Name != id), ((uint)numbers[id] & ShapeNumbers.Repeated) != 0);
         Assert.True(known > 300, $"{known} known");
         if (width > 31) Assert.True(unknown > 100, $"{unknown} unknown");
+        if (width > 31 && slots == 0) Assert.True(wideCopies > 100, $"{wideCopies} wide copies");
         if (slots == 0 && width <= 31) Assert.True(copies > 100, $"{copies} copies");
     }
 

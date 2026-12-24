@@ -44,7 +44,8 @@ public sealed class Round38Slot291Tests
 
     // Each part by its name and the ranks of its variables among those of the whole, in a
     // dictionary: no hash of ours, no slots and no limit.
-    private static ulong[] Plain(ReadOnlySpan<Node> terms)
+    // With names for the wide terms, a binder that hides such a body has its own name.
+    private static ulong[] Plain(ReadOnlySpan<Node> terms, bool wideNames = true)
     {
         uint[] supports = Supports(terms);
         var words = new ulong[terms.Length];
@@ -69,6 +70,7 @@ public sealed class Round38Slot291Tests
             }
             uint name = (uint)id;
             if (n.Tag == ExprKind.BVar && n.A < 31) name = ShapeNumbers.Name;
+            else if (wideNames && n.Tag is ExprKind.Lam or ExprKind.ForallE && supports[n.B] >= Far) { }
             else if ((own & Far) == 0 && (n.Tag == ExprKind.App || (own != 0 && n.Tag is ExprKind.Lam or ExprKind.ForallE or ExprKind.Proj && own != 0)))
             {
                 var key = n.Tag switch
@@ -134,6 +136,15 @@ public sealed class Round38Slot291Tests
         return [.. terms];
     }
 
+    // The names given. What is said about the terms past the thirtieth variable is compared with an
+    // account of its own, and then left out.
+    private static ulong[] Named(Node[] terms, int slots = 0)
+    {
+        if (slots == 0) slots = ShapeNumbers.SlotsFor(terms.Length);
+        ulong[] numbers = ShapeNumbers.Number(terms, [], 0, slots, out ShapeNumbers.WideNames wide);
+        return new WideWords(terms).Near(numbers, wide, named: slots >= terms.Length);
+    }
+
     private static void Same(ulong[] expected, ulong[] found, ReadOnlySpan<Node> terms)
     {
         Assert.Equal(expected.Length, found.Length);
@@ -155,8 +166,8 @@ public sealed class Round38Slot291Tests
         ulong[] expected = Plain(terms);
         Assert.True(Enumerable.Range(0, terms.Length).Count(id => (expected[id] & ShapeNumbers.Name) != (uint)id) > 500);
         // With as many slots as terms or more, and with fewer, where only the hash is used.
-        Same(expected, ShapeNumbers.Number(terms), terms);
-        Same(expected, ShapeNumbers.Number(terms, 1 << 17), terms);
+        Same(expected, Named(terms), terms);
+        Same(expected, Named(terms, 1 << 17), terms);
     }
 
     // The same parts, and every kind of term over them: whichever comes first has the first place,
@@ -181,7 +192,7 @@ public sealed class Round38Slot291Tests
                 Add(terms, kind, a, b, kind == ExprKind.App ? 0 : (uint)random.Next(2), kind != ExprKind.App && random.Next(3) == 0 ? BinderInfo.Implicit : BinderInfo.Default);
             }
             Node[] file = [.. terms];
-            Same(Plain(file), ShapeNumbers.Number(file), file);
+            Same(Plain(file), Named(file), file);
         }
     }
 
@@ -208,8 +219,8 @@ public sealed class Round38Slot291Tests
             Assert.NotEqual(other, last);
             Add(terms, ExprKind.Proj, 1, field, part);
             Node[] file = [.. terms];
-            Same(Plain(file), ShapeNumbers.Number(file), file);
-            Same(Plain(file), ShapeNumbers.Number(file, 1 << 10), file);
+            Same(Plain(file), Named(file), file);
+            Same(Plain(file), Named(file, 1 << 10), file);
         }
     }
 
@@ -248,7 +259,7 @@ public sealed class Round38Slot291Tests
                 }
                 Node[] file = [.. terms];
                 Assert.True(file.Length <= slots / 2);
-                Same(Plain(file), ShapeNumbers.Number(file, (int)slots / 2), file);
+                Same(Plain(file), Named(file, (int)slots / 2), file);
             }
         }
         Assert.True(met > 100, $"{met}");
@@ -261,8 +272,8 @@ public sealed class Round38Slot291Tests
     public void Few_terms_or_none_are_numbered(int count)
     {
         Node[] terms = [.. new[] { new Node(ExprKind.Const, BinderInfo.Default, default, 0, 1, 0, 0), new Node(ExprKind.App, BinderInfo.Default, default, 0, 0, 0, 0) }.Take(count)];
-        Same(Plain(terms), ShapeNumbers.Number(terms), terms);
-        if (count > 0) Same(Plain(terms), ShapeNumbers.Number(terms, 1), terms);
+        Same(Plain(terms), Named(terms), terms);
+        if (count > 0) Same(Plain(terms), Named(terms, 1), terms);
     }
 
     // ---- lets and strings that are read in place ----

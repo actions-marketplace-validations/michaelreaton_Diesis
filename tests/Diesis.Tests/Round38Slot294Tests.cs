@@ -27,7 +27,7 @@ public sealed class Round38Slot294Tests
 
     private static ExportFile Numbered(ExportFile file)
     {
-        typeof(ExprArena).GetField("_shapeNumbers", Hidden)!.SetValue(file.Exprs, ShapeNumbers.Number(file.Exprs.LoadedNodes));
+        WideWords.Give(file.Exprs);
         return file;
     }
 
@@ -81,6 +81,7 @@ public sealed class Round38Slot294Tests
             Method<Action>("SyncShapeLoaded")();
             // A short session has no numbers. These tests are about the ones of a large file.
             Set("_shapeNumbers", ShapeNumbers.Number(File.Exprs.LoadedNodes));
+            Set("_wideNames", File.Exprs.LoadedWideShapes);
             // Steps are granted by a check, and there is none here.
             Set("_fuelGranted", long.MaxValue / 2);
             Call("RefreshBurnLimit");

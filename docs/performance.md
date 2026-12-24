@@ -62,14 +62,20 @@ turns in a fixed order, so that a repeat gives the same count.
 
 | Workers | 1.7.0 | Now | Reduction |
 | --- | ---: | ---: | ---: |
-| One | 113.36 billion | 109.49 billion | 3.42% |
-| Eight, in turns | 107.40 billion | 103.77 billion | 3.38% |
+| One | 113.36 billion | 108.74 billion | 4.08% |
+| Eight, in turns | 107.40 billion | 103.23 billion | 3.88% |
 
 **Names of bound variables, 1.8%.** The kernel gives the copies of a term one number, so that work on one
 serves the others. Terms read from a file were copies only if the names written at their binders agreed too.
 No rule reads such a name, and terms the kernel builds itself never had it as part of their identity. It is
 no longer compared, and everything else still is. In 57 pairs of whole runs with eight workers, both builds at the same
 moment, this took 1.5% less time, with a 95% interval of 0.5 to 2.5%, and the peak memory was 0.14% lower.
+
+**Names for terms with far variables, 0.69%.** The reader gives the copies of a term one name, so that work on one serves the
+others. Terms that read a variable past the 30th had none and were described anew whenever they were met. They now get their name
+while the file is read, by the same rule, after comparing every part exactly. In 46 pairs of runs the processor time was 1.2% lower,
+with a 95% interval of 0.1 to 2.4%. The wall time was 1.1% lower, but its interval, from 1.2% higher to 3.3% lower, includes no change.
+The peak memory was 0.25% lower. Small files gain nothing: the 480 test inputs together take 0.3% more instructions.
 
 **Questions before a comparison, 0.46%.** Before two values are compared in full, cheap questions can settle the answer:
 whether the pair failed before, whether two chains of projections meet, whether the arguments are of different families.

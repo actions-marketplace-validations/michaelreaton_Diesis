@@ -69,7 +69,8 @@ public sealed class Round35Slot266NumberTests
     }
 
     // The rules of ShapeNumbers, one after another. The slots go on 64 past the last.
-    private static ulong[] Plain(ReadOnlySpan<Node> terms, int slots, out int longest, out int sameHash)
+    // With names for the wide terms, a binder that hides such a body has its own name.
+    private static ulong[] Plain(ReadOnlySpan<Node> terms, int slots, out int longest, out int sameHash, bool wideNames = false)
     {
         var words = new ulong[terms.Length];
         var table = new (uint Term, uint Hash)[slots + 64];
@@ -82,6 +83,7 @@ public sealed class Round35Slot266NumberTests
             uint name = (uint)id;
             if (n.Tag == ExprKind.BVar && n.A < 31) name = ShapeNumbers.Name;
             bool found = n.Tag == ExprKind.App || (support != 0 && n.Tag is ExprKind.Lam or ExprKind.ForallE or ExprKind.Proj);
+            if (wideNames && n.Tag is ExprKind.Lam or ExprKind.ForallE && supports[n.B] >= Far) found = false;
             if (found && support != 0 | n.Tag == ExprKind.App && (support & Far) == 0)
             {
                 ulong[] parts = Describe(n, words, support);
@@ -115,8 +117,9 @@ public sealed class Round35Slot266NumberTests
 
     private static void Same(ReadOnlySpan<Node> terms, int slots, out ulong[] words, out int longest, out int sameHash)
     {
-        words = Plain(terms, slots, out longest, out sameHash);
-        ulong[] numbers = ShapeNumbers.Number(terms, slots);
+        words = Plain(terms, slots, out longest, out sameHash, wideNames: slots >= terms.Length);
+        ulong[] numbers = ShapeNumbers.Number(terms, [], 0, slots, out ShapeNumbers.WideNames wide);
+        numbers = new WideWords(terms).Near(numbers, wide, named: slots >= terms.Length);
         Assert.Equal(words.Length, numbers.Length);
         for (int id = 0; id < words.Length; id++)
             Assert.True(words[id] == numbers[id], $"{id}, {terms[id].Tag}: {words[id]:x} is expected and {numbers[id]:x} found");
@@ -337,6 +340,7 @@ public sealed class Round35Slot266NumberTests
         Assert.True(Enumerable.Range(0, terms).Count(id => nodes[id].Tag == ExprKind.Lam && nodes[id].LooseBVars == 0) > 100);
         Assert.True(supports.Count(s => s >= Far) > 1000);
         SameSupports(supports, general);
+        WideWords? reference = null;
         foreach (bool ahead in new[] { false, true, true })
         {
             ExprArena a = Read(text, ahead);
@@ -346,9 +350,12 @@ public sealed class Round35Slot266NumberTests
             SameSupports(supports, a);
             ReadOnlySpan<Node> loaded = a.LoadedNodes;
             Assert.True(loaded.Length >= 2 * Block);
-            ulong[] words = a.LoadedShapes, plain = Plain(loaded, ShapeNumbers.SlotsFor(terms), out _, out _);
+            ulong[] words = a.LoadedShapes, plain = Plain(loaded, ShapeNumbers.SlotsFor(terms), out _, out _, wideNames: true);
+            reference ??= new WideWords(loaded);
+            ulong[] near = reference.Near(words, a.LoadedWideShapes, named: true);
+            Assert.True(reference.Copies > 1000, $"{reference.Copies} copies");
             for (int id = 0; id < plain.Length; id++)
-                if (plain[id] != words[id]) Assert.Fail($"{id}, {loaded[id].Tag}: {plain[id]:x} is expected and {words[id]:x} found");
+                if (plain[id] != near[id]) Assert.Fail($"{id}, {loaded[id].Tag}: {plain[id]:x} is expected and {near[id]:x} found");
             for (int id = plain.Length; id < words.Length; id++) Assert.Equal(ShapeNumbers.Unknown, words[id]);
         }
     }
@@ -459,8 +466,8 @@ public sealed class Round35Slot266NumberTests
         // Too few terms are left in whole blocks for names below two of them.
         Assert.True(a.NumberLoadedTerms());
         SameSupports(supports, a);
-        ulong[] plain = Plain(a.LoadedNodes, ShapeNumbers.SlotsFor(3 * Block), out _, out _);
-        Assert.True(plain.AsSpan().SequenceEqual(a.LoadedShapes.AsSpan(0, plain.Length)));
+        ulong[] plain = Plain(a.LoadedNodes, ShapeNumbers.SlotsFor(3 * Block), out _, out _, wideNames: true);
+        Assert.True(plain.AsSpan().SequenceEqual(new WideWords(a.LoadedNodes).Near(a.LoadedShapes, a.LoadedWideShapes, named: true)));
     }
 
     // The storage is not cleared, so what lies where no term was entered can be anything.

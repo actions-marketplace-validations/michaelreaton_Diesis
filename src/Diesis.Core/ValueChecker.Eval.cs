@@ -39,6 +39,13 @@ internal sealed partial class ValueChecker
     [MethodImpl(NativeCode.Inline)]
     private ulong GetWide1Support(ExprId expr)
     {
+        ulong number = ShapeNumber(expr.Value);
+        if ((long)number >= 0) return number >> 32;
+        if (HasWideName(number))
+        {
+            ReadWide(number, out _, out ulong named);
+            if (named != 0) return named;
+        }
         uint idx = expr.Value & 16383u;
         ref Wide1Slot slot = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_wide1Slots), (nint)idx);
         return slot.Epoch == _wide1Epoch && slot.Expr == expr.Value ? slot.Mask : ReadWide1Support(expr, idx);
@@ -123,6 +130,7 @@ internal sealed partial class ValueChecker
 #if DIESIS_V5
     private ReadOnlySpan<ulong> GetWideSupport(ExprId expr)
     {
+        if (TryFarSupport(expr.Value, out ReadOnlySpan<ulong> named)) return named;
         if (_wideSupport.TryGet(expr.Value, out ReadOnlySpan<ulong> cached))
             return cached;
 

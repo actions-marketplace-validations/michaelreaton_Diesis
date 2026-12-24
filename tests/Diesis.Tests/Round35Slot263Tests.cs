@@ -149,7 +149,7 @@ public sealed class Round35RevLambdaTests
     // Only a large file comes with the names of its shapes. Give this one what the reader would.
     private static ExportFile Numbered(ExportFile file)
     {
-        typeof(ExprArena).GetField("_shapeNumbers", Hidden)!.SetValue(file.Exprs, ShapeNumbers.Number(file.Exprs.LoadedNodes));
+        WideWords.Give(file.Exprs);
         return file;
     }
 

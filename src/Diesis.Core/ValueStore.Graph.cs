@@ -1317,7 +1317,36 @@ internal sealed partial class ValueChecker
         {
             // A term that was not numbered keeps its own form of key.
             int id = -1;
-            if (syntax.LooseBVars > 64) id = DemandFar(expr, in syntax, env, create);
+            ulong number = ShapeNumber(expr.Value);
+            if ((long)number < 0 && HasWideName(number))
+            {
+                // As above: the values of a term that has no copy need not be read.
+                if ((int)number >= 0) return DemandEnvironment(expr, in syntax, env, ValueStore.EmptySub, create);
+                ReadWide(number, out uint name, out ulong reads);
+                if (reads == 0) return DemandNamedFar(expr, in syntax, name, env, create);
+                // One or two values are the key themselves, as in DemandNode.
+                ulong rest = reads & (reads - 1);
+                if ((rest & (rest - 1)) == 0)
+                {
+                    uint low = (uint)BitOperations.TrailingZeroCount(reads);
+                    long pair;
+                    if (rest == 0)
+                    {
+                        pair = _store.TryEnvLookupPacked(env, low);
+                        pair |= pair << 32;
+                    }
+                    else
+                    {
+                        pair = _store.TryEnvLookup2Packed(env, low, (uint)BitOperations.TrailingZeroCount(rest));
+                    }
+                    if (pair < 0) return DemandEnvironment(expr, in syntax, env, ValueStore.EmptySub, create);
+                    return create
+                        ? _store.FindOrAddClosureNoRecent(new ExprId(name), (uint)pair | ValueStore.CaptureTag, (uint)(pair >> 32))
+                        : _store.FindClosure(new ExprId(name), (uint)pair | ValueStore.CaptureTag, (uint)(pair >> 32), out _);
+                }
+                id = _store.FindOrAddCaptured(name, env, reads, create);
+            }
+            else if (syntax.LooseBVars > 64) id = DemandFar(expr, in syntax, env, create);
             else
             {
                 uint rep = DescribeFirst(expr.Value, in syntax, out ulong support);
@@ -1326,6 +1355,29 @@ internal sealed partial class ValueChecker
             if (id >= 0) return id;
         }
         return DemandEnvironment(expr, in syntax, env, ValueStore.EmptySub, create);
+    }
+
+    // A term with a name that reads a variable behind the 64th.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private int DemandNamedFar(ExprId expr, in Node syntax, uint name, uint env, bool create)
+    {
+        int id = -1;
+        if (TryFarSupport(expr.Value, out ReadOnlySpan<ulong> support))
+        {
+            int first = 0, last = support.Length - 1;
+            while (support[first] == 0) first++;
+            while (support[last] == 0) last--;
+            uint low = (uint)(first * 64 + BitOperations.TrailingZeroCount(support[first])), high = (uint)(last * 64 + BitOperations.Log2(support[last]));
+            // One or two values are the key themselves here too.
+            if (CountPlaces(support) > 2) id = _store.FindOrAddCapturedFar(name, env, support, create);
+            else if (_store.TryEnvLookup(env, low, out uint one) && _store.TryEnvLookup(env, high, out uint two))
+            {
+                return create
+                    ? _store.FindOrAddClosureNoRecent(new ExprId(name), one | ValueStore.CaptureTag, two)
+                    : _store.FindClosure(new ExprId(name), one | ValueStore.CaptureTag, two, out _);
+            }
+        }
+        return id >= 0 ? id : DemandEnvironment(expr, in syntax, env, ValueStore.EmptySub, create);
     }
 
     // The same for a term that reads a variable behind the 64th. No single word
@@ -1446,6 +1498,7 @@ internal sealed partial class ValueChecker
         _shapeLoaded = _a.LoadedNodes;
         // A short session shares nothing by shape.
         _shapeNumbers = _compact ? [] : _a.LoadedShapes;
+        _wideNames = _compact ? ShapeNumbers.WideNames.None : _a.LoadedWideShapes;
         ClearShapes();
         // Last, because it allocates: no shape of another array may outlive a failure.
         _store.WidenCheckedOpen(_shapeLoaded.Length);
@@ -1457,11 +1510,13 @@ internal sealed partial class ValueChecker
     {
         if (_shapeLoaded.Length != 0) return;
         _shapeNumbers = [];
+        _wideNames = ShapeNumbers.WideNames.None;
         ClearShapes();
     }
 
     // The words that came with the loaded array, for as long as the checker reads that array.
     private ulong[] _shapeNumbers = [];
+    private ShapeNumbers.WideNames _wideNames = ShapeNumbers.WideNames.None;
 
     // See ShapeNumbers. A term without a word of its own is described on demand.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -1483,7 +1538,8 @@ internal sealed partial class ValueChecker
     private bool IsRepeated(ExprId expr)
     {
         ulong number = ShapeNumber(expr.Value);
-        return (long)number >= 0 && (uint)number != expr.Value;
+        // A wide term has the mark of a repeated one itself, also where it is a copy.
+        return (long)number >= 0 ? (uint)number != expr.Value : (int)number < 0;
     }
 
     // The representative and exact support of a term that has been numbered.
@@ -1497,10 +1553,43 @@ internal sealed partial class ValueChecker
             support = number >> 32;
             return true;
         }
+        if (HasWideName(number))
+        {
+            ReadWide(number, out rep, out support);
+            return true;
+        }
         ref readonly ShapeMemo m = ref ShapeMemoSlot(expr);
         rep = m.Rep;
         support = m.Support;
         return m.Expr == expr;
+    }
+
+    // Whether a term whose word does not hold its variables has a name in the other table. The
+    // caller knows that this is such a word. One of a term that was not numbered has nothing below the
+    // mark, which is asked first.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private bool HasWideName(ulong number)
+        => ((uint)number & ShapeNumbers.Named) != 0 && ((uint)number & (ShapeNumbers.Named - 1)) - 1 < (uint)_wideNames.Count - 1;
+
+    // The representative of such a term, and its variables, or zero if it reads one past the 64th.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private void ReadWide(ulong number, out uint rep, out ulong support)
+    {
+        ref readonly ShapeNumbers.WideName name = ref _wideNames.Entries[(int)((uint)number & (ShapeNumbers.Named - 1))];
+        rep = name.Name;
+        support = name.Support != ulong.MaxValue ? name.Support : 0;
+    }
+
+    // The variables of a term past the 64th that has a name.
+    private bool TryFarSupport(uint expr, out ReadOnlySpan<ulong> support)
+    {
+        ulong number = ShapeNumber(expr);
+        support = default;
+        if ((long)number >= 0 || !HasWideName(number)) return false;
+        ref readonly ShapeNumbers.WideName name = ref _wideNames.Entries[(int)((uint)number & (ShapeNumbers.Named - 1))];
+        if (name.Far == 0 || name.Support != ulong.MaxValue) return false;
+        support = _wideNames.Far.AsSpan((int)name.Far, (int)((_a[new ExprId(expr)].LooseBVars + 63) >> 6));
+        return true;
     }
 
     private void ClearShapes()
@@ -1530,6 +1619,11 @@ internal sealed partial class ValueChecker
         if (!Shaped(syntax.Tag)) return expr;
         ulong number = ShapeNumber(expr.Value);
         if ((long)number >= 0) return new ExprId((uint)number & ShapeNumbers.Name);
+        if (HasWideName(number))
+        {
+            ReadWide(number, out uint rep, out _);
+            return new ExprId(rep);
+        }
         ref readonly ShapeMemo m = ref ShapeMemoSlot(expr.Value);
         return m.Expr == expr.Value ? new ExprId(m.Rep) : ShapeOfFirst(expr, in syntax);
     }
@@ -1678,7 +1772,10 @@ internal sealed partial class ValueChecker
     private uint NameOf(uint expr)
     {
         ulong number = ShapeNumber(expr);
-        return (long)number >= 0 ? (uint)number & ShapeNumbers.Name : expr;
+        if ((long)number >= 0) return (uint)number & ShapeNumbers.Name;
+        if (!HasWideName(number)) return expr;
+        ReadWide(number, out uint rep, out _);
+        return rep;
     }
 
     // A term that is not numbered represents itself, and its support is left open.

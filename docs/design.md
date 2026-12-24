@@ -341,7 +341,7 @@ unsound when distinct ids represent equal terms:
 
 **Names of loaded terms (V5).** Many terms of an export are copies of an
 earlier one up to the numbering of their loose variables. Once a file of at
-least 2^19 terms is read, every term has one 64-bit word: the first term in
+least 2^19 terms is read, every term has one 64-bit word: an earlier term in
 the file it is a copy of, and which of the variables 0 to 30 it reads. A hash
 only suggests the earlier term. The name is given after comparing the kind,
 all fields, the names of the parts and the order of their variables, so by
@@ -350,11 +350,30 @@ applications no hash is computed. The place to look at follows from the names of
 the two parts, and a free place there says that the term is new
 (`Round38Slot291Tests`). That is
 the relation closures are already shared by. It is equality of syntax and
-derives no conversion. A term that reads a later variable claims nothing and
-is described on demand, as before.
+derives no conversion.
 
-The upper half of every word is the term's 32-bit variable mask, also in a word
-that claims nothing. The reader works the mask out once, when it enters the
+A term that reads a later variable, or hides one deep inside, is wide: its word
+has the top bit. It is named in a second look at the terms, block by block. The low
+half of its word then holds a place in `WideNames`, where its name and its exact
+variables lie: one word for those before the 64th, and as many as it takes for a
+term that reads further. The rule is the same as for any other term. A wide term
+is looked for among the others first, in their places, so it gets the name of its
+near copies, and then among the wide ones, which have a smaller table of places.
+It is compared with earlier terms only, whose parts all have their names by then.
+A place that a later term holds counts as free, as it was when the turn of the
+wide one came. So the second look finds the same however far the first one has
+gone, and the names do not depend on timing. The first look leaves wide terms out:
+it tests for one only where a term would take a free place. The
+ranks of the variables have to fit one word together with the bound variable, so
+a term with more than 63 variables has no name. Neither has one with such a part,
+nor one for whose set there is no room, and they are described on demand, as
+before. So are all wide terms of a file with more terms than the table has slots,
+and those after a block for whose names there was no memory
+(`WideTermNamesTests`). No judgment is shared by a new rule: the names say only
+that two terms are the same one, as above.
+
+The upper half of every word is the term's 32-bit variable mask, also in the
+word of a wide term. The reader works the mask out once, when it enters the
 term, from the masks of the parts, and writes it there. The numbering reads it
 and writes only the lower half, the name. The two halves are separate aligned
 stores, so two threads can write them. `_masked` counts the terms whose mask
@@ -366,10 +385,13 @@ the loaded terms moves the masks to the side array before the words are
 dropped (`Round34Slot258Tests`, `Round35Slot266NumberTests`).
 
 With more than one worker a second thread makes the words while the file is
-read. It sees only blocks the reader has finished, in file order, and has
-ended before the storage moves or a rollback takes a term back. The words do
-not depend on timing. They take 8 bytes a loaded term, and the table behind
-them is given back before checking starts.
+read, and a third one follows it with the names of the wide terms. Without the
+third the reader waited half a second for them at the end of Mathlib. The second
+sees only blocks the reader has finished, in file order. Both have ended before
+the storage moves or a rollback takes a term back. The words do not depend on timing.
+They take 8 bytes a loaded term and 16 more a wide one, with at least 16 for a set
+that goes past the 64th variable, and the table behind them is given back before
+checking starts.
 
 **Fields that definitions read.** A definition of the form
 `fun x1 .. xn => xi.f` is decoded once and the result kept with the definition's
@@ -1509,7 +1531,7 @@ is replaced or released. If the pool of descriptions starts over in the
 middle of a description, the tables are marked as used again, because that
 description goes on to fill them.
 
-The reader names the terms that read no variable past the thirtieth. Any other
+The reader names nearly all terms of a large file, see *Names of loaded terms*. Any other
 term is described when it is asked for. Its parts are then all described in the
 same way, also those that the reader has named, because a part and its copy
 further out would otherwise get names from two sources. The first member of a
