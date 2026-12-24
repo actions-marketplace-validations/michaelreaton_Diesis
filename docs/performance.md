@@ -62,8 +62,8 @@ turns in a fixed order, so that a repeat gives the same count.
 
 | Workers | 1.7.0 | Now | Reduction |
 | --- | ---: | ---: | ---: |
-| One | 113.36 billion | 108.74 billion | 4.08% |
-| Eight, in turns | 107.40 billion | 103.23 billion | 3.88% |
+| One | 113.36 billion | 108.39 billion | 4.39% |
+| Eight, in turns | 107.40 billion | 102.84 billion | 4.25% |
 
 **Names of bound variables, 1.8%.** The kernel gives the copies of a term one number, so that work on one
 serves the others. Terms read from a file were copies only if the names written at their binders agreed too.
@@ -92,6 +92,12 @@ A closed function that stands as an argument is checked straight against its dom
 were already. Every argument is still compared with its domain. In 100 pairs of runs on a loaded machine the time was the same within
 an error of 0.75%, and the peak memory rose from 8.94 to 8.96 GB. A count of all values says that little of this kind is left: 10.2% of
 them are never used on Mathlib, but only 1.1% of the instructions run for those alone.
+
+**Facts kept with constants, 0.32%.** Whether an application of a constant can be a proof, and which of its arguments are proofs, follow
+from its type alone. Both were kept in tables of each worker, where another constant could push them out, and are now kept with the
+constant. The values for level parameters are found by the names of the parameters, so constants with the same names share them, and
+the check that every level is declared takes two shorter ways. Every answer is the one given before. In 16 pairs of runs on a busy
+machine neither time nor memory changed measurably.
 
 **Four changes to the generated code, 0.75%.** Sixteen pairs of runs show no difference in time: the means are
 within 0.4% of each other, with an error of 3 to 6% on a busy machine. The peak memory is the same.

@@ -270,18 +270,12 @@ internal sealed partial class ValueChecker
 
     // Fixed direct-mapped per-constant caches (O(1) epoch-invalidated on withdrawal/env change;
     // gated by FindConstant visibility check before every lookup).
+#if !DIESIS_V5
     private struct NotProofSlot
     {
         public uint Epoch;
         public int NameRaw;
         public int MaxArity; // -1 when the constant might be a proof
-#if DIESIS_V5
-        // When the return type after `Binders` ForallEs is a BVar referring to
-        // argument `ReturnArgIndex` (>= 0), the application is not a proof whenever
-        // that supplied argument value is statically not a Prop.
-        public short ReturnArgIndex;
-        public short Binders;
-#endif
     }
 
     private struct ProofArgMaskSlot
@@ -290,10 +284,13 @@ internal sealed partial class ValueChecker
         public int NameRaw;
         public ulong Mask;
     }
+#endif
 
     private const int EnvConstCacheMask = (1 << 16) - 1; // 65,536 slots
+#if !DIESIS_V5
     private readonly NotProofSlot[] _notProofSlots = LargePages.NewArray<NotProofSlot>(EnvConstCacheMask + 1);
     private readonly ProofArgMaskSlot[] _proofArgMaskSlots = LargePages.NewArray<ProofArgMaskSlot>(EnvConstCacheMask + 1);
+#endif
     private uint _envCacheEpoch = 1;
 
     // Snapshot of validated built-in ops as of the current declaration's order
@@ -511,9 +508,10 @@ internal sealed partial class ValueChecker
         if (++_envCacheEpoch == 0)
         {
             _envCacheEpoch = 1;
+#if !DIESIS_V5
             Array.Clear(_notProofSlots);
             Array.Clear(_proofArgMaskSlots);
-#if DIESIS_V5
+#else
             Array.Clear(_wrapperSlots);
             Array.Clear(_familySlots);
 #endif
@@ -1843,22 +1841,15 @@ internal sealed partial class ValueChecker
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private ulong VisibleProofMask(ConstantInfo c)
     {
-        int raw = c.Name.Value;
-        uint slotIdx = (uint)raw & EnvConstCacheMask;
-        ref ProofArgMaskSlot s = ref _proofArgMaskSlots[slotIdx];
-        if (s.Epoch == _envCacheEpoch && s.NameRaw == raw)
-            return s.Mask;
-        return VisibleProofMaskSlow(c, raw, slotIdx);
+        return System.Threading.Volatile.Read(ref c.ProofArgumentsKnown) ? c.ProofArguments : FindProofArguments(c);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private ulong VisibleProofMaskSlow(ConstantInfo c, int raw, uint slotIdx)
+    private ulong FindProofArguments(ConstantInfo c)
     {
         ulong mask = _owner.ProofArgumentMask(c.Type);
-        ref ProofArgMaskSlot s = ref _proofArgMaskSlots[slotIdx];
-        s.Epoch = _envCacheEpoch;
-        s.NameRaw = raw;
-        s.Mask = mask;
+        c.ProofArguments = mask;
+        System.Threading.Volatile.Write(ref c.ProofArgumentsKnown, true);
         return mask;
     }
 #else
@@ -2056,42 +2047,25 @@ internal sealed partial class ValueChecker
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private bool ConstAppStaticallyNotProofWithInfo(ConstantInfo c, in ValNode app)
     {
-        int raw = c.Name.Value;
-        ref readonly NotProofSlot s = ref _notProofSlots[(uint)raw & EnvConstCacheMask];
-        if (s.Epoch != _envCacheEpoch || s.NameRaw != raw)
-            s = ref LookupNotProofSlot(c);
+        int below = System.Threading.Volatile.Read(ref c.NotProofBelow);
+        if (below == 0) below = FindNotProof(c);
         int argCount = (int)app.C;
-        if (s.MaxArity >= 0) return argCount <= s.MaxArity;
-        int retIdx = s.ReturnArgIndex;
-        if (retIdx >= 0 && retIdx < argCount && argCount <= s.Binders)
+        if (below > 0) return argCount < below;
+        int retIdx = c.NotProofArgument;
+        if (retIdx >= 0 && retIdx < argCount && argCount <= c.NotProofBinders)
             return TypeValIsStaticallyNotProp(Unsafe.Add(ref System.Runtime.InteropServices.MemoryMarshal.GetArrayDataReference(_store.SpinePool), (nint)(app.B + (uint)retIdx)));
         return false;
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private ref readonly NotProofSlot LookupNotProofSlot(ConstantInfo c)
-    {
-        int raw = c.Name.Value;
-        uint slotIdx = (uint)raw & EnvConstCacheMask;
-        ref NotProofSlot s = ref _notProofSlots[slotIdx];
-        if (s.Epoch == _envCacheEpoch && s.NameRaw == raw)
-            return ref s;
-        return ref FillNotProofSlot(c, raw, slotIdx);
-    }
-
-    // Nearly every lookup hits. Fill a miss in a frame of its own, so a hit
-    // saves no registers and clears none of the locals the analysis needs.
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private ref readonly NotProofSlot FillNotProofSlot(ConstantInfo c, int raw, uint slotIdx)
+    private int FindNotProof(ConstantInfo c)
     {
         bool notProof = ComputeConstStaticallyNotProof(c, out int maxArity, out short retArg, out short binders);
-        ref NotProofSlot s = ref _notProofSlots[slotIdx];
-        s.Epoch = _envCacheEpoch;
-        s.NameRaw = raw;
-        s.MaxArity = notProof ? maxArity : -1;
-        s.ReturnArgIndex = retArg;
-        s.Binders = binders;
-        return ref s;
+        int below = notProof ? maxArity + 1 : -1;
+        c.NotProofArgument = retArg;
+        c.NotProofBinders = binders;
+        System.Threading.Volatile.Write(ref c.NotProofBelow, below);
+        return below;
     }
 #endif
 
@@ -2155,12 +2129,8 @@ internal sealed partial class ValueChecker
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private bool VisibleNotProof(ConstantInfo c, int argCount)
     {
-        int raw = c.Name.Value;
-        ref readonly NotProofSlot s = ref _notProofSlots[(uint)raw & EnvConstCacheMask];
-        if (s.Epoch == _envCacheEpoch && s.NameRaw == raw)
-            return s.MaxArity >= 0 && argCount <= s.MaxArity;
-        ref readonly NotProofSlot computed = ref LookupNotProofSlot(c);
-        return computed.MaxArity >= 0 && argCount <= computed.MaxArity;
+        int below = System.Threading.Volatile.Read(ref c.NotProofBelow);
+        return argCount < (below != 0 ? below : FindNotProof(c));
     }
 
     private bool ComputeConstStaticallyNotProof(ConstantInfo c, out int maxArity, out short returnArgIndex, out short totalBinders)

@@ -698,7 +698,11 @@ internal sealed partial class ValueStore
     private readonly Key2ValSlot[] _lvlListSubstSlots;
     private readonly Key2ValSlot[] _constValSlots;
     private readonly Key2ValSlot[] _constTypeSlots;
+#if DIESIS_V5
+    private readonly ParameterSlot[] _subFastSlots;
+#else
     private readonly Key2ValSlot[] _subFastSlots;
+#endif
     private readonly Key2ValSlot[] _instForallSlots;
 #if DIESIS_V5
     private readonly Key2ValSlot[] _trimSlots;
@@ -799,7 +803,11 @@ internal sealed partial class ValueStore
         _lvlListSubstSlots = LargePages.NewArray<Key2ValSlot>((int)LevelListSubstMask + 1);
         _constValSlots = LargePages.NewArray<Key2ValSlot>((int)ConstCacheMask + 1);
         _constTypeSlots = LargePages.NewArray<Key2ValSlot>((int)ConstCacheMask + 1);
+#if DIESIS_V5
+        _subFastSlots = LargePages.NewArray<ParameterSlot>((int)SubFastMask + 1);
+#else
         _subFastSlots = LargePages.NewArray<Key2ValSlot>((int)SubFastMask + 1);
+#endif
         _instForallSlots = LargePages.NewArray<Key2ValSlot>((int)InstForallMask + 1);
 #if DIESIS_V5
         _trimSlots = new Key2ValSlot[1 << (12 - s)];
@@ -5944,6 +5952,34 @@ internal sealed partial class ValueStore
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public uint InternSubForConst(NameId constName, NameId[] levelParams, uint levelListId)
     {
+#if DIESIS_V5
+        // One or two parameters are the key themselves, so all constants with the same ones
+        // share an entry. More are named by the constant, and Count is zero for those.
+        ulong names;
+        uint count = (uint)levelParams.Length;
+        if (count == 1) names = (uint)levelParams[0].Value;
+        else if (count == 2) names = (uint)levelParams[0].Value | ((ulong)(uint)levelParams[1].Value << 32);
+        else if (count == 0) return EmptySub;
+        else
+        {
+            names = (uint)constName.Value;
+            count = 0;
+        }
+        ref ParameterSlot s = ref _subFastSlots[BitOperations.Crc32C(unchecked(levelListId * 0x9E3779B1u), names) & SubFastMask];
+        uint epoch = _levelEpoch;
+        if (s.Epoch == epoch && s.Names == names && s.List == levelListId && s.Count == count)
+            return s.Sub;
+        uint subId = InternSub(levelParams, levelListId);
+        s = new ParameterSlot { Epoch = epoch, Names = names, List = levelListId, Count = count, Sub = subId };
+        return subId;
+    }
+
+    private struct ParameterSlot
+    {
+        internal ulong Names;
+        internal uint Epoch, List, Count, Sub;
+    }
+#else
         if (levelParams.Length == 0) return EmptySub;
         ref Key2ValSlot s = ref _subFastSlots[Hash2((uint)constName.Value, levelListId) & SubFastMask];
         uint epoch = _levelEpoch;
@@ -5956,6 +5992,7 @@ internal sealed partial class ValueStore
         s.Val = subId;
         return subId;
     }
+#endif
 
     public uint InternSub(NameId[] levelParams, uint levelListId)
     {

@@ -124,6 +124,18 @@ public sealed class ConstantInfo
     // the value alone, like the above. The number of binders, at most 65,535, is written first.
     internal int AppliedBelowBinders;
     internal ushort BindersAbove;
+
+    // An application to fewer arguments than this is no proof, by the type as written:
+    // 0 until someone asks, -1 if the type does not say so. Then the type may end in one of the
+    // arguments. If it does, that is the one at NotProofArgument, which is -1 otherwise, below
+    // NotProofBinders binders. Those two are written first.
+    internal int NotProofBelow;
+    internal short NotProofArgument, NotProofBinders;
+
+    // Which of the first 64 arguments are proofs, by the type as written. Counts
+    // only once ProofArgumentsKnown is set, which is written after it.
+    internal ulong ProofArguments;
+    internal bool ProofArgumentsKnown;
 #endif
 
     public bool IsDeltaCandidate

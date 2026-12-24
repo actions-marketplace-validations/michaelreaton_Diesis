@@ -322,13 +322,19 @@ internal sealed partial class ValueChecker
             ref readonly Node node = ref _a[expr];
             if ((node.Flags & ExprTraits.HasLevelParam) != 0)
             {
+                if (node.Tag == ExprKind.App)
+                {
+                    ExprId argument = new(node.B);
+                    if ((_a[argument].Flags & ExprTraits.HasLevelParam) != 0)
+                    {
+                        if ((uint)count >= (uint)pending.Length) return false;
+                        pending[count++] = argument;
+                    }
+                    expr = new ExprId(node.A);
+                    continue;
+                }
                 switch (node.Tag)
                 {
-                    case ExprKind.App:
-                        if ((uint)count >= (uint)pending.Length) return false;
-                        pending[count++] = new ExprId(node.B);
-                        expr = new ExprId(node.A);
-                        continue;
                     case ExprKind.Lam:
                     case ExprKind.ForallE:
                         if ((uint)count >= (uint)pending.Length) return false;
@@ -349,7 +355,8 @@ internal sealed partial class ValueChecker
                         break;
                     case ExprKind.Const:
                         ref readonly CheckedList known = ref _checkedLists[node.B & (uint)(_checkedLists.Length - 1)];
-                        if (known.List == node.B && known.Generation == _generation && known.Parameters == _currentUParamSetId) break;
+                        if (known.List == node.B && known.Generation == _generation && (known.Parameters == _currentUParamSetId
+                            || (known.Proven & (UParamOverflowBit | ~_uparamMasks[_currentUParamSetId])) == 0)) break;
                         foreach (LevelId level in _a.LevelList((int)node.B))
                             if (!IsLevelDeclared(level, ref visits, 0)) return false;
                         break;
