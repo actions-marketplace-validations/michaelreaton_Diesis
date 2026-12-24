@@ -64,6 +64,9 @@ It does not tell you:
 Most of the code was [written by AI assistants](#how-this-was-written), and nobody who had written a proof
 kernel before has audited it. The [known gaps](#known-gaps) are listed. Use it beside Lean's kernel, not in its place.
 
+One of its shortcuts is [proved safe in Lean](proofs/reuse/README.md), in a model of Lean's rules. That covers the
+rule, not the code, and Diesis as a whole is not proved correct.
+
 ## What else it can do
 
 | Question | Command |
@@ -730,6 +733,7 @@ accordingly: the measurements above are the evidence there is.
 | [docs/changes.md](docs/changes.md) | What changed in each release |
 | [docs/dotnet-gate.md](docs/dotnet-gate.md) | Checking a .NET method's Lean certificate with the gate: what is shown, what is trusted |
 | [examples/dotnet-gate](examples/dotnet-gate) | The re-runnable demonstration behind it |
+| [proofs/reuse](proofs/reuse/README.md) | A proof in Lean that one shortcut of the kernel is safe in a model, and what that leaves out |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Build rules and conventions |
 
 ## Licence

@@ -1,0 +1,44 @@
+# When may the check of one application answer for another?
+
+Diesis often meets the same application under other variables: `f x (g x)` was checked, and now
+`f y (g y)` is asked for. If one is the other with its variables renamed, the kernel takes over the
+answer instead of checking again
+([`ValueChecker.Renamed.cs`](../../src/Diesis.Core/ValueChecker.Renamed.cs)). A mistake in that
+rule could let a false proof through. So the rule is proved here, in Lean.
+
+**What is proved.** In a small dependently typed calculus: if the known application was checked and the
+kernel's comparison says yes, the new application has a type too, and where the kernel keeps the known
+type, it is that one. The theorem is `Reuse.reuse_sound` in [`Rule.lean`](Rule.lean). It speaks of the
+comparison as the kernel makes it, with its test of age and its limited search.
+
+**What is not proved.** This is a proof of one rule in a model. It is not a proof that Diesis is correct.
+
+- That the C# code does what the model does was found by reading, not proved.
+- Values are terms in the model. Evaluation and the tables of earlier results are left out.
+- Inductive types, recursors, projections, quotients and literals enter only as further computation
+  rules, with the assumption that such a rule does not look at which variable it meets. Eta for
+  structures is left out.
+- The rule needs terms without free variables of their own, and does not look at that itself. The
+  kernel refuses a declaration that has one, and
+  [tests](../../tests/Diesis.Tests/DeclaredFreeVariableTests.cs) hold every way in to it.
+
+## The files
+
+| File | Content |
+|---|---|
+| [`Calculus.lean`](Calculus.lean) | Terms, universe levels, conversion and typing. Transitivity, eta and irrelevance of proofs are switches, and the proof holds for every setting |
+| [`Renaming.lean`](Renaming.lean) | A judgment stays one when variables are replaced by terms of their types, or universe parameters by levels |
+| [`Rule.lean`](Rule.lean) | The kernel's comparison, `reuse_sound`, and a wider rule that is sound as well |
+| [`Needed.lean`](Needed.lean) | For most conditions of the rule an example that goes wrong without it, and three that could go |
+
+## Check it yourself
+
+You need [elan](https://github.com/leanprover/elan). The project uses no library.
+
+```sh
+cd proofs/reuse
+lake build
+```
+
+`#print axioms Reuse.reuse_sound` names Lean's three standard axioms and nothing else. Every change of
+this repository also has the proof checked by Diesis, with [its own GitHub Action](../../docs/github-action.md).

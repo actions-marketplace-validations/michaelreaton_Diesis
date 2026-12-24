@@ -2,6 +2,13 @@
 
 The newest come first. Lines about speed are explained in [performance](performance.md).
 
+## Changes in 2.0.0 (not released)
+
+One of the kernel's shortcuts is proved in Lean: when the check of an application may answer for the
+same application under other variables. The proof is about the rule in a model, not about the code. It
+is in [`proofs/reuse`](../proofs/reuse/README.md), which says what is left out, and Diesis checks it
+with every change.
+
 ## Changes in 1.7.0
 
 The native build takes 16.1% fewer instructions on full Mathlib than 1.6.0 in a local measurement

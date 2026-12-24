@@ -1,0 +1,6 @@
+name = "reuse"
+defaultTargets = ["Reuse"]
+
+[[lean_lib]]
+name = "Reuse"
+roots = ["Calculus", "Renaming", "Rule", "Needed"]

@@ -3,9 +3,10 @@ name: CI
 # What runs when (CONTRIBUTING.md has the same commands for running locally):
 #
 #   pull request          Linux: one job for each Lean profile (build with warnings as errors, unit
-#                         tests, CLI smoke test), one for the manifests between profiles, and one
-#                         for the suppression and workflow checks and the packages. Check (Linux)
-#                         passes only if all of them did. It is the one required check.
+#                         tests, CLI smoke test), one for the manifests between profiles, one
+#                         for the suppression and workflow checks and the packages, and one for the
+#                         proofs in proofs/. Check (Linux) passes only if all of them did. It is the
+#                         one required check.
 #   push to main          The same, and the profile and manifest jobs on Windows and macOS too.
 #   manual dispatch       As a push, but only Linux if `platforms` is `linux`.
 #                         Use it on a branch before merging a change that depends on the system.
@@ -184,9 +185,54 @@ jobs:
       - name: Pack and install NuGet tools from a local feed
         run: bash scripts/pack-nuget.sh "$RUNNER_TEMP/local-feed"
 
+  linux-proofs:
+    name: Linux, proofs about the kernel
+    needs: changes
+    if: needs.changes.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Lean builds the proofs, and a released Diesis checks them again. The version is fixed,
+      # because the one in this repository is not on nuget.org before its release.
+      - name: Build the proofs in proofs/reuse and check them with Diesis
+        uses: ./
+        with:
+          path: proofs/reuse
+          version: 1.7.0
+          theorems: |
+            Reuse.reuse_sound
+            Reuse.reuse_wide
+            Reuse.reuse_wide_equal
+            Reuse.Holds.ren
+            Reuse.Holds.instL
+            Reuse.mayName_sound
+            Reuse.world_good
+            Reuse.lets_through
+            Reuse.needs_type
+            Reuse.needs_old_variable
+            Reuse.needs_once
+            Reuse.needs_apart_value
+            Reuse.needs_apart_type
+            Reuse.needs_free
+            Reuse.needs_free_constants
+            Reuse.needs_type_test
+            Reuse.needs_visible
+            Reuse.needs_levels
+            Reuse.needs_passed
+            Reuse.may_merge
+            Reuse.may_be_value
+            Reuse.may_name_new
+            Reuse.lets_through_walk
+
   linux:
     name: Check (Linux)
-    needs: [changes, linux-profiles, linux-manifests, linux-package]
+    needs: [changes, linux-profiles, linux-manifests, linux-package, linux-proofs]
     # Without a condition this job would be skipped when a job it needs fails, and GitHub counts a
     # skipped required check as passed.
     if: ${{ !cancelled() }}
@@ -202,16 +248,17 @@ jobs:
           PROFILES: ${{ needs.linux-profiles.result }}
           MANIFESTS: ${{ needs.linux-manifests.result }}
           PACKAGE: ${{ needs.linux-package.result }}
+          PROOFS: ${{ needs.linux-proofs.result }}
         run: |
           set -euo pipefail
-          echo "changes $CHANGES, build '$BUILD', profiles $PROFILES, manifests $MANIFESTS, package $PACKAGE"
+          echo "changes $CHANGES, build '$BUILD', profiles $PROFILES, manifests $MANIFESTS, package $PACKAGE, proofs $PROOFS"
           case "$BUILD" in
             true) want=success ;;
             false) want=skipped ;;
             *) echo "the change was not classified" >&2; exit 1 ;;
           esac
           [[ "$CHANGES" == success ]]
-          for result in "$PROFILES" "$MANIFESTS" "$PACKAGE"; do
+          for result in "$PROFILES" "$MANIFESTS" "$PACKAGE" "$PROOFS"; do
             [[ "$result" == "$want" ]]
           done
 

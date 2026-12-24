@@ -69,8 +69,9 @@ publishes nothing and uses no secret.
 | Manual run (*Actions → CI → Run workflow*, on any branch) | The same, with Windows and macOS unless `platforms` is `linux` |
 
 On each system every Lean profile has its own job, and one more job exchanges the manifests between
-the profiles. Linux has another job for the suppression and workflow checks and the packages. They all
-start together, so a failure on Linux does not stop Windows and macOS.
+the profiles. Linux has two more: one for the suppression and workflow checks and the packages, and one
+that builds the [proofs about the kernel](proofs/reuse/README.md) with Lean and checks them with a
+released Diesis. They all start together, so a failure on Linux does not stop Windows and macOS.
 
 Windows and macOS do not run on pull requests, because their runners cost more and start later; a
 problem on one of them is found after the merge instead. If your change depends on the system

@@ -1523,6 +1523,14 @@ The representative may read up to the 64th variable, and then has a frame of the
 wide layout. One that reads further is not used, and the copy stays itself.
 Scratch stores do not share functions this way.
 
+**Judgments under other variables.** An application that was checked under some variables is not
+checked again when it returns with the variables renamed (`ValueChecker.Renamed.cs`). One entry for
+each term remembers the last closure of it that passed. The captured values of both are compared pair
+by pair: equal, or two variables of one type, one for one, and nothing that stays may name a renamed
+variable. A search that takes too long refuses. The rule needs terms and constants without free
+variables, which every way for a declaration into the kernel refuses. It is
+[proved in Lean](../proofs/reuse/README.md), in a model that leaves out evaluation and the code itself.
+
 **Judgments under another list of universe names.** A judgment records the
 declaration's list of universe parameters. It depends on that list only
 through the proof that every parameter written in the term is declared. Under

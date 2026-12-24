@@ -51,3 +51,6 @@ TestResults/
 # Crash debris from the shell, not an artifact.
 bash.exe.stackdump
 *.stackdump
+
+# Lean projects
+.lake/
