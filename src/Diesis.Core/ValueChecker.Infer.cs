@@ -1945,10 +1945,11 @@ internal sealed partial class ValueChecker
         int binderIdx, ExprId argExpr, uint envId, uint subId, TelescopeBinder binder, uint operand,
         ReadOnlySpan<uint> revEnv, uint piSub, ref uint revEpoch, int i)
     {
+        // As in CheckOpenLamAgainstForall, the function has no entry of its own.
         if (operand < (uint)i)
         {
             uint expected = revEnv[i - 1 - (int)operand];
-            CheckTerm(argExpr, envId, subId, expected, null, argIndex: i);
+            CheckTermCore(argExpr, envId, subId, expected, null, allowEagerReduce: false, argIndex: i);
         }
         else if (_a.Kind(binder.Domain) == ExprKind.ForallE)
         {
@@ -1957,7 +1958,7 @@ internal sealed partial class ValueChecker
         else
         {
             uint expected = EvalBinderDomain(binder, revEnv, piSub, ref revEpoch);
-            CheckTerm(argExpr, envId, subId, expected, null, argIndex: i);
+            CheckTermCore(argExpr, envId, subId, expected, null, allowEagerReduce: false, argIndex: i);
         }
     }
 

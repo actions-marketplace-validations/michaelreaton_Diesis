@@ -197,6 +197,10 @@ internal sealed partial class ValueChecker
     private const ulong RevPlanSeen2 = RevPlanTag | (uint.MaxValue - 2);
     private const ulong RevPlanSeen3 = RevPlanTag | (uint.MaxValue - 1);
     private const ulong RevPlanUncompilable = RevPlanTag | uint.MaxValue;
+    // Beside the number of a plan that applies several functions to one argument each. Its run
+    // leaves nothing behind, and such a function can be another one of this kind. Run for a call,
+    // it would multiply the work at every level, so a call is evaluated by the way that remembers.
+    private const ulong RevPlanBranches = 1UL << 32;
     private const byte RetTagAppBVar1 = 128;
     private const byte RetTagAppBVar2 = 129;
 
@@ -477,6 +481,9 @@ internal sealed partial class ValueChecker
 
     private PlanMemo[] _planMemo = LargePages.NewArray<PlanMemo>(1 << 15);
 
+    private const int PatternRefused = -1;
+    private PlanMemo[] _patternMemo = LargePages.NewArray<PlanMemo>(1 << 13);
+
     private int TryCompileExprPlan(ExprId rootExpr)
     {
         bool permanent = rootExpr.Value < (uint)_a.ScratchStart;
@@ -504,7 +511,7 @@ internal sealed partial class ValueChecker
     }
 
     private const uint EnvPlanMask = 65535;
-    private const int EnvPlanMisses = 8;
+    private const int EnvPlanMisses = 6;
     private const int EnvPlanRefused = int.MinValue;
     private const int EnvPlanWidth = 64;
     private const int NarrowEnvPlanWidth = 32;
@@ -524,7 +531,20 @@ internal sealed partial class ValueChecker
     }
 
     // Compilation is rare, so the caller keeps nothing for it, the place included.
+    // The plan runs at once, as many a term does not come back. Its value is kept
+    // like that of any other run, or DummyVal says that it cannot run here.
     [MethodImpl(MethodImplOptions.NoInlining)]
+    private uint RunNewEnvPlan(ExprId expr, in Node node, uint envId, uint sub, int closure)
+    {
+        FillEnvPlan(expr, in node);
+        int id = _envPlans[expr.Value & EnvPlanMask].State;
+        uint value = id > 0 ? TryRunEnvPlan(id, envId, sub) : ValueStore.DummyVal;
+        if (value == ValueStore.DummyVal) return value;
+        if (closure < 0) KeepSubstitutedApp(~closure, expr, in node, envId, sub, value);
+        else _store.ForceClosure(closure, value);
+        return value;
+    }
+
     private void FillEnvPlan(ExprId expr, in Node node)
     {
         ref EnvPlan plan = ref _envPlans[expr.Value & EnvPlanMask];
@@ -2296,7 +2316,7 @@ internal sealed partial class ValueChecker
             uint wrapped = TryCompileWrapperOperand(domain);
             if (wrapped != 0) return wrapped;
         }
-        int patRoot = TryCompilePatTree(domain);
+        int patRoot = PatternOf(domain);
         if (patRoot >= 0 && (uint)patRoot < WrapperDomainBase - PatDomainBase)
             return PatDomainBase + (uint)patRoot;
         return isApp ? AppFallbackDomain : GeneralFallbackDomain;
@@ -2371,14 +2391,14 @@ internal sealed partial class ValueChecker
                         return AppDomainBase + (uint)appIdx;
                     }
                 }
-                int patRoot = TryCompilePatTree(expr);
+                int patRoot = PatternOf(expr);
                 if (patRoot >= 0 && (uint)patRoot < WrapperDomainBase - PatDomainBase)
                     return PatDomainBase + (uint)patRoot;
                 return AppFallbackDomain;
             }
             case ExprKind.ForallE:
             {
-                int patRoot = TryCompilePatTree(expr);
+                int patRoot = PatternOf(expr);
                 if (patRoot >= 0 && (uint)patRoot < WrapperDomainBase - PatDomainBase)
                     return PatDomainBase + (uint)patRoot;
                 return GeneralFallbackDomain;
@@ -2427,6 +2447,24 @@ internal sealed partial class ValueChecker
         if (inner >= PatDomainBase && inner < WrapperDomainBase)
             return MatchPatRoot((int)(inner - PatDomainBase), actual, registers, sub, argExpr);
         return MatchesValRev(actual, w.InnerExpr, registers, sub);
+    }
+
+    // The pattern of a term, or -1. Like a plan it depends on the syntax below its root alone,
+    // and many telescopes have the same domain. Kept and dropped by the rules of the plans.
+    private int PatternOf(ExprId root)
+    {
+        bool permanent = root.Value < (uint)_a.ScratchStart;
+        ref PlanMemo memo = ref _patternMemo[root.Value & (uint)(_patternMemo.Length - 1)];
+        // The first pattern has the number zero, so the memo holds one more.
+        if (permanent && memo.Plan != 0 && memo.Expr == root.Value)
+            return memo.Plan == PatternRefused ? -1 : memo.Plan - 1;
+        int compiled = TryCompilePatTree(root);
+        if (permanent)
+        {
+            RecordCodeId(root);
+            memo = new PlanMemo { Expr = root.Value, Plan = compiled < 0 ? PatternRefused : compiled + 1 };
+        }
+        return compiled;
     }
 
     private int TryCompilePatTree(ExprId root)
@@ -3440,7 +3478,18 @@ internal sealed partial class ValueChecker
             uint actualVal = remTn.Tag == ExprKind.BVar
                 ? TypeOf(_store.EnvLookup(envId, remTn.A))
                 : CheckBody(term, in remTn, envId, subId);
-            if (!MatchesSyntaxRev(actualVal, piExpr, ext[..n], piSub))
+            ref readonly Node last = ref _a[piExpr];
+            if (last.Tag == ExprKind.App && _a[new ExprId(last.A)] is { Tag: ExprKind.BVar } fn && fn.A < (uint)n
+                && _store.Nodes[ext[n - 1 - (int)fn.A]].Kind == ValKind.Lam)
+            {
+                // A motive applied to one argument. Nothing matches it before it is reduced.
+                if (revEpoch == 0) revEpoch = NextRevEpoch();
+                CountStep();
+                uint expApp = EvalRevApp1(new ExprId(last.A), new ExprId(last.B), ext[..n], piSub, revEpoch);
+                if (actualVal != expApp && !IsDefEq(actualVal, expApp))
+                    ThrowArgumentType(argIndex);
+            }
+            else if (!MatchesSyntaxRev(actualVal, piExpr, ext[..n], piSub))
             {
                 if (revEpoch == 0) revEpoch = NextRevEpoch();
                 uint expRem = EvalRev(piExpr, ext[..n], piSub, revEpoch);
@@ -4085,6 +4134,7 @@ internal sealed partial class ValueChecker
         LargePages.Discard(_programs);
         LargePages.Discard(_envPlans);
         LargePages.Discard(_planMemo);
+        LargePages.Discard(_patternMemo);
         LargePages.Discard(_checkedLists);
         LargePages.Discard(_calls);
         LargePages.Discard(_checkOnly);
@@ -4169,6 +4219,7 @@ internal sealed partial class ValueChecker
         _teleOpCount = 0;
         _teleArgOpCount = 0;
         Array.Clear(_planMemo);
+        Array.Clear(_patternMemo);
         Array.Clear(_envPlans);
 #endif
 #if DIESIS_V3 && !DIESIS_V5
@@ -4200,13 +4251,15 @@ internal sealed partial class ValueChecker
         Array.Clear(_teleIndex);
         uint top = LinkTelescopes(_teleIndex, limit);
 
-        PlanMemo[] plans = _planMemo;
-        for (int i = 0; i < plans.Length; i++)
+        foreach (PlanMemo[] plans in (ReadOnlySpan<PlanMemo[]>)[_planMemo, _patternMemo])
         {
-            if (plans[i].Plan == 0) continue;
-            uint expr = plans[i].Expr;
-            if (expr >= limit) plans[i] = default;
-            else if (expr >= top) top = expr + 1;
+            for (int i = 0; i < plans.Length; i++)
+            {
+                if (plans[i].Plan == 0) continue;
+                uint expr = plans[i].Expr;
+                if (expr >= limit) plans[i] = default;
+                else if (expr >= top) top = expr + 1;
+            }
         }
 
         // These slots can outlive the memo entry that recorded the plan.
@@ -4471,6 +4524,14 @@ internal sealed partial class ValueChecker
         return EvalRev(code.Body, revEnv, sub, NextRevEpoch());
     }
 
+    private bool AppliesSeveralFunctions(in TelePlan plan)
+    {
+        int count = 0;
+        foreach (ref readonly TeleOp op in _teleOps.AsSpan(plan.OpStart, plan.OpCount))
+            if (op.Kind == TeleOpKind.AppVal1 && ++count == 2) return true;
+        return false;
+    }
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     private uint TryCompileRevAppPlan(ExprId expr, ulong currentOps, bool immediate = false)
     {
@@ -4488,7 +4549,9 @@ internal sealed partial class ValueChecker
             return 0;
         }
         int compiled = TryCompileExprPlan(expr);
-        ulong stored = compiled > 0 ? (RevPlanTag | (uint)compiled) : RevPlanUncompilable;
+        ulong stored = compiled <= 0 ? RevPlanUncompilable
+            : AppliesSeveralFunctions(in _telePlans[compiled]) ? RevPlanTag | RevPlanBranches | (uint)compiled
+            : RevPlanTag | (uint)compiled;
         slot = new ApplicationCode(slot.Key, slot.Head, stored);
         if (compiled > 0) RecordCodeId(expr);
         return compiled > 0 ? (uint)compiled : 0;

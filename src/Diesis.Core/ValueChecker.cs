@@ -417,6 +417,7 @@ internal sealed partial class ValueChecker
         _teleIndex = LargePages.NewArray<int>(1 << 20);
         // Direct mapped, it does not grow. A plan it loses is compiled again.
         _planMemo = LargePages.NewArray<PlanMemo>(1 << 19);
+        _patternMemo = LargePages.NewArray<PlanMemo>(1 << 17);
         LargePages.Advise(_teleOps);
         LargePages.Advise(_teleBinders);
         LargePages.Advise(_teleApps);

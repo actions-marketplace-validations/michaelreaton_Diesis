@@ -1590,7 +1590,7 @@ internal sealed partial class ValueChecker
         // A plan that lacks a register returns the term to this
         // method. Read such a term by its parts, which ends in the
         // error for the missing variable instead of a loop.
-        if (node.LooseBVars <= (uint)revEnv.Length && code.Operands > RevPlanTag && code.Operands < RevPlanSeen1)
+        if (node.LooseBVars <= (uint)revEnv.Length && code.Operands > RevPlanTag && (uint)code.Operands < unchecked((uint)RevPlanSeen1))
             return ExecTelePlan(in _telePlans[(uint)code.Operands], expr, revEnv, subId, revEpoch);
         return EvalRevUnplanned(expr, in node, revEnv, subId, revEpoch);
     }
@@ -2410,7 +2410,8 @@ internal sealed partial class ValueChecker
             }
             else if (plan.State != EnvPlanRefused && ++plan.State == 0)
             {
-                FillEnvPlan(expr, in node);
+                result = RunNewEnvPlan(expr, in node, envId, effSub, closure);
+                if (result != ValueStore.DummyVal) return result;
             }
         }
         else if (plan.State <= 0) plan = new EnvPlan { Expr = expr.Value, State = -EnvPlanMisses };

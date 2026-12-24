@@ -62,8 +62,8 @@ turns in a fixed order, so that a repeat gives the same count.
 
 | Workers | 1.7.0 | Now | Reduction |
 | --- | ---: | ---: | ---: |
-| One | 113.36 billion | 108.39 billion | 4.39% |
-| Eight, in turns | 107.40 billion | 102.84 billion | 4.25% |
+| One | 113.36 billion | 108.06 billion | 4.68% |
+| Eight, in turns | 107.40 billion | 102.57 billion | 4.50% |
 
 **Names of bound variables, 1.8%.** The kernel gives the copies of a term one number, so that work on one
 serves the others. Terms read from a file were copies only if the names written at their binders agreed too.
@@ -98,6 +98,10 @@ from its type alone. Both were kept in tables of each worker, where another cons
 constant. The values for level parameters are found by the names of the parameters, so constants with the same names share them, and
 the check that every level is declared takes two shorter ways. Every answer is the one given before. In 16 pairs of runs on a busy
 machine neither time nor memory changed measurably.
+
+**Functions as arguments, 0.31%.** The pattern of a type is now found by its term, as the types of many constants have the same parts.
+A plan made for a term under new bindings runs at once, not only at the next visit. A motive applied to one argument is reduced
+without first asking whether it matches as it stands. No judgment is reused that was not reused before.
 
 **Four changes to the generated code, 0.75%.** Sixteen pairs of runs show no difference in time: the means are
 within 0.4% of each other, with an error of 3 to 6% on a busy machine. The peak memory is the same.
