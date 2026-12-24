@@ -490,6 +490,17 @@ internal static class ShapeNumbers
             LastPlace = (uint)known.Count - 1, Count = (uint)names.Count, Names = names, Terms = numbers.Length,
         };
         nint id = from, end = terms.Length - 16;
+        // Most stretches have none, so two sixteens are looked at together first.
+        for (; id < end - 15; id += 32)
+        {
+            Vector256<ulong> near = Vector256.LoadUnsafe(ref words, (nuint)id) | Vector256.LoadUnsafe(ref words, (nuint)id + 4)
+                | Vector256.LoadUnsafe(ref words, (nuint)id + 8) | Vector256.LoadUnsafe(ref words, (nuint)id + 12);
+            Vector256<ulong> next = Vector256.LoadUnsafe(ref words, (nuint)id + 16) | Vector256.LoadUnsafe(ref words, (nuint)id + 20)
+                | Vector256.LoadUnsafe(ref words, (nuint)id + 24) | Vector256.LoadUnsafe(ref words, (nuint)id + 28);
+            if ((near | next).ExtractMostSignificantBits() == 0) continue;
+            uint set = Marks(ref words, id) | (Marks(ref words, id + 16) << 16);
+            NameSome(ref nodes, id, set, ref wide, ref work);
+        }
         for (; id <= end; id += 16)
         {
             Vector256<ulong> any = Vector256.LoadUnsafe(ref words, (nuint)id) | Vector256.LoadUnsafe(ref words, (nuint)id + 4)
@@ -534,6 +545,7 @@ internal static class ShapeNumbers
     // The next earlier term, or zero after the last. Then the term given is among the wide ones, if there is room.
     // A place that a later term has was free when the turn of this one came, as none is ever given
     // up. So the search ends there, and finds the same whether the later ones are there by now or not.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static uint Next(ref Search search, uint id, ref WideWork work)
     {
         while (true)
@@ -620,31 +632,41 @@ internal static class ShapeNumbers
                 NamePast(ref nodes, id, ref node, ref wide, ref work);
                 continue;
             }
-            uint place = work.Count++;
-            Unsafe.Add(ref wide, (nint)place).Support = own;
             uint start = one + other * 8;
             uint term = Unsafe.Add(ref work.Places, (nint)(start & work.LastPlace));
-            bool near = term - 1 < id - 1;
-            if (!near)
+            // A later term has the place, or none: then it is free, as in LaterPlace.
+            if (term - 1 >= id - 1)
             {
                 ref uint held = ref Unsafe.Add(ref work.WidePlaces, (nint)(start & work.LastWide));
                 term = held;
-                if (term == 0) held = id;
-            }
-            if (term != 0)
-            {
-                if (!IsWideApp(ref Unsafe.Add(ref nodes, (nint)term * 5), term, one, other,
-                    Bmi2.X64.ParallelBitExtract(first, own), Bmi2.X64.ParallelBitExtract(second, own), ref words, ref wide))
-                    term = LaterPlace(ref nodes, id, ref node, own, start, near, ref wide, ref work);
-                if (term != 0)
+                if (term == 0)
                 {
-                    term = NameAndRepeat(ref words, term, ref wide);
-                    Unsafe.Add(ref wide, (nint)place).Name = term;
-                    Put(ref words, (nint)id, (nint)(place | Named | Repeated));
-                    continue;
+                    held = id;
+                    goto New;
                 }
             }
-            Unsafe.Add(ref wide, (nint)place).Name = id;
+            if (!IsWideApp(ref Unsafe.Add(ref nodes, (nint)term * 5), term, one, other,
+                Bmi2.X64.ParallelBitExtract(first, own), Bmi2.X64.ParallelBitExtract(second, own), ref words, ref wide))
+            {
+                term = LaterPlace(ref nodes, id, ref node, own, start,
+                    Unsafe.Add(ref work.Places, (nint)(start & work.LastPlace)) - 1 < id - 1, ref wide, ref work);
+                if (term == 0) goto New;
+            }
+            {
+                term = NameAndRepeat(ref words, term, ref wide);
+                uint copy = work.Count++;
+                ref WideName its = ref Unsafe.Add(ref wide, (nint)copy);
+                its.Support = own;
+                its.Name = term;
+                Put(ref words, (nint)id, (nint)(copy | Named | Repeated));
+                continue;
+            }
+
+            New:
+            uint place = work.Count++;
+            ref WideName entry = ref Unsafe.Add(ref wide, (nint)place);
+            entry.Support = own;
+            entry.Name = id;
             Put(ref words, (nint)id, (nint)(place | Named));
         } while (set != 0);
     }
@@ -772,25 +794,34 @@ internal static class ShapeNumbers
 
     private static int WordsFor(uint loose) => (int)((loose + 63) >> 6);
 
-    // Word i of a set, or of the one with every variable one less.
-    private static ulong WordAt(ReadOnlySpan<ulong> set, int i, int under)
+    // The variables of a term with these parts, written to the place given if there is one, and for each part
+    // the ranks of its variables among them. One pass does it all, as most sets have three words or more. A body
+    // has every variable one less than its own, and whether it reads its own is the lowest bit of its ranks.
+    // False if there are more than 63 variables: with the bound one they have to fit in a word.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static bool RanksOf(ReadOnlySpan<ulong> part, ReadOnlySpan<ulong> rest, bool body, int count, ref ulong own, out ulong first, out ulong second)
     {
-        ulong word = i < set.Length ? set[i] : 0;
-        return under == 0 ? word : (word >> 1) | (i + 1 < set.Length ? set[i + 1] << 63 : 0);
-    }
-
-    // The ranks of the variables of a part among those of the term, and below them whether a body reads its own.
-    private static ulong RanksIn(ReadOnlySpan<ulong> part, ReadOnlySpan<ulong> own, int under)
-    {
-        ulong ranks = under == 0 ? 0 : WordAt(part, 0, 0) & 1;
-        int before = under;
-        for (int i = 0; i < own.Length; i++)
+        first = 0;
+        second = 0;
+        int before = 0;
+        ulong next = rest.Length != 0 ? rest[0] : 0;
+        ulong bound = next & 1;
+        for (int i = 0; i < count; i++)
         {
-            if (own[i] == 0) continue;
-            ranks |= Bmi2.X64.ParallelBitExtract(WordAt(part, i, under), own[i]) << before;
-            before += BitOperations.PopCount(own[i]);
+            ulong one = i < part.Length ? part[i] : 0;
+            ulong other = next;
+            next = i + 1 < rest.Length ? rest[i + 1] : 0;
+            if (body) other = (other >> 1) | (next << 63);
+            ulong both = one | other;
+            if (!Unsafe.IsNullRef(ref own)) Unsafe.Add(ref own, i) = both;
+            // Below 64 here, and what is shifted out of the word is refused right after.
+            first |= Bmi2.X64.ParallelBitExtract(one, both) << before;
+            second |= Bmi2.X64.ParallelBitExtract(other, both) << before;
+            before += BitOperations.PopCount(both);
+            if (before > 63) return false;
         }
-        return ranks;
+        if (body) second = second * 2 + bound;
+        return true;
     }
 
     // The term of the table compared: whether it consists of the same parts, by rank. It has a name.
@@ -800,16 +831,27 @@ internal static class ShapeNumbers
         ref uint known = ref Unsafe.Add(ref nodes, (nint)term * 5);
         uint header = (byte)known == (byte)ExprKind.App ? (byte)known : (ushort)known;
         if (header != kind) return false;
-        ulong room = 0, roomOne = 0, roomTwo = 0;
-        ReadOnlySpan<ulong> own = SetOf(Unsafe.Add(ref words, (nint)term), ref room, ref wide, work.Names, ref nodes, term, out _);
-        if (own.Length == 0) return false;
+        ulong roomOne = 0, roomTwo = 0;
+        ulong word = Unsafe.Add(ref words, (nint)term);
+        if ((long)word < 0 && ((uint)word & Name) == Named) return false;
         bool projection = (byte)kind == (byte)ExprKind.Proj;
         uint a = Unsafe.Add(ref known, projection ? 4 : 2), b = Unsafe.Add(ref known, 3);
         ReadOnlySpan<ulong> part = SetOf(Unsafe.Add(ref words, (nint)a), ref roomOne, ref wide, work.Names, ref nodes, a, out uint name);
-        if (part.Length == 0 || name != one || RanksIn(part, own, 0) != first) return false;
-        if (projection) return b == other && Unsafe.Add(ref known, 2) == (uint)second;
-        part = SetOf(Unsafe.Add(ref words, (nint)b), ref roomTwo, ref wide, work.Names, ref nodes, b, out name);
-        return part.Length != 0 && name == other && RanksIn(part, own, kind == (byte)ExprKind.App ? 0 : 1) == second;
+        if (part.Length == 0 || name != one) return false;
+        // A projection has one part with all its variables. Their ranks then only say how many there are.
+        scoped ReadOnlySpan<ulong> rest = [];
+        if (projection)
+        {
+            if (b != other || Unsafe.Add(ref known, 2) != (uint)second) return false;
+        }
+        else
+        {
+            rest = SetOf(Unsafe.Add(ref words, (nint)b), ref roomTwo, ref wide, work.Names, ref nodes, b, out name);
+            if (rest.Length == 0 || name != other) return false;
+        }
+        // The variables of the term are those of its parts.
+        return RanksOf(part, rest, !projection && kind != (byte)ExprKind.App, WordsFor(Unsafe.Add(ref known, 1)), ref Unsafe.NullRef<ulong>(), out ulong itsFirst, out ulong itsSecond)
+            && itsFirst == first && (projection || itsSecond == second);
     }
 
     // The variables of a term with none past the 128th, and its name.
@@ -913,13 +955,13 @@ internal static class ShapeNumbers
         if (count > work.Terms - start) return;
         if (count > names.Far.Length - start && !GrowFar(names, count, work.Terms)) return;
         Span<ulong> own = names.Far.AsSpan(start, count);
-        own.Clear();
         uint kind = (byte)node, one = 0, other = 0;
         ulong first = 0, second = 0, roomOne = 0, roomTwo = 0, roomThree = 0;
         uint name = id;
         if (kind == (byte)ExprKind.BVar)
         {
             uint variable = Unsafe.Add(ref node, 2);
+            own.Clear();
             own[(int)(variable >> 6)] = 1UL << (int)(variable & 63);
             name = Name;
         }
@@ -930,7 +972,11 @@ internal static class ShapeNumbers
             ReadOnlySpan<ulong> value = SetOf(Unsafe.Add(ref words, (nint)b), ref roomTwo, ref wide, names, ref nodes, b, out _);
             ReadOnlySpan<ulong> body = SetOf(Unsafe.Add(ref words, (nint)c), ref roomThree, ref wide, names, ref nodes, c, out _);
             if (type.Length == 0 || value.Length == 0 || body.Length == 0) return;
-            for (int i = 0; i < own.Length; i++) own[i] = WordAt(type, i, 0) | WordAt(value, i, 0) | WordAt(body, i, 1);
+            for (int i = 0; i < own.Length; i++)
+            {
+                ulong under = (i < body.Length ? body[i] >> 1 : 0) | (i + 1 < body.Length ? body[i + 1] << 63 : 0);
+                own[i] = (i < type.Length ? type[i] : 0) | (i < value.Length ? value[i] : 0) | under;
+            }
         }
         else
         {
@@ -946,17 +992,12 @@ internal static class ShapeNumbers
                 rest = SetOf(Unsafe.Add(ref words, (nint)b), ref roomTwo, ref wide, names, ref nodes, b, out other);
                 if (rest.Length == 0) return;
             }
-            int variables = 0;
-            for (int i = 0; i < own.Length; i++)
+            if (!RanksOf(part, rest, under != 0, own.Length, ref MemoryMarshal.GetReference(own), out first, out second)) return;
+            if (projection)
             {
-                own[i] = WordAt(part, i, 0) | WordAt(rest, i, under);
-                variables += BitOperations.PopCount(own[i]);
+                second = Unsafe.Add(ref node, 2);
+                other = b;
             }
-            // With the bound variable they have to fit in a word.
-            if (variables > 63) return;
-            first = RanksIn(part, own, 0);
-            second = projection ? Unsafe.Add(ref node, 2) : RanksIn(rest, own, under);
-            if (projection) other = b;
             var search = new Search(projection ? one + ((uint)second + other) * 8 : under == 0 ? one + other * 8 : other + one * 8);
             for (uint term; (term = Next(ref search, id, ref work)) != 0;)
             {
@@ -1295,7 +1336,12 @@ internal static class ShapeNumbers
     private static uint OtherPlace(ref Node node, uint id, ref ulong words, ref uint places, ref Extent extent)
     {
         if (node.Tag == ExprKind.BVar) return node.A < 31 ? Name : id;
-        if (node.Tag != ExprKind.Proj) return id;
+        return node.Tag != ExprKind.Proj ? id : PlaceOfProjection(ref node, id, ref words, ref places, ref extent);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static uint PlaceOfProjection(ref Node node, uint id, ref ulong words, ref uint places, ref Extent extent)
+    {
         ulong part = WordOf(ref words, node.C);
         if ((long)part < (long)Support) return id;
         ulong first = Bmi2.X64.ParallelBitExtract(part, OwnMask(ref WordOf(ref words, node.C)));

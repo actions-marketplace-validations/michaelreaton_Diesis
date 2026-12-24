@@ -3906,6 +3906,8 @@ public sealed class ExportReader
         // The carry into the tens and into the hundreds, when the step has been added already.
         internal Vector256<byte> Tens, Hundreds;
         internal int Length;
+        // The first index after this one that ends in zero.
+        internal int Decade;
     }
 
     // The sixteen bytes after `"str":{"pre":`: a number of one to eight digits, then `,"str":"`.
@@ -4108,6 +4110,7 @@ public sealed class ExportReader
             Tens = Vector256.Create((ReadOnlySpan<byte>)carry),
             Hundreds = Vector256.Create((ReadOnlySpan<byte>)carry100),
             Length = len,
+            Decade = value - (value % 10) + 10,
         };
     }
 
@@ -4229,7 +4232,7 @@ public sealed class ExportReader
             // So this many lines all start at or before the last place where one may start.
             nint bytes = end - 128 - Unsafe.ByteOffset(ref start, ref line);
             if (bytes < 0) break;
-            int stop = Math.Min(count - (int)((uint)count % 10) + 10, count + (int)(bytes >> 7) + 1);
+            int stop = Math.Min(head.Decade, count + (int)(bytes >> 7) + 1);
             NameId[] items = table.DenseItems(count);
             bool left = false;
             if (Math.Min(names.RoomForNames(out NameTable.Entry[] entries, out int[] slots, out uint mask, out byte[] slab, out int slabPos, out int next),
@@ -4378,7 +4381,8 @@ public sealed class ExportReader
                 head.Expected += head.Step;
             }
 
-            if ((uint)count % 10 != 0) continue;
+            if (count != head.Decade) continue;
+            head.Decade += 10;
             if ((uint)count % 100 != 0 && head.Length >= 2) head.Expected += head.Tens;
             else if ((uint)count % 1000 != 0 && head.Length >= 3) head.Expected += head.Hundreds;
             else if (DecimalLength(count) <= 8) MakeNameHead(count, out head);

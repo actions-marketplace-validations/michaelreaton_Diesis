@@ -967,7 +967,7 @@ internal sealed partial class ValueChecker
             if (s.Param0 == pName) ev = s.Val0;
             else if (s.Param1 == pName) ev = s.Val1;
             else if (s.Param2 == pName) ev = s.Val2;
-            else return actualLevelVal == (uint)EvalLevelSlow(domLevel, sub).Value;
+            else if (!TryLaterParameter(in s, pName, out ev)) return actualLevelVal == (uint)EvalLevelSlow(domLevel, sub).Value;
             // A substituted level is already normal. Its successor is normal
             // too unless it is a maximum, which keeps offsets on its operands.
             return isSucc
@@ -1026,6 +1026,26 @@ internal sealed partial class ValueChecker
 
     private readonly LevelId[] _normalLvlBuf = new LevelId[16];
 
+    // The value of a parameter past the first three, or of its successor. Those are not held in line.
+    // The values of a substitution are normal, so this is what the memo of the general way would give.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private bool TryLaterParameter(in LevelSubNode by, int name, out LevelId value)
+    {
+        NameId[] names = by.Params;
+        ReadOnlySpan<LevelId> values = _store.LevelListSpan(by.LevelListId);
+        if (values.Length == names.Length)
+        {
+            for (int i = 3; i < names.Length && i < values.Length; i++)
+            {
+                if (names[i].Value != name) continue;
+                value = values[i];
+                return true;
+            }
+        }
+        value = default;
+        return false;
+    }
+
     // EvalLevel followed by Normalize. Interned level lists, and so the values
     // of a substitution, are normal, as is the result of the slow path. The
     // successor of a normal level is normal unless that level is a maximum.
@@ -1040,7 +1060,7 @@ internal sealed partial class ValueChecker
             if (s.Param0 == pName) mapped = s.Val0;
             else if (s.Param1 == pName) mapped = s.Val1;
             else if (s.Param2 == pName) mapped = s.Val2;
-            else return EvalLevelSlow(level, subId);
+            else if (!TryLaterParameter(in s, pName, out mapped)) return EvalLevelSlow(level, subId);
             if (!isSucc) return mapped;
             return _lv.Kind(mapped) == LevelKind.Max
                 ? _lv.Normalize(_lv.Succ(mapped), _levelStep)
@@ -1093,13 +1113,19 @@ internal sealed partial class ValueChecker
         ref ValueStore.Key2ValSlot slot = ref _store.LevelSubstSlot(subId, level, out uint epoch);
         if (slot.Epoch == epoch && slot.KeyA == subId && slot.KeyB == (uint)level.Value)
             return new((int)slot.Val);
+        return EvalLevelAnew(level, subId, ref slot);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private LevelId EvalLevelAnew(LevelId level, uint subId, ref ValueStore.Key2ValSlot slot)
+    {
         ref readonly LevelSubNode sub = ref _store.Subs[subId];
         ReadOnlySpan<LevelId> values = _store.LevelListSpan(sub.LevelListId);
         LevelId res = values.Length == sub.Params.Length
             ? LevelUnder(level, in sub, values, LevelWalk)
             : _lv.InstantiateParams(level, sub.Params, values);
         res = _lv.Normalize(res, _levelStep);
-        slot.Epoch = epoch;
+        slot.Epoch = _store.LevelEpoch;
         slot.KeyA = subId;
         slot.KeyB = (uint)level.Value;
         slot.Val = (uint)res.Value;
@@ -1269,7 +1295,7 @@ internal sealed partial class ValueChecker
                 else if (name == by.Param0) mapped = by.Val0;
                 else if (name == by.Param1) mapped = by.Val1;
                 else if (name == by.Param2) mapped = by.Val2;
-                else mapped = EvalLevelNormal(level, subId);
+                else if (!TryLaterParameter(in by, name, out mapped)) mapped = EvalLevelNormal(level, subId);
                 Unsafe.Add(ref dstBase, i) = mapped;
             }
             uint dstId = _store.InternLevelList(buf.AsSpan(0, len));
@@ -2354,10 +2380,20 @@ internal sealed partial class ValueChecker
         return EvalAppOpen(expr, in node, envId, effSub, closure);
     }
 
-    [MethodImpl(MethodImplOptions.NoInlining)]
+    // Most have a value, and most of those at the first place looked at. That needs no frame.
+    // Not marked NoInlining, which would forbid to go on by a jump.
     private uint EvalAppClosed(ExprId expr, in Node node, uint subId)
     {
         uint effSub = (node.Flags & ExprTraits.HasLevelParam) != 0 ? subId : ValueStore.EmptySub;
+        ref readonly ValueStore.Key2ValSlot first = ref _store.EvalClosedFirst(expr, effSub);
+        return first.KeyA == expr.Value && first.KeyB == effSub && first.Epoch == _store.Epoch
+            ? first.Val
+            : EvalNewAppClosed(expr, in node, effSub);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private uint EvalNewAppClosed(ExprId expr, in Node node, uint effSub)
+    {
         uint valuePlusOne = _store.EvalClosedPlus1(expr, effSub);
         if (valuePlusOne != 0) return valuePlusOne - 1;
         EnsureStack();

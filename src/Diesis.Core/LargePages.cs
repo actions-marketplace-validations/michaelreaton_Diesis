@@ -260,7 +260,12 @@ internal sealed class RetiredArrays
 
     internal void Release()
     {
-        if (_arrays.Count == 0) return;
+        if (_arrays.Count != 0) DiscardAll();
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void DiscardAll()
+    {
         foreach (Retired array in _arrays) array.Discard();
         _arrays.Clear();
     }

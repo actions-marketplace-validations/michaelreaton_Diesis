@@ -1284,11 +1284,27 @@ internal sealed partial class ValueChecker
         }
     }
 
-    [MethodImpl(MethodImplOptions.NoInlining)]
+    // Most heads are new under their substitution, while the level list is known from another
+    // head and the constant from another term. That way needs no saved register, and the others
+    // leave by a jump, which NoInlining would forbid. A head without levels never gets here.
     private uint EvalPlanConstSlow(ExprId ce, uint effSub)
     {
-        // Most heads are new under their substitution, while the level list
-        // is known from another head. A head without levels never gets here.
+        ref readonly Node cn = ref _a[ce];
+        ValueStore store = _store;
+        uint name = cn.A, list = cn.B;
+        ref readonly ValueStore.Key2ValSlot known = ref store.LevelListSubstAt(effSub, list);
+        if (known.KeyB != list || known.KeyA != effSub || known.Epoch != store.LevelEpoch || effSub == ValueStore.EmptySub)
+            return EvalPlanConstNewList(ce, effSub);
+        uint levels = known.Val;
+        ref readonly ValueStore.Key2ValSlot first = ref store.ConstPolyAt(name, levels);
+        if (first.KeyA != name || first.KeyB != levels || first.Epoch != store.Epoch)
+            return store.PutNewEvalConst(ce, effSub, name, levels);
+        return store.PutEvalConst(ce, effSub, first.Val);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private uint EvalPlanConstNewList(ExprId ce, uint effSub)
+    {
         ref readonly Node cn = ref _a[ce];
         uint levels = EvalNonZeroList(cn.B, effSub);
         return _store.PutEvalConst(ce, effSub, _store.MkConst(new NameId((int)cn.A), levels));
@@ -2832,6 +2848,11 @@ internal sealed partial class ValueChecker
             {
                 if (!MatchPatExactly((int)p.B + k, left, ref regEnd, count, sub)) break;
             }
+            else if (child.Kind == TelePatKind.MonoConst)
+            {
+                ref readonly ValNode constant = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(store.Nodes), (nint)left);
+                if (constant.Kind != ValKind.NeuConst || constant.A != child.A || constant.B != ValueStore.EmptyLevelList) break;
+            }
             else if (!MatchPat((int)p.B + k, left, revEnv, sub, allowIndConv: false, default)) break;
             child = ref Unsafe.Add(ref child, 1);
         } while (++k < arity);
@@ -3927,8 +3948,34 @@ internal sealed partial class ValueChecker
     // Resolve a closed application prefix into (teleIndex, piSub, arity) with its
     // evaluated registers placed at revEnv[..arity]. Arity > 0 continues the
     // Const-head telescope loop at index `arity`; Arity == 0 leaves _outType.
-    [MethodImpl(MethodImplOptions.NoInlining)]
+    // A prefix resolved under the same parameters, or under none, needs no frame. Every other
+    // one goes on by a jump. So this is not marked NoInlining, which would forbid the jump.
     private int ResolveClosedPrefix(
+        ExprId prefixExpr,
+        in Node prefixNode,
+        int suffixCount,
+        int demand,
+        Span<ExprId> suffix)
+    {
+        ref readonly ClosedPrefixSlot slot = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_closedPrefixes), (nint)(prefixExpr.Value & ClosedPrefixMask));
+        uint meta = slot.PoolAndMeta;
+        int k = (int)((meta >> 24) & 0x7Fu);
+        if (slot.Expr != prefixExpr.Value || slot.Generation != _generation || _scratchDepth != 0
+            || slot.MaxOrder >= _visibleBelow
+            || !IsSubsetByMask(slot.Parameters, _currentUParamSetId)
+            || (demand != 0 && (int)meta >= 0) || k + suffixCount > suffix.Length)
+            return ResolveOtherPrefix(prefixExpr, in prefixNode, suffixCount, demand, suffix);
+        if (slot.MaxOrder > _subtreeMaxOrder) _subtreeMaxOrder = slot.MaxOrder;
+        _outTele = slot.TeleIndex;
+        _outSub = slot.PiSub;
+        Span<ExprId> target = suffix.Slice(suffix.Length - suffixCount - k, k);
+        ReadOnlySpan<uint> words = _prefixPool.AsSpan((int)(meta & 0x00FF_FFFFu), k);
+        for (int i = 0; i < words.Length && i < target.Length; i++) target[i] = new ExprId(words[i]);
+        return k;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private int ResolveOtherPrefix(
         ExprId prefixExpr,
         in Node prefixNode,
         int suffixCount,
@@ -4561,7 +4608,12 @@ internal sealed partial class ValueChecker
     private CallCode Call(ExprId source, int arity)
     {
         ref CallCode code = ref _calls[source.Value & (uint)(_calls.Length - 1)];
-        if (code.Source == source.Value && code.Arity == arity) return code;
+        return code.Source == source.Value && code.Arity == arity ? code : NewCall(source, arity, ref code);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private CallCode NewCall(ExprId source, int arity, ref CallCode code)
+    {
         ExprId body = source;
         uint reads = 0;
         int count = 0;

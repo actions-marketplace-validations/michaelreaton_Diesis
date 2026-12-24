@@ -215,7 +215,7 @@ internal sealed partial class ValueStore
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static bool NeedsGrowth(int count, int slots)
 #if DIESIS_V5
-        => slots < MaxTableSlots && count >= slots / 2;
+        => count >= slots / 2 && slots < MaxTableSlots;
 #else
         => slots < MaxTableSlots && (long)count * 10 >= (long)slots * 7;
 #endif
@@ -1839,10 +1839,32 @@ internal sealed partial class ValueStore
         Key2ValSlot[] slots = _constPolySlots;
         uint slot = Hash2(keyA, valLevelListId) & ((uint)slots.Length - 1);
         ref Key2ValSlot first = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(slots), (nuint)slot);
-        if (first.Epoch == epoch && first.KeyA == keyA && first.KeyB == valLevelListId)
-            return first.Val;
+        if (first.Epoch == epoch)
+        {
+            if (first.KeyA == keyA && first.KeyB == valLevelListId) return first.Val;
+            slot = (slot + 1) & ((uint)slots.Length - 1);
+        }
         return InternConstPolySlow(keyA, valLevelListId, slot);
     }
+
+    // The first place MkConst looks at. No entry has an empty list.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal ref readonly Key2ValSlot ConstPolyAt(uint name, uint levels)
+    {
+        Key2ValSlot[] slots = _constPolySlots;
+        return ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(slots), (nuint)(Hash2(name, levels) & ((uint)slots.Length - 1)));
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal ref readonly Key2ValSlot LevelListSubstAt(uint subId, uint srcListId)
+        => ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_lvlListSubstSlots), (nuint)(Hash2(subId, srcListId) & LevelListSubstMask));
+
+    internal uint LevelEpoch => _levelEpoch;
+
+    // The list is not empty, and the first place holds another constant or none.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal uint PutNewEvalConst(ExprId expr, uint subId, uint name, uint levels)
+        => PutEvalConst(expr, subId, InternConstPolySlow(name, levels, Hash2(name, levels) & ((uint)_constPolySlots.Length - 1)));
 
     [MethodImpl(NativeCode.InlineOnlyThere)]
     private uint InternConstPolySlow(uint keyA, uint keyB, uint slot)
@@ -1852,7 +1874,7 @@ internal sealed partial class ValueStore
         uint mask = (uint)slots.Length - 1;
         while (true)
         {
-            ref Key2ValSlot s = ref slots[slot];
+            ref Key2ValSlot s = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(slots), (nuint)(slot & mask));
             if (s.Epoch != epoch)
             {
                 if (!HasRoom(_constPolyCount, slots.Length))
@@ -3204,6 +3226,20 @@ internal sealed partial class ValueStore
     private uint InternSimple2(ValKind kind, bool isOpen, uint a, uint b)
     {
         uint hash = KindHash(kind, BitOperations.Crc32C(StartHash((uint)kind, a), b));
+        ValueSlot[] slots = _valSlots;
+        ref readonly ValueSlot first = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(slots), (nuint)(hash & ((uint)slots.Length - 1)));
+        uint known = first.Id;
+        if (known != 0 && first.Hash == hash)
+        {
+            ref readonly ValNode n = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(Nodes), (nint)known);
+            if (n.A == a && n.B == b) return known;
+        }
+        return InternSimple2Behind(kind, isOpen, a, b, hash);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private uint InternSimple2Behind(ValKind kind, bool isOpen, uint a, uint b, uint hash)
+    {
         ValueSlot[] slots = _valSlots;
         nuint mask = (uint)slots.Length - 1;
         nuint slot = hash & mask;
@@ -6373,6 +6409,13 @@ internal sealed partial class ValueStore
         s.KeyA = (uint)name.Value;
         s.KeyB = levelListId;
         s.Val = val;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal ref readonly Key2ValSlot EvalClosedFirst(ExprId expr, uint subId)
+    {
+        Key2ValSlot[] slots = _evalClosedSlots;
+        return ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(slots), (nuint)(Hash2(expr.Value, subId) & ((uint)slots.Length - 1)));
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

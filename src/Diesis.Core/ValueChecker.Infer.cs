@@ -889,8 +889,25 @@ internal sealed partial class ValueChecker
         return typeVal;
     }
 
-    [MethodImpl(MethodImplOptions.NoInlining)]
+    // Most closed terms were checked before. That answer needs no frame, and the rest is
+    // reached by a jump. So this is not marked NoInlining, which would forbid the jump.
     private uint CheckClosed<TMode>(ExprId expr, in Node node) where TMode : struct
+    {
+        ValueStore store = _store;
+        ref readonly ValueStore.CheckedExprSlot cached = ref store.CheckedExprSlotAt(expr);
+        if (cached.Epoch == store.CheckedExprEpoch && cached.ExprId == expr.Value
+            && cached.MaxConstOrder < _visibleBelow
+            && IsSubsetByMask(cached.UParamSetId, _currentUParamSetId))
+        {
+            if (cached.MaxConstOrder > _subtreeMaxOrder)
+                _subtreeMaxOrder = cached.MaxConstOrder;
+            return cached.TypeVal;
+        }
+        return CheckClosedSlow<TMode>(expr, in node);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private uint CheckClosedSlow<TMode>(ExprId expr, in Node node) where TMode : struct
     {
         ref readonly ValueStore.CheckedExprSlot cached = ref _store.CheckedExprSlotAt(expr);
         if (cached.Epoch == _store.CheckedExprEpoch && cached.ExprId == expr.Value
@@ -3289,7 +3306,12 @@ internal sealed partial class ValueChecker
     [MethodImpl(MethodImplOptions.NoInlining)]
     private void ConvertArgument(uint actual, uint expected, ExprId expression, int index)
     {
-        if (actual == expected) return;
+        if (actual != expected && !_store.HasDefEqPos(actual, expected)) ConvertOtherArgument(actual, expected, expression, index);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void ConvertOtherArgument(uint actual, uint expected, ExprId expression, int index)
+    {
         bool equal;
         if (!_eagerReduce && IsEagerReduceApp(expression))
         {

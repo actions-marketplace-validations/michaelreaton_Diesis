@@ -1657,6 +1657,15 @@ internal sealed partial class ValueChecker
         return NamesAreSubset(subSetId, superSetId);
     }
 
+    // The same without the walk over the names: no if a set has more names than the mask has bits.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private bool IsSubsetByMask(uint subSetId, uint superSetId)
+    {
+        if (subSetId == superSetId || subSetId == 0) return true;
+        ulong[] masks = _uparamMasks;
+        return (masks[subSetId] & (UParamOverflowBit | ~masks[superSetId])) == 0;
+    }
+
     private bool NamesAreSubset(uint subSetId, uint superSetId)
     {
 #else

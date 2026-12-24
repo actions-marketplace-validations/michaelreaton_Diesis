@@ -62,8 +62,8 @@ turns in a fixed order, so that a repeat gives the same count.
 
 | Workers | 1.7.0 | Now | Reduction |
 | --- | ---: | ---: | ---: |
-| One | 113.36 billion | 108.06 billion | 4.68% |
-| Eight, in turns | 107.40 billion | 102.57 billion | 4.50% |
+| One | 113.36 billion | 107.13 billion | 5.50% |
+| Eight, in turns | 107.40 billion | 101.56 billion | 5.43% |
 
 **Names of bound variables, 1.8%.** The kernel gives the copies of a term one number, so that work on one
 serves the others. Terms read from a file were copies only if the names written at their binders agreed too.
@@ -98,6 +98,14 @@ from its type alone. Both were kept in tables of each worker, where another cons
 constant. The values for level parameters are found by the names of the parameters, so constants with the same names share them, and
 the check that every level is declared takes two shorter ways. Every answer is the one given before. In 16 pairs of runs on a busy
 machine neither time nor memory changed measurably.
+
+**The common case first, 0.58%.** Methods that are called millions of times saved their registers and then found the answer in a
+table. A short method now looks at the first place, compares the whole key, and hands every other case to the full method. The value
+of a level parameter past the third is read from the substitution's own list instead of being worked out again.
+
+**Reading and naming, 0.28%.** The variables of a term past the 128th, and the places its parts have among them, come from one pass in
+place of three. Stretches of the file without such terms are passed over 32 terms at a time. Looking at several lines at once was
+built in two forms and costs more, as four of five applications need the line just before them.
 
 **Functions as arguments, 0.31%.** The pattern of a type is now found by its term, as the types of many constants have the same parts.
 A plan made for a term under new bindings runs at once, not only at the next visit. A motive applied to one argument is reduced

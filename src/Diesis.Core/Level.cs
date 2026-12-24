@@ -529,6 +529,12 @@ public sealed partial class LevelArena
                 if (cached != 0) return new LevelId(unchecked(cached - 1));
             }
         }
+        else
+        {
+            int[] known = _normalParent;
+            if ((uint)l.Value < (uint)known.Length && known[l.Value] is var found && found != 0)
+                return new LevelId(unchecked(found - 1));
+        }
 #endif
         Action? outer = _step;
         _step = outer ?? step;
