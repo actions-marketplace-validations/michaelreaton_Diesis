@@ -1491,8 +1491,9 @@ where to look.
 id of a representative. Its description lists the parts as pairs: the
 representative of the part, and the ranks of the variables it reads within
 the variables of the whole term. A binder adds one bit for its own variable.
-An application is described as one row for its whole spine. Kind, fields,
-binder name and binder info belong to the description. A hash gives the slot
+An application is described as one row for its whole spine. Kind, fields
+and binder info belong to the description. The name written at a binder does not, as it is
+no part of a term's identity either: no rule reads it. A hash gives the slot
 where the search starts, and a match compares every word of the row. The
 table never drops a description on its own. It is emptied together with the
 memo of representatives when the pool starts over, so terms of one shape keep

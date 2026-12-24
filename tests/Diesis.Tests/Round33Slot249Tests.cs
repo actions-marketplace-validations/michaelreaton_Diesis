@@ -99,7 +99,7 @@ public sealed class Round33Slot249Tests
         {
             ExprKind.BVar => variable((int)n.A, depth),
             ExprKind.App => $"({At(n.A)} {At(n.B)})",
-            ExprKind.Lam or ExprKind.ForallE => $"[{n.Tag} {n.Binder} {n.C} {At(n.A)} {At(n.B, 1)}]",
+            ExprKind.Lam or ExprKind.ForallE => $"[{n.Tag} {n.Binder} {At(n.A)} {At(n.B, 1)}]",
             ExprKind.Proj => $"<{n.A} {n.B} {At(n.C)}>",
             ExprKind.LetE => $"{{{id} {At(n.A)} {At(n.B)} {At(n.C, 1)}}}",
             _ => $"{n.Tag}{n.A}/{n.B}",

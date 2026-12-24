@@ -96,7 +96,8 @@ public sealed class Round33ShapeSupportTests
         {
             text.Append(t.Kind);
             if (t.Kind == 'v') text.Append(t.Index < depth ? 'b' : 'r').Append(t.Index < depth ? t.Index : rank[t.Index - depth]);
-            else text.Append(t.Index);
+            // The name of a binder is no part of what it means.
+            else if (t.Kind is not ('l' or 'f')) text.Append(t.Index);
             text.Append('(');
             for (int i = 0; i < t.Parts.Length; i++) Write(t.Parts[i], depth + (t.Kind is 'l' or 'f' ? i : 0), rank, text);
             text.Append(')');

@@ -62,12 +62,17 @@ turns in a fixed order, so that a repeat gives the same count.
 
 | Workers | 1.7.0 | Now | Reduction |
 | --- | ---: | ---: | ---: |
-| One | 113.36 billion | 112.51 billion | 0.75% |
-| Eight, in turns | 107.40 billion | 106.61 billion | 0.73% |
+| One | 113.36 billion | 110.49 billion | 2.53% |
+| Eight, in turns | 107.40 billion | 104.59 billion | 2.62% |
 
-Sixteen pairs of whole runs with eight workers, both builds at the same moment, show no difference in time:
-the means are within 0.4% of each other, with an error of 3 to 6% on a busy machine. The peak memory is the same.
+**Names of bound variables, 1.8%.** The kernel gives the copies of a term one number, so that work on one
+serves the others. Terms read from a file were copies only if the names written at their binders agreed too.
+No rule reads such a name, and terms the kernel builds itself never had it as part of their identity. It is
+no longer compared, and everything else still is. In 57 pairs of whole runs with eight workers, both builds at the same
+moment, this took 1.5% less time, with a 95% interval of 0.5 to 2.5%, and the peak memory was 0.14% lower.
 
+**Four changes to the generated code, 0.75%.** Sixteen pairs of runs show no difference in time: the means are
+within 0.4% of each other, with an error of 3 to 6% on a busy machine. The peak memory is the same.
 Each part was counted alone, with one worker, against 1.7.0:
 
 - **Terms and plans, 0.24%.** A value computed for the first time has methods of its own, and so have the
@@ -79,7 +84,7 @@ Each part was counted alone, with one worker, against 1.7.0:
 - **Environments, 0.13%.** A plan of at most 32 words runs in a frame of that size, not of 64, which has to be
   cleared at every entry. Terms without variables have a method of their own.
 
-The same questions are asked in the same order as before, and no result is kept that was not kept before.
+These four ask the same questions in the same order as before, and keep no result that was not kept before.
 
 ## Diesis 1.7.0
 

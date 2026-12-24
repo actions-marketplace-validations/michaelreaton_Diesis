@@ -1791,7 +1791,7 @@ internal sealed partial class ValueChecker
                     named = (((Ranks(body >> 1, support) << 1) | (body & 1)) << 32) | word;
                     word = named;
                     hash = ShapeHash(hash, named);
-                    named = syntax.C | ((ulong)syntax.Binder << 32);
+                    named = (ulong)syntax.Binder << 32;
                 }
                 word = ref Unsafe.Add(ref word, 1);
                 word = named;
@@ -1841,7 +1841,7 @@ internal sealed partial class ValueChecker
                 bool projection = syntax.Tag == ExprKind.Proj;
                 _shapeStage[row + ++last] = PlaceFar(projection ? syntax.C : syntax.A, support, 0, level);
                 if (!projection) _shapeStage[row + ++last] = PlaceFar(syntax.B, support, 1, level);
-                _shapeStage[row + ++last] = projection ? syntax.A | ((ulong)syntax.B << 32) : syntax.C | ((ulong)syntax.Binder << 32);
+                _shapeStage[row + ++last] = projection ? syntax.A | ((ulong)syntax.B << 32) : (ulong)syntax.Binder << 32;
                 for (int i = 1; i <= last; i++) hash = ShapeHash(hash, _shapeStage[row + i]);
             }
             rep = InternShape(ref _shapeStage[row], ref _shapeStage[row + last], kind, (uint)hash, NameOf(expr));

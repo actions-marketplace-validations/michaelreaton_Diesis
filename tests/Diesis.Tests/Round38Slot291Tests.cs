@@ -75,7 +75,7 @@ public sealed class Round38Slot291Tests
                 {
                     ExprKind.App => (n.Tag, BinderInfo.Default, 0u, 0u, Ranks(n.A, false), Ranks(n.B, false)),
                     ExprKind.Proj => (n.Tag, n.Binder, n.A, n.B, Ranks(n.C, false), ""),
-                    _ => (n.Tag, n.Binder, n.C, 0u, Ranks(n.A, false), Ranks(n.B, true)),
+                    _ => (n.Tag, n.Binder, 0u, 0u, Ranks(n.A, false), Ranks(n.B, true)),
                 };
                 if (!first.TryAdd(key, id))
                 {

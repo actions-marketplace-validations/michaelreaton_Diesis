@@ -38,6 +38,11 @@ namespace Diesis;
 /// in order, they are the same term.
 /// </para>
 /// <para>
+/// The name written at a binder is not compared, as it is not part of a term's identity in
+/// <see cref="ExprArena"/> either: no rule reads it, and which variable is meant is said by an
+/// index alone. The binder annotation is compared, because it is part of that identity.
+/// </para>
+/// <para>
 /// Where a term is looked for depends on the representatives of its parts alone, so a place that
 /// is still free says without another look that no earlier term has this one's parts. That is so
 /// for most new terms. A place that is taken holds a term and nothing else, and the two are
@@ -362,12 +367,13 @@ internal static class ShapeNumbers
             && Bmi2.X64.ParallelBitExtract(WordOf(ref words, Field(ref nodes, at, 3)), own) == argument;
     }
 
-    // Whether a function or function type has this kind, binder annotation and name, and these parts.
+    // Whether a function or function type has this kind and binder annotation, and these parts.
+    // The name of its variable is a hint that no rule reads.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static bool IsBinder(nint term, ulong first, ulong second, ulong rest, ref uint nodes, ref ulong words)
     {
         nint at = term * 5;
-        if ((((ulong)(ushort)Field(ref nodes, at, 0) << 32) | Field(ref nodes, at, 4)) != rest) return false;
+        if (((ulong)(ushort)Field(ref nodes, at, 0) << 32) != rest) return false;
         // A copy has as many variables, but not the same ones.
         ulong own = OwnMask(ref Unsafe.Add(ref words, term));
         return Bmi2.X64.ParallelBitExtract(WordOf(ref words, Field(ref nodes, at, 2)), own) == first
@@ -471,8 +477,8 @@ internal static class ShapeNumbers
                 }
                 first = Bmi2.X64.ParallelBitExtract(first, own);
                 second = Bmi2.X64.ParallelBitExtract(second, BodyMask(own));
-                // Kind and binder annotation, and the name.
-                ulong rest = ((ulong)(ushort)Field(ref nodes, node, 0) << 32) | Field(ref nodes, node, 4);
+                // Kind and binder annotation.
+                ulong rest = (ulong)(ushort)Field(ref nodes, node, 0) << 32;
                 ulong hash = HashOf(first, second, rest);
                 nint at = SlotOf(hash, ref extent), end;
                 if (SlotAt(ref table, at).Hash == (uint)hash) goto BinderSame;
@@ -583,8 +589,8 @@ internal static class ShapeNumbers
                 if ((long)own < (long)Support) goto Named;
                 first = Bmi2.X64.ParallelBitExtract(first, own);
                 second = Bmi2.X64.ParallelBitExtract(second, BodyMask(own));
-                // Kind and binder annotation, and the name.
-                ulong rest = ((ulong)(ushort)Field(ref nodes, node, 0) << 32) | Field(ref nodes, node, 4);
+                // Kind and binder annotation.
+                ulong rest = (ulong)(ushort)Field(ref nodes, node, 0) << 32;
                 nint term = TermAt(ref places, at);
                 int left = MostSteps;
                 while (!IsBinder(term, first, second, rest, ref nodes, ref words))

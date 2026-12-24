@@ -40,7 +40,7 @@ public sealed class Round35Slot266NumberTests
         {
             ExprKind.App => [Extract(words[n.A], own), Extract(words[n.B], own)],
             ExprKind.Proj => [Extract(words[n.C], own), n.A | ((ulong)n.B << 32), kind],
-            _ => [Extract(words[n.A], own), Extract(words[n.B], ((ulong)support << 33) | ShapeNumbers.Support | ShapeNumbers.Name), kind | n.C],
+            _ => [Extract(words[n.A], own), Extract(words[n.B], ((ulong)support << 33) | ShapeNumbers.Support | ShapeNumbers.Name), kind],
         };
     }
 
