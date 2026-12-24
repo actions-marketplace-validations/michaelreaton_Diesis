@@ -62,14 +62,21 @@ turns in a fixed order, so that a repeat gives the same count.
 
 | Workers | 1.7.0 | Now | Reduction |
 | --- | ---: | ---: | ---: |
-| One | 113.36 billion | 110.49 billion | 2.53% |
-| Eight, in turns | 107.40 billion | 104.59 billion | 2.62% |
+| One | 113.36 billion | 109.99 billion | 2.97% |
+| Eight, in turns | 107.40 billion | 104.21 billion | 2.97% |
 
 **Names of bound variables, 1.8%.** The kernel gives the copies of a term one number, so that work on one
 serves the others. Terms read from a file were copies only if the names written at their binders agreed too.
 No rule reads such a name, and terms the kernel builds itself never had it as part of their identity. It is
 no longer compared, and everything else still is. In 57 pairs of whole runs with eight workers, both builds at the same
 moment, this took 1.5% less time, with a 95% interval of 0.5 to 2.5%, and the peak memory was 0.14% lower.
+
+**Types that nobody reads, 0.45%.** When the constant part of an application, `f a` in `fun x => f a x`, is checked once
+for all its uses, only the values of its arguments are wanted afterwards. Its type was built all the same and is now left out.
+A closed function that stands as an argument is checked straight against its domain when it is met first, as open ones
+were already. Every argument is still compared with its domain. In 100 pairs of runs on a loaded machine the time was the same within
+an error of 0.75%, and the peak memory rose from 8.94 to 8.96 GB. A count of all values says that little of this kind is left: 10.2% of
+them are never used on Mathlib, but only 1.1% of the instructions run for those alone.
 
 **Four changes to the generated code, 0.75%.** Sixteen pairs of runs show no difference in time: the means are
 within 0.4% of each other, with an error of 3 to 6% on a busy machine. The peak memory is the same.

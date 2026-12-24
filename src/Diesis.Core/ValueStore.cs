@@ -6909,6 +6909,21 @@ internal sealed partial class ValueStore
         s.UParamSetId = uparamSetId;
     }
 
+    // The same for a caller that wants to know only that the term was checked.
+    internal bool TryGetCheckedPrefix(ExprId expr, out CheckedExprSlot found)
+    {
+        found = _checkedExprSlots[IdBucket(expr.Value) & CheckedExprMask];
+        return found.Epoch == _epoch && (found.ExprId == expr.Value || found.ExprId == ~expr.Value);
+    }
+
+    // Checked, but its type was not built. The complement of the number is no term's
+    // number, so every reader that wants the type passes over the entry.
+    internal void PutCheckedUntyped(ExprId expr, int maxConstOrder, uint uparamSetId)
+    {
+        PutCheckedExpr(expr, DummyVal, maxConstOrder, uparamSetId);
+        _checkedExprSlots[IdBucket(expr.Value) & CheckedExprMask].ExprId = ~expr.Value;
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool TryGetInferOnly(ExprId expr, int visibleBelow, out uint typeVal)
     {

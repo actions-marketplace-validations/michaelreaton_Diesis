@@ -833,6 +833,11 @@ internal sealed partial class ValueChecker
     // Requests the closed evaluation memo as InferApp's demand target.
     private const int ClosedDemand = -1;
 
+    // The caller drops the type of a constant with arguments missing, so it is not
+    // built and the answer is the value 0. Every argument is checked all the same.
+    private const int NoType = int.MinValue;
+    private readonly struct PrefixMode { }
+
     private readonly struct DemandMode { }
 
     // Closed applications needed immediately after checking can keep the
@@ -889,6 +894,12 @@ internal sealed partial class ValueChecker
                 _subtreeMaxOrder = cached.MaxConstOrder;
             return cached.TypeVal;
         }
+        if (typeof(TMode) == typeof(PrefixMode) && cached.Epoch == _store.CheckedExprEpoch && cached.ExprId == ~expr.Value
+            && cached.MaxConstOrder < _visibleBelow && UParamSetIsSubset(cached.UParamSetId, _currentUParamSetId))
+        {
+            if (cached.MaxConstOrder > _subtreeMaxOrder) _subtreeMaxOrder = cached.MaxConstOrder;
+            return ValueStore.DummyVal;
+        }
 
         int outerMax = _subtreeMaxOrder;
         _subtreeMaxOrder = -1;
@@ -908,7 +919,7 @@ internal sealed partial class ValueChecker
                     ? InferAppSpecialized<VerifyMode>(expr, in node, ValueStore.EmptyEnv, ValueStore.EmptySub, 0)
                     : InferAppSpecialized<MaterializeMode>(expr, in node, ValueStore.EmptyEnv, ValueStore.EmptySub, ClosedDemand))
                 : (node.Tag == ExprKind.App
-                    ? InferAppSpecialized<VerifyMode>(expr, in node, ValueStore.EmptyEnv, ValueStore.EmptySub, 0)
+                    ? InferAppSpecialized<VerifyMode>(expr, in node, ValueStore.EmptyEnv, ValueStore.EmptySub, typeof(TMode) == typeof(PrefixMode) ? NoType : 0)
                     : InferCoreSpecialized<VerifyMode>(expr, ValueStore.EmptyEnv, ValueStore.EmptySub));
         }
         finally
@@ -926,7 +937,8 @@ internal sealed partial class ValueChecker
         if (!hadAbsent)
         {
             uint upSet = (_a.Flags(expr) & ExprTraits.HasLevelParam) != 0 ? _currentUParamSetId : 0u;
-            _store.PutCheckedExpr(expr, result, myMax, upSet);
+            if (typeof(TMode) == typeof(PrefixMode) && result == ValueStore.DummyVal) _store.PutCheckedUntyped(expr, myMax, upSet);
+            else _store.PutCheckedExpr(expr, result, myMax, upSet);
         }
         return result;
     }
@@ -1340,7 +1352,7 @@ internal sealed partial class ValueChecker
             return true;
         }
         ref readonly ValueStore.CheckedExprSlot chkHit = ref _store.CheckedExprSlotAt(cur);
-        if (chkHit.Epoch == _store.CheckedExprEpoch && chkHit.ExprId == cur.Value
+        if (chkHit.Epoch == _store.CheckedExprEpoch && (chkHit.ExprId == cur.Value || chkHit.ExprId == ~cur.Value)
             && chkHit.MaxConstOrder < _visibleBelow
             && UParamSetIsSubset(chkHit.UParamSetId, _currentUParamSetId))
         {
@@ -1445,7 +1457,7 @@ internal sealed partial class ValueChecker
                     Span<ExprId> suffix = MemoryMarshal.CreateSpan(ref Unsafe.As<uint, ExprId>(ref frame), 32);
                     if (root.LooseBVars != 0)
                     {
-                        int i = ResolveClosedPrefix(new ExprId((uint)cur), in head, 32 - (int)first, kept.Demand, suffix);
+                        int i = ResolveClosedPrefix(new ExprId((uint)cur), in head, 32 - (int)first, typeof(TMode) == typeof(VerifyMode) ? 0 : kept.Demand, suffix);
                         kept.First = i;
                         if (i == 0) return ApplyRemaining(new ExprId((uint)cur), ref frame, first, _outType, envId);
                         kept.Tele = _outTele;
@@ -1456,7 +1468,7 @@ internal sealed partial class ValueChecker
                     }
                     if (_scratchDepth == 0 && _store.MayHaveCheckedClosed(new ExprId((uint)cur)))
                     {
-                        if (!TryResolveClosedPrefix(new ExprId((uint)cur), in head, 32 - (int)first, kept.Demand, suffix))
+                        if (!TryResolveClosedPrefix(new ExprId((uint)cur), in head, 32 - (int)first, typeof(TMode) == typeof(VerifyMode) ? 0 : kept.Demand, suffix))
                         {
                             head = ref _a[new ExprId((uint)cur)];
                             goto next;
@@ -1543,7 +1555,8 @@ internal sealed partial class ValueChecker
             }
 
             uint type = kept.Count < kept.Arity
-                ? EvalPartialTelescope(kept.Tele, kept.Start, kept.Count, kept.Arity, MemoryMarshal.CreateReadOnlySpan(ref regs, kept.Count), kept.Sub, ref kept.RevEpoch)
+                ? typeof(TMode) == typeof(VerifyMode) && kept.Demand == NoType ? ValueStore.DummyVal
+                : EvalPartialTelescope(kept.Tele, kept.Start, kept.Count, kept.Arity, MemoryMarshal.CreateReadOnlySpan(ref regs, kept.Count), kept.Sub, ref kept.RevEpoch)
                 : EvalReturnInFrame(ref regs, ref kept);
             return (int)kept.Steps == kept.Count ? type
                 : InferRemaining(new ExprId(kept.Head), MemoryMarshal.CreateReadOnlySpan(ref Unsafe.As<uint, ExprId>(ref regs), kept.Count), (int)kept.Steps, type, envId, ValueStore.EmptySub, checkMode: true);
@@ -1758,7 +1771,7 @@ internal sealed partial class ValueChecker
                 Unsafe.Add(ref regs, i) = value;
                 actual = TypeOf(value);
             }
-            else if (node.Tag == ExprKind.Lam && node.LooseBVars != 0)
+            else if (node.Tag == ExprKind.Lam && (node.LooseBVars != 0 || FirstMeeting(arg)))
             {
                 // Its type is never built. The domain is checked against the body.
                 TelescopeBinder domain = Unsafe.Add(ref binders, i);
@@ -1802,6 +1815,15 @@ internal sealed partial class ValueChecker
             else
                 Unsafe.Add(ref regs, i) = EvaluateCheckedArgument(new ExprId(kept.Argument), envId);
         } while (++i < kept.Steps);
+    }
+
+    // A closed lambda is checked against its domain when it is met first. If it comes
+    // back, its type is built and kept, and the next ones find it there.
+    private bool FirstMeeting(ExprId lambda)
+    {
+        if (_store.MayHaveCheckedClosed(lambda)) return false;
+        _store.MarkCheckedClosed(lambda);
+        return true;
     }
 
     // A demanded neutral spine includes even the arguments that disappear

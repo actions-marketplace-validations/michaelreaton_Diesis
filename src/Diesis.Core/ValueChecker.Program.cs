@@ -3941,7 +3941,8 @@ internal sealed partial class ValueChecker
             }
             if (walk == headExpr)
             {
-                uint inferred = Infer(prefixExpr, ValueStore.EmptyEnv, ValueStore.EmptySub, checkMode: true);
+                Burn();
+                uint inferred = CheckClosed<PrefixMode>(prefixExpr, in prefixNode);
                 int k = total - suffixCount;
                 ref readonly Node headNode = ref _a[headExpr];
                 if (TryLinkTelescope(headExpr, in headNode, ValueStore.EmptySub, check: true, out int teleIndex, out uint piSub, out _))
@@ -3968,7 +3969,7 @@ internal sealed partial class ValueChecker
                         }
 
                         if (!_absentRead && _scratchDepth == 0 && _checkDeclaredLevels && k <= 127
-                            && _store.TryGetCheckedExpr(prefixExpr, out ValueStore.CheckedExprSlot cs)
+                            && _store.TryGetCheckedPrefix(prefixExpr, out ValueStore.CheckedExprSlot cs)
                             && cs.MaxConstOrder < _visibleBelow
                             && UParamSetIsSubset(cs.UParamSetId, _currentUParamSetId))
                         {
@@ -4014,6 +4015,7 @@ internal sealed partial class ValueChecker
                         return new ResolvedPrefix(teleIndex, piSub, k);
                     }
                 }
+                if (inferred == ValueStore.DummyVal) inferred = Infer(prefixExpr, ValueStore.EmptyEnv, ValueStore.EmptySub, checkMode: true);
                 return new ResolvedPrefix((int)inferred, 0, 0);
             }
         }
