@@ -14,6 +14,10 @@ namespace Diesis;
 // keeps every type turns a judgment into a judgment. The closures of one shape differ only in
 // their captured values. The code below finds the permutation from these values, and refuses
 // unless it leaves alone every type and every value it does not itself replace.
+//
+// The term itself and the types and values of constants must name no free variable. That is
+// not looked at here: every way for a declaration into the kernel refuses one, and
+// DeclaredFreeVariableTests holds them to it. proofs/reuse proves the rule in a model.
 internal sealed partial class ValueChecker
 {
     // A small check costs no more than the comparison, so only those that made this many
