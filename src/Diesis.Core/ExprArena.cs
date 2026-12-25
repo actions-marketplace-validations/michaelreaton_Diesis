@@ -3364,6 +3364,19 @@ public sealed class ExprArena
         return new(_count, LiteralCount, LevelListCount, LevelPoolCount);
     }
 
+    /// <summary>Records the current position for work that ends with a rollback to it.</summary>
+    /// <remarks>
+    /// Like <see cref="Mark"/>, but a fork that has made terms can take one too. It has no main table
+    /// of its own to move them into, so they stay in the scratch table, and the rollback takes the
+    /// later entries out one by one.
+    /// </remarks>
+    internal ArenaMark MarkForARollback()
+    {
+        if (_forkBase < 0 || _scratchCount == 0) return Mark();
+        RequireWritable();
+        return new(_count, LiteralCount, LevelListCount, LevelPoolCount);
+    }
+
     /// <summary>Where each rollback so far cut the arena back to.</summary>
     /// <remarks>
     /// One int per rollback — 232 KB across all of `Init` — kept so that a

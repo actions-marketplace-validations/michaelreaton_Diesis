@@ -52,6 +52,35 @@ public sealed class ExprArenaTests
     }
 
     [Fact]
+    public void A_mark_in_a_fork_keeps_the_terms_the_fork_made_before_it()
+    {
+        var levels = new LevelArena();
+        var arena = new ExprArena(levels);
+        ExprId f = arena.BVar(0), x = arena.BVar(1);
+        arena.Freeze();
+        ExprArena fork = arena.Fork(levels.Fork());
+        ExprId kept = fork.App(f, x);
+        for (int round = 0; round < 3; round++)
+        {
+            ExprArena.ArenaMark outer = fork.MarkForARollback();
+            ExprId first = fork.App(x, f);
+            ExprArena.ArenaMark inner = fork.MarkForARollback();
+            ExprId second = fork.App(first, x);
+            for (int i = 0; i < 5000; i++) second = fork.App(second, x);
+            fork.RollbackTo(inner);
+            Assert.Equal(first, fork.App(x, f));
+            Assert.Equal(inner.Nodes, fork.Count);
+            Assert.Equal(first.Value + 1, fork.App(first, f).Value);
+            fork.RollbackTo(outer);
+            Assert.Equal(kept, fork.App(f, x));
+            Assert.Equal(outer.Nodes, fork.Count);
+            Assert.Equal(kept.Value + 1, fork.App(kept, x).Value);
+            fork.RollbackTo(outer);
+        }
+        arena.Thaw();
+    }
+
+    [Fact]
     public void Freezing_moves_the_scratch_boundary_past_every_term_it_seals()
     {
         var arena = new ExprArena(new LevelArena());

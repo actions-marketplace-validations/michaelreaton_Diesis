@@ -480,9 +480,30 @@ irrelevance, eta for functions and structures, unit-like types, `IsProp`, the in
 of iota and the K rule. A projection's type is inferred in the mode of the request it is part of.
 Types found without checking are kept in a separate memo, so they never answer a request that
 must check. Application spines and lambda and pi telescopes are processed with loops.
-`let` is checked and then inferred by substituting the value. A numeral has type `Nat` and a string
+`let` is checked and then inferred by substituting the value (next paragraph). A numeral has type `Nat` and a string
 literal type `String`, but only once the built-ins they stand for have been admitted (see
 **Built-ins** below); until then a literal has no type, and a declaration that uses one is rejected.
+
+**The type of a variable that stands for a value.** In `let x : A := v; b` the variable has the type `A` that is
+written and unfolds to `v`, as in Lean. The value can have another type that is equal to `A`. Where equality of
+types chains, either type will do. Where it does not (see the differences from Lean below), `v` in the place of `x` can make a term
+pass that Lean refuses, and can make one fail that Lean accepts. With three types of which Lean finds
+neighbours equal but not the two ends:
+
+```text
+def a : right := let x : left   := (m : middle); x     Lean refuses
+def b : left  := let x : middle := (r : right);  x     Lean accepts
+```
+
+So if the two types differ, a call that evaluates to `v` and has the type `A` takes the place of `x`:
+`(fun y : A => y) v` in the term checker, and a function kept in the environment in the value checker
+(`WithWrittenType`). The value checker does the same for the parameter of a function when it finds the type of
+a call, and for the local with which two function types are compared. This is asked where
+`TypesNeedNotChain` holds: with the rules up to 4.37, and with those of 4.38 only once `Env.LooksIntoProofs`
+is set. The answers agree with those of Lean 4.36.0 and 4.37.1 on 149 constructed
+declarations; `WrittenTypeOfVariableTests` holds them. Versions 1.7.1 and before do not ask, and go wrong in both directions.
+In 1.7.1 the builds for 4.36.0 and 4.37.1 do. The build for 4.38 gives the right answers for a file, as far as we
+can tell, because such types cannot occur in one.
 
 When an application is headed by a universe-polymorphic constant whose type starts with visible
 `ForallE` binders and is not already cached in `_constTypeCache` or `_scratchConstTypes`,
@@ -893,7 +914,7 @@ type gives, and is not made.
 The height that orders unfolding is the one the export states for a regular definition. A caller
 that states none, such as a unit test, gets one more than the greatest height among the constants
 the declaration's type and value mention. The differences from Lean's kernel that we know of are
-four. The memo also keeps negative answers, where Lean caches only positive ones and the argument
+five. The memo also keeps negative answers, where Lean caches only positive ones and the argument
 failures of rule 5.3. Arguments that are proofs by the constant's type are found equal without
 rule 4: Lean compares the two inferred types, and since its comparison is not complete it could
 fail to find two such types equal that are both equal to the one domain; the proofs are equal
@@ -914,6 +935,21 @@ theory. Without such constants 41,640 equations gave no difference of this kind.
 The fourth concerns universe levels. Up to 4.37 Lean's comparison of levels is incomplete, so that
 it refuses equations such as `imax v 3 = max v 3`, which are accepted here. Lean 4.38 has a new
 comparison, whose code gave the right answer on 20,000 random pairs.
+
+The fifth concerns proofs that are written as a call of a function or as a `let`, with the rules of 4.37 only.
+Lean 4.37.1 compares the types of two proofs as they are written. Here the call or the `let` is
+contracted first, and the type written for its variable is lost. With the three types of the next paragraph,
+`K : Type → Prop`, `k : K middle` and `r : K right`,
+
+```text
+theorem c : (fun x : K left => x) k = r := Eq.refl ((fun x : K left => x) k)
+```
+
+is accepted here and refused by Lean 4.37.1, which finds `K left` and `K right` different. It goes the other way
+too: with `K middle` as the written type, `r` as the argument and a proof of `K left` on the other side, Lean 4.37.1
+accepts and this kernel refuses. A `let` in the place of the call behaves alike. Lean 4.36.0 contracts first as well,
+and the build for 4.36.0 gives its answers. A proof behind the name of a theorem or a definition is not
+affected. Both equations hold in the type theory. No example is known outside constructed tests.
 
 The known case for proofs needs three types in a row, `left`, `middle` and `right`, of which Lean
 finds neighbours equal but not the two ends, as its comparison is not transitive. With

@@ -2791,6 +2791,8 @@ internal sealed partial class ValueChecker
                 uint bodyTy = Infer(bodyExpr, _store.EnvPush(envId, ValueStore.DummyVal), subId, checkMode: false);
                 return _store.MkForallConst(domVal, bodyTy);
             }
+            // The type of fun y : A => y names no y. WithWrittenType puts such a function in the place of a value.
+            if (TypesNeedNotChain && _a.Kind(bodyExpr) == ExprKind.BVar) return _store.MkForallConst(domVal, domVal);
 
             uint bodyEnv = TrimEnvForBinderBody(envId, bodyExpr);
             uint bodySub = (_a.Flags(bodyExpr) & ExprTraits.HasLevelParam) != 0 ? subId : ValueStore.EmptySub;
@@ -2862,12 +2864,86 @@ internal sealed partial class ValueChecker
         }
     }
 
+    // Whether two types that both equal a third can fail to be found equal themselves. That takes a recursor from
+    // a proof into data, which the rules up to 4.37 grant and those of 4.38 only outside a file (Env.LooksIntoProofs).
+    // Where types chain, two proofs that come to one value have types that are found equal, and nothing need be asked.
+    // Proof arguments go uncompared only where no recursor does so (TypeChecker.LeavesProofsUncompared).
+    private bool TypesNeedNotChain
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => !LeanProfile.Renovated || (!_proofArgumentsMasked && _env.LooksIntoProofs);
+    }
+
+    // A variable that stands for a value has the type that is written for it, in a let and as the parameter of
+    // a function. An environment holds the value alone, and that can have another type that is equal to the
+    // written one. Where equality chains, either will do. Where it does not, the body is changed.
+    // The slot gets the function (fun _ : Type => (fun y : A => y) v), and the body names it as a call with the
+    // argument Prop. The call evaluates to v and has the type A. As A and v are values in the environment of that
+    // function, the body stays small, and whatever is kept for it is kept for this type and this value.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private (ExprId Body, uint Value) WithWrittenType(uint type, uint value, ExprId body, bool check)
+    {
+        if (!_a.UsesBVar0(body) || (!check && !ReadsTypeOfVariable(body))) return (body, value);
+        try
+        {
+            if (TypeOf(value) == type) return (body, value);
+        }
+        catch (TypeCheckException) { ResumeAfterFailure(); }
+
+        _slotTermsMade = true;
+        ExprId identity = _a.Lam(NameId.Anonymous, _a.BVar(2), _a.BVar(0));
+        ExprId typed = _a.Lam(NameId.Anonymous, _a.Sort(_lv.Succ(LevelArena.Zero)), _a.App(identity, _a.BVar(1)));
+        uint slot = Eval(typed, _store.EnvPush(_store.EnvPush(ValueStore.EmptyEnv, type), value), ValueStore.EmptySub);
+        return (Subst.ReplaceVariable(_a, body, _a.App(_a.BVar(0), _a.Sort(LevelArena.Zero))), slot);
+    }
+
+    // Whether the type of a term is found by way of the type of its variable 0. To check a term reads the type of each
+    // variable in it. To find the type of a checked one does so for the head of an application and never for an argument.
+    // A walk that gets too long answers yes, which costs time and changes nothing.
+    private bool ReadsTypeOfVariable(ExprId term)
+    {
+        uint variable = 0;
+        for (int visits = 0; visits < 32; visits++)
+        {
+            ref readonly Node node = ref _a[term];
+            if (node.LooseBVars <= variable) return false;
+            switch (node.Tag)
+            {
+                case ExprKind.BVar:
+                    return node.A == variable;
+                case ExprKind.App:
+                    term = new ExprId(node.A);
+                    break;
+                case ExprKind.Proj:
+                    term = new ExprId(node.C);
+                    break;
+                case ExprKind.Lam:
+                    term = new ExprId(node.B);
+                    variable++;
+                    break;
+                case ExprKind.LetE:
+                    term = new ExprId(node.C);
+                    variable++;
+                    break;
+                default:
+                    return true;
+            }
+        }
+
+        return true;
+    }
+
+    // The terms made above stay in the arena as long as it lasts, so that what a session keeps of them stays true.
+    // A checker that moves to another arena starts a new session if there are any (RebindForNextRound).
+    private bool _slotTermsMade;
+
     private uint InferLet(ExprId expr, uint envId, uint subId, bool checkMode)
     {
         while (_a.Kind(expr) == ExprKind.LetE)
         {
             ExprId tyExpr = _a.LetType(expr);
             ExprId valExpr = _a.LetValue(expr);
+            uint written = 0;
             if (checkMode)
             {
 #if DIESIS_V4
@@ -2884,7 +2960,7 @@ internal sealed partial class ValueChecker
                 uint actualVal;
                 if (valNode.Tag == ExprKind.BVar)
                     actualVal = TypeOf(_store.EnvLookup(envId, valNode.A));
-                else if (valNode.Tag == ExprKind.App && _a.UsesBVar0(_a.LetBody(expr)))
+                else if (valNode.Tag == ExprKind.App && !TypesNeedNotChain && _a.UsesBVar0(_a.LetBody(expr)))
                 {
                     if (valNode.LooseBVars != 0)
                     {
@@ -2911,9 +2987,16 @@ internal sealed partial class ValueChecker
                 if (actualVal != tyVal && !IsDefEq(actualVal, tyVal))
                     throw new TypeCheckException("A let binding's value does not match its declared type.");
 #endif
+                written = tyVal;
             }
             ExprId bodyExpr = _a.LetBody(expr);
-            uint valVal = _a.UsesBVar0(bodyExpr) ? Eval(valExpr, envId, subId) : ValueStore.DummyVal;
+            uint valVal = ValueStore.DummyVal;
+            if (_a.UsesBVar0(bodyExpr))
+            {
+                valVal = Eval(valExpr, envId, subId);
+                if (TypesNeedNotChain)
+                    (bodyExpr, valVal) = WithWrittenType(checkMode ? written : Eval(tyExpr, envId, subId), valVal, bodyExpr, checkMode);
+            }
             envId = _store.EnvPush(envId, valVal);
             expr = bodyExpr;
         }
@@ -3129,7 +3212,7 @@ internal sealed partial class ValueChecker
                         continue;
                     }
                     ref readonly Node vn = ref _a[valExpr];
-                    if (vn.Tag == ExprKind.App && vn.LooseBVars != 0)
+                    if (vn.Tag == ExprKind.App && vn.LooseBVars != 0 && !TypesNeedNotChain)
                     {
                         // Keep the value the application check materializes.
                         Burn();
@@ -3152,8 +3235,9 @@ internal sealed partial class ValueChecker
                     CheckTerm(valExpr, envId, subId, tyVal, LetValueMismatch);
 #endif
                     uint valVal = Eval(valExpr, envId, subId);
-                    envId = _store.EnvPush(envId, valVal);
                     term = new ExprId(tn.C);
+                    if (TypesNeedNotChain) (term, valVal) = WithWrittenType(tyVal, valVal, term, check: true);
+                    envId = _store.EnvPush(envId, valVal);
                     continue;
                 }
 

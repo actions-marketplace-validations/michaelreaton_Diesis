@@ -675,16 +675,6 @@ internal sealed partial class ValueChecker
         return unread == 0 || !TypesNeedNotChain || ParametersDoNotMatter(t, s, proofs & ~unread, unread);
     }
 
-    // Whether two types that both equal a third can fail to be found equal themselves. That takes a recursor from
-    // a proof into data, which the rules up to 4.37 grant and those of 4.38 only outside a file (Env.LooksIntoProofs).
-    // Where types chain, two proofs that come to one value have types that are found equal, and nothing need be asked.
-    // Proof arguments go uncompared only where no recursor does so (TypeChecker.LeavesProofsUncompared).
-    private bool TypesNeedNotChain
-    {
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        get => !LeanProfile.Renovated || (!_proofArgumentsMasked && _env.LooksIntoProofs);
-    }
-
     // Two calls of a projection function agree but for parameters that it does not read. Lean unfolds both without
     // a look at those, if the calls are data. Of two proofs it compares the types, which can name the parameters.
     // The type of an argument behind the structure can name them too, so the proofs among those are compared now.
@@ -1210,6 +1200,34 @@ internal sealed partial class ValueChecker
         c.Env = _store.EnvPush(c.Env, bound);
     }
 
+    // The local of the two bodies has the domain of the first side. A body whose type is found reads that type, so the
+    // second gets the domain that is written on its own side.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void PiNextWithWrittenType(ref PiCursor c, uint bound)
+    {
+        uint domain = c.Mode == PiMode.Value ? ForallDomain(c.Val) : Eval(new ExprId(_a[c.Expr].A), c.Env, c.Sub);
+        if (c.Mode == PiMode.Value)
+        {
+            ValNode n = _store.Nodes[c.Val];
+            if (n.Kind == ValKind.ForallLam)
+            {
+                (c.Expr, bound) = WithWrittenType(domain, bound, new ExprId(n.A), check: false);
+                c.Env = _store.EnvPush(n.B, bound);
+                c.Sub = n.C;
+                c.Mode = PiMode.Infer;
+                return;
+            }
+        }
+        else if (c.Mode == PiMode.Infer)
+        {
+            (c.Expr, bound) = WithWrittenType(domain, bound, new ExprId(_a[c.Expr].B), check: false);
+            c.Env = _store.EnvPush(c.Env, bound);
+            return;
+        }
+
+        PiNext(ref c, bound);
+    }
+
     private bool IsDefEqForall(uint t, uint s)
     {
         uint savedDepth = _depth;
@@ -1283,6 +1301,13 @@ internal sealed partial class ValueChecker
                 else
                 {
                     uint loc = OpenLocal(dt);
+                    if (TypesNeedNotChain)
+                    {
+                        PiNext(ref a, aUses ? loc : ValueStore.DummyVal);
+                        PiNextWithWrittenType(ref b, bUses ? loc : ValueStore.DummyVal);
+                        continue;
+                    }
+
                     PiNext(ref a, aUses ? loc : ValueStore.DummyVal);
                     PiNext(ref b, bUses ? loc : ValueStore.DummyVal);
                 }
@@ -3033,7 +3058,7 @@ internal sealed partial class ValueChecker
 
     private bool TryWhnfClosedIsConst(uint t, NameId targetConst, out bool matches)
     {
-        ExprArena.ArenaMark mark = _a.Mark();
+        ExprArena.ArenaMark mark = _a.MarkForARollback();
         bool epochMatched = _a.Epoch == _lastArenaEpoch;
         _readbackMemo.Clear();
         try

@@ -490,6 +490,9 @@ internal sealed partial class ValueChecker
         NextShapeEpoch();
 #endif
         _levelsStand = false;
+        // The new arena gives the numbers of terms made here to terms it was made with.
+        if (_slotTermsMade) _sessionDirty = true;
+        _slotTermsMade = false;
     }
 
     /// <summary>Forces a fresh session on the next declaration (e.g. after withdrawal or inductive admission).</summary>

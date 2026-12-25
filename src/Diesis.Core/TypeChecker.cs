@@ -1777,30 +1777,28 @@ public sealed partial class TypeChecker
             {
                 if (_a.Kind(_a.LetBody(e)) != ExprKind.LetE)
                 {
-                    ExprId val = _a.LetValue(e);
+                    ExprId val = _a.LetValue(e), type = _a.LetType(e);
                     if (!inferOnly)
                     {
-                        ExprId type = _a.LetType(e);
                         EnsureSort(type);
                         CheckTermAgainstBareType(val, type, "A let binding's value does not match its declared type.");
                     }
 
-                    return Infer(Subst.Instantiate1(_a, _a.LetBody(e), val), inferOnly);
+                    return Infer(Subst.Instantiate1(_a, _a.LetBody(e), ForLetVariable(type, val, _a.LetBody(e))), inferOnly);
                 }
 
                 var vals = new List<ExprId>();
                 ExprId cur = e;
                 while (_a.Kind(cur) == ExprKind.LetE)
                 {
-                    ExprId val = InstantiateRev(_a.LetValue(cur), vals);
+                    ExprId val = InstantiateRev(_a.LetValue(cur), vals), type = InstantiateRev(_a.LetType(cur), vals);
                     if (!inferOnly)
                     {
-                        ExprId type = InstantiateRev(_a.LetType(cur), vals);
                         EnsureSort(type);
                         CheckTermAgainstBareType(val, type, "A let binding's value does not match its declared type.");
                     }
-                    vals.Add(val);
                     cur = _a.LetBody(cur);
+                    vals.Add(ForLetVariable(type, val, cur));
                 }
 
                 return Infer(InstantiateRev(cur, vals), inferOnly);

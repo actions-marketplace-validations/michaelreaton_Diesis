@@ -759,7 +759,7 @@ public sealed partial class TypeChecker
             ExprId val = _a.LetValue(cur);
             CheckTermAgainstBareType(val, type, "A let binding's value does not match its declared type.");
             CheckBodyAgainstClosure(
-                Subst.Instantiate1(_a, _a.LetBody(cur), val),
+                Subst.Instantiate1(_a, _a.LetBody(cur), ForLetVariable(type, val, _a.LetBody(cur))),
                 rawExpected, extArgs, lenv, mismatchMessage);
             _verifiedTerms.Add(e.Value);
             return;
@@ -772,8 +772,8 @@ public sealed partial class TypeChecker
             ExprId type = InstantiateRev(_a.LetType(cur), vals);
             EnsureSort(type);
             CheckTermAgainstBareType(val, type, "A let binding's value does not match its declared type.");
-            vals.Add(val);
             cur = _a.LetBody(cur);
+            vals.Add(ForLetVariable(type, val, cur));
         }
 
         CheckBodyAgainstClosure(InstantiateRev(cur, vals), rawExpected, extArgs, lenv, mismatchMessage);

@@ -131,6 +131,10 @@ The repair below now costs 0.005%. Time was not measured.
 two proofs first and leaves it at that, so with the rules up to 4.37 the types are now compared there too ([design.md](design.md)).
 With the rules of 4.38 the answers for a file stay as they were, and the cost is the test that decides whether to ask.
 
+**A third repair, +0.003%.** The variable of a `let` now has the type that is written, as in Lean, and not the type of its value
+([design.md](design.md)). This too is only asked where types need not chain, so a file of Lean 4.38 costs one test at each such place. With
+eight workers in turns it is 0.005%.
+
 **Results that read no argument, 0.06%.** When the type of a function ends in a sort or a constant, the result of applying it is the
 same whatever the arguments are. It is now kept for the function as it is written, with its levels, and looked up there. The table
 takes 256 KB for each checker.

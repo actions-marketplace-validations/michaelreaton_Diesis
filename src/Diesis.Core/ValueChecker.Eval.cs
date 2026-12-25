@@ -3479,6 +3479,7 @@ internal sealed partial class ValueChecker
                 uint bodyEnv = n.B;
                 uint bodySub = n.C;
                 uint bound = _a.UsesBVar0(bodyExpr) ? argValId : ValueStore.DummyVal;
+                if (TypesNeedNotChain) (bodyExpr, bound) = WithWrittenType(_store.BinderWord(forallValId), bound, bodyExpr, check: false);
                 result = Infer(bodyExpr, _store.EnvPush(bodyEnv, bound), bodySub, checkMode: false);
                 break;
             }

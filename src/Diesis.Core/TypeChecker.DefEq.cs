@@ -606,6 +606,22 @@ public sealed partial class TypeChecker
     /// </summary>
     internal bool LeavesProofsUncompared => MaskProofArguments && !_env.LooksIntoProofs;
 
+    // Whether two types that both equal a third can fail to be found equal themselves (ValueChecker.TypesNeedNotChain).
+    private bool TypesNeedNotChain => !LeanProfile.Renovated || _env.LooksIntoProofs;
+
+    // What stands for the variable of a let in its body. The variable has the type that is written and
+    // unfolds to its value. The value will do if it has that very type. Otherwise (fun y : A => y) v has it.
+    private ExprId ForLetVariable(ExprId type, ExprId value, ExprId body)
+    {
+        if (!TypesNeedNotChain || !_a.UsesBVar0(body)) return value;
+        try
+        {
+            if (InferOnly(value) == type) return value;
+        }
+        catch (TypeCheckException) { }
+        return _a.App(_a.Lam(NameId.Anonymous, type, _a.BVar(0)), value);
+    }
+
     /// <summary>Pairs of differing arguments left uncompared because they are proofs.</summary>
     public long ProofArgumentsNotCompared { get; private set; }
 
