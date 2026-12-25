@@ -3035,6 +3035,18 @@ internal sealed partial class ValueChecker
             }
             envId = _store.EnvPush(envId, valVal);
             expr = bodyExpr;
+            ref readonly Node nextNode = ref _a[expr];
+            if (nextNode.Tag == ExprKind.LetE && nextNode.LooseBVars == 0 && subId == ValueStore.EmptySub)
+            {
+                ref readonly ValueStore.CheckedExprSlot hit = ref _store.CheckedExprSlotAt(expr);
+                if (hit.Epoch == _store.CheckedExprEpoch && hit.ExprId == expr.Value
+                    && Sees(hit.MaxConstOrder)
+                    && (!checkMode || UParamSetIsSubset(hit.UParamSetId, _currentUParamSetId)))
+                {
+                    NoteRead(hit.MaxConstOrder);
+                    return hit.TypeVal;
+                }
+            }
         }
 
         return Infer(expr, envId, subId, checkMode);
@@ -3149,7 +3161,6 @@ internal sealed partial class ValueChecker
         CheckTermCore(term, envId, subId, expectedTypeVal, mismatchMessage, allowEagerReduce, argIndex);
     }
 
-#if DIESIS_V5
     // A let in the place of a let's value is remembered like a function. A chain
     // of lets, each naming the one before it twice, would otherwise be checked
     // once for every path. A let that is an argument needs no entry of its own,
@@ -3186,7 +3197,6 @@ internal sealed partial class ValueChecker
                 (_a.Flags(term) & ExprTraits.HasLevelParam) != 0 && subId == ValueStore.EmptySub ? _currentUParamSetId : 0u);
         _absentRead |= outerAbsent;
     }
-#endif
 
     private void CheckTermCore(
         ExprId term,
@@ -3264,11 +3274,7 @@ internal sealed partial class ValueChecker
                     EnsureSort(tyExpr, envId, subId, checkMode: true);
                     uint tyVal = Eval(tyExpr, envId, subId);
 #endif
-#if DIESIS_V5
                     CheckLetValue(valExpr, envId, subId, tyVal);
-#else
-                    CheckTerm(valExpr, envId, subId, tyVal, LetValueMismatch);
-#endif
                     uint valVal = Eval(valExpr, envId, subId);
                     term = new ExprId(tn.C);
                     if (TypesNeedNotChain) (term, valVal) = WithWrittenType(tyVal, valVal, term, check: true);

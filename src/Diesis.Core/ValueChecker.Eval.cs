@@ -1101,9 +1101,9 @@ internal sealed partial class ValueChecker
         LevelId newLeft = LevelUnder(left, in by, values, depth - 1);
         if (kind == LevelKind.Succ) return newLeft == left ? level : _lv.Succ(newLeft);
         LevelId right = new(b);
-        LevelId newRight = LevelUnder(right, in by, values, depth - 1);
+        LevelId newRight = right == left ? newLeft : LevelUnder(right, in by, values, depth - 1);
         if (newLeft == left && newRight == right) return level;
-        return kind == LevelKind.Max ? _lv.Max(newLeft, newRight) : _lv.IMax(newLeft, newRight);
+        return kind == LevelKind.Max ? _lv.MaxInstantiated(newLeft, newRight) : _lv.IMaxInstantiated(newLeft, newRight);
     }
 #endif
 
@@ -2539,23 +2539,61 @@ internal sealed partial class ValueChecker
     private void KeepAsClosure(ExprId expr, in Node node, uint env, uint sub, uint value)
         => _store.ForceClosure(DemandNode(expr, in node, env, sub, create: true), value);
 
-    // Lets are rare here. Their loop has a frame of its own.
+    // Lets are rare here. Their loop has a frame of its own. Memoize the entry
+    // term so a shared DAG of let bindings evaluates each node once while chains
+    // stay iterative.
     [MethodImpl(MethodImplOptions.NoInlining)]
     private uint EvalLets(ExprId expr, in Node start, uint envId, uint subId)
     {
-        EnsureStack();
-        ref readonly Node node = ref start;
-        do
+        ExprId startExpr = expr;
+        bool closed = start.LooseBVars == 0;
+        uint effSub = (start.Flags & ExprTraits.HasLevelParam) != 0 ? subId : ValueStore.EmptySub;
+        int closure = 0;
+        if (closed)
         {
+            uint known = _store.KnownClosed(startExpr, effSub);
+            if (known != 0) return known;
+            envId = ValueStore.EmptyEnv;
+        }
+        else
+        {
+            closure = DemandNode(startExpr, in start, envId, effSub, create: true);
+            uint forced = _store.Graph[closure].Value;
+            if (forced != 0) return forced;
+        }
+
+        EnsureStack();
+        ref readonly Node node = ref _a[startExpr];
+        uint result;
+        while (true)
+        {
+            ExprId valExpr = new ExprId(node.B);
             ExprId body = new ExprId(node.C);
-            uint val = _a.UsesBVar0(body) ? Eval(new ExprId(node.B), envId, subId) : ValueStore.DummyVal;
+            uint val = _a.UsesBVar0(body) ? Eval(valExpr, envId, effSub) : ValueStore.DummyVal;
             envId = _store.EnvPush(envId, val);
             expr = body;
             node = ref _a[expr];
-        } while (node.Tag == ExprKind.LetE);
-        if (node.Tag == ExprKind.App) return EvalApp(expr, in node, envId, subId);
-        if (node.Tag is ExprKind.ForallE or ExprKind.Proj) return EvalCompound(expr, in node, envId, subId);
-        return EvalLeaf(expr, in node, envId, subId);
+            if (node.Tag != ExprKind.LetE) break;
+            if (node.LooseBVars == 0)
+            {
+                uint innerSub = (node.Flags & ExprTraits.HasLevelParam) != 0 ? effSub : ValueStore.EmptySub;
+                uint known = _store.KnownClosed(expr, innerSub);
+                if (known != 0)
+                {
+                    result = known;
+                    goto Store;
+                }
+            }
+        }
+
+        if (node.Tag == ExprKind.App) result = EvalApp(expr, in node, envId, effSub);
+        else if (node.Tag is ExprKind.ForallE or ExprKind.Proj) result = EvalCompound(expr, in node, envId, effSub);
+        else result = EvalLeaf(expr, in node, envId, effSub);
+
+    Store:
+        if (closed) _store.PutEvalClosed(startExpr, effSub, result);
+        else _store.ForceClosure(closure, result);
+        return result;
     }
 
     private uint EvalCompound(ExprId expr, in Node node, uint envId, uint subId)
@@ -2598,26 +2636,98 @@ internal sealed partial class ValueChecker
         return result;
     }
 #else
-    private uint EvalCompound(ExprId expr, in Node start, uint envId, uint subId, int closure = 0)
+#if DIESIS_GRAPH
+    private uint EvalLets(ExprId expr, in Node start, uint envId, uint subId, int closure)
+#else
+    private uint EvalLets(ExprId expr, in Node start, uint envId, uint subId)
+#endif
     {
-        if (_evalDepth >= 256 && !RuntimeHelpers.TryEnsureSufficientExecutionStack())
-            ThrowEvalDepth();
-
-        ref readonly Node node = ref start;
-        while (node.Tag == ExprKind.LetE)
+        ExprId startExpr = expr;
+        uint startEnvId = envId;
+        bool closed = start.LooseBVars == 0;
+        uint effSub = (start.Flags & ExprTraits.HasLevelParam) != 0 ? subId : ValueStore.EmptySub;
+        if (closed)
         {
+            uint known = _store.KnownClosed(startExpr, effSub);
+            if (known != 0) return known;
+            envId = ValueStore.EmptyEnv;
+        }
+#if DIESIS_GRAPH
+        else if (closure == 0)
+        {
+            closure = OpenClosure(startExpr, envId, effSub, create: true);
+            uint forced = _store.Graph[closure].Value;
+            if (forced != 0) return forced;
+        }
+#else
+        else if (TryEvalOpen(startExpr, envId, effSub, out uint cachedOpen))
+        {
+            return cachedOpen;
+        }
+#endif
+        ref readonly Node node = ref _a[startExpr];
+        uint result;
+        while (true)
+        {
+            ExprId valExpr = new ExprId(node.B);
             ExprId body = new ExprId(node.C);
             uint val = ValueStore.DummyVal;
             if (_a.UsesBVar0(body))
             {
                 _evalDepth++;
-                try { val = Eval(new ExprId(node.B), envId, subId); }
+                try { val = Eval(valExpr, envId, effSub); }
                 finally { _evalDepth--; }
             }
             envId = _store.EnvPush(envId, val);
             expr = body;
             node = ref _a[expr];
+            if (node.Tag != ExprKind.LetE) break;
+            if (node.LooseBVars == 0)
+            {
+                uint innerSub = (node.Flags & ExprTraits.HasLevelParam) != 0 ? effSub : ValueStore.EmptySub;
+                uint known = _store.KnownClosed(expr, innerSub);
+                if (known != 0)
+                {
+                    result = known;
+                    goto Store;
+                }
+            }
         }
+
+        if (node.Tag is ExprKind.App or ExprKind.ForallE or ExprKind.Proj)
+        {
+            _evalDepth++;
+            try { result = EvalCompound(expr, in node, envId, effSub); }
+            finally { _evalDepth--; }
+        }
+        else
+        {
+            result = EvalLeaf(expr, in node, envId, effSub);
+        }
+
+    Store:
+        if (closed) _store.PutEvalClosed(startExpr, effSub, result);
+#if DIESIS_GRAPH
+        else _store.ForceClosure(closure, result);
+#else
+        else _store.PutEvalOpen(startExpr, startEnvId, effSub, result);
+#endif
+        return result;
+    }
+
+    private uint EvalCompound(ExprId expr, in Node start, uint envId, uint subId, int closure = 0)
+    {
+        if (_evalDepth >= 256 && !RuntimeHelpers.TryEnsureSufficientExecutionStack())
+            ThrowEvalDepth();
+
+        if (start.Tag == ExprKind.LetE)
+#if DIESIS_GRAPH
+            return EvalLets(expr, in start, envId, subId, closure);
+#else
+            return EvalLets(expr, in start, envId, subId);
+#endif
+
+        ref readonly Node node = ref start;
         if (node.Tag is not (ExprKind.App or ExprKind.ForallE or ExprKind.Proj))
             return EvalLeaf(expr, in node, envId, subId);
 

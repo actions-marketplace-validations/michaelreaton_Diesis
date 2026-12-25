@@ -157,7 +157,7 @@ public abstract class GateTestsBase(ValueKernelClassGuard guard) : DualKernelTes
 
     [Theory]
     [InlineData("a..b")]
-    [InlineData("a.99999999999999999999")]
+    [InlineData("a.«b")]
     public void A_name_that_is_not_well_formed_is_refused_as_a_target_and_as_an_axiom(string name)
     {
         (int exit, string output, JsonElement report) = Gate(Fixture, "--target", name);
