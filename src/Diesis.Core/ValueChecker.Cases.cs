@@ -1730,8 +1730,8 @@ internal sealed partial class ValueChecker
                     if (KnownBranch(node, major, out int fieldsAt) is { } known)
                     {
                         if (known.CtorFields > 0 && known.FieldSlotStart >= 0)
-                            _store.SpinePool.AsSpan(fieldsAt, known.CtorFields)
-                                .CopyTo(fieldSlots.Slice(known.FieldSlotStart, known.CtorFields));
+                            new ReadOnlySpan<uint>(_store.SpinePool, fieldsAt, known.CtorFields)
+                                .CopyWords(fieldSlots.Slice(known.FieldSlotStart, known.CtorFields));
                         if (known.Next is null) { leaf = known; goto GotLeaf; }
                         node = known.Next;
                         continue;
@@ -1784,8 +1784,8 @@ internal sealed partial class ValueChecker
 
                     KeepBranch(node, branch, ctor, ctorLen);
                     if (ctor.NumFields > 0 && branch.FieldSlotStart >= 0)
-                        _store.SpinePool.AsSpan(ctorStart + (int)ctor.NumParams, (int)ctor.NumFields)
-                            .CopyTo(fieldSlots.Slice(branch.FieldSlotStart, (int)ctor.NumFields));
+                        new ReadOnlySpan<uint>(_store.SpinePool, ctorStart + (int)ctor.NumParams, (int)ctor.NumFields)
+                            .CopyWords(fieldSlots.Slice(branch.FieldSlotStart, (int)ctor.NumFields));
 
                     if (branch.Next is null)
                     {

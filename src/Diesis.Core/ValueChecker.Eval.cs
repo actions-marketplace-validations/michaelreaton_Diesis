@@ -1031,7 +1031,7 @@ internal sealed partial class ValueChecker
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private bool TryLaterParameter(in LevelSubNode by, int name, out LevelId value)
     {
-        NameId[] names = by.Params;
+        NameId[] names = _store.ParamsOf(in by);
         ReadOnlySpan<LevelId> values = _store.LevelListSpan(by.LevelListId);
         if (values.Length == names.Length)
         {
@@ -1091,12 +1091,12 @@ internal sealed partial class ValueChecker
             if (a == by.Param0) return by.Val0;
             if (a == by.Param1) return by.Val1;
             if (a == by.Param2) return by.Val2;
-            NameId[] names = by.Params;
+            NameId[] names = _store.ParamsOf(in by);
             for (int i = 3; i < names.Length; i++)
                 if (names[i].Value == a) return values[i];
             return level;
         }
-        if (depth == 0) return _lv.InstantiateParams(level, by.Params, values);
+        if (depth == 0) return _lv.InstantiateParams(level, _store.ParamsOf(in by), values);
         LevelId left = new(a);
         LevelId newLeft = LevelUnder(left, in by, values, depth - 1);
         if (kind == LevelKind.Succ) return newLeft == left ? level : _lv.Succ(newLeft);
@@ -1121,9 +1121,9 @@ internal sealed partial class ValueChecker
     {
         ref readonly LevelSubNode sub = ref _store.Subs[subId];
         ReadOnlySpan<LevelId> values = _store.LevelListSpan(sub.LevelListId);
-        LevelId res = values.Length == sub.Params.Length
+        LevelId res = values.Length == sub.ParamCount
             ? LevelUnder(level, in sub, values, LevelWalk)
-            : _lv.InstantiateParams(level, sub.Params, values);
+            : _lv.InstantiateParams(level, _store.ParamsOf(in sub), values);
         res = _lv.Normalize(res, _levelStep);
         slot.Epoch = _store.LevelEpoch;
         slot.KeyA = subId;
@@ -1135,7 +1135,7 @@ internal sealed partial class ValueChecker
             return cached;
 
         ref readonly LevelSubNode sub = ref _store.Subs[subId];
-        LevelId res = _lv.InstantiateParams(level, sub.Params, _store.LevelListSpan(sub.LevelListId));
+        LevelId res = _lv.InstantiateParams(level, _store.ParamsOf(in sub), _store.LevelListSpan(sub.LevelListId));
         _store.PutLevelSubst(subId, level, res);
         return res;
 #endif
@@ -1244,7 +1244,7 @@ internal sealed partial class ValueChecker
             if (kind != LevelKind.Param) mapped = EvalWrittenLevel(s0, kind, traits, subId);
             else if (sub.Param0 == p0)
             {
-                if (sub.Params.Length == 1)
+                if (sub.ParamCount == 1)
                 {
                     uint idDst = sub.LevelListId;
                     _store.PutLevelListSubst(subId, srcListId, idDst);
@@ -1269,7 +1269,7 @@ internal sealed partial class ValueChecker
         if (len == 2)
         {
             ref readonly LevelSubNode sub = ref store.Subs[subId];
-            if (sub.Params.Length == 2
+            if (sub.ParamCount == 2
                 && _lv.TryGetParamName(src[0], out int p0) && sub.Param0 == p0
                 && _lv.TryGetParamName(src[1], out int p1) && sub.Param1 == p1)
             {
@@ -1281,7 +1281,7 @@ internal sealed partial class ValueChecker
         else if (len == 3)
         {
             ref readonly LevelSubNode sub = ref store.Subs[subId];
-            if (sub.Params.Length == 3
+            if (sub.ParamCount == 3
                 && _lv.TryGetParamName(src[0], out int p0) && sub.Param0 == p0
                 && _lv.TryGetParamName(src[1], out int p1) && sub.Param1 == p1
                 && _lv.TryGetParamName(src[2], out int p2) && sub.Param2 == p2)

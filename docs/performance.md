@@ -62,8 +62,8 @@ turns in a fixed order, so that a repeat gives the same count.
 
 | Workers | 1.7.0 | Now | Reduction |
 | --- | ---: | ---: | ---: |
-| One | 113.36 billion | 104.37 billion | 7.93% |
-| Eight, in turns | 107.40 billion | 99.13 billion | 7.70% |
+| One | 113.36 billion | 103.84 billion | 8.40% |
+| Eight, in turns | 107.40 billion | 98.60 billion | 8.20% |
 
 **Names of bound variables, 1.8%.** The kernel gives the copies of a term one number, so that work on one
 serves the others. Terms read from a file were copies only if the names written at their binders agreed too.
@@ -137,6 +137,16 @@ functions of their own, and an application whose value is asked for is made with
 tables of a long session are four times as large, which takes about 21 MB more for each worker (computed from the sizes of the
 entries). Six more tables would have saved another 0.03%, or 0.07% with eight workers, for 53 MB each, and stay as they were. With eight
 workers in turns the whole is 0.48%. Time was not measured.
+
+**Fewer values kept over rare calls, 0.39%.** A function that calls another has to save what it needs afterwards. The entry for an
+application under binders is now found from one word, which holds the name of the term and its variables, and only the name is kept.
+Compiling a plan and comparing two values keep less in the same way. The entries found and the answers are the same.
+
+**Less memory work, 0.11%.** Short lists are copied by whole blocks, and a substitution of levels holds the number of its parameters
+in place of a reference to them. With eight workers in turns it is 0.17%, and the peak memory with one worker fell from 4.95 to 4.84 GB.
+In 35 pairs of runs with eight workers no difference in time could be shown. The collector itself has nothing left to give: with eight
+workers and eight heaps it runs once in all of Mathlib and takes 0.02% of the instructions. This and the change before it
+together save 0.54% with eight workers in turns.
 
 **A second repair, +0.07%.** Five short ways could call two proofs equal because both come to one value. Lean compares the types of
 two proofs first and leaves it at that, so with the rules up to 4.37 the types are now compared there too ([design.md](design.md)).

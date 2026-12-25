@@ -133,9 +133,18 @@ internal struct EnvNode
     public readonly bool IsSparse => (Meta & SparseBit) != 0;
 }
 
+/// <remarks>
+/// It holds no reference, so the collector never looks through an array of these. The store that has
+/// the substitution keeps the parameters under the same number (<see cref="ValueStore.ParamsOf"/>).
+/// </remarks>
 internal readonly struct LevelSubNode
 {
-    public readonly NameId[] Params;
+    private readonly int _id;
+    public readonly int ParamCount;
+
+    /// <summary>The number of this substitution in its store.</summary>
+    public int Id => _id;
+
     public readonly uint LevelListId;
 #if DIESIS_V5
     public readonly int Param0;
@@ -148,9 +157,10 @@ internal readonly struct LevelSubNode
     // The substitution to use: this one, or the empty one if every parameter stands for itself.
     public readonly uint Use;
 
-    public LevelSubNode(NameId[] levelParams, uint levelListId)
+    public LevelSubNode(int id, int paramCount, uint levelListId)
     {
-        Params = levelParams;
+        _id = id;
+        ParamCount = paramCount;
         LevelListId = levelListId;
         Param0 = -1;
         Param1 = -1;
@@ -161,10 +171,11 @@ internal readonly struct LevelSubNode
         Use = 0;
     }
 
-    public LevelSubNode(NameId[] levelParams, uint levelListId, ReadOnlySpan<LevelId> values, uint use)
+    public LevelSubNode(int id, NameId[] levelParams, uint levelListId, ReadOnlySpan<LevelId> values, uint use)
     {
         Use = use;
-        Params = levelParams;
+        _id = id;
+        ParamCount = levelParams.Length;
         LevelListId = levelListId;
         int n = levelParams.Length < values.Length ? levelParams.Length : values.Length;
         if (n > 0) { Param0 = levelParams[0].Value; Val0 = values[0]; } else { Param0 = -1; Val0 = default; }
@@ -172,9 +183,10 @@ internal readonly struct LevelSubNode
         if (n > 2) { Param2 = levelParams[2].Value; Val2 = values[2]; } else { Param2 = -1; Val2 = default; }
     }
 #else
-    public LevelSubNode(NameId[] levelParams, uint levelListId)
+    public LevelSubNode(int id, int paramCount, uint levelListId)
     {
-        Params = levelParams;
+        _id = id;
+        ParamCount = paramCount;
         LevelListId = levelListId;
     }
 #endif
@@ -319,6 +331,14 @@ internal sealed partial class ValueStore
 
     public LevelSubNode[] Subs;
     public int SubCount;
+
+    // The parameters of each substitution, by its number. At least as long as Subs, and written only
+    // together with the entry there.
+    private NameId[][] _subParams = new NameId[512][];
+
+    /// <summary>The parameters that a substitution of this store gives values to.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal NameId[] ParamsOf(in LevelSubNode sub) => _subParams[sub.Id];
 
     // ---- non-small literals (BigInteger Nat or String) -------------------
 
@@ -976,7 +996,8 @@ internal sealed partial class ValueStore
             LevelListCount = 1;
             LevelPoolCount = 0;
 
-            Subs[0] = new LevelSubNode([], EmptyLevelList);
+            Subs[0] = new LevelSubNode(0, 0, EmptyLevelList);
+            _subParams[0] = [];
             SubCount = 1;
         }
         _levelsKept = false;
@@ -1157,6 +1178,7 @@ internal sealed partial class ValueStore
         {
             releasedBytes += (long)Subs.Length * 24 + (long)_subSlots.Length * 8;
             Subs = new LevelSubNode[512];
+            _subParams = new NameId[512][];
             _subSlots = new Slot[1_024];
         }
         if (_canonLocalSlots.Length > Math.Max(16_384, trimCap))
@@ -5823,7 +5845,7 @@ internal sealed partial class ValueStore
             Array.Resize(ref EnvPool, NextPoolCapacity(EnvPool.Length, (int)required));
 #endif
         }
-        slots.CopyTo(EnvPool.AsSpan(start, slots.Length));
+        slots.CopyWords(EnvPool.AsSpan(start, slots.Length));
         EnvPoolCount = (int)required;
         return start;
     }
@@ -5971,7 +5993,7 @@ internal sealed partial class ValueStore
                     LargePages.Resize(ref LevelListLen, next);
                 }
 
-                levels.CopyTo(LevelPool.AsSpan(start, len));
+                levels.CopyWords(LevelPool.AsSpan(start, len));
                 LevelPoolCount = (int)requiredPool;
                 LevelListCount = id + 1;
                 LevelListStart[id] = start;
@@ -6100,16 +6122,17 @@ internal sealed partial class ValueStore
                 int id = SubCount;
                 if (id >= Array.MaxLength)
                     throw StoreFull("level substitutions", Array.MaxLength);
-                if (id >= Subs.Length) Array.Resize(ref Subs, NextPoolCapacity(Subs.Length, id + 1));
+                if (id >= Subs.Length) GrowSubstitutions(id + 1);
+                _subParams[id] = levelParams;
                 SubCount = id + 1;
 #if DIESIS_V5
                 ReadOnlySpan<LevelId> levels = LevelListSpan(levelListId);
                 // Then it gives every term the value that the empty one gives, and
                 // what was found under either serves the other.
                 bool same = Shapes is { } checker && checker.StandForThemselves(levelParams, levels);
-                Subs[id] = new LevelSubNode(levelParams, levelListId, levels, same ? EmptySub : (uint)id);
+                Subs[id] = new LevelSubNode(id, levelParams, levelListId, levels, same ? EmptySub : (uint)id);
 #else
-                Subs[id] = new LevelSubNode(levelParams, levelListId);
+                Subs[id] = new LevelSubNode(id, levelParams.Length, levelListId);
 #endif
                 s.Epoch = epoch;
                 s.Hash = hash;
@@ -6126,7 +6149,7 @@ internal sealed partial class ValueStore
             {
                 ref readonly LevelSubNode existing = ref Subs[s.Id];
                 if (existing.LevelListId == levelListId
-                    && SameNames(existing.Params, levelParams))
+                    && SameNames(ParamsOf(in existing), levelParams))
 #if DIESIS_V5
                     return existing.Use;
 #else
@@ -6147,6 +6170,15 @@ internal sealed partial class ValueStore
         for (int i = 0; i < stored.Length; i++)
             if (stored[i].Value != wanted[i].Value) return false;
         return true;
+    }
+
+    // The names first: a failure between the two leaves an array that is longer than it has to be.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void GrowSubstitutions(int required)
+    {
+        int length = NextPoolCapacity(Subs.Length, required);
+        Array.Resize(ref _subParams, length);
+        LargePages.Resize(ref Subs, length);
     }
 
     private void GrowSubs()

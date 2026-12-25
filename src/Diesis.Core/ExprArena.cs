@@ -4015,7 +4015,7 @@ public sealed class ExprArena
         if (end > _levelPool.Length) Array.Resize(ref _levelPool, Grown(_levelPool.Length, end));
         if (_levelListsUsed == _levelLists.Length)
             Array.Resize(ref _levelLists, Grown(_levelLists.Length, _levelListsUsed + 1));
-        levels.CopyTo(_levelPool.AsSpan(start));
+        levels.CopyWords(_levelPool.AsSpan(start));
         _levelLists[_levelListsUsed++] = (uint)start | ((ulong)levels.Length << 32);
         _levelPoolUsed = end;
         SyncLowLevelLists();

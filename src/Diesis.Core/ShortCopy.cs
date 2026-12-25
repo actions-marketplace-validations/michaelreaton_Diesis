@@ -3,6 +3,7 @@
 
 using System;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 
 namespace Diesis;
@@ -50,4 +51,9 @@ internal static class ShortCopy
         }
         from.CopyTo(to);
     }
+
+    /// <summary>The same for a list of levels, each of them one word.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void CopyWords(this ReadOnlySpan<LevelId> from, Span<LevelId> to)
+        => MemoryMarshal.Cast<LevelId, uint>(from).CopyWords(MemoryMarshal.Cast<LevelId, uint>(to));
 }

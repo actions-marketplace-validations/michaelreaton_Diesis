@@ -2701,11 +2701,18 @@ public sealed class ExportReader
         text = text[(text.IndexOf((byte)'[') + 1)..];
         int length = text.IndexOf((byte)']') + 1;
         if (length is 0 or > 16) return;
-        Unsafe.SkipInit(out Inline16<byte> frame);
-        Span<byte> kept = frame;
-        kept.Clear();
-        text[..length].CopyTo(kept);
-        Vector128<byte> key = Vector128.Create((ReadOnlySpan<byte>)kept);
+        Vector128<byte> key;
+        if (text.Length >= Vector128<byte>.Count)
+            // The bytes behind the bracket do not belong to the levels.
+            key = Vector128.Create(text) & Vector128.LessThan(Vector128<byte>.Indices, Vector128.Create((byte)length));
+        else
+        {
+            Unsafe.SkipInit(out Inline16<byte> frame);
+            Span<byte> kept = frame;
+            kept.Clear();
+            text[..length].CopyTo(kept);
+            key = Vector128.Create((ReadOnlySpan<byte>)kept);
+        }
         _levelTexts[LevelText.SlotOf(key)] = new LevelText
         {
             Text = key,

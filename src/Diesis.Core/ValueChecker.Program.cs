@@ -1038,7 +1038,17 @@ internal sealed partial class ValueChecker
     }
 
     private uint AppendTeleArgOps(ulong slots, int count)
-        => (uint)AppendTeleArgOps(MemoryMarshal.AsBytes(new ReadOnlySpan<ulong>(in slots))[..count]);
+    {
+        int start = _teleArgOpCount;
+        // The room behind the last byte is free, so all eight go in at once and the next call writes over the rest.
+        if (_teleArgOps.Length - start >= sizeof(ulong))
+        {
+            MemoryMarshal.Write(_teleArgOps.AsSpan(start, sizeof(ulong)), in slots);
+            _teleArgOpCount = start + count;
+            return (uint)start;
+        }
+        return (uint)AppendTeleArgOps(MemoryMarshal.AsBytes(new ReadOnlySpan<ulong>(in slots))[..count]);
+    }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static uint ReadSlot(byte slot, ref uint origin)
@@ -1146,7 +1156,7 @@ internal sealed partial class ValueChecker
             ref uint regsBase = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(buf), tempBase);
             if (minRegs != 0)
             {
-                revEnv.Slice(revEnv.Length - minRegs, minRegs).CopyTo(buf.AsSpan(tempBase, minRegs));
+                revEnv.Slice(revEnv.Length - minRegs, minRegs).CopyWords(buf.AsSpan(tempBase, minRegs));
             }
             ref uint origin = ref Unsafe.Add(ref regsBase, minRegs);
             uint last = RunPlan(in plan, sub, ref origin);

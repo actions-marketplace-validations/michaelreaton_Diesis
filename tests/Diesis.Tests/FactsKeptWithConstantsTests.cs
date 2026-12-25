@@ -229,7 +229,7 @@ public sealed class FactsKeptWithConstantsTests
                     NameId named = names.Length <= 2 ? constant : w.N("of" + string.Join(' ', names.Select(n => n.Value)) + "for" + constant.Value);
                     uint sub = store.InternSubForConst(named, names, list);
                     LevelSubNode found = store.Subs[sub];
-                    Assert.Equal(names, found.Params);
+                    Assert.Equal(names, store.ParamsOf(in found));
                     Assert.Equal(list, found.LevelListId);
                     string key = string.Join(' ', names.Select(n => n.Value)) + " / " + list;
                     if (!known.TryAdd(key, sub)) Assert.Equal(known[key], sub);
@@ -256,7 +256,7 @@ public sealed class FactsKeptWithConstantsTests
                 foreach ((int name, uint list) in new[] { one, two })
                 {
                     LevelSubNode found = store.Subs[store.InternSubForConst(w.N("T"), [new NameId(name)], list)];
-                    Assert.Equal([new NameId(name)], found.Params);
+                    Assert.Equal([new NameId(name)], store.ParamsOf(in found));
                     Assert.Equal(list, found.LevelListId);
                     Assert.Equal((name, list), Shown(place));
                 }

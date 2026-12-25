@@ -1581,7 +1581,8 @@ internal sealed partial class ValueChecker
     // calls this before reading a shape.
     private void SyncShapeLoaded()
     {
-        _store.Shapes = this;
+        // Nearly always so already, and storing a reference costs a call.
+        if (!ReferenceEquals(_store.Shapes, this)) _store.Shapes = this;
         if (ReferenceEquals(_a.LoadedNodes, _shapeLoaded)) return;
         _shapeLoaded = _a.LoadedNodes;
         // A short session shares nothing by shape.

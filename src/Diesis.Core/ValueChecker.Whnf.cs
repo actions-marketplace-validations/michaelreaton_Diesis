@@ -1141,7 +1141,7 @@ internal sealed partial class ValueChecker
     {
         if (subId == ValueStore.EmptySub) return ValueStore.EmptySub;
         LevelSubNode sub = src.Subs[subId];
-        return dst.InternSub(sub.Params, CopyLevelListBetween(src, dst, sub.LevelListId));
+        return dst.InternSub(src.ParamsOf(in sub), CopyLevelListBetween(src, dst, sub.LevelListId));
     }
 
     private uint ApplySpineFromPool(uint fnVal, int spineStart, int spineLen)

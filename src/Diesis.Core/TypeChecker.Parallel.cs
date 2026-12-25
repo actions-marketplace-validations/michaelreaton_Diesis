@@ -777,14 +777,22 @@ public sealed partial class TypeChecker
         if (_isFork || _a.IsFrozen || _env.IsFrozen)
             throw new InvalidOperationException(
                 "Checks are confirmed on the checker that registered, once no fork is in use.");
-        foreach (ConstantInfo c in checkedByForks)
-        {
-            if (_checkState is null || c.Order < 0 || c.Order >= _checkState.Length
-                || _checkState[c.Order] != StateScheduled || !ReferenceEquals(_env.Find(c.Name), c))
-                throw new InvalidOperationException($"Constant #{c.Name.Value} was not scheduled for a check.");
-            _checkState[c.Order] = StateChecked;
-            UncheckedCount--;
-        }
+        // A round is a list, and asking one for each element through the interface costs more
+        // than what is done with it.
+        if (checkedByForks is List<ConstantInfo> round)
+            foreach (ConstantInfo c in System.Runtime.InteropServices.CollectionsMarshal.AsSpan(round)) ConfirmOne(c);
+        else
+            foreach (ConstantInfo c in checkedByForks) ConfirmOne(c);
+    }
+
+    private void ConfirmOne(ConstantInfo c)
+    {
+        byte[]? state = _checkState;
+        if (state is null || (uint)c.Order >= (uint)state.Length
+            || state[c.Order] != StateScheduled || !ReferenceEquals(_env.Find(c.Name), c))
+            throw new InvalidOperationException($"Constant #{c.Name.Value} was not scheduled for a check.");
+        state[c.Order] = StateChecked;
+        UncheckedCount--;
     }
 
     /// <summary>

@@ -566,10 +566,10 @@ public sealed class WideTermNamesTests
     {
         MethodInfo grow = typeof(ShapeNumbers).GetMethod("GrowWide", BindingFlags.Static | BindingFlags.NonPublic)!;
         var open = new ShapeNumbers.WideNames();
-        Assert.Equal(true, grow.Invoke(null, [open]));
+        Assert.Equal(true, grow.Invoke(null, [open, 2]));
         Assert.NotEmpty(open.Entries);
         var closed = new ShapeNumbers.WideNames { Closed = true };
-        Assert.Equal(false, grow.Invoke(null, [closed]));
+        Assert.Equal(false, grow.Invoke(null, [closed, 2]));
         Assert.Empty(closed.Entries);
     }
 }

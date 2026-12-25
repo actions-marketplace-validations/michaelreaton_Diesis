@@ -439,20 +439,30 @@ internal static class ShapeNumbers
 
     private const uint WidePlace = Named - 1;
 
-    // Room for a block more. Without it nothing is lost but time.
+    // Room for a block more. Without it nothing is lost but time. The first room is for half as many
+    // names as there are places to find them by, which a large file nearly needs: pages that nothing
+    // is written to take no memory, and each step on the way there copied all that was written so far.
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static bool GrowWide(WideNames wide)
+    private static bool GrowWide(WideNames wide, int places)
     {
         // After a block without names no later term may get one: its parts would point to no entry.
         if (wide.Closed) return false;
-        WideName[] next;
-        try { next = LargePages.AllocateUninitialized<WideName>((int)Math.Min(Array.MaxLength, Math.Max(4L * Block, wide.Entries.Length * 2L))); }
-        catch (OutOfMemoryException) { wide.Closed = true; return false; }
+        WideName[]? next = null;
+        long least = Math.Max(4L * Block, wide.Entries.Length * 2L);
+        if (wide.Entries.Length == 0 && places / 2 > least) next = RoomFor(places / 2);
+        next ??= RoomFor((int)Math.Min(Array.MaxLength, least));
+        if (next is null) { wide.Closed = true; return false; }
         wide.Entries.AsSpan(0, Math.Min(wide.Count, wide.Entries.Length)).CopyTo(next);
         next[0] = new WideName { Support = ulong.MaxValue, Name = Named };
         LargePages.Discard(wide.Entries);
         wide.Entries = next;
         return true;
+    }
+
+    private static WideName[]? RoomFor(int names)
+    {
+        try { return LargePages.AllocateUninitialized<WideName>(names); }
+        catch (OutOfMemoryException) { return null; }
     }
 
     private ref struct WideWork
@@ -479,7 +489,7 @@ internal static class ShapeNumbers
         }
         // The entries of this many terms have room, so more of them come in parts.
         for (; terms.Length - from > Block; from += Block) NameWide(terms[..(from + Block)], from, numbers, known);
-        if (names.Entries.Length - names.Count < Block && !GrowWide(names)) return;
+        if (names.Entries.Length - names.Count < Block && !GrowWide(names, known.WidePlaces.Length)) return;
         ref ulong words = ref MemoryMarshal.GetArrayDataReference(numbers);
         ref uint nodes = ref Unsafe.As<Node, uint>(ref MemoryMarshal.GetReference(terms));
         ref WideName wide = ref MemoryMarshal.GetArrayDataReference(names.Entries);
