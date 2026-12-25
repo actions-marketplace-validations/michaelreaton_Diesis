@@ -392,7 +392,8 @@ internal sealed partial class ValueChecker
     private bool TryWhnfStep(uint cur, out uint next)
     {
         Burn();
-        ref ValNode nodesRef = ref System.Runtime.InteropServices.MemoryMarshal.GetArrayDataReference(_store.Nodes);
+        ValueStore store = _store;
+        ref ValNode nodesRef = ref System.Runtime.InteropServices.MemoryMarshal.GetArrayDataReference(store.Nodes);
         ref ValNode n = ref Unsafe.Add(ref nodesRef, (nuint)cur);
         if (n.Kind != ValKind.NeuApp) return TryWhnfStepOther(cur, out next);
 
@@ -410,7 +411,7 @@ internal sealed partial class ValueChecker
             // Tested first: most steps unfold a definition.
             if (info.Kind is ConstantKind.Definition or ConstantKind.Theorem)
             {
-                if (_nat is not null && spineLen == 2 && IsAcceleratedNatOp(name)
+                if (spineLen == 2 && _nat is not null && IsAcceleratedNatOp(name)
                     && ReduceBinary(name, spineStart, out next))
                     return true;
                 uint delta = n.Memo.DeltaOrDomain;
@@ -423,7 +424,7 @@ internal sealed partial class ValueChecker
                     next = delta - 2;
                     return true;
                 }
-                if (!info.IsDeltaCandidate || _store.LevelListLen[hn.B] != info.LevelParams.Length)
+                if (!info.IsDeltaCandidate || store.LevelListLen[hn.B] != info.LevelParams.Length)
                 {
                     if (!_absentRead) n.Memo.DeltaOrDomain = 1;
                     next = cur;

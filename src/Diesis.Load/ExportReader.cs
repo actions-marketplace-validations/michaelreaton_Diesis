@@ -3976,6 +3976,7 @@ public sealed class ExportReader
     // one is, each 0 to 32. Every entry is a real layout, so a wrong place selects one that the
     // bytes then do not match.
     private static readonly NameNumber[] NameNumbers = MakeNameNumbers();
+    private readonly NameNumber[] _nameNumbers = NameNumbers;
 
     // Behind them in the same array, so that one pointer reaches both, are the prefixes.
     private const int NamePrefixesAt = 32 + 32 * 16 + 1;
@@ -4224,7 +4225,7 @@ public sealed class ExportReader
         bool kept = true;
         ref byte start = ref MemoryMarshal.GetArrayDataReference(buf);
         ref byte line = ref Unsafe.Add(ref start, pos);
-        ref NameNumber layouts = ref MemoryMarshal.GetArrayDataReference(NameNumbers);
+        ref NameNumber layouts = ref MemoryMarshal.GetArrayDataReference(_nameNumbers);
 
         while (true)
         {

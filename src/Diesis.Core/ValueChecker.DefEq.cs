@@ -1269,7 +1269,7 @@ internal sealed partial class ValueChecker
     }
 
 #if DIESIS_V5
-    // The first position before the last where two different constants are applied, or -1.
+    // The first position before the last where two different constants or applications appear, or -1.
     // Families can clash only from there on, and mostly there is no such position.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private int FirstOtherConstants(uint t, uint s, int start)
@@ -1285,18 +1285,21 @@ internal sealed partial class ValueChecker
             if (a == b) continue;
             ref readonly ValNode na = ref Unsafe.Add(ref nodes, (nuint)a);
             ref readonly ValNode nb = ref Unsafe.Add(ref nodes, (nuint)b);
-            if (na.Kind == ValKind.NeuApp && nb.Kind == ValKind.NeuApp && na.A != nb.A) return (int)i;
+            if ((na.Kind is ValKind.NeuApp or ValKind.NeuConst)
+                && (nb.Kind is ValKind.NeuApp or ValKind.NeuConst)
+                && (na.Kind != nb.Kind || na.A != nb.A))
+                return (int)i;
         }
         return -1;
     }
 
     /// <summary>
-    /// Whether two arguments at one position are applications of different inductive types,
+    /// Whether two arguments at one position are different inductive types (bare or applied),
     /// such as the two carriers of <c>toAddMonoid (A := Submodule R M) S</c> and
-    /// <c>toAddMonoid (A := AddSubgroup M) S'</c>. Neither side can reduce, neither is a proof
-    /// and neither has a structure or function type with an eta rule that could join them, so
-    /// comparing the pair always fails. Finding it first avoids comparing the arguments after
-    /// it, which is often costly because they have different types.
+    /// <c>toAddMonoid (A := AddSubgroup M) S'</c>, or <c>Nat</c> and <c>Fin n</c>. Neither side can
+    /// reduce, neither is a proof and neither has a structure or function type with an eta rule
+    /// that could join them, so comparing the pair always fails. Finding it first avoids comparing
+    /// the arguments after it, which is often costly because they have different types.
     /// </summary>
     private bool FamiliesClash(uint t, uint s, int start)
     {
@@ -1315,13 +1318,27 @@ internal sealed partial class ValueChecker
             if (a == b) continue;
             ref readonly ValNode na = ref Unsafe.Add(ref nodes, (nuint)a);
             ref readonly ValNode nb = ref Unsafe.Add(ref nodes, (nuint)b);
-            if (na.Kind != ValKind.NeuApp || nb.Kind != ValKind.NeuApp || na.A == nb.A) continue;
-            ref readonly ValNode ha = ref Unsafe.Add(ref nodes, (nuint)na.A);
-            ref readonly ValNode hb = ref Unsafe.Add(ref nodes, (nuint)nb.A);
+            uint ca, cb;
+            if (na.Kind == ValKind.NeuConst) ca = na.A;
+            else if (na.Kind == ValKind.NeuApp)
+            {
+                ref readonly ValNode ha = ref Unsafe.Add(ref nodes, (nuint)na.A);
+                if (ha.Kind != ValKind.NeuConst) continue;
+                ca = ha.A;
+            }
+            else continue;
+            if (nb.Kind == ValKind.NeuConst) cb = nb.A;
+            else if (nb.Kind == ValKind.NeuApp)
+            {
+                ref readonly ValNode hb = ref Unsafe.Add(ref nodes, (nuint)nb.A);
+                if (hb.Kind != ValKind.NeuConst) continue;
+                cb = hb.A;
+            }
+            else continue;
             // One inductive type at two universe lists is left to the ordinary comparison.
-            if (ha.Kind == ValKind.NeuConst && hb.Kind == ValKind.NeuConst && ha.A != hb.A
-                && FindConstant(new NameId((int)ha.A)) is { Kind: ConstantKind.Inductive }
-                && FindConstant(new NameId((int)hb.A)) is { Kind: ConstantKind.Inductive })
+            if (ca != cb
+                && FindConstant(new NameId((int)ca)) is { Kind: ConstantKind.Inductive }
+                && FindConstant(new NameId((int)cb)) is { Kind: ConstantKind.Inductive })
                 return true;
         }
 
@@ -1755,10 +1772,11 @@ internal sealed partial class ValueChecker
     // is a reduct like any other, and a comparison with it needs no further one.
     private uint FollowUntil(uint val, ConstantInfo? info, uint wanted, uint other)
     {
+        ValueStore store = _store;
         uint first = val;
         while (true)
         {
-            ref ValNode nodesBase = ref MemoryMarshal.GetArrayDataReference(_store.Nodes);
+            ref ValNode nodesBase = ref MemoryMarshal.GetArrayDataReference(store.Nodes);
             ref readonly ValNode n = ref Unsafe.Add(ref nodesBase, (nuint)val);
             if ((n.Kind != ValKind.NeuApp && n.Kind != ValKind.NeuProj) || val == wanted || val == other) break;
             ref readonly ValNode head = ref Unsafe.Add(ref nodesBase, (nuint)n.A);
@@ -1772,7 +1790,7 @@ internal sealed partial class ValueChecker
             }
             if (head.Kind != ValKind.NeuConst) break;
             info ??= FindConstant(new NameId((int)head.A));
-            if (info is null || !info.IsDeltaCandidate || _store.LevelListLen[head.B] != info.LevelParams.Length) break;
+            if (info is null || !info.IsDeltaCandidate || store.LevelListLen[head.B] != info.LevelParams.Length) break;
             int start = (int)n.B, rest = (int)n.C;
             ProjectionCode code = ProjectionOf(info);
             int arity = code.Arity;
@@ -1785,7 +1803,7 @@ internal sealed partial class ValueChecker
                 continue;
             }
             Burn();
-            uint source = _store.SpinePool[start + code.Source];
+            uint source = store.SpinePool[start + code.Source];
             NameId structure = code.Structure;
             uint index = code.Field;
             start += arity;
@@ -1794,19 +1812,19 @@ internal sealed partial class ValueChecker
             {
                 val = ApplySpineFromPool(end, start, rest);
                 // The end of a chain that is stuck at a projection stays stuck under arguments.
-                ref readonly ValNode en = ref _store.Nodes[end];
-                if (en.Kind == ValKind.NeuProj || (en.Kind == ValKind.NeuApp && _store.Nodes[en.A].Kind == ValKind.NeuProj)) break;
+                ref readonly ValNode en = ref store.Nodes[end];
+                if (en.Kind == ValKind.NeuProj || (en.Kind == ValKind.NeuApp && store.Nodes[en.A].Kind == ValKind.NeuProj)) break;
                 continue;
             }
             if (!ReadField(source, structure, index, out uint field))
-                field = _store.MkProj(structure, index, source);
+                field = store.MkProj(structure, index, source);
             val = rest == 0 ? field : ApplySpineFromPool(field, start, rest);
         }
         // Every reader of this memo may continue from any later reduct. Only the
         // unfolding loop needs the single step, and it takes that step afresh.
-        if (val != first && !_absentRead && _store.Nodes[first].Kind == ValKind.NeuApp
-            && _store.Nodes[_store.Nodes[first].A].Kind == ValKind.NeuConst)
-            _store.Nodes[first].Memo.DeltaOrDomain = val + 2;
+        if (val != first && !_absentRead && store.Nodes[first].Kind == ValKind.NeuApp
+            && store.Nodes[store.Nodes[first].A].Kind == ValKind.NeuConst)
+            store.Nodes[first].Memo.DeltaOrDomain = val + 2;
         return val;
     }
 #endif

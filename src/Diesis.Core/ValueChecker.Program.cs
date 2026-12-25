@@ -3604,9 +3604,84 @@ internal sealed partial class ValueChecker
         else
         {
             if (revEpoch == 0) revEpoch = NextRevEpoch();
+            if (operand - WrapperDomainBase < AppGeneralDomain - WrapperDomainBase)
+                domExpr = WrappedDomain((int)(operand - WrapperDomainBase), actualVal, domExpr);
             domVal = EvalRev(domExpr, registers, piSub, revEpoch);
         }
         ConvertArgument(actualVal, domVal, argExpr, index);
+    }
+
+    // Unwrap a wrapper domain (autoParam, optParam, outParam) before conversion only when
+    // Lean's own comparison would unfold the wrapper first: the wrapper is an Abbrev that
+    // returns one of its arguments, and the actual type is already in whnf_core and not an Abbrev.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private ExprId WrappedDomain(int wrapperIdx, uint actualVal, ExprId domExpr)
+    {
+        TeleWrapper w = _teleWrappers[wrapperIdx];
+        ref readonly ValNode actual = ref _store.Nodes[actualVal];
+        ValKind kind = actual.Kind;
+        if (kind == ValKind.NeuApp)
+        {
+            ref readonly ValNode head = ref _store.Nodes[actual.A];
+            if (head.Kind == ValKind.NeuConst)
+            {
+                if (head.A == (uint)w.NameRaw) return domExpr;
+                ConstantInfo? actInfo = FindConstant(new NameId((int)head.A));
+                if (actInfo is null) return domExpr;
+                ConstantKind ak = actInfo.Kind;
+                if (ak == ConstantKind.Definition)
+                {
+                    if (actInfo.Reducibility == ReducibilityKind.Abbrev
+                        || (_nat is not null && IsAcceleratedNatOp(actInfo.Name)))
+                        return domExpr;
+                }
+                else if (ak is not (ConstantKind.Inductive or ConstantKind.Constructor or ConstantKind.Axiom or ConstantKind.Theorem))
+                {
+                    return domExpr;
+                }
+            }
+            else if (head.Kind != ValKind.NeuLocal)
+            {
+                return domExpr;
+            }
+        }
+        else if (kind == ValKind.NeuConst)
+        {
+            if (actual.A == (uint)w.NameRaw) return domExpr;
+            ConstantInfo? actInfo = FindConstant(new NameId((int)actual.A));
+            if (actInfo is null) return domExpr;
+            ConstantKind ak = actInfo.Kind;
+            if (ak == ConstantKind.Definition)
+            {
+                if (actInfo.Reducibility == ReducibilityKind.Abbrev) return domExpr;
+            }
+            else if (ak is not (ConstantKind.Inductive or ConstantKind.Constructor or ConstantKind.Axiom or ConstantKind.Theorem))
+            {
+                return domExpr;
+            }
+        }
+        else if (kind is ValKind.NeuProj or ValKind.NeuMVar)
+        {
+            return domExpr;
+        }
+        return IsAbbrevWrapper(in w) ? w.InnerExpr : domExpr;
+    }
+
+    private bool IsAbbrevWrapper(in TeleWrapper w)
+    {
+        ref WrapperSlot slot = ref _wrapperSlots[(uint)w.NameRaw & WrapperCacheMask];
+        if (slot.Epoch != _envCacheEpoch || slot.NameRaw != w.NameRaw)
+        {
+            ConstantInfo? found = _env.Find(new NameId(w.NameRaw));
+            slot.Epoch = _envCacheEpoch;
+            slot.NameRaw = w.NameRaw;
+            slot.Definition = found;
+            slot.Arity = found is null ? 0 : WrapperShape(found, out slot.Pick);
+        }
+        return slot.Arity == w.Arity && slot.Pick == w.Pick
+            && FindConstant(new NameId(w.NameRaw)) is { Reducibility: ReducibilityKind.Abbrev } info
+            && ReferenceEquals(slot.Definition, info)
+            && _a.LevelList((int)_a[w.HeadExpr].B).Length == info.LevelParams.Length;
     }
 
     // Accept a flat application domain when the type already has the same

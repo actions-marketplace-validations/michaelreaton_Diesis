@@ -250,10 +250,14 @@ public sealed partial class TypeChecker
             return null;
         }
         if (_checkState is { } state && (uint)c.Order < (uint)state.Length && state[c.Order] > _readableState)
-            throw new InvalidOperationException(
-                $"Constant #{name.Value} is registered and has not been checked, and a check was about to read it.");
+            ThrowUnreadable(name);
         return c;
     }
+
+    [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+    private static void ThrowUnreadable(NameId name)
+        => throw new InvalidOperationException(
+            $"Constant #{name.Value} is registered and has not been checked, and a check was about to read it.");
 
     /// <summary>
     /// Sets a checker that is not a fork back to seeing the whole environment and trusting

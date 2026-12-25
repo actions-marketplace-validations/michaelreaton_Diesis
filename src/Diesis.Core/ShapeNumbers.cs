@@ -759,23 +759,52 @@ internal static class ShapeNumbers
             NamePast(ref nodes, (uint)id, ref node, ref wide, ref work);
             return;
         }
-        first = Bmi2.X64.ParallelBitExtract(first, own);
-        // The body reads no variable past the 64th, so what the last one of the binder would be in it is not there.
-        second = Bmi2.X64.ParallelBitExtract(second, own * 2 + 1);
-        uint name = (uint)id;
-        var search = new Search(other + one * 8);
-        for (uint term; (term = Next(ref search, (uint)id, ref work)) != 0;)
+        uint start = other + one * 8;
+        uint uid = (uint)id;
+        uint name = uid;
+        uint term = Unsafe.Add(ref work.Places, (nint)(start & work.LastPlace));
+        bool inWide = false;
+        if (term - 1 >= uid - 1)
+        {
+            ref uint held = ref Unsafe.Add(ref work.WidePlaces, (nint)(start & work.LastWide));
+            term = held;
+            if (term == 0)
+            {
+                held = uid;
+                goto EnterOther;
+            }
+            inWide = true;
+        }
+        bool haveRanks = false;
+        ulong firstRank = 0, secondRank = 0;
+        var search = new Search(start) { At = start + Stride, Left = WideSteps - 1, Wide = inWide };
+        while (true)
         {
             ref uint known = ref Unsafe.Add(ref nodes, (nint)term * 5);
-            if ((ushort)known != header
-                || PartOf(ref words, Unsafe.Add(ref known, 2), ref wide, out ulong support) != one
-                || PartOf(ref words, Unsafe.Add(ref known, 3), ref wide, out ulong support2) != other) continue;
-            ulong its = OwnOf(ref words, term, ref wide);
-            // A body past the 64th variable can be in a binder that is not, so it has to be told apart here.
-            if (support2 == ulong.MaxValue || Bmi2.X64.ParallelBitExtract(support, its) != first || Bmi2.X64.ParallelBitExtract(support2, its * 2 + 1) != second) continue;
-            name = NameAndRepeat(ref words, term, ref wide);
-            break;
+            if ((ushort)known == header
+                && PartOf(ref words, Unsafe.Add(ref known, 2), ref wide, out ulong support) == one
+                && PartOf(ref words, Unsafe.Add(ref known, 3), ref wide, out ulong support2) == other
+                && support2 != ulong.MaxValue)
+            {
+                if (!haveRanks)
+                {
+                    firstRank = Bmi2.X64.ParallelBitExtract(first, own);
+                    // The body reads no variable past the 64th, so what the last one of the binder would be in it is not there.
+                    secondRank = Bmi2.X64.ParallelBitExtract(second, own * 2 + 1);
+                    haveRanks = true;
+                }
+                ulong its = OwnOf(ref words, term, ref wide);
+                // A body past the 64th variable can be in a binder that is not, so it has to be told apart here.
+                if (Bmi2.X64.ParallelBitExtract(support, its) == firstRank
+                    && Bmi2.X64.ParallelBitExtract(support2, its * 2 + 1) == secondRank)
+                {
+                    name = NameAndRepeat(ref words, term, ref wide);
+                    break;
+                }
+            }
+            if ((term = Next(ref search, uid, ref work)) == 0) break;
         }
+        EnterOther:
         Enter(ref words, id, own, name, ref wide, ref work);
     }
 

@@ -2078,7 +2078,8 @@ internal sealed partial class ValueStore
         ref uint poolRef = ref MemoryMarshal.GetArrayDataReference(pool);
         var key = new SpineHash(head, total);
         int pStart = (int)p.B;
-        for (int i = 0; i < prefixLength; i++) key.Add(Unsafe.Add(ref poolRef, pStart + i));
+        ref uint srcRef = ref Unsafe.Add(ref poolRef, (nint)pStart);
+        for (nint i = 0, n = prefixLength; i < n; i++) key.Add(Unsafe.Add(ref srcRef, i));
         key.Add(arg0);
         uint hash = key.Finish();
         ValueSlot[] slots = _valSlots;
@@ -5830,7 +5831,7 @@ internal sealed partial class ValueStore
     private uint InternLevelList1Slow(LevelId level, ref MonoSlot fastSlot)
     {
         uint key = (uint)level.Value;
-        uint hash = Mix((0x9E3779B1u ^ key) * 0x85EBCA77u);
+        uint hash = BitOperations.Crc32C(0x9E3779B1u, key);
         uint mask = (uint)_lvlListSlots.Length - 1;
         uint slot = hash & mask;
         uint epoch = _levelEpoch;
@@ -5889,6 +5890,10 @@ internal sealed partial class ValueStore
         if (len == 1) return InternLevelList1(levels[0]);
 #endif
 
+#if DIESIS_V5
+        uint hash = unchecked((uint)len * 0x9E3779B1u);
+        foreach (LevelId level in levels) hash = BitOperations.Crc32C(hash, (uint)level.Value);
+#else
         uint h;
         unchecked
         {
@@ -5897,6 +5902,7 @@ internal sealed partial class ValueStore
                 h = (h ^ (uint)levels[i].Value) * 0x85EBCA77u;
         }
         uint hash = Mix(h);
+#endif
 
         uint mask = (uint)_lvlListSlots.Length - 1;
         uint slot = hash & mask;

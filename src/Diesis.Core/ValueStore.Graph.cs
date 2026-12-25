@@ -224,13 +224,14 @@ internal sealed partial class ValueStore
         {
             ref ulong lanes = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_pickedLanes), 256);
             ref uint block = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_flatPool), (nint)_flat.Top - 7);
-            do
+            while (true)
             {
                 uint set = (byte)near;
                 PickBlock(ref block, ref lanes, set, ref end);
                 end = ref Unsafe.Add(ref end, (nint)(uint)BitOperations.PopCount(set));
+                if ((near >>= 8) == 0) break;
                 block = ref Unsafe.Subtract(ref block, 8);
-            } while ((near >>= 8) != 0);
+            }
         }
         // Read again: a value kept over the loop above would need a saved register.
         int pushed = _flat.PushLen;
@@ -255,13 +256,14 @@ internal sealed partial class ValueStore
             if (first > EnvPool.Length - MaxCaptures) goto Other;
             ref uint held = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(EnvPool), (nint)first);
             ref ulong lanes = ref MemoryMarshal.GetArrayDataReference(_pickedLanes);
-            do
+            while (true)
             {
                 uint set = (byte)far;
                 PickBlock(ref held, ref lanes, set, ref end);
                 end = ref Unsafe.Add(ref end, (nint)(uint)BitOperations.PopCount(set));
+                if ((far >>= 8) == 0) break;
                 held = ref Unsafe.Add(ref held, 8);
-            } while ((far >>= 8) != 0);
+            }
         }
 
         ref uint staged = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_captures), (nint)_captureCount + 1);

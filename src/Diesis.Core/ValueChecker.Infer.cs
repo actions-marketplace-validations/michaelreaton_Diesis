@@ -758,10 +758,9 @@ internal sealed partial class ValueChecker
         ref readonly ValueStore.Closure entry = ref _store.Graph[closure];
 #if DIESIS_V5
         if (entry.Expr != expr.Value) _store.MarkCheckedOpen(expr);
-        else if (entry.CheckedType == 0 && (entry.Env & ValueStore.CaptureTag) != 0
-            && node.Tag == ExprKind.App && subId == ValueStore.EmptySub && _scratchDepth == 0
-            && expr.Value >= (uint)_shapeLoaded.Length)
-            ReuseRenamedApplication(expr, in node, closure, in entry);
+        else if (expr.Value >= (uint)_shapeLoaded.Length && entry.CheckedType == 0
+            && node.Tag == ExprKind.App && subId == ValueStore.EmptySub)
+            ReusedRenamedApplication(expr, in node, closure);
         if (entry.CheckedType != 0 && entry.MaxOrder < _visibleBelow
             && (UParamSetIsSubset(entry.Parameters, _currentUParamSetId)
                 || (subId == ValueStore.EmptySub && AdoptClosure(expr, closure))))
@@ -793,11 +792,20 @@ internal sealed partial class ValueChecker
         bool outerAbsent = _absentRead;
         _absentRead = false;
 #if DIESIS_V5
-        uint res = node.Tag != ExprKind.App || subId != ValueStore.EmptySub ? ValueStore.DummyVal : CheckedUnderOthers(expr, in node, envId, closure, in entry, demand);
-        if (res == ValueStore.DummyVal) res = node.Tag == ExprKind.App
-            ? InferApp(expr, in node, envId, subId, checkMode: true,
-                demand: demand && entry.ValuePlusOne == 0 ? closure : 0)
-            : InferCore(expr, envId, subId, checkMode: true);
+        uint res;
+        if (node.Tag == ExprKind.App)
+        {
+            if (subId == ValueStore.EmptySub && MayBeCheckedUnderOthers(in entry))
+            {
+                res = CheckedUnderOthers(expr, in node, envId, closure, in entry, demand);
+                if (res != ValueStore.DummyVal) goto Checked;
+            }
+            res = InferApp(expr, in node, envId, subId, checkMode: true,
+                demand: demand && entry.ValuePlusOne == 0 ? closure : 0);
+        }
+        else res = InferCore(expr, envId, subId, checkMode: true);
+
+    Checked:
 #elif DIESIS_V2
         uint res = demand && node.Tag == ExprKind.App && entry.ValuePlusOne == 0
             ? InferApp(expr, envId, subId, checkMode: true, demand: closure)

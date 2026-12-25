@@ -1332,10 +1332,12 @@ internal sealed partial class ValueChecker
     /// </summary>
     private bool MatchesValRev(uint actualVal, ExprId pattern, ReadOnlySpan<uint> revEnv, uint subId)
     {
+        ExprArena arena = _a;
+        ValueStore store = _store;
         while (true)
         {
-            ref readonly Node pn = ref _a[pattern];
-            ref readonly ValNode vn = ref _store.Nodes[actualVal];
+            ref readonly Node pn = ref arena[pattern];
+            ref readonly ValNode vn = ref store.Nodes[actualVal];
             switch (pn.Tag)
             {
                 case ExprKind.App:
@@ -1356,13 +1358,13 @@ internal sealed partial class ValueChecker
                     bool descend = false;
                     while (true)
                     {
-                        ref readonly Node wn = ref _a[walk];
+                        ref readonly Node wn = ref arena[walk];
                         if (wn.Tag != ExprKind.App) break;
                         if (pos == 0) return false;
-                        uint actual = _store.SpinePool[spineStart + --pos];
+                        uint actual = store.SpinePool[spineStart + --pos];
                         ExprId arg = new ExprId(wn.B);
-                        ref readonly Node child = ref _a[arg];
-                        if (child.Tag is ExprKind.App or ExprKind.Proj or ExprKind.ForallE)
+                        ref readonly Node child = ref arena[arg];
+                        if (child.Tag >= ExprKind.App && (child.Tag is ExprKind.App or ExprKind.Proj or ExprKind.ForallE))
                         {
                             if (descend) return false;
                             descend = true;

@@ -62,8 +62,8 @@ turns in a fixed order, so that a repeat gives the same count.
 
 | Workers | 1.7.0 | Now | Reduction |
 | --- | ---: | ---: | ---: |
-| One | 113.36 billion | 106.75 billion | 5.83% |
-| Eight, in turns | 107.40 billion | 101.24 billion | 5.73% |
+| One | 113.36 billion | 106.60 billion | 5.96% |
+| Eight, in turns | 107.40 billion | 101.11 billion | 5.85% |
 
 **Names of bound variables, 1.8%.** The kernel gives the copies of a term one number, so that work on one
 serves the others. Terms read from a file were copies only if the names written at their binders agreed too.
@@ -101,6 +101,13 @@ machine neither time nor memory changed measurably.
 
 **Parameters nobody reads, 0.30%.** `a ≤ b` is `LE.le α inst a b`, and `LE.le` only reads `inst`. The type `α`, often one full of
 instances, is no longer compared when both calls can be unfolded.
+
+**Different types seen sooner, 0.04%.** When two calls of one function have different inductive types at the same place, as
+`Nat` and `Fin n`, their arguments cannot all agree. This was seen for types with arguments and is now seen for those without too.
+Unfolding still decides whether the calls are equal.
+
+**Wrappers and small steps, 0.09%.** A domain such as `optParam α v` is compared as `α` at once where Lean unfolds the wrapper first,
+which holds when the wrapper is an abbreviation and the other type is not. The rest is shorter code for the same steps.
 
 **A repair, +0.004%.** If a declaration given in code brings a recursor that takes data out of a proof, every argument is
 compared from then on, as Lean does ([design.md](design.md)). No export of Lean 4.38 has one, so there it costs one test for each declaration.

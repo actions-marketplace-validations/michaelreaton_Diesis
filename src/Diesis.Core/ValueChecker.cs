@@ -1468,7 +1468,8 @@ internal sealed partial class ValueChecker
             return null;
         }
 
-        if (_checkState is { } state && (uint)c.Order < (uint)state.Length && state[c.Order] > _readableState)
+        int order = c.Order;
+        if (_checkState is { } state && (uint)order < (uint)state.Length && state[order] > _readableState)
 #if DIESIS_V5
             ThrowUnreadable(name);
 #else
@@ -1476,7 +1477,7 @@ internal sealed partial class ValueChecker
                 $"Constant #{name.Value} is registered and has not been checked, and a check was about to read it.");
 
 #endif
-        if (c.Order > _subtreeMaxOrder) _subtreeMaxOrder = c.Order;
+        if (order > _subtreeMaxOrder) _subtreeMaxOrder = order;
         return c;
     }
 
