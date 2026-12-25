@@ -579,7 +579,7 @@ internal sealed partial class ValueChecker
     [MethodImpl(MethodImplOptions.NoInlining)]
     private uint VerifyOpenAppNoDemandResolve(ExprId expr, in Node node, uint envId, ref ValueStore.ExactClosure exactSlot)
     {
-        int closure = DemandNode(expr, in node, envId, ValueStore.EmptySub, create: true);
+        int closure = DemandOpenApplication(expr, in node, envId);
         ValueStore store = _store;
         exactSlot = new ValueStore.ExactClosure { Expr = expr.Value, Env = envId, Epoch = store.Epoch, Closure = closure };
         ref readonly ValueStore.Closure entry = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(store.Graph), (nint)(uint)closure);
@@ -695,7 +695,7 @@ internal sealed partial class ValueChecker
     private uint VerifyOpenAppDemandResolve(ExprId expr, in Node node, uint envId, out uint available, ref ValueStore.ExactClosure exactSlot)
     {
         available = ValueStore.DummyVal;
-        int closure = DemandNode(expr, in node, envId, ValueStore.EmptySub, create: true);
+        int closure = DemandOpenApplication(expr, in node, envId);
         ValueStore store = _store;
         exactSlot = new ValueStore.ExactClosure { Expr = expr.Value, Env = envId, Epoch = store.Epoch, Closure = closure };
         ref readonly ValueStore.Closure entry = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(store.Graph), (nint)(uint)closure);
@@ -1465,6 +1465,7 @@ internal sealed partial class ValueChecker
     {
         internal ref Node Loaded;
         internal uint Root, RevEpoch, Head, Argument, Sub;
+        // The group is one more than its number. Zero, which it begins with, stands for none.
         internal int Demand, Frame, First, Group, Tele, Start, Arity, Count;
         internal nint Steps;
     }
@@ -1560,7 +1561,6 @@ internal sealed partial class ValueChecker
             kept.Count = count;
             int steps = count < arity ? count : arity;
             kept.Steps = steps;
-            kept.Group = -1;
             int start = kept.First;
             if (steps >= 5 && start == 0 && root.LooseBVars != 0 && _scratchDepth == 0 && _checkDeclaredLevels)
             {
@@ -1575,12 +1575,12 @@ internal sealed partial class ValueChecker
                 Unsafe.As<uint, Words>(ref Unsafe.Add(ref frame, 32)) = Unsafe.As<uint, Words>(ref regs);
                 int length = steps < Width ? steps : Width;
                 start = PrefixLength(group, kept.Start, length, MemoryMarshal.CreateSpan(ref regs, steps), envId, kept.Sub, typeof(TMode) == typeof(MaterializeMode));
-                if (start < length) kept.Group = group;
+                if (start < length) kept.Group = group + 1;
             }
             if (start < steps)
                 CheckArguments<TMode, TSyntax>(ref regs, start, envId, ref kept);
-            if (kept.Group >= 0 && !_absentRead)
-                PublishPrefix(kept.Group, kept.Start, (int)kept.Steps < Width ? (int)kept.Steps : Width, in Unsafe.As<uint, Words>(ref Unsafe.Add(ref regs, kept.Count)),
+            if (kept.Group != 0 && !_absentRead)
+                PublishPrefix(kept.Group - 1, kept.Start, (int)kept.Steps < Width ? (int)kept.Steps : Width, in Unsafe.As<uint, Words>(ref Unsafe.Add(ref regs, kept.Count)),
                     MemoryMarshal.CreateReadOnlySpan(ref regs, (int)kept.Steps), envId, kept.Sub);
 
             // Checking the arguments may have moved the table. The start and the
@@ -1957,7 +1957,7 @@ internal sealed partial class ValueChecker
     private int CheckedClosure(ExprId arg, in Node node, uint envId)
     {
         int closure = _store.ExactClosureFor(arg, envId);
-        return closure != 0 ? closure : DemandNode(arg, in node, envId, ValueStore.EmptySub, create: true);
+        return closure != 0 ? closure : DemandOpenApplication(arg, in node, envId);
     }
 
     // The same for types that are only read, and for checks under a level

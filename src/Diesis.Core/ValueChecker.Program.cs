@@ -754,26 +754,27 @@ internal sealed partial class ValueChecker
         ulong slots = 0;
         uint pending = 0;
         int argCount = 0;
-        uint head;
+        uint below = (byte)level;
+        // An application records the head of its spine, so the loop need not keep the last term.
+        uint head = node.C;
         ref uint waiting = ref Unsafe.Add(ref c.Waiting, c.WaitingTop);
         while (true)
         {
-            uint argument = node.B;
-            ref readonly Node arg = ref PlanNode<T>(ref loaded, c.Arena, argument);
+            ref readonly Node arg = ref PlanNode<T>(ref loaded, c.Arena, node.B);
             slots <<= 8;
             pending <<= 1;
             argCount++;
-            uint register = arg.A - (uint)(byte)level;
+            uint register = arg.A - below;
             if (arg.Tag == ExprKind.BVar && register < TeleTempBase)
-                slots |= (byte)~register;
+                // The low byte is empty and the register is below 128, so this puts its complement there.
+                slots = slots + byte.MaxValue - register;
             else
             {
                 pending |= 1;
-                waiting = argument;
+                waiting = node.B;
                 waiting = ref Unsafe.Add(ref waiting, 1);
             }
-            head = node.A;
-            node = ref PlanNode<T>(ref loaded, c.Arena, head);
+            node = ref PlanNode<T>(ref loaded, c.Arena, node.A);
             if (node.Tag != ExprKind.App) break;
             if (argCount == PlanArity)
             {

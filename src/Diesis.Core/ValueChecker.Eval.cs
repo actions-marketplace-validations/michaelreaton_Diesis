@@ -2436,7 +2436,7 @@ internal sealed partial class ValueChecker
             int made;
             if (effSub == ValueStore.EmptySub)
             {
-                made = DemandNode(expr, in node, envId, ValueStore.EmptySub, create: true);
+                made = DemandOpenApplication(expr, in node, envId);
                 _store.RememberExactClosure(expr, envId, made);
             }
             else made = DemandEnvironment(expr, in node, envId, effSub, create: true);

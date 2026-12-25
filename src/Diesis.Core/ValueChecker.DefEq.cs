@@ -102,8 +102,9 @@ internal sealed partial class ValueChecker
             else if (!_eagerReduce)
             {
                 ref ValNode nodesBase = ref MemoryMarshal.GetArrayDataReference(store.Nodes);
-                if (Unsafe.Add(ref nodesBase, (nuint)t).Kind != ValKind.Lam
-                    && Unsafe.Add(ref nodesBase, (nuint)s).Kind != ValKind.Lam)
+                // Another conversion than in the comparison, so that its place is not kept over all calls for this.
+                if (Unsafe.Add(ref nodesBase, (nint)(int)t).Kind != ValKind.Lam
+                    && Unsafe.Add(ref nodesBase, (nint)(int)s).Kind != ValKind.Lam)
                 {
                     // Nested speculation restores its deadline in finally. Only
                     // a failed comparison needs to retain this distinction.

@@ -4,6 +4,7 @@
 #if DIESIS_GRAPH
 using System;
 #if DIESIS_V5
+using System.Diagnostics;
 using System.Numerics;
 #endif
 using System.Runtime.CompilerServices;
@@ -1210,6 +1211,56 @@ internal sealed partial class ValueChecker
 #if DIESIS_V5
         => DemandNode(expr, in _a[expr], env, sub, create);
 
+    // The values of a term that has only one or two, which are then its key themselves.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private bool TryFewValues(in Node syntax, uint env, out uint capEnv, out uint capSub)
+    {
+        capEnv = 0;
+        capSub = 0;
+        if ((syntax.Flags & ExprTraits.InlineSupportOverflow) == 0)
+        {
+            uint mask = (uint)syntax.Flags >> 4;
+            if (mask != 0)
+            {
+                uint rem = mask & (mask - 1);
+                if ((rem & (rem - 1)) == 0)
+                {
+                    uint last = syntax.LooseBVars - 1;
+                    if (rem == 0)
+                    {
+                        long a = _store.TryEnvLookupPacked(env, last);
+                        if (a >= 0) { capEnv = (uint)a | ValueStore.CaptureTag; capSub = (uint)a; return true; }
+                    }
+                    else
+                    {
+                        uint first = (uint)BitOperations.TrailingZeroCount(mask);
+                        long pair = _store.TryEnvLookup2Packed(env, first, last);
+                        if (pair >= 0) { capEnv = (uint)pair | ValueStore.CaptureTag; capSub = (uint)(pair >> 32); return true; }
+                    }
+                }
+            }
+        }
+        else
+        {
+            uint code = ((uint)syntax.Flags >> 5) & 31u;
+            if (code < ExprArena.OverflowCaptureMany)
+            {
+                uint last = syntax.LooseBVars - 1;
+                if (code == ExprArena.OverflowCaptureSingle)
+                {
+                    long a = _store.TryEnvLookupPacked(env, last);
+                    if (a >= 0) { capEnv = (uint)a | ValueStore.CaptureTag; capSub = (uint)a; return true; }
+                }
+                else
+                {
+                    long pair = _store.TryEnvLookup2Packed(env, code, last);
+                    if (pair >= 0) { capEnv = (uint)pair | ValueStore.CaptureTag; capSub = (uint)(pair >> 32); return true; }
+                }
+            }
+        }
+        return false;
+    }
+
     // An open node carries both a delayed computation and its independent
     // judgment. Resolve the existing handle before allocating or rehashing.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -1219,51 +1270,7 @@ internal sealed partial class ValueChecker
         // binders can leave conservative bits even when LooseBVars is small.
         if (sub == ValueStore.EmptySub)
         {
-            uint capEnv = 0;
-            uint capSub = 0;
-            bool captured = false;
-            if ((syntax.Flags & ExprTraits.InlineSupportOverflow) == 0)
-            {
-                uint mask = (uint)syntax.Flags >> 4;
-                if (mask != 0)
-                {
-                    uint rem = mask & (mask - 1);
-                    if ((rem & (rem - 1)) == 0)
-                    {
-                        uint last = syntax.LooseBVars - 1;
-                        if (rem == 0)
-                        {
-                            long a = _store.TryEnvLookupPacked(env, last);
-                            if (a >= 0) { capEnv = (uint)a | ValueStore.CaptureTag; capSub = (uint)a; captured = true; }
-                        }
-                        else
-                        {
-                            uint first = (uint)BitOperations.TrailingZeroCount(mask);
-                            long pair = _store.TryEnvLookup2Packed(env, first, last);
-                            if (pair >= 0) { capEnv = (uint)pair | ValueStore.CaptureTag; capSub = (uint)(pair >> 32); captured = true; }
-                        }
-                    }
-                }
-            }
-            else
-            {
-                uint code = ((uint)syntax.Flags >> 5) & 31u;
-                if (code < ExprArena.OverflowCaptureMany)
-                {
-                    uint last = syntax.LooseBVars - 1;
-                    if (code == ExprArena.OverflowCaptureSingle)
-                    {
-                        long a = _store.TryEnvLookupPacked(env, last);
-                        if (a >= 0) { capEnv = (uint)a | ValueStore.CaptureTag; capSub = (uint)a; captured = true; }
-                    }
-                    else
-                    {
-                        long pair = _store.TryEnvLookup2Packed(env, code, last);
-                        if (pair >= 0) { capEnv = (uint)pair | ValueStore.CaptureTag; capSub = (uint)(pair >> 32); captured = true; }
-                    }
-                }
-            }
-            if (captured)
+            if (TryFewValues(in syntax, env, out uint capEnv, out uint capSub))
             {
                 // Nearly every term was numbered. The others get a call of their own, so
                 // that the captured values stay in registers here.
@@ -1293,6 +1300,89 @@ internal sealed partial class ValueChecker
             if (id >= 0) return id;
         }
         return DemandEnvironment(expr, in syntax, env, sub, create);
+    }
+
+    // The same for an application with loose variables and without a substitution, which most
+    // requests are for. Nearly every one was numbered, and then a single word holds both its
+    // name and its variables. Nothing of the term itself is read.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private int DemandOpenApplication(ExprId expr, in Node syntax, uint env)
+    {
+        Debug.Assert(syntax.Tag == ExprKind.App && syntax.LooseBVars != 0);
+        ulong[] numbers = _shapeNumbers;
+        if (expr.Value >= (uint)numbers.Length)
+        {
+            // Not numbered, as in every small file. The name is found on demand.
+            if (HasFewValues(in syntax)) return DemandNewApplication(expr, in syntax, env);
+            ref readonly ShapeMemo m = ref ShapeMemoSlot(expr.Value);
+            if (m.Expr != expr.Value || m.Support == 0) return DemandCaptures(expr, in syntax, env, create: true);
+            int id = _store.FindOrAddCaptured(m.Rep, env, m.Support, create: true);
+            return id >= 0 ? id : DemandEnvironment(expr, in syntax, env, ValueStore.EmptySub, create: true);
+        }
+        ulong number = Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(numbers), (nint)expr.Value);
+        if ((long)number < 0) return DemandOtherApplication(expr, in syntax, env);
+        ulong support = number >> 32;
+        ulong rest = support & (support - 1);
+        if ((rest & (rest - 1)) == 0)
+        {
+            // One or two values are the key themselves. Only the name is kept over the calls here.
+            uint name = (uint)number & ShapeNumbers.Name;
+            uint first = (uint)BitOperations.TrailingZeroCount(support);
+            if (rest == 0)
+            {
+                long only = _store.TryEnvLookupPacked(env, first);
+                if (only >= 0) return _store.FindOrAddClosureNoRecent(new ExprId(name), (uint)only | ValueStore.CaptureTag, (uint)only);
+            }
+            else
+            {
+                long pair = _store.TryEnvLookup2Packed(env, first, (uint)BitOperations.TrailingZeroCount(rest));
+                if (pair >= 0) return _store.FindOrAddClosureNoRecent(new ExprId(name), (uint)pair | ValueStore.CaptureTag, (uint)(pair >> 32));
+            }
+        }
+        // The values of a term that has no copy need not be read to find another one.
+        else if ((uint)number != expr.Value)
+        {
+            int known = _store.FindOrAddCaptured((uint)number & ShapeNumbers.Name, env, support, create: true);
+            if (known >= 0) return known;
+        }
+        return DemandEnvironment(expr, in syntax, env, ValueStore.EmptySub, create: true);
+    }
+
+    // An application past the thirtieth variable. Most have a name in the other table
+    // and more than two values. They go on by a jump, which NoInlining would forbid.
+    private int DemandOtherApplication(ExprId expr, in Node syntax, uint env)
+    {
+        ulong number = _shapeNumbers[expr.Value];
+        if ((long)number < 0 && HasWideName(number))
+        {
+            ulong rest = _wideNames.Entries[(int)((uint)number & (ShapeNumbers.Named - 1))].Support;
+            rest &= rest - 1;
+            if ((rest & (rest - 1)) != 0) return DemandCaptures(expr, in syntax, env, create: true);
+        }
+        return DemandAnyApplication(expr, in syntax, env);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private int DemandAnyApplication(ExprId expr, in Node syntax, uint env)
+        => DemandNode(expr, in syntax, env, ValueStore.EmptySub, create: true);
+
+    // Whether the term has one or two variables, which TryFewValues then looks up.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool HasFewValues(in Node syntax)
+    {
+        uint flags = (uint)syntax.Flags;
+        if ((syntax.Flags & ExprTraits.InlineSupportOverflow) != 0) return ((flags >> 5) & 31u) < ExprArena.OverflowCaptureMany;
+        uint mask = flags >> 4;
+        uint rest = mask & (mask - 1);
+        return mask != 0 && (rest & (rest - 1)) == 0;
+    }
+
+    private int DemandNewApplication(ExprId expr, in Node syntax, uint env)
+    {
+        if (!TryFewValues(in syntax, env, out uint capEnv, out uint capSub)) return DemandAnyApplication(expr, in syntax, env);
+        ref readonly ShapeMemo m = ref ShapeMemoSlot(expr.Value);
+        ExprId key = m.Expr == expr.Value ? new ExprId(m.Rep) : ShapeOfFirst(expr, in syntax);
+        return _store.FindOrAddClosureNoRecent(key, capEnv, capSub);
     }
 
     // The node of a term with one or two captured values, whose shape has to be found first.
