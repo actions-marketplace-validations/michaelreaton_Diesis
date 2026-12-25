@@ -46,7 +46,7 @@ internal sealed partial class ValueChecker
                 // A reduced application may have a different head. Reuse
                 // the visible declaration only for the original value.
                 delta = r == val && headInfo is not null
-                    ? headInfo.IsDeltaCandidate && TakesLevels(headInfo, _store.Nodes[node.A].B)
+                    ? headInfo.IsDeltaCandidate && TakesLevels(headInfo, in _store.Nodes[node.A])
                         ? headInfo : null
                     : DeltaTarget(r);
                 return r;
@@ -261,6 +261,11 @@ internal sealed partial class ValueChecker
     private bool TakesLevels(ConstantInfo info, uint levels)
         => _checkDeclaredLevels || info.LevelParams.Length == _store.LevelListLen[levels];
 
+    // The same for the value at the head. Its levels are read only where they are counted.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private bool TakesLevels(ConstantInfo info, in ValNode head)
+        => _checkDeclaredLevels || TakesLevels(info, head.B);
+
     private uint ReduceValue(uint val)
     {
 #if !DIESIS_V5
@@ -431,7 +436,7 @@ internal sealed partial class ValueChecker
                     next = delta - 2;
                     return true;
                 }
-                if (!info.IsDeltaCandidate || !TakesLevels(info, hn.B))
+                if (!info.IsDeltaCandidate || !TakesLevels(info, in hn))
                 {
                     if (!_absentRead) n.Memo.DeltaOrDomain = 1;
                     next = cur;
@@ -546,7 +551,7 @@ internal sealed partial class ValueChecker
                     return true;
                 }
                 ConstantInfo? info = FindConstant(new NameId((int)n.A));
-                if (info is null || !info.IsDeltaCandidate || !TakesLevels(info, n.B))
+                if (info is null || !info.IsDeltaCandidate || !TakesLevels(info, in n))
                 {
                     if (!_absentRead) n.Memo.DeltaOrDomain = 1;
                     next = cur;
@@ -1774,7 +1779,7 @@ internal sealed partial class ValueChecker
                 if (!isApp && node.Kind != ValKind.NeuConst) break;
                 ref readonly ValNode head = ref Unsafe.Add(ref nodesRef, (nuint)(isApp ? node.A : cur));
                 ConstantInfo? info = head.Kind == ValKind.NeuConst ? FindConstant(new NameId((int)head.A)) : null;
-                if (info is null || !info.IsDeltaCandidate || !TakesLevels(info, head.B))
+                if (info is null || !info.IsDeltaCandidate || !TakesLevels(info, in head))
                 {
                     if (info is { Kind: ConstantKind.Constructor } && (_nat is null || info.Name != _nat.Succ)
                         && TryConstructorFieldMatch(info.Name, isApp ? (int)node.B : 0, isApp ? (int)node.C : 0, structure, field, out view.Value))
@@ -2131,7 +2136,7 @@ internal sealed partial class ValueChecker
                 ConstantInfo? nextInfo = FindConstant(new NameId((int)hn.A));
                 if (nextInfo is null || !nextInfo.IsDeltaCandidate
                     || (!fuseFull && nextInfo.Reducibility != ReducibilityKind.Abbrev)
-                    || !TakesLevels(nextInfo, hn.B))
+                    || !TakesLevels(nextInfo, in hn))
                     break;
 
                 int combined = fLen + rest;

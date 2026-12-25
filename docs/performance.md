@@ -62,8 +62,8 @@ turns in a fixed order, so that a repeat gives the same count.
 
 | Workers | 1.7.0 | Now | Reduction |
 | --- | ---: | ---: | ---: |
-| One | 113.36 billion | 102.68 billion | 9.42% |
-| Eight, in turns | 107.40 billion | 97.48 billion | 9.24% |
+| One | 113.36 billion | 102.42 billion | 9.65% |
+| Eight, in turns | 107.40 billion | 97.25 billion | 9.45% |
 
 **Names of bound variables, 1.8%.** The kernel gives the copies of a term one number, so that work on one
 serves the others. Terms read from a file were copies only if the names written at their binders agreed too.
@@ -193,6 +193,11 @@ Each part was counted alone, with one worker, against 1.7.0:
   cleared at every entry. Terms without variables have a method of their own.
 
 These four ask the same questions in the same order as before, and keep no result that was not kept before.
+
+**Nothing fetched before the test that makes it needless, 0.25%.** A count of every instruction and of how often its result is read
+showed values that were worked out and then not used: the place of a binder whose domain does not read it, the levels of a head
+that has none, the register of an argument before its kind is known. They are now worked out where they are read. No comparison
+is added, left out or moved.
 
 ## Diesis 1.7.0
 

@@ -1303,16 +1303,25 @@ internal static class ShapeNumbers
                 function = Bmi2.X64.ParallelBitExtract(function, mask);
                 argument = Bmi2.X64.ParallelBitExtract(argument, mask);
                 nint term = TermAt(ref places, at);
+                // Seven in ten end at the first place. The steps are counted from there on only.
+                if (IsApp(term, function, argument, ref nodes, ref words))
+                {
+                    Repeat(term, ref words);
+                    Put(ref words, id, term);
+                    if (++id != extent.Count) continue;
+                    return;
+                }
                 int left = MostSteps;
-                while (!IsApp(term, function, argument, ref nodes, ref words))
+                nint later;
+                do
                 {
                     at = PlaceAfter(at, ref extent);
                     if (--left == 0) goto Named;
-                    term = (nint)Unsafe.Add(ref places, at);
-                    if (term == 0) goto New;
-                }
-                Repeat(term, ref words);
-                Put(ref words, id, term);
+                    later = (nint)Unsafe.Add(ref places, at);
+                    if (later == 0) goto New;
+                } while (!IsApp(later, function, argument, ref nodes, ref words));
+                Repeat(later, ref words);
+                Put(ref words, id, later);
                 goto next;
 
                 New:

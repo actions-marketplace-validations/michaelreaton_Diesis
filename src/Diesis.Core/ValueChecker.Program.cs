@@ -764,10 +764,9 @@ internal sealed partial class ValueChecker
             slots <<= 8;
             pending <<= 1;
             argCount++;
-            uint register = arg.A - below;
-            if (arg.Tag == ExprKind.BVar && register < TeleTempBase)
+            if (arg.Tag == ExprKind.BVar && arg.A - below < TeleTempBase)
                 // The low byte is empty and the register is below 128, so this puts its complement there.
-                slots = slots + byte.MaxValue - register;
+                slots = slots + byte.MaxValue - (arg.A - below);
             else
             {
                 pending |= 1;
@@ -1015,13 +1014,12 @@ internal sealed partial class ValueChecker
             return ref c.Ops;
         }
         c.TempCount = index + 1;
-        ulong key = ulong.MaxValue;
         if (c.LetCount == 0)
         {
-            key = PlanKey(expr, level);
+            Unsafe.Add(ref c.Seen, index) = PlanKey(expr, level);
             c.SeenBloom |= 1UL << (int)((expr * 0x9E3779B1u) >> 26);
         }
-        Unsafe.Add(ref c.Seen, index) = key;
+        else Unsafe.Add(ref c.Seen, index) = ulong.MaxValue;
         return ref Unsafe.Add(ref c.Ops, index);
     }
 
@@ -2268,9 +2266,10 @@ internal sealed partial class ValueChecker
     private bool IsSuccessor(uint actual, LevelId level)
         => _lv.IsSuccOf(new LevelId((int)actual), level) || SortLevelIsNormal(actual, _lv.Succ(level));
 
-    // Domains that are a sort or a constant without levels.
+    // Domains that are a sort or a constant without levels. Few of them read the binder, so its place is
+    // worked out there.
     [MethodImpl(NativeCode.InlineOnlyThere)]
-    private bool MatchesLeafDomain(uint operand, in TelescopeBinder binder, uint actual, uint sub)
+    private bool MatchesLeafDomain(uint operand, ref TelescopeBinder binders, nint i, uint actual, uint sub)
     {
         ref readonly ValNode value = ref _store.Nodes[actual];
         // Three in four are a sort at a parameter, or at its successor.
@@ -2278,14 +2277,14 @@ internal sealed partial class ValueChecker
         {
             if (value.Kind != ValKind.Sort) return false;
             if (sub == ValueStore.EmptySub)
-                return value.A == _a[binder.Domain].A;
+                return value.A == _a[Unsafe.Add(ref binders, i).Domain].A;
             int pName = (int)(operand & SortPayloadMask);
             ref readonly LevelSubNode s = ref _store.Subs[sub];
             LevelId ev;
             if (s.Param0 == pName) ev = s.Val0;
             else if (s.Param1 == pName) ev = s.Val1;
             else if (s.Param2 == pName) ev = s.Val2;
-            else return MatchesSortLevelSlow(value.A, binder.Domain, sub);
+            else return MatchesSortLevelSlow(value.A, Unsafe.Add(ref binders, i).Domain, sub);
             return operand >= SortSuccParamDomain
                 ? _lv.IsEarlySuccOf(new LevelId((int)value.A), ev) || IsSuccessor(value.A, ev)
                 : value.A == (uint)ev.Value;
@@ -2305,7 +2304,7 @@ internal sealed partial class ValueChecker
     {
         uint operand = binder.Operand;
         bool matched = operand >= SortDomain
-            ? MatchesLeafDomain(operand, in binder, actual, piSub)
+            ? MatchesLeafDomain(operand, ref binder, 0, actual, piSub)
             : operand - AppDomainBase < PatDomainBase - AppDomainBase
                 ? MatchBinderApp(binderIdx, (int)(operand - AppDomainBase), actual, arg, prior, piSub)
                 : MatchBinderGeneral(binderIdx, binder, actual, arg, prior, piSub);

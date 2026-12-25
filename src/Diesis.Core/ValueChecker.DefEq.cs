@@ -181,8 +181,9 @@ internal sealed partial class ValueChecker
         // the calls that the others need, so the common way writes nothing to the stack.
         if (left.Kind != ValKind.NeuApp || right.Kind != ValKind.NeuApp)
         {
-            ValKind leftKind = Unsafe.Add(ref nodesBase0, (nuint)t).Kind;
-            ValKind rightKind = Unsafe.Add(ref nodesBase0, (nuint)s).Kind;
+            // Another conversion than above, so that no place is kept for this seldom way.
+            ValKind leftKind = Unsafe.Add(ref nodesBase0, (nint)(int)t).Kind;
+            ValKind rightKind = Unsafe.Add(ref nodesBase0, (nint)(int)s).Kind;
             // QuickIsDefEq only applies when both values have non-neutral kinds (Sort..ForallLam <= 7).
             if (((byte)leftKind | (byte)rightKind) <= (byte)ValKind.ForallLam)
             {
@@ -205,8 +206,8 @@ internal sealed partial class ValueChecker
 
             // Read again, for what ran before can have moved the values.
             nodesBase0 = ref MemoryMarshal.GetArrayDataReference(_store.Nodes);
-            ref readonly ValNode first = ref Unsafe.Add(ref nodesBase0, (nuint)t);
-            ref readonly ValNode second = ref Unsafe.Add(ref nodesBase0, (nuint)s);
+            ref readonly ValNode first = ref Unsafe.Add(ref nodesBase0, (nint)(int)t);
+            ref readonly ValNode second = ref Unsafe.Add(ref nodesBase0, (nint)(int)s);
             uint known = first.Memo.Whnf;
             if (known != 0 && known == second.Memo.Whnf)
             {
@@ -258,7 +259,7 @@ internal sealed partial class ValueChecker
                 ConstantInfo? info = FindConstant(new NameId((int)head.A));
                 if (info is not null)
                 {
-                    if (TakesLevels(info, head.B))
+                    if (TakesLevels(info, in head))
                     {
                         if (info.IsDeltaCandidate)
                         {
@@ -266,7 +267,7 @@ internal sealed partial class ValueChecker
                             // Zero and one encode missing and blocked steps. Successful
                             // conversions through a third term need not be transitive.
                             uint delta = left.Memo.DeltaOrDomain;
-                            if (delta >= 2 && delta == right.Memo.DeltaOrDomain)
+                            if (delta >= 2 && delta == _store.Nodes[s].Memo.DeltaOrDomain)
                             {
                                 Verdict met = EqualBelow(t, s);
                                 if (Settles(met)) return met == Verdict.Equal;
@@ -388,7 +389,7 @@ internal sealed partial class ValueChecker
         ConstantInfo? leftInfo = knownSameDelta;
         ConstantInfo? rightInfo = knownSameDelta;
         bool follow = _followDepth < FollowLimit;
-        bool chainLeft = false, chainRight = false;
+        bool chainLeft, chainRight;
         if (follow)
         {
             // A side that starts no chain is its own end and needs no walk.
@@ -414,11 +415,15 @@ internal sealed partial class ValueChecker
                 chainLeft = chainRight = false;
             }
         }
-        else if (leftKind == ValKind.NeuApp && rightKind == ValKind.NeuApp && left.A != right.A
-            && HeadConstant(left.A) is { } leftHead && HeadConstant(right.A) is { } rightHead
-            && (leftHead.Kind == ConstantKind.Recursor) != (rightHead.Kind == ConstantKind.Recursor)
-            && UnfoldsToRecursor(t, s, leftHead, rightHead) && EqualBelow(t, s) is var unfolded && Settles(unfolded))
-            return unfolded == Verdict.Equal;
+        else
+        {
+            chainLeft = chainRight = false;
+            if (leftKind == ValKind.NeuApp && rightKind == ValKind.NeuApp && left.A != right.A
+                && HeadConstant(left.A) is { } leftHead && HeadConstant(right.A) is { } rightHead
+                && (leftHead.Kind == ConstantKind.Recursor) != (rightHead.Kind == ConstantKind.Recursor)
+                && UnfoldsToRecursor(t, s, leftHead, rightHead) && EqualBelow(t, s) is var unfolded && Settles(unfolded))
+                return unfolded == Verdict.Equal;
+        }
 #endif
         if (LeanProfile.EarlyProofIrrelevance)
         {
@@ -744,7 +749,7 @@ internal sealed partial class ValueChecker
         ref ValNode nodesBase = ref MemoryMarshal.GetArrayDataReference(_store.Nodes);
         ref readonly ValNode app = ref Unsafe.Add(ref nodesBase, (nuint)call);
         ref readonly ValNode head = ref Unsafe.Add(ref nodesBase, (nuint)app.A);
-        if (!info.IsDeltaCandidate || !TakesLevels(info, head.B)) return false;
+        if (!info.IsDeltaCandidate || !TakesLevels(info, in head)) return false;
 
         int applied = System.Threading.Volatile.Read(ref info.AppliedBelowBinders), binders = info.BindersAbove;
         if (applied == 0) applied = FindAppliedBelowBinders(info, out binders);
@@ -1864,7 +1869,7 @@ internal sealed partial class ValueChecker
             if (call.Kind != ValKind.NeuApp) return value;
             ref readonly ValNode head = ref _store.Nodes[call.A];
             if (head.Kind != ValKind.NeuConst || FindConstant(new NameId((int)head.A)) is not { IsDeltaCandidate: true } info
-                || !TakesLevels(info, head.B))
+                || !TakesLevels(info, in head))
                 return value;
             ProjectionCode code = ProjectionOf(info);
             // With fewer arguments the function is not a projection yet, with more it is one of a chain already followed.
@@ -1940,7 +1945,7 @@ internal sealed partial class ValueChecker
                 goto Read;
             }
             info ??= FindConstant(new NameId((int)head.A));
-            if (info is null || !TakesLevels(info, head.B)) break;
+            if (info is null || !TakesLevels(info, in head)) break;
             int start = (int)n.B, rest = (int)n.C;
             ProjectionCode code = ProjectionOf(info);
             int arity = code.Arity;
@@ -2264,7 +2269,7 @@ internal sealed partial class ValueChecker
                 if (head.Kind == ValKind.NeuConst
                     && FindConstant(new NameId((int)head.A)) is
                         { Kind: ConstantKind.Inductive or ConstantKind.Constructor or ConstantKind.Axiom } rigid
-                    && TakesLevels(rigid, head.B)
+                    && TakesLevels(rigid, in head)
                     && VisibleNotProof(rigid, (int)ntn.C))
                     return Decided(CompareRigidSpines(tn, sn, rigid, firstDiff));
             }

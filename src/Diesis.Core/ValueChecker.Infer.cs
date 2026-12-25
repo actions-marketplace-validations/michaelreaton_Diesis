@@ -43,18 +43,18 @@ internal sealed partial class ValueChecker
         ref readonly GroupFact fact = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_facts), index);
         if (fact.Epoch != _prefixEpoch || fact.Epoch == 0 || fact.Env != env || fact.Sub != sub
             || fact.Parameters != _currentUParamSetId || !Sees(fact.Order)) return 0;
-        int checkLim = limit < fact.Len ? limit : fact.Len;
+        nint checkLim = limit < fact.Len ? limit : fact.Len;
         ref uint regBase = ref MemoryMarshal.GetReference(regs);
         ref uint factArgs = ref Unsafe.As<Words, uint>(ref Unsafe.AsRef(in fact.Args));
         ref uint factVals = ref Unsafe.As<Words, uint>(ref Unsafe.AsRef(in fact.Values));
-        ref TelescopeBinder binders = ref MemoryMarshal.GetArrayDataReference(_teleBinders);
-        int i = 0;
+        ref TelescopeBinder all = ref MemoryMarshal.GetArrayDataReference(_teleBinders);
+        ref TelescopeBinder binders = ref Unsafe.Add(ref all, start);
+        nint i = 0;
         while (i < checkLim && Unsafe.Add(ref regBase, i) == Unsafe.Add(ref factArgs, i))
         {
-            TelescopeBinder binder = Unsafe.Add(ref binders, start + i);
-            if (start != fact.Start && binder.Domain != Unsafe.Add(ref binders, fact.Start + i).Domain) break;
+            if (start != fact.Start && Unsafe.Add(ref binders, i).Domain != Unsafe.Add(ref all, fact.Start + i).Domain) break;
             uint value = ValueStore.DummyVal;
-            if (demand || binder.NeedsValue)
+            if (demand || Unsafe.Add(ref binders, i).NeedsValue)
             {
                 value = Unsafe.Add(ref factVals, i);
                 if (value == ValueStore.DummyVal) break;
@@ -63,7 +63,7 @@ internal sealed partial class ValueChecker
             Unsafe.Add(ref regBase, i++) = value;
         }
         if (i > 0) NoteRead(fact.Order);
-        return i;
+        return (int)i;
     }
 
     private void PublishPrefix(int index, int start, int len, in Words original, ReadOnlySpan<uint> regs, uint env, uint sub)
@@ -1887,11 +1887,14 @@ internal sealed partial class ValueChecker
                 }
             }
             else if (operand >= SortDomain
-                ? !MatchesLeafDomain(operand, in Unsafe.Add(ref binders, i), actual, kept.Sub)
+                ? !MatchesLeafDomain(operand, ref binders, i, actual, kept.Sub)
                 : operand - AppDomainBase < PatDomainBase - AppDomainBase
                     ? !MatchesAppExactly(operand - AppDomainBase, actual, ref Unsafe.Add(ref regs, i), (int)i, kept.Sub)
                         && !MatchBinderApp(kept.Start + (int)i, (int)(operand - AppDomainBase), actual, new ExprId(kept.Argument), MemoryMarshal.CreateReadOnlySpan(ref regs, (int)i), kept.Sub)
-                    : !MatchBinderGeneral(kept.Start + (int)i, Unsafe.Add(ref binders, i), actual, new ExprId(kept.Argument), MemoryMarshal.CreateReadOnlySpan(ref regs, (int)i), kept.Sub))
+                    : !(operand - PatDomainBase < WrapperDomainBase - PatDomainBase
+                        // Most of the rest, and for these neither the place nor the domain is needed.
+                        ? MatchPatRoot((int)(operand - PatDomainBase), actual, MemoryMarshal.CreateReadOnlySpan(ref regs, (int)i), kept.Sub, new ExprId(kept.Argument))
+                        : MatchBinderGeneral(kept.Start + (int)i, Unsafe.Add(ref binders, i), actual, new ExprId(kept.Argument), MemoryMarshal.CreateReadOnlySpan(ref regs, (int)i), kept.Sub)))
                 ConvertBinderMiss(_teleBinders[kept.Start + (int)i], actual, new ExprId(kept.Argument), MemoryMarshal.CreateReadOnlySpan(ref regs, (int)i), kept.Sub, kept.RevEpoch, (int)i);
 
             if (!NeedsValue<TMode>(ref binders, i))
@@ -3532,17 +3535,20 @@ internal sealed partial class ValueChecker
             uint type = sub == ValueStore.EmptySub
                 ? VerifyOpenAppDemandOut(expr, in node, env)
                 : VerifyClosureOut(expr, in node, env, sub, demand: true);
-            int child = _outClosure;
             uint available = _outVal;
-            LevelId lvl = SortLevel(type);
+            LevelId lvl;
             uint val;
             if (available != ValueStore.DummyVal)
             {
+                lvl = SortLevel(type);
                 CountStep();
                 val = available;
             }
             else
             {
+                // Before the sort, whose reduction can check something else.
+                int child = _outClosure;
+                lvl = SortLevel(type);
                 val = ForceApplication(child, expr, env, sub);
             }
             _outLevel = lvl;
