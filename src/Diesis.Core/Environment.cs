@@ -163,9 +163,8 @@ public sealed class ConstantInfo
 /// Nothing is ever replaced. The only removal is a checker withdrawing what it admitted while
 /// an admission was open that was not kept: the constants of an inductive declaration that
 /// failed a check after some of them were admitted, and anything else declared inside that
-/// admission. One checker adds to an environment and withdraws from it, and only while no
-/// other thread reads it; two checkers made over one environment are not kept apart, and
-/// what one withdraws the other may already have used.
+/// admission. It happens only while no other thread reads the environment, and only if one
+/// checker was made over it: with several of them the environment does nothing but grow.
 /// </remarks>
 public sealed class Env
 {
@@ -185,6 +184,37 @@ public sealed class Env
     internal long Withdrawals { get; private set; }
     private bool _frozen;
     private volatile bool _looksIntoProofs;
+    private int _checkers, _openAdmissions;
+
+    /// <summary>
+    /// Notes a checker made for this environment. The forks of a checker do not count: they
+    /// read an environment that is frozen, and give up what they know when it was thawed.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">Another checker has an admission open.</exception>
+    /// <remarks>
+    /// What a checker keeps rests on the environment only growing, and one that withdraws a
+    /// constant empties its own tables and not those of another checker, which may also have
+    /// admitted a theorem that names the constant. So an environment with several checkers
+    /// does nothing but grow: no admission is open when the second one comes, and none is
+    /// opened after that.
+    /// </remarks>
+    internal void NoteChecker()
+    {
+        if (_openAdmissions != 0)
+            throw new InvalidOperationException(
+                "Another checker has an admission open on this environment, and could withdraw what this one uses.");
+        _checkers++;
+    }
+
+    internal void NoteOpenAdmission()
+    {
+        if (_checkers > 1)
+            throw new InvalidOperationException(
+                "This environment has several checkers. An admission could withdraw what another one uses, so none can be opened.");
+        _openAdmissions++;
+    }
+
+    internal void NoteClosedAdmission() => _openAdmissions--;
 
     /// <summary>
     /// Whether some constant can take data out of a proof, so that two equal proofs give data

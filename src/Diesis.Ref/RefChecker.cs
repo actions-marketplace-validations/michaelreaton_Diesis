@@ -585,6 +585,10 @@ public sealed class RefChecker(Env env, ExprArena arena, TypeChecker metadata)
         (ExprId th, List<ExprId> _2) = Spine(otherType);
         if (_a.Kind(th) != ExprKind.Const || _a.ConstName(th) != meta.InductiveName) return false;
         if (IsProposition(otherType)) return false;
+        // The fields alone do not tell the types apart: a structure without fields, or with a
+        // parameter no field mentions, has the same fields at every parameter.
+        try { if (!IsDefEq(Infer(ctorApp), otherType)) return false; }
+        catch (TypeCheckException) { return false; }
 
         ExprId rebuilt = head;
         for (int i = 0; i < meta.NumParams; i++) rebuilt = _a.App(rebuilt, args[i]);

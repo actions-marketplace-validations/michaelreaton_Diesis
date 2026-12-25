@@ -5,8 +5,8 @@ import Rule
 
 /-! Why the conditions are there. Each example drops one of them. The known judgment holds, and the
 term has no type with the new values. That a term has no type is read off a model: terms are sets of
-tokens, and terms that convert are the same set. The model has no eta rule and no irrelevance of
-proofs, so the world of the examples does without both. -/
+tokens, and terms that convert are the same set. A function keeps its domain in it, so the model has
+no eta rule. It has no irrelevance of proofs either, and the world of the examples does without both. -/
 
 namespace Reuse
 
@@ -29,7 +29,8 @@ def listed (l : List Token) : Den := fun t => t ∈ l
 
 def Den.app (F X : Den) : Den := fun t => ∃ l, (∀ s ∈ l, X s) ∧ F (.arr l t)
 
-def Den.lam (f : Den → Den) : Den
+def Den.lam (A : Den) (f : Den → Den) : Den
+  | .dom t => A t
   | .arr l t => f (listed l) t
   | _ => False
 
@@ -42,8 +43,12 @@ def push (X : Den) (e : Nat → Den) : Nat → Den
   | 0 => X
   | i + 1 => e i
 
-/-- The constant 1 stands for the function that returns its argument, any other one for itself. -/
-def constant (c : Nat) : Den := if c = 1 then Den.lam id else fun t => t = .const c
+/-- The constant 1 stands for the function that returns its argument, the constant 8 for the value it
+has below, any other one for itself. -/
+def constant (c : Nat) : Den :=
+  if c = 1 then Den.lam (fun _ => False) id
+  else if c = 8 then Den.lam (fun t => t = .const 0) fun X => Den.lam X id
+  else fun t => t = .const c
 
 def den (e : Nat → Den) : Term → Den
   | .bvar i => e i
@@ -51,7 +56,7 @@ def den (e : Nat → Den) : Term → Den
   | .sort _ => fun t => t = .sort
   | .const c _ => constant c
   | .app f a => (den e f).app (den e a)
-  | .lam _ b => Den.lam fun X => den (push X e) b
+  | .lam A b => Den.lam (den e A) fun X => den (push X e) b
   | .pi A B => Den.pi (den e A) fun X => den (push X e) B
   | .letE _ v b => den (push (den e v) e) b
 
@@ -110,16 +115,19 @@ theorem den_continuous : ∀ (t : Term) (e : Den → Nat → Den), (∀ i, Conti
         · exact hm s hs
       · exact fun s hs => ha.mono _ _ (fun u hu => List.mem_append.mpr (.inr hu)) _ (hm' s hs)
       · exact hf.mono _ _ (fun u hu => List.mem_append.mpr (.inl hu)) _ hk'
-  | lam A b _ hb =>
+  | lam A b hA hb =>
     intro e he
+    have hA := hA e he
     have hb := fun l => hb (fun X => push (listed l) (e X)) (Continuous.pushed (.const _) he)
     constructor
     · intro X Y h t ht
       cases t <;> try exact ht.elim
-      exact (hb _).mono X Y h _ ht
+      · exact hA.mono X Y h _ ht
+      · exact (hb _).mono X Y h _ ht
     · intro X t ht
       cases t <;> try exact ht.elim
-      exact (hb _).finite X _ ht
+      · exact hA.finite X _ ht
+      · exact (hb _).finite X _ ht
   | pi A b hA hb =>
     intro e he
     have hA := hA e he
@@ -138,7 +146,7 @@ theorem den_continuous : ∀ (t : Term) (e : Den → Nat → Den), (∀ i, Conti
 theorem body_continuous (e : Nat → Den) (b : Term) : Continuous fun X => den (push X e) b :=
   den_continuous b _ (Continuous.pushed .id fun _ => .const _)
 
-theorem Continuous.beta {f : Den → Den} (hf : Continuous f) (X : Den) : (Den.lam f).app X = f X := by
+theorem Continuous.beta {A : Den} {f : Den → Den} (hf : Continuous f) (X : Den) : (Den.lam A f).app X = f X := by
   funext t; apply propext; constructor
   · rintro ⟨l, hl, ht⟩; exact hf.mono _ _ hl _ ht
   · intro h; obtain ⟨l, hl, ht⟩ := hf.finite X t h; exact ⟨l, hl, ht⟩
@@ -204,9 +212,13 @@ def S : Term := .const 4 []
 def a : Term := .const 5 []
 def h : Term := .const 6 []
 
+/-- `f x p` is `p`: it reads its second argument and not its first. -/
+def f (x : Term) : Term := .app (.const 8 []) x
+
 def plain (type : Term) : Option Decl := some ⟨[], type, none⟩
 
 /-- `T S : Type`, `P : T → Type`, `mk : (x : T) → P x`, `g : (x : T) → P x → T`, `a : T`, `h : P a`,
+`f : (x : T) → P x → P x` with the value `fun x p => p`,
 and if asked for a constant that names a checker variable, which no real world may have. -/
 def world (open_ : Bool) : World where
   decl c := match c with
@@ -218,6 +230,7 @@ def world (open_ : Bool) : World where
     | 5 => plain T
     | 6 => plain (P a)
     | 7 => if open_ then plain (P (.loc 0 T)) else none
+    | 8 => some ⟨[], .pi T (.pi (P (.bvar 0)) (P (.bvar 1))), some (.lam T (.lam (P (.bvar 0)) (.bvar 0)))⟩
     | _ => none
   step _ _ _ := False
   trans := true
@@ -225,15 +238,21 @@ def world (open_ : Bool) : World where
   irrel := false
 
 theorem world_good : (world false).Good := by
-  have hv : ∀ {c d}, (world false).decl c = some d → d.value = none ∧ NoLocals d.type := by
+  have hv : ∀ {c d}, (world false).decl c = some d → NoLocals d.type ∧ ∀ v, d.value = some v → NoLocals v := by
     intro c d h
     simp only [world] at h
     split at h <;> simp [plain] at h <;> subst h <;> simp [NoLocals, T, P, a]
-  exact ⟨fun c d h => (hv h).2, fun c d v h hd => by simp [(hv h).1] at hd, by simp [world], by simp [world]⟩
+  exact ⟨fun c d h => (hv h).1, fun c d v h hd => (hv h).2 v hd, by simp [world], by simp [world]⟩
 
-theorem world_value {o c d} (h : (world o).decl c = some d) : d.value = none := by
+/-- The only constant with a value. -/
+theorem world_value {o c d v} (h : (world o).decl c = some d) (hv : d.value = some v) :
+    c = 8 ∧ d.params = [] ∧ v = .lam T (.lam (P (.bvar 0)) (.bvar 0)) := by
   simp only [world, plain] at h
-  split at h <;> first | (cases h; done) | (cases h; rfl) | (split at h <;> cases h; rfl)
+  split at h <;> first
+    | (cases h; done)
+    | (cases h; cases hv; done)
+    | (cases h; cases hv; exact ⟨rfl, rfl, rfl⟩)
+    | (split at h <;> cases h; cases hv)
 
 /-- Terms that convert mean the same. -/
 theorem equal_den {o U n Γ t s} (h : Equal (world o) U n Γ t s) : ∀ e, den e t = den e s := by
@@ -246,11 +265,15 @@ theorem equal_den {o U n Γ t s} (h : Equal (world o) U n Γ t s) : ∀ e, den e
   case sorts => intro e; rfl
   case consts => intro e; rfl
   case apps h1 h2 => intro e; simp [den, h1 rfl e, h2 rfl e]
-  case lams h1 h2 => intro e; simp [den, h2 rfl]
+  case lams h1 h2 => intro e; simp [den, h1 rfl e, h2 rfl]
   case pis h1 h2 => intro e; simp [den, h1 rfl e, h2 rfl]
   case beta A b x => intro e; rw [den_put_zero]; exact (body_continuous e b).beta _
   case zeta => intro e; rw [den_put_zero]; rfl
-  case delta hd hv _ => rw [world_value hd] at hv; cases hv
+  case delta hd hv _ =>
+    obtain ⟨rfl, _, rfl⟩ := world_value hd hv
+    intro e
+    have hP : ∀ X : Den, (Den.lam (fun _ => False) id).app X = X := fun X => Continuous.id.beta X
+    simp only [den, instL, T, P, push, constant, ite_true, hP]; rfl
   case eta hw _ _ => cases hw
   case irrel hw _ _ _ _ _ _ _ => cases hw
   case step hs => exact hs.elim

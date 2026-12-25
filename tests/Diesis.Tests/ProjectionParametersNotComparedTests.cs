@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #if DIESIS_V5
+using System;
 using Xunit;
 
 namespace Diesis.Tests;
@@ -17,13 +18,14 @@ public sealed class ProjectionParametersNotComparedTests
     private readonly NameTable _names = new();
     private readonly LevelArena _levels = new();
     private readonly ExprArena _a;
+    private readonly Env _env = new();
     private readonly TypeChecker _tc;
     private readonly ExprId _left, _middle, _right;
 
     public ProjectionParametersNotComparedTests()
     {
         _a = new ExprArena(_levels);
-        _tc = new TypeChecker(new Env(), _a) { MotiveUniverse = N("u"), UseValueChecker = true };
+        _tc = new TypeChecker(_env, _a) { MotiveUniverse = N("u"), UseValueChecker = true };
         ExprId prop = _a.Sort(LevelArena.Zero), type0 = _a.Sort(_levels.Literal(1));
         // left = middle and middle = right are found, left = right is not (ComparisonDoesNotChainTests).
         Assume("P", prop);
@@ -135,6 +137,26 @@ public sealed class ProjectionParametersNotComparedTests
     [Fact]
     public void A_definition_that_keeps_its_parameter_compares_it()
         => Assert.False(_tc.IsDefEq(App(C("keeps"), _left, C("s")), App(C("keeps"), _right, C("s"))));
+
+    // What is known of a projection function belongs to the declaration, not to its name.
+    [Fact]
+    public void A_name_that_is_declared_again_is_judged_by_its_new_value()
+    {
+        ExprId type = _env.Get(N("get")).Type, reads = _env.Get(N("get")).Value!.Value, keeps = _env.Get(N("keeps")).Value!.Value;
+        for (int round = 0; round < 4; round++)
+        {
+            bool projection = round % 2 == 0;
+            Define("again", type, projection ? reads : keeps, ReducibilityKind.Abbrev);
+            ExprId left = App(C("again"), _left, C("s")), right = App(C("again"), _right, C("s"));
+            Assert.Equal(projection, _tc.IsDefEq(left, right));
+            Assume("given" + round, App(C("Q"), left));
+            Exception? refused = Record.Exception(() => _tc.AddDeclaration(ConstantKind.Theorem, N("stated" + round), [], App(C("Q"), right), C("given" + round)));
+            Assert.Equal(projection, refused is null);
+            if (projection) _env.Withdraw(N("stated" + round));
+            _env.Withdraw(N("given" + round));
+            _env.Withdraw(N("again"));
+        }
+    }
 
     [Theory]
     [InlineData(62)]

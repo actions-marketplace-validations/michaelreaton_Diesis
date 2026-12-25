@@ -1077,6 +1077,7 @@ public sealed partial class TypeChecker
     public InductiveAdmission OpenAdmission()
     {
         if (_runIdle) EndRun();
+        _env.NoteOpenAdmission();
         _openAdmissions++;
         return new InductiveAdmission(this, _admitted.Count);
     }
@@ -1084,6 +1085,7 @@ public sealed partial class TypeChecker
     internal void CloseAdmission(int mark, bool committed)
     {
         _openAdmissions--;
+        _env.NoteClosedAdmission();
         if (!committed) Withdraw(mark);
         if (_openAdmissions == 0) _admitted.Clear();
     }

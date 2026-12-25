@@ -2055,11 +2055,12 @@ the record of which terms the walk for what an admission reads has been over (se
 the only removal from the environment, and it happens only while one thread uses the checker: the
 environment is frozen while several check (section 11).
 
-All of this is said of one checker and its environment. A checker takes it that nothing else
-adds to its environment or withdraws from it. Two checkers made over one environment are not
-kept apart: one can check a declaration against what the other has admitted inside an open
-admission, and keep it after the other has withdrawn that (found by review, 15 December 2026;
-not changed). The same holds of `Env.Add`, which is public and checks nothing of a constant's
+An environment that has several checkers does nothing but grow. A checker that withdraws a constant
+empties its own tables, but another one may have kept a type of that constant, or a theorem that names it.
+So no admission can be opened when a second checker was made, and no second checker can be made while an
+admission is open (`WithdrawnTypesTests`). An inductive declaration opens one, so it needs an environment
+with one checker. Until December 2026 nothing kept two checkers apart (found by review); the driver was
+never affected. `Env.Add` is public and checks nothing of a constant's
 type or value: it refuses a name already declared, a constant already in an environment and an
 environment that is frozen. The driver makes a new environment for the one checker it makes,
 and the forks of a checker read an environment that is frozen.

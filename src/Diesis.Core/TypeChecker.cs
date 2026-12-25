@@ -397,6 +397,7 @@ public sealed partial class TypeChecker
     {
         _env = env ?? throw new ArgumentNullException(nameof(env));
         _a = arena ?? throw new ArgumentNullException(nameof(arena));
+        env.NoteChecker();
         _lv = arena.Levels;
         _resourceBudget = resourceBudget;
         Subst.ResourceBudget = resourceBudget;

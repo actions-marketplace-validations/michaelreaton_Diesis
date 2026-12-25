@@ -39,6 +39,23 @@ constants applied to arguments, where the constants do not compute, and the type
 that was left out is the written one. `Reuse.needs_written` shows that the last condition is
 needed. For all other types it is believed and not proved.
 
+## May it leave out what a projection function does not read?
+
+A projection function takes the parameters of a structure and the structure, and gives one field. When
+two calls of it are compared, the kernel does not look at the parameters. `Reuse.unread_sound` in
+[`Unread.lean`](Unread.lean) proves that the two calls are then equal, whatever the parameters are and
+whatever types they have, **if each call has all the arguments the function takes to unfold**.
+`Reuse.needs_enough` is a call with one argument less where the rule goes wrong: two well-typed calls
+that agree as soon as they get their last argument and are not equal before.
+
+`Reuse.unread_then_proofs` is the rule together with the one above, for arguments that follow the
+structure. It assumes two facts that hold in the theory of Lean and are not proved for this calculus:
+equal terms have equal types, and equal function types have equal domains.
+
+The code tests that there are enough arguments, that the structures are equal, and that a place is among
+the first 64. That the body of the function reads the structure alone is what makes it a projection
+function when its definition is decoded. That values are closed was found by reading.
+
 ## The files
 
 | File | Content |
@@ -48,6 +65,7 @@ needed. For all other types it is believed and not proved.
 | [`Rule.lean`](Rule.lean) | The kernel's comparison, `reuse_sound`, and a wider rule that is sound as well |
 | [`Skipped.lean`](Skipped.lean) | `skipped_sound`: arguments that are proofs may be left out of a comparison |
 | [`Places.lean`](Places.lean) | `places_found`: in one fragment, a search that chains nothing finds equal what was left out |
+| [`Unread.lean`](Unread.lean) | `unread_sound`: what a projection function does not read may be left out, and `needs_enough`: not with an argument missing |
 | [`Needed.lean`](Needed.lean) | For most conditions of the rule an example that goes wrong without it, and three that could go |
 
 ## Check it yourself
@@ -59,5 +77,5 @@ cd proofs/reuse
 lake build
 ```
 
-`#print axioms` for `Reuse.reuse_sound` and `Reuse.skipped_sound` names Lean's three standard axioms
+`#print axioms` for `Reuse.reuse_sound`, `Reuse.skipped_sound` and `Reuse.unread_sound` names Lean's three standard axioms
 and nothing else. Every change of this repository also has the proofs checked by Diesis, with [its own GitHub Action](../../docs/github-action.md).
