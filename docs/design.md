@@ -933,7 +933,8 @@ comparing every argument costs 12.3% more instructions on 97,880 declarations of
 
 That leaving the proofs out accepts only equations of the type theory is proved in Lean for a model of
 the calculus ([`Skipped.lean`](../proofs/reuse/Skipped.lean)). That Lean's comparison finds the same
-equations under the rules of 4.38 is believed and not proved.
+equations under the rules of 4.38 is proved for one fragment of the written types
+([`Places.lean`](../proofs/reuse/Places.lean)). For the rest it is believed and not proved.
 
 **Projections.** `InferProj` requires the value's type to reduce to the named structure applied to
 its parameters. It checks the sort of that type at the actual universe arguments. For a

@@ -31,6 +31,14 @@ and hold any two proofs of a proposition equal. Lean's own comparison does not c
 refuse such a pair ([design.md](../../docs/design.md) has the known case). The limits named above hold
 here too.
 
+Does Lean's comparison find these pairs, if no rule looks into a proof? `Reuse.places_found` in
+[`Places.lean`](Places.lean) proves it for one fragment, for any search that compares constants by
+their arguments, binders by their parts and proofs by their inferred types, and chains nothing. In the
+fragment the written types up to the last argument are made of sorts, bound variables, binders and
+constants applied to arguments, where the constants do not compute, and the type inferred for a proof
+that was left out is the written one. `Reuse.needs_written` shows that the last condition is
+needed. For all other types it is believed and not proved.
+
 ## The files
 
 | File | Content |
@@ -39,6 +47,7 @@ here too.
 | [`Renaming.lean`](Renaming.lean) | A judgment stays one when variables are replaced by terms of their types, or universe parameters by levels |
 | [`Rule.lean`](Rule.lean) | The kernel's comparison, `reuse_sound`, and a wider rule that is sound as well |
 | [`Skipped.lean`](Skipped.lean) | `skipped_sound`: arguments that are proofs may be left out of a comparison |
+| [`Places.lean`](Places.lean) | `places_found`: in one fragment, a search that chains nothing finds equal what was left out |
 | [`Needed.lean`](Needed.lean) | For most conditions of the rule an example that goes wrong without it, and three that could go |
 
 ## Check it yourself
