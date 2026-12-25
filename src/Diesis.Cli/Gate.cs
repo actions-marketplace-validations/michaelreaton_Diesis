@@ -38,6 +38,7 @@ internal sealed class Gate : DeclarationGate
     private readonly string _exportPath;
     private readonly int _jobs;
     private int _entered;
+    private HashedExport? _read;
     private ExportFile? _file;
     private Env? _env;
     private TypeChecker? _tc;
@@ -94,6 +95,13 @@ internal sealed class Gate : DeclarationGate
 
         return new Gate(options, manifest, exportPath, jobs);
     }
+
+    /// <summary>
+    /// The report and the manifest name the export by its digest. It is that of the bytes that were
+    /// checked, also when the file is another one by the time the check ends.
+    /// </summary>
+    public override Stream? Open()
+        => _options.WriteManifestPath is null && _options.JsonPath is null ? null : _read = HashedExport.Open(_exportPath);
 
     /// <summary>Called once the export is read and before anything is checked.</summary>
     public override void Attach(ExportFile file, Env env, TypeChecker tc)
@@ -348,9 +356,7 @@ internal sealed class Gate : DeclarationGate
 
         // The manifest records only what this run checked, and only when it accepted the file.
         Fingerprint? written = null;
-        string exportSha = "";
-        if (_options.WriteManifestPath is not null || _options.JsonPath is not null)
-            exportSha = (ahead?.Export ?? FileDigest.Of(_exportPath)).ToHex();
+        string exportSha = _read?.Finish().ToHex() ?? "";
         if (_options.WriteManifestPath is { } manifestOut)
         {
             if (kernelExit == CheckExport.ExitAccepted)
@@ -399,8 +405,7 @@ internal sealed class Gate : DeclarationGate
     private sealed record FoundAhead(
         int NameCount,
         IReadOnlyDictionary<int, Fingerprint> Axioms,
-        IReadOnlyDictionary<int, Fingerprint> Targets,
-        Fingerprint? Export);
+        IReadOnlyDictionary<int, Fingerprint> Targets);
 
     /// <summary>
     /// Nothing is judged that was not checked. The driver ends a check on several threads that did
@@ -428,8 +433,6 @@ internal sealed class Gate : DeclarationGate
     {
         ExportFile file = _file!;
         BeforeFindingAheadForTesting?.Invoke();
-        System.Threading.Tasks.Task<Fingerprint>? export = _options.JsonPath is null
-            ? null : System.Threading.Tasks.Task.Run(() => FileDigest.Of(_exportPath));
 
         var wanted = new List<(NameId Name, NameId[] LevelParams, ExprId Type, bool Positional)>();
         foreach ((string name, Fingerprint? _) in _options.AllowedAxioms ?? [])
@@ -454,7 +457,7 @@ internal sealed class Gate : DeclarationGate
         var ofTargets = new Dictionary<int, Fingerprint>();
         for (int i = 0; i < found.Length; i++)
             (i < axioms ? ofAxioms : ofTargets)[wanted[i].Name.Value] = found[i];
-        return new FoundAhead(fingerprints.NameCount, ofAxioms, ofTargets, export?.GetAwaiter().GetResult());
+        return new FoundAhead(fingerprints.NameCount, ofAxioms, ofTargets);
     }
 
     private static bool Matches(ExpectedKind expected, ConstantKind actual) => expected switch

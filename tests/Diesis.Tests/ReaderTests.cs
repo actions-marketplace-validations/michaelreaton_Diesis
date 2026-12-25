@@ -14,6 +14,10 @@ public sealed class ReaderTests
     internal const string Header =
         """{"meta":{"exporter":{"name":"lean4export","version":"3.1.0"},"format":{"version":"3.1.0"},"lean":{"githash":"abc","version":"4.33.0-rc1"}}}""";
 
+    /// <summary>The header of the format in which an inductive type states what it allows.</summary>
+    internal const string Header32 =
+        """{"meta":{"exporter":{"name":"lean4export","version":"3.2.0"},"format":{"version":"3.2.0"},"lean":{"githash":"abc","version":"4.38.0-rc1"}}}""";
+
     internal static ExportFile Read(params string[] lines)
     {
         string text = string.Join('\n', lines);

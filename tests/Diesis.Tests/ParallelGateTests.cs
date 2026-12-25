@@ -195,6 +195,43 @@ public abstract class ParallelGateTestsBase(ValueKernelClassGuard guard) : DualK
         Assert.Single(Regex.Matches(secondOutput, "^Gate$", RegexOptions.Multiline));
     }
 
+    /// <summary>The digest in the report and in the manifest is that of the export that was checked, also when it is replaced meanwhile.</summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(4)]
+    public void An_export_that_is_replaced_during_the_check_is_named_by_what_was_checked(int jobs)
+    {
+        string export = Path.Combine(_dir, "replaced.ndjson"), manifest = Path.Combine(_dir, "manifest.json");
+        byte[] text = File.ReadAllBytes(Fixture);
+        File.WriteAllBytes(export, text);
+        CheckExport.BeforeDeclarationForTesting = _ => File.WriteAllText(export, "another file");
+
+        (int exit, _, byte[] report) = Run(export, jobs, jobs == 1 ? ["--write-manifest", manifest] : ["--all-theorems"]);
+
+        Assert.Equal(0, exit);
+        Assert.Equal("another file", File.ReadAllText(export));
+        string checkedBytes = Fingerprint.Of(text).ToHex();
+        Assert.Equal(checkedBytes, JsonNode.Parse(report)!["export"]!["sha256"]!.GetValue<string>());
+        if (jobs == 1) Assert.Contains(checkedBytes, File.ReadAllText(manifest), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_export_from_a_pipe_is_named_by_what_was_checked()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        string pipe = Path.Combine(_dir, "pipe");
+        using (var make = System.Diagnostics.Process.Start("mkfifo", pipe)) make.WaitForExit();
+        byte[] text = File.ReadAllBytes(Fixture);
+        var writer = new System.Threading.Thread(() => File.WriteAllBytes(pipe, text));
+        writer.Start();
+
+        (int exit, _, byte[] report) = Run(pipe, 1, []);
+
+        writer.Join();
+        Assert.Equal(0, exit);
+        Assert.Equal(Fingerprint.Of(text).ToHex(), JsonNode.Parse(report)!["export"]!["sha256"]!.GetValue<string>());
+    }
+
     /// <summary>
     /// Memory that runs out for the report on several threads says nothing about the file, which one
     /// thread may still have room for. Any other fault there is one of the checker.

@@ -2548,12 +2548,13 @@ no new report. Use a fresh report path per run and check the process status firs
 
 A full check with `--write-manifest` records the D of every declaration the kernel accepted,
 including inductive and quotient declarations, and writes them sorted, as JSON (schema
-`diesis-manifest-1`), with the scheme, the kernel build (9.6), the export's name and SHA-256 and
-the Lean version. It is written only when the kernel accepted the whole file. The run prints the
-manifest's own SHA-256.
+`diesis-manifest-1`), with the scheme, the kernel build and its settings (9.6), the export's name and SHA-256 and
+the Lean version. The SHA-256 is that of the bytes that the reader was given, so a file that is replaced
+during the run, or a pipe, is named by what was checked. A manifest is written only when the kernel accepted
+the whole file. The run prints the manifest's own SHA-256.
 
 A later run with `--manifest` first checks the manifest's SHA-256 against `--manifest-sha256`,
-its schema, its scheme and its kernel build, and refuses it (exit 3) if any differs. It then reads
+its schema, its scheme, its kernel build and settings, and refuses it (exit 3) if any differs. It then reads
 the certificate as usual and, for each declaration in file order, computes its D against what has
 been admitted so far. A definition, theorem, opaque constant or axiom whose D is in the manifest
 is admitted without its check. Admission still requires a new name, distinct and declared universe
@@ -2596,7 +2597,8 @@ declaration does not depend on it beyond which constants exist, which the refere
 - The manifest is the one the caller pinned, and it was written by a run of this kernel build. The
   build is identified by its Lean profile, its informational version and the SHA-256 of `Diesis.Core.dll`,
   `Diesis.Load.dll` and `diesis.dll` (or of the executable when compiled ahead of time). A fix to
-  the kernel therefore invalidates every manifest written before it. Release builds use
+  the kernel therefore invalidates every manifest written before it. Every `DIESIS_` setting of the run is
+  named with it, except the number of threads and the limit of memory, which change no answer. Release builds use
   the exact SDK in `global.json` and normalize checkout paths in compiler debug records.
   The manifest comparison still requires byte-identical checker binaries. The .NET runtime and JIT
   are not part of the identity: they are trusted for every verdict, with or without a manifest.
@@ -3432,7 +3434,7 @@ the lines of the accepted export themselves, as tables of numbers, and the two e
 
 A record is about one export of which this build accepted every declaration. It has
 
-- the kernel build (`KernelIdentity`) and every `DIESIS_` setting of the run except the number of threads;
+- the kernel build (`KernelIdentity`) and every `DIESIS_` setting of the run except the number of threads, each with the length of its value;
 - the SHA-256 of every 64 KiB of the export, and its first line;
 - the lines: for a name its prefix and last component, for a level and a term its kind and parts, for a
   declaration its text without the numbers, and the numbers;

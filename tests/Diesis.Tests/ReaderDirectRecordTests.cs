@@ -23,8 +23,7 @@ public sealed class ReaderDirectRecordTests
 {
     private const string Header = ReaderTests.Header;
 
-    private const string Header32 =
-        """{"meta":{"exporter":{"name":"lean4export","version":"3.2.0"},"format":{"version":"3.2.0"},"lean":{"githash":"abc","version":"4.38.0-rc1"}}}""";
+    private const string Header32 = ReaderTests.Header32;
 
     // ---- the reading paths -------------------------------------------------
 

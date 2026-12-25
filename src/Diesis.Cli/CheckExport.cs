@@ -1496,14 +1496,14 @@ public static class CheckExport
                 file = replay.File;
                 gate = replay.Trial;
             }
-            else if (part is null)
+            else if ((part is null ? gate?.Open() : part.Open()) is { } opened)
             {
-                file = ExportReader.ReadFile(path, readerOptions);
+                using Stream lines = opened;
+                file = new ExportReader(readerOptions).Read(lines);
             }
             else
             {
-                using Stream lines = part.Open();
-                file = new ExportReader(readerOptions).Read(lines);
+                file = ExportReader.ReadFile(path, readerOptions);
             }
         }
         catch (ExportFormatException ex)

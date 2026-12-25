@@ -4767,7 +4767,8 @@ public sealed class ExportReader
                 {
                     while (!ready.Remove(nextChunkId, out chunk!))
                     {
-                        if (workersDone) return;
+                        // The last chunk ends the loop, so this file was not read to its end.
+                        if (workersDone) throw new InvalidOperationException("a part of the export was not read");
                         Monitor.Wait(readyLock);
                     }
                 }

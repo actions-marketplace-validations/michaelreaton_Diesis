@@ -142,6 +142,40 @@ public abstract class ManifestTestsBase(ValueKernelClassGuard guard) : DualKerne
     }
 
     [Fact]
+    public void A_manifest_with_an_entry_that_is_no_digest_is_refused_even_when_pinned()
+    {
+        WriteManifest(BaseA);
+        JsonObject m = JsonNode.Parse(File.ReadAllText(Manifest))!.AsObject();
+        m["fingerprints"]!.AsArray()[0] = "xyz";
+        File.WriteAllText(Manifest, m.ToJsonString());
+
+        (int exit, string output, _) = WithManifest(BaseA, Sha(Manifest));
+
+        Assert.Equal(3, exit);
+        Assert.Contains("not a SHA-256 digest", output, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// What one kernel accepted says nothing about what another would. A limit of memory changes no answer.
+    /// </summary>
+    [Theory]
+    [InlineData("DIESIS_PROOF_ARGUMENTS", "0", 3)]
+    [InlineData("DIESIS_MEMORY_LIMIT_BYTES", "64000000000000", 0)]
+    [InlineData("DIESIS_JOBS", "1", 0)]
+    public void A_manifest_written_under_other_settings_is_refused(string setting, string value, int expected)
+    {
+        string? previous = Environment.GetEnvironmentVariable(setting);
+        Environment.SetEnvironmentVariable(setting, value);
+        try { WriteManifest(BaseA); }
+        finally { Environment.SetEnvironmentVariable(setting, previous); }
+
+        (int exit, string output, _) = WithManifest(BaseA, Sha(Manifest));
+
+        Assert.Equal(expected, exit);
+        Assert.Equal(expected == 3, output.Contains("written by kernel build", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void A_manifest_is_written_only_by_a_run_that_accepted_the_file()
     {
         // t_choice's proof replaced by t_propext's: well formed, and rejected by the kernel.
@@ -395,7 +429,7 @@ public abstract class ManifestTestsBase(ValueKernelClassGuard guard) : DualKerne
 
         Assert.Equal(ManifestFile.Schema, m["schema"]!.GetValue<string>());
         Assert.Equal(Fingerprinter.Scheme, m["fingerprintScheme"]!.GetValue<string>());
-        Assert.Equal(KernelIdentity.Value, m["kernel"]!.GetValue<string>());
+        Assert.StartsWith(KernelIdentity.Value + " ", m["kernel"]!.GetValue<string>(), StringComparison.Ordinal);
         Assert.Equal(entries.Count, m["count"]!.GetValue<int>());
         Assert.Equal(entries.OrderBy(e => e, StringComparer.Ordinal), entries);
         Assert.Equal(entries.Count, entries.Distinct().Count());

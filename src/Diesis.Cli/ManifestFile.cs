@@ -16,7 +16,7 @@ namespace Diesis.Cli;
 /// <para>
 /// A JSON object: <c>schema</c> (<see cref="Schema"/>), <c>fingerprintScheme</c>
 /// (<see cref="Fingerprinter.Scheme"/>), <c>kernel</c> (<see cref="KernelIdentity"/> of the
-/// build that wrote it), <c>export</c> (the checked file's name, SHA-256 and Lean version, for
+/// build that wrote it, with its settings), <c>export</c> (the checked file's name, SHA-256 and Lean version, for
 /// the reader's information), <c>count</c>, and <c>fingerprints</c>, sorted and distinct, one
 /// per declaration (an inductive declaration with its constructors and recursors is one).
 /// </para>
@@ -74,9 +74,10 @@ public sealed class ManifestFile
             if (scheme != Fingerprinter.Scheme)
                 throw new RefusedException($"the manifest uses fingerprint scheme '{scheme}', and this build uses '{Fingerprinter.Scheme}'");
             string kernel = root.GetProperty("kernel").GetString() ?? "";
-            if (kernel != KernelIdentity.Value)
+            string mine = KernelIdentity.WithSettings();
+            if (kernel != mine)
                 throw new RefusedException(
-                    $"the manifest was written by kernel build '{kernel}', and this is '{KernelIdentity.Value}'; " +
+                    $"the manifest was written by kernel build '{kernel}', and this is '{mine}'; " +
                     "a manifest vouches only for what the build that wrote it checked");
 
             JsonElement export = root.GetProperty("export");
@@ -111,7 +112,7 @@ public sealed class ManifestFile
             w.WriteStartObject();
             w.WriteString("schema", Schema);
             w.WriteString("fingerprintScheme", Fingerprinter.Scheme);
-            w.WriteString("kernel", KernelIdentity.Value);
+            w.WriteString("kernel", KernelIdentity.WithSettings());
             w.WriteStartObject("export");
             w.WriteString("name", exportName);
             w.WriteString("sha256", exportSha256);
