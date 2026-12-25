@@ -217,6 +217,27 @@ jobs:
             Reuse.unread_sound
             Reuse.unread_then_proofs
             Reuse.needs_enough
+            Reuse.Asks.kept
+            Reuse.Asks.kept_widest
+            Reuse.kept_visible
+            Reuse.absent_matters
+            Reuse.place_matters
+            Reuse.withdrawal_matters
+            Reuse.kept_in_order
+            Reuse.kept_any_place
+            Reuse.earlier_matters
+            Reuse.typed_levels
+            Reuse.typed_declared
+            Reuse.levels_exact
+            Reuse.count_idle
+            Reuse.unchecked_counts
+            Reuse.app_shape
+            Reuse.lam_shape
+            Reuse.pi_shape
+            Reuse.shape_sound
+            Reuse.shape_widest
+            Reuse.ranks_needed
+            Reuse.bound_needed
             Reuse.Holds.ren
             Reuse.Holds.instL
             Reuse.mayName_sound

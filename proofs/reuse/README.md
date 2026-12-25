@@ -56,6 +56,38 @@ The code tests that there are enough arguments, that the structures are equal, a
 the first 64. That the body of the function reads the structure alone is what makes it a projection
 function when its definition is decoded. That values are closed was found by reading.
 
+## May an answer that was kept be given again?
+
+The kernel keeps types, reducts and values, and gives them again when the same term comes back. What an
+answer rests on is what was looked up to find it. `Reuse.Asks.kept` in [`Kept.lean`](Kept.lean) proves that
+the answer holds as long as each of these things is as it was. `Reuse.Asks.kept_widest` proves that no
+weaker test will do for a checker that knows only what was read and what came out: once one thing has
+changed, there is a computation with the same record and another answer.
+
+For the constants of an environment the kernel compares the highest place it read with the places that are
+visible now (`Reuse.kept_visible`). `absent_matters`, `place_matters` and `withdrawal_matters` are examples
+that go wrong without the test for a missing constant, for the place, and for a constant that was taken out
+again. Two theorems say when the place needs no test: in file order (`Reuse.kept_in_order`), and in any
+order if each declaration names earlier constants only (`Reuse.kept_any_place`). `earlier_matters` shows
+that this condition is needed.
+
+## What does the check of a term settle for its values?
+
+`Reuse.levels_exact` in [`Checked.lean`](Checked.lean): a type found under one list of universe parameters holds
+under another if and only if the term names parameters of that list only, as long as the context and the type do.
+This is the test the kernel makes before it takes a type over. `Reuse.count_idle`: whatever is evaluated from a term with a type, each constant in
+it has the number of levels it declares. `unchecked_counts` is a term without a type where this fails.
+
+## May two terms have one number?
+
+The kernel gives terms that differ only in an order-keeping renaming of their free variables one number, and keeps
+one value for both when they capture the same values
+([`ShapeNumbers.cs`](../../src/Diesis.Core/ShapeNumbers.cs)). In [`Shapes.lean`](Shapes.lean),
+`Reuse.shape_sound` proves that the two are then the same term, and `Reuse.shape_widest` that two terms with
+different shapes differ under some values, although they capture the same ones. `app_shape`, `lam_shape` and
+`pi_shape` prove that the parts and the ranks of their variables decide it, which is what the code compares.
+`ranks_needed` and `bound_needed` are examples that go wrong without the ranks, or without the bound variable.
+
 ## The files
 
 | File | Content |
@@ -66,6 +98,9 @@ function when its definition is decoded. That values are closed was found by rea
 | [`Skipped.lean`](Skipped.lean) | `skipped_sound`: arguments that are proofs may be left out of a comparison |
 | [`Places.lean`](Places.lean) | `places_found`: in one fragment, a search that chains nothing finds equal what was left out |
 | [`Unread.lean`](Unread.lean) | `unread_sound`: what a projection function does not read may be left out, and `needs_enough`: not with an argument missing |
+| [`Kept.lean`](Kept.lean) | `Asks.kept` and `Asks.kept_widest`: when an answer that was kept holds, and which tests are idle in which order |
+| [`Checked.lean`](Checked.lean) | `levels_exact` and `count_idle`: what the check of a term settles for all its values |
+| [`Shapes.lean`](Shapes.lean) | `shape_sound` and `shape_widest`: terms that are equal up to an order-keeping renaming |
 | [`Needed.lean`](Needed.lean) | For most conditions of the rule an example that goes wrong without it, and three that could go |
 
 ## Check it yourself
@@ -77,5 +112,5 @@ cd proofs/reuse
 lake build
 ```
 
-`#print axioms` for `Reuse.reuse_sound`, `Reuse.skipped_sound` and `Reuse.unread_sound` names Lean's three standard axioms
-and nothing else. Every change of this repository also has the proofs checked by Diesis, with [its own GitHub Action](../../docs/github-action.md).
+`#print axioms` for `Reuse.reuse_sound`, `Reuse.skipped_sound`, `Reuse.unread_sound`, `Reuse.Asks.kept`,
+`Reuse.count_idle` and `Reuse.shape_sound` names no axiom but Lean's three standard ones. Every change of this repository also has the proofs checked by Diesis, with [its own GitHub Action](../../docs/github-action.md).
