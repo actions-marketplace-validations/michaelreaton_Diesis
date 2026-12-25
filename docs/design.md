@@ -858,7 +858,14 @@ reach for the pair by inferring both types and comparing them, without the infer
 comparison. On Mathlib's first 100,000 declarations 134,673 pairs were left uncompared, and the
 steps of the check fell by 13.5% ([performance.md](performance.md)).
 
-The argument needs both applications to be well typed, so the marks are read only while a
+**Parameters a projection function does not read.** For a definition whose body is `fun … x … => x.i`, such as
+`LE.le`, the first comparison of arguments passes over every parameter but the structure `x`. Unfolding both
+calls leaves `x.i` and the arguments behind the parameters, so the others have no part in the answer. Lean
+unfolds the two at once, as such functions are abbreviations, and does not compare them either. This holds only
+for a call with at least as many arguments as the body has binders: `LE.le Nat` does not unfold, and there the
+parameter is all there is to compare.
+
+The argument for proofs needs both applications to be well typed, so the marks are read only while a
 declaration's own type and value are checked (`CheckTypeAndValue`, on one thread and in a fork
 alike), where a term is compared only after it was inferred with every check, or is the type or
 the reduct of one that was. The public `IsDefEq`, the admission of an inductive type and the

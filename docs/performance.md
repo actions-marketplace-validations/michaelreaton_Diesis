@@ -62,8 +62,8 @@ turns in a fixed order, so that a repeat gives the same count.
 
 | Workers | 1.7.0 | Now | Reduction |
 | --- | ---: | ---: | ---: |
-| One | 113.36 billion | 107.07 billion | 5.55% |
-| Eight, in turns | 107.40 billion | 101.51 billion | 5.48% |
+| One | 113.36 billion | 106.75 billion | 5.83% |
+| Eight, in turns | 107.40 billion | 101.24 billion | 5.73% |
 
 **Names of bound variables, 1.8%.** The kernel gives the copies of a term one number, so that work on one
 serves the others. Terms read from a file were copies only if the names written at their binders agreed too.
@@ -98,6 +98,9 @@ from its type alone. Both were kept in tables of each worker, where another cons
 constant. The values for level parameters are found by the names of the parameters, so constants with the same names share them, and
 the check that every level is declared takes two shorter ways. Every answer is the one given before. In 16 pairs of runs on a busy
 machine neither time nor memory changed measurably.
+
+**Parameters nobody reads, 0.30%.** `a ≤ b` is `LE.le α inst a b`, and `LE.le` only reads `inst`. The type `α`, often one full of
+instances, is no longer compared when both calls can be unfolded.
 
 **A repair, +0.004%.** If a declaration given in code brings a recursor that takes data out of a proof, every argument is
 compared from then on, as Lean does ([design.md](design.md)). No export of Lean 4.38 has one, so there it costs one test for each declaration.

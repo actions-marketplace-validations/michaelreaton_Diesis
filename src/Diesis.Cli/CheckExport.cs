@@ -2123,7 +2123,7 @@ public static class CheckExport
                               $"proof-irrelevance checks {tc.ProofIrrelevanceChecks:N0}");
             report.WriteLine($"  DEFEQ: arguments of the same definition compared first {tc.SameHeadArgumentChecks:N0}, " +
                               $"found equal {tc.SameHeadArgumentsEqual:N0}, given up {tc.SameHeadArgumentsAbandoned:N0}");
-            report.WriteLine($"  DEFEQ: differing arguments not compared because they are proofs {tc.ProofArgumentsNotCompared:N0}");
+            report.WriteLine($"  DEFEQ: differing arguments not compared, being proofs or never read {tc.ProofArgumentsNotCompared:N0}");
             long oT = tc.InferOnlyCacheHits + tc.InferOnlyCacheMisses;
             report.WriteLine($"  CACHE: infer-only {tc.InferOnlyCacheHits:N0}/{oT:N0} " +
                               $"({(oT == 0 ? 0 : 100.0 * tc.InferOnlyCacheHits / oT):F1}% hit)");

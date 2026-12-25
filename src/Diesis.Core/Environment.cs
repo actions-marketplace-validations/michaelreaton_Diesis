@@ -48,6 +48,11 @@ internal sealed class ProjectionCode(int arity, int source, NameId structure, ui
     internal readonly int Arity = arity, Source = source;
     internal readonly NameId Structure = structure;
     internal readonly uint Field = field;
+
+    // The first 64 parameters other than the structure. They leave no trace once the function
+    // is unfolded, so Lean, which unfolds two calls at once, never compares them. A call with
+    // fewer arguments than parameters does not unfold, and there they count.
+    internal readonly ulong Unread = (arity >= 64 ? ulong.MaxValue : (1UL << arity) - 1) & ~(source >= 64 ? 0 : 1UL << source);
 }
 #endif
 

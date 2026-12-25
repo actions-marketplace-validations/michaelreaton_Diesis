@@ -603,6 +603,9 @@ internal sealed partial class ValueChecker
         ref uint poolBase = ref MemoryMarshal.GetArrayDataReference(args);
         int count = (int)left.C;
         ulong mask = _proofArgumentsMasked ? VisibleProofMask(info) : 0;
+        // Nor what a projection function does not read, if the call has all it takes to unfold.
+        ProjectionCode projection = ProjectionOf(info);
+        if (count >= projection.Arity) mask |= projection.Unread;
         for (int pos = count - 1; pos >= start; pos--)
         {
             uint x = Unsafe.Add(ref poolBase, (nint)(leftStart + (uint)pos));
