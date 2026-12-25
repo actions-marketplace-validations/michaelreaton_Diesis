@@ -62,8 +62,8 @@ turns in a fixed order, so that a repeat gives the same count.
 
 | Workers | 1.7.0 | Now | Reduction |
 | --- | ---: | ---: | ---: |
-| One | 113.36 billion | 105.25 billion | 7.15% |
-| Eight, in turns | 107.40 billion | 99.98 billion | 6.91% |
+| One | 113.36 billion | 104.86 billion | 7.50% |
+| Eight, in turns | 107.40 billion | 99.61 billion | 7.25% |
 
 **Names of bound variables, 1.8%.** The kernel gives the copies of a term one number, so that work on one
 serves the others. Terms read from a file were copies only if the names written at their binders agreed too.
@@ -126,6 +126,11 @@ same answers: one field now says at once whether a kept link may be used, and on
 kept without the 1 that marked them as known. The number of levels of a constant is no longer counted during a check, because the check
 of the term has counted it; questions from outside, whose terms nobody checked, still count it. With eight workers in turns it is 0.98%.
 The repair below now costs 0.005%. Time was not measured.
+
+**Shorter table reads, 0.38%.** The machine code of the busiest functions was compared with the shortest code found for the same
+work, and the source written so that the compiler gets there. An index is complete before the address of an entry is formed
+(`Table.At`), places in tables of sixteen-byte entries are kept doubled (`Table.AtDoubled`), and some loops count down to zero. No
+bounds test was removed. With eight workers in turns it is 0.37%. Time was not measured.
 
 **A second repair, +0.07%.** Five short ways could call two proofs equal because both come to one value. Lean compares the types of
 two proofs first and leaves it at that, so with the rules up to 4.37 the types are now compared there too ([design.md](design.md)).

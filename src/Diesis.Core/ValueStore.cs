@@ -255,11 +255,11 @@ internal sealed partial class ValueStore
 #endif
     private readonly uint ArgFailMask;
     private readonly uint InstForallMask;
-    private readonly uint ConstCacheMask;
+    private readonly uint ConstCacheMask;    // doubled, for Table.AtDoubled
     private readonly uint SubFastMask;
     private readonly uint RecRuleMask;
     private readonly uint LevelSubstMask;
-    private readonly uint LevelListSubstMask;
+    private readonly uint LevelListSubstMask;    // doubled, for Table.AtDoubled
     private readonly uint EvalConstMask;
     private readonly uint IdentLevelListMask;
 #if !DIESIS_V5
@@ -765,19 +765,19 @@ internal sealed partial class ValueStore
         ArgFailMask = (1u << (12 - s)) - 1;
         InstForallMask = (1u << (13 - s)) - 1;
 #if DIESIS_V5
-        ConstCacheMask = (1u << (s == 0 ? 17 : 13 - sharedShift)) - 1;
+        ConstCacheMask = ((1u << (s == 0 ? 17 : 13 - sharedShift)) - 1) * 2;
         SubFastMask = (1u << (s == 0 ? 18 : 11 - sharedShift)) - 1;
         RecRuleMask = (1u << (10 - s)) - 1;
         LevelSubstMask = (1u << (s == 0 ? 17 : 12 - sharedShift)) - 1;
-        LevelListSubstMask = (1u << (s == 0 ? 20 : 12 - sharedShift)) - 1;
+        LevelListSubstMask = ((1u << (s == 0 ? 20 : 12 - sharedShift)) - 1) * 2;
         EvalConstMask = (1u << (s == 0 ? 20 : 12 - sharedShift)) - 1;
         IdentLevelListMask = (1u << (s == 0 ? 18 : 12 - sharedShift)) - 1;
 #else
-        ConstCacheMask = (1u << (13 - sharedShift)) - 1;
+        ConstCacheMask = ((1u << (13 - sharedShift)) - 1) * 2;
         SubFastMask = (1u << (11 - sharedShift)) - 1;
         RecRuleMask = (1u << (10 - s)) - 1;
         LevelSubstMask = (1u << (12 - sharedShift)) - 1;
-        LevelListSubstMask = (1u << (12 - sharedShift)) - 1;
+        LevelListSubstMask = ((1u << (12 - sharedShift)) - 1) * 2;
         EvalConstMask = (1u << (12 - sharedShift)) - 1;
         IdentLevelListMask = (1u << (12 - sharedShift)) - 1;
 #endif
@@ -800,9 +800,9 @@ internal sealed partial class ValueStore
         _evalConstSlots = LargePages.NewArray<Key2ValSlot>((int)EvalConstMask + 1);
         _identLevelListSlots = LargePages.NewArray<MonoSlot>((int)IdentLevelListMask + 1);
         _lvlSubstSlots = LargePages.NewArray<Key2ValSlot>((int)LevelSubstMask + 1);
-        _lvlListSubstSlots = LargePages.NewArray<Key2ValSlot>((int)LevelListSubstMask + 1);
-        _constValSlots = LargePages.NewArray<Key2ValSlot>((int)ConstCacheMask + 1);
-        _constTypeSlots = LargePages.NewArray<Key2ValSlot>((int)ConstCacheMask + 1);
+        _lvlListSubstSlots = LargePages.NewArray<Key2ValSlot>((int)(LevelListSubstMask / 2) + 1);
+        _constValSlots = LargePages.NewArray<Key2ValSlot>((int)(ConstCacheMask / 2) + 1);
+        _constTypeSlots = LargePages.NewArray<Key2ValSlot>((int)(ConstCacheMask / 2) + 1);
 #if DIESIS_V5
         _subFastSlots = LargePages.NewArray<ParameterSlot>((int)SubFastMask + 1);
 #else
@@ -1665,7 +1665,7 @@ internal sealed partial class ValueStore
         ref ValueSlot first = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(slots), (nuint)slot);
         if (first.Hash == hash)
         {
-            ref readonly ValNode n = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(Nodes), (nuint)first.Id);
+            ref readonly ValNode n = ref Table.At(Nodes, (nint)first.Id);
             if (n.A == lamExpr.Value && n.B == trimmedEnvId && n.C == subId)
                 return first.Id;
         }
@@ -1837,12 +1837,12 @@ internal sealed partial class ValueStore
         uint keyA = (uint)name.Value;
         uint epoch = _epoch;
         Key2ValSlot[] slots = _constPolySlots;
-        uint slot = Hash2(keyA, valLevelListId) & ((uint)slots.Length - 1);
-        ref Key2ValSlot first = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(slots), (nuint)slot);
+        uint slot = Hash2(keyA, valLevelListId) & ((uint)slots.Length * 2 - 2);
+        ref Key2ValSlot first = ref Table.AtDoubled(slots, slot);
         if (first.Epoch == epoch)
         {
             if (first.KeyA == keyA && first.KeyB == valLevelListId) return first.Val;
-            slot = (slot + 1) & ((uint)slots.Length - 1);
+            slot += 2;
         }
         return InternConstPolySlow(keyA, valLevelListId, slot);
     }
@@ -1852,29 +1852,29 @@ internal sealed partial class ValueStore
     internal ref readonly Key2ValSlot ConstPolyAt(uint name, uint levels)
     {
         Key2ValSlot[] slots = _constPolySlots;
-        return ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(slots), (nuint)(Hash2(name, levels) & ((uint)slots.Length - 1)));
+        return ref Table.AtDoubled(slots, Hash2(name, levels) & ((uint)slots.Length * 2 - 2));
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal ref readonly Key2ValSlot LevelListSubstAt(uint subId, uint srcListId)
-        => ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_lvlListSubstSlots), (nuint)(Hash2(subId, srcListId) & LevelListSubstMask));
+        => ref Table.AtDoubled(_lvlListSubstSlots, Hash2(subId, srcListId) & LevelListSubstMask);
 
     internal uint LevelEpoch => _levelEpoch;
 
     // The list is not empty, and the first place holds another constant or none.
     [MethodImpl(MethodImplOptions.NoInlining)]
     internal uint PutNewEvalConst(ExprId expr, uint subId, uint name, uint levels)
-        => PutEvalConst(expr, subId, InternConstPolySlow(name, levels, Hash2(name, levels) & ((uint)_constPolySlots.Length - 1)));
+        => PutEvalConst(expr, subId, InternConstPolySlow(name, levels, Hash2(name, levels)));
 
     [MethodImpl(NativeCode.InlineOnlyThere)]
-    private uint InternConstPolySlow(uint keyA, uint keyB, uint slot)
+    private uint InternConstPolySlow(uint keyA, uint keyB, uint slot)    // twice the place
     {
         uint epoch = _epoch;
         Key2ValSlot[] slots = _constPolySlots;
-        uint mask = (uint)slots.Length - 1;
+        uint mask = (uint)slots.Length * 2 - 2;
         while (true)
         {
-            ref Key2ValSlot s = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(slots), (nuint)(slot & mask));
+            ref Key2ValSlot s = ref Table.AtDoubled(slots, slot & mask);
             if (s.Epoch != epoch)
             {
                 if (!HasRoom(_constPolyCount, slots.Length))
@@ -1894,7 +1894,7 @@ internal sealed partial class ValueStore
                 return id;
             }
             if (s.KeyA == keyA && s.KeyB == keyB) return s.Val;
-            slot = (slot + 1) & mask;
+            slot += 2;
         }
     }
 
@@ -1909,7 +1909,7 @@ internal sealed partial class ValueStore
         for (int i = 0; i < old.Length; i++)
         {
             if (old[i].Epoch != epoch) continue;
-            uint j = Hash2(old[i].KeyA, old[i].KeyB) & mask;
+            uint j = (Hash2(old[i].KeyA, old[i].KeyB) >> 1) & mask;
             while (next[j].Epoch == epoch) j = (j + 1) & mask;
             next[j] = old[i];
         }
@@ -2001,9 +2001,7 @@ internal sealed partial class ValueStore
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool TryGetEvalConst(ExprId expr, uint subId, out uint value)
     {
-        ref readonly Key2ValSlot slot = ref Unsafe.Add(
-            ref MemoryMarshal.GetArrayDataReference(_evalConstSlots),
-            (nuint)(EvalConstPlace(expr.Value, subId) & EvalConstMask));
+        ref readonly Key2ValSlot slot = ref Table.At(_evalConstSlots, (nint)(EvalConstPlace(expr.Value, subId) & EvalConstMask));
         value = slot.Val;
         return slot.Epoch == _epoch && slot.KeyA == expr.Value && slot.KeyB == subId;
     }
@@ -2011,7 +2009,7 @@ internal sealed partial class ValueStore
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public uint PutEvalConst(ExprId expr, uint subId, uint value)
     {
-        Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_evalConstSlots), (nuint)(EvalConstPlace(expr.Value, subId) & EvalConstMask)) = new Key2ValSlot
+        Table.At(_evalConstSlots, (nint)(EvalConstPlace(expr.Value, subId) & EvalConstMask)) = new Key2ValSlot
         {
             Epoch = _epoch, KeyA = expr.Value, KeyB = subId, Val = value,
         };
@@ -2021,7 +2019,7 @@ internal sealed partial class ValueStore
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool TryGetIdentLevelList(uint srcListId, out uint dstListId)
     {
-        ref readonly MonoSlot s = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_identLevelListSlots), (nuint)(IdBucket(srcListId) & IdentLevelListMask));
+        ref readonly MonoSlot s = ref Table.At(_identLevelListSlots, (nint)(IdBucket(srcListId) & IdentLevelListMask));
         if (s.Epoch == _levelEpoch && s.Key == srcListId)
         {
             dstListId = s.ValId;
@@ -2254,9 +2252,9 @@ internal sealed partial class ValueStore
             ref ValueSlot entry = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(slots), slot);
             if (entry.Hash == hash)
             {
-                ref readonly ValNode n = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(Nodes), (nuint)entry.Id);
+                ref readonly ValNode n = ref Table.At(Nodes, (nint)entry.Id);
                 if (n.A == headValId
-                    && Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(SpinePool), (nuint)n.B) == arg0)
+                    && Table.At(SpinePool, (nint)n.B) == arg0)
                     return entry.Id;
             }
             else if (entry.Id == 0) break;
@@ -2358,10 +2356,10 @@ internal sealed partial class ValueStore
             ref ValueSlot entry = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(slots), slot);
             if (entry.Hash == hash)
             {
-                ref readonly ValNode n = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(Nodes), (nuint)entry.Id);
+                ref readonly ValNode n = ref Table.At(Nodes, (nint)entry.Id);
                 if (n.A == headValId)
                 {
-                    ref uint p = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(SpinePool), (nuint)n.B);
+                    ref uint p = ref Table.At(SpinePool, (nint)n.B);
                     if (p == arg0 && Unsafe.Add(ref p, 1) == arg1)
                         return entry.Id;
                 }
@@ -2512,10 +2510,10 @@ internal sealed partial class ValueStore
             ref ValueSlot entry = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(slots), slot);
             if (entry.Hash == hash)
             {
-                ref readonly ValNode n = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(Nodes), (nuint)entry.Id);
+                ref readonly ValNode n = ref Table.At(Nodes, (nint)entry.Id);
                 if (n.A == headValId)
                 {
-                    ref uint p = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(SpinePool), (nuint)n.B);
+                    ref uint p = ref Table.At(SpinePool, (nint)n.B);
                     if (p == arg0 && Unsafe.Add(ref p, 1) == arg1 && Unsafe.Add(ref p, 2) == arg2)
                         return entry.Id;
                 }
@@ -2576,10 +2574,10 @@ internal sealed partial class ValueStore
             ref ValueSlot entry = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(slots), slot);
             if (entry.Hash == hash)
             {
-                ref readonly ValNode n = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(Nodes), (nuint)entry.Id);
+                ref readonly ValNode n = ref Table.At(Nodes, (nint)entry.Id);
                 if (n.A == headValId)
                 {
-                    ref uint p = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(SpinePool), (nuint)n.B);
+                    ref uint p = ref Table.At(SpinePool, (nint)n.B);
                     if (p == arg0 && Unsafe.Add(ref p, 1) == arg1
                         && Unsafe.Add(ref p, 2) == arg2 && Unsafe.Add(ref p, 3) == arg3)
                         return entry.Id;
@@ -2644,10 +2642,10 @@ internal sealed partial class ValueStore
             ref ValueSlot entry = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(slots), slot);
             if (entry.Hash == hash)
             {
-                ref readonly ValNode n = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(Nodes), (nuint)entry.Id);
+                ref readonly ValNode n = ref Table.At(Nodes, (nint)entry.Id);
                 if (n.A == headValId)
                 {
-                    ref uint p = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(SpinePool), (nuint)n.B);
+                    ref uint p = ref Table.At(SpinePool, (nint)n.B);
                     if (p == arg0 && Unsafe.Add(ref p, 1) == arg1
                         && Unsafe.Add(ref p, 2) == arg2 && Unsafe.Add(ref p, 3) == arg3
                         && Unsafe.Add(ref p, 4) == arg4)
@@ -2716,10 +2714,10 @@ internal sealed partial class ValueStore
             ref ValueSlot entry = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(slots), slot);
             if (entry.Hash == hash)
             {
-                ref readonly ValNode n = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(Nodes), (nuint)entry.Id);
+                ref readonly ValNode n = ref Table.At(Nodes, (nint)entry.Id);
                 if (n.A == headValId)
                 {
-                    ref uint p = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(SpinePool), (nuint)n.B);
+                    ref uint p = ref Table.At(SpinePool, (nint)n.B);
                     if (p == arg0 && Unsafe.Add(ref p, 1) == arg1
                         && Unsafe.Add(ref p, 2) == arg2 && Unsafe.Add(ref p, 3) == arg3
                         && Unsafe.Add(ref p, 4) == arg4 && Unsafe.Add(ref p, 5) == arg5)
@@ -2791,10 +2789,10 @@ internal sealed partial class ValueStore
             ref ValueSlot entry = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(slots), slot);
             if (entry.Hash == hash)
             {
-                ref readonly ValNode n = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(Nodes), (nuint)entry.Id);
+                ref readonly ValNode n = ref Table.At(Nodes, (nint)entry.Id);
                 if (n.A == headValId)
                 {
-                    ref uint p = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(SpinePool), (nuint)n.B);
+                    ref uint p = ref Table.At(SpinePool, (nint)n.B);
                     if (p == arg0 && Unsafe.Add(ref p, 1) == arg1
                         && Unsafe.Add(ref p, 2) == arg2 && Unsafe.Add(ref p, 3) == arg3
                         && Unsafe.Add(ref p, 4) == arg4 && Unsafe.Add(ref p, 5) == arg5
@@ -2870,10 +2868,10 @@ internal sealed partial class ValueStore
             ref ValueSlot entry = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(slots), slot);
             if (entry.Hash == hash)
             {
-                ref readonly ValNode n = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(Nodes), (nuint)entry.Id);
+                ref readonly ValNode n = ref Table.At(Nodes, (nint)entry.Id);
                 if (n.A == headValId)
                 {
-                    ref uint p = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(SpinePool), (nuint)n.B);
+                    ref uint p = ref Table.At(SpinePool, (nint)n.B);
                     if (p == arg0 && Unsafe.Add(ref p, 1) == arg1
                         && Unsafe.Add(ref p, 2) == arg2 && Unsafe.Add(ref p, 3) == arg3
                         && Unsafe.Add(ref p, 4) == arg4 && Unsafe.Add(ref p, 5) == arg5
@@ -2998,9 +2996,9 @@ internal sealed partial class ValueStore
         ref ValueSlot first = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(slots), (nuint)slot);
         if (first.Hash == hash)
         {
-            ref readonly ValNode n = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(Nodes), (nuint)first.Id);
+            ref readonly ValNode n = ref Table.At(Nodes, (nint)first.Id);
             if (n.A == headValId && n.C == (uint)args.Length
-                && SameWords(MemoryMarshal.CreateReadOnlySpan(ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(SpinePool), (nuint)n.B), args.Length), args))
+                && SameWords(MemoryMarshal.CreateReadOnlySpan(ref Table.At(SpinePool, (nint)n.B), args.Length), args))
                 return first.Id;
         }
         return InternSpineSlow(headValId, args, headClosed, hash);
@@ -3228,7 +3226,7 @@ internal sealed partial class ValueStore
     {
         uint hash = KindHash(kind, BitOperations.Crc32C(StartHash((uint)kind, a), b));
         ValueSlot[] slots = _valSlots;
-        ref readonly ValueSlot first = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(slots), (nuint)(hash & ((uint)slots.Length - 1)));
+        ref readonly ValueSlot first = ref Table.At(slots, (nint)(hash & ((uint)slots.Length - 1)));
         uint known = first.Id;
         if (known != 0 && first.Hash == hash)
         {
@@ -3285,7 +3283,7 @@ internal sealed partial class ValueStore
         ref ValueSlot first = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(slots), (nuint)slot);
         if (first.Hash == hash)
         {
-            ref readonly ValNode n = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(Nodes), (nuint)first.Id);
+            ref readonly ValNode n = ref Table.At(Nodes, (nint)first.Id);
             if (n.A == a && n.B == b && n.C == c)
                 return first.Id;
         }
@@ -3772,10 +3770,10 @@ internal sealed partial class ValueStore
             ref Slot s = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(slots), (nint)(slot & mask));
             if (s.Epoch != epoch) return AddFrame(ref s, hash, MemoryMarshal.CreateReadOnlySpan(ref frame, length), staged: true);
             if (s.Hash != hash) continue;
-            ref readonly EnvNode n = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(Envs), (nint)s.Id);
+            ref readonly EnvNode n = ref Table.At(Envs, (nint)s.Id);
             // The staged words follow every frame, so a block of either one lies in the pool.
             if ((n.Meta & (EnvNode.FrameBit | EnvNode.SparseBit)) == EnvNode.FrameBit && n.B == (uint)length
-                && SameBlocks(ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(pool), (nint)n.A), ref frame, length)) return s.Id;
+                && SameBlocks(ref Table.At(pool, (nint)n.A), ref frame, length)) return s.Id;
         }
     }
 
@@ -3791,9 +3789,9 @@ internal sealed partial class ValueStore
             ref Slot s = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(slots), (nint)(slot & mask));
             if (s.Epoch != epoch) return AddFrame(ref s, hash, MemoryMarshal.CreateReadOnlySpan(ref frame, length), staged: true);
             if (s.Hash != hash) continue;
-            ref readonly EnvNode n = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(Envs), (nint)s.Id);
+            ref readonly EnvNode n = ref Table.At(Envs, (nint)s.Id);
             if ((n.Meta & (EnvNode.FrameBit | EnvNode.SparseBit)) == EnvNode.FrameBit && n.B == (uint)length
-                && SameBlocks(ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(EnvPool), (nint)n.A), ref frame, length)) return s.Id;
+                && SameBlocks(ref Table.At(EnvPool, (nint)n.A), ref frame, length)) return s.Id;
         }
     }
 
@@ -3861,7 +3859,7 @@ internal sealed partial class ValueStore
                 return EnvPush(EmptyEnv, (reads & 1) != 0 ? single.B : DummyVal);
             }
             if (!single.IsSparse && single.B >= 1)
-                return EnvPush(EmptyEnv, (reads & 1) != 0 ? Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(EnvPool), (nint)single.A) : DummyVal);
+                return EnvPush(EmptyEnv, (reads & 1) != 0 ? Table.At(EnvPool, (nint)single.A) : DummyVal);
             return EmptyEnv;
         }
         if ((uint)(length - 1) >= 32) return EmptyEnv;
@@ -3870,9 +3868,9 @@ internal sealed partial class ValueStore
             && reads == (length == 32 ? uint.MaxValue : (1u << length) - 1))
             return env;
         if (env == _flat.EnvId && length <= _flat.PushLen)
-            return TryRegisterFrame(MemoryMarshal.CreateReadOnlySpan(ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_flatPool), _flat.Top - length + 1), length), reads);
+            return TryRegisterFrame(MemoryMarshal.CreateReadOnlySpan(ref Table.At(_flatPool, _flat.Top - length + 1), length), reads);
         if (env == _alt.EnvId && env != 0 && length <= _alt.PushLen)
-            return TryRegisterFrame(MemoryMarshal.CreateReadOnlySpan(ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_flatPool), _alt.Top - length + 1), length), reads);
+            return TryRegisterFrame(MemoryMarshal.CreateReadOnlySpan(ref Table.At(_flatPool, _alt.Top - length + 1), length), reads);
         if (length > EnvPool.Length - EnvPoolCount) return EmptyEnv;
         ref uint poolBase = ref MemoryMarshal.GetArrayDataReference(EnvPool);
         ref uint dst = ref Unsafe.Add(ref poolBase, EnvPoolCount);
@@ -3906,9 +3904,7 @@ internal sealed partial class ValueStore
     internal bool TryGetTrimCache(uint envId, uint mask, out uint trimmed)
     {
         Key2ValSlot[] slots = _trimSlots;
-        ref readonly Key2ValSlot s = ref Unsafe.Add(
-            ref MemoryMarshal.GetArrayDataReference(slots),
-            (nint)(Hash2(envId, mask) & (uint)(slots.Length - 1)));
+        ref readonly Key2ValSlot s = ref Table.AtDoubled(slots, Hash2(envId, mask) & (uint)(slots.Length * 2 - 2));
         trimmed = s.Val;
         return s.Epoch == _epoch && s.KeyA == envId && s.KeyB == mask;
     }
@@ -3917,9 +3913,7 @@ internal sealed partial class ValueStore
     internal void PutTrimCache(uint envId, uint mask, uint trimmed)
     {
         Key2ValSlot[] slots = _trimSlots;
-        Unsafe.Add(
-            ref MemoryMarshal.GetArrayDataReference(slots),
-            (nint)(Hash2(envId, mask) & (uint)(slots.Length - 1))) = new Key2ValSlot
+        Table.AtDoubled(slots, Hash2(envId, mask) & (uint)(slots.Length * 2 - 2)) = new Key2ValSlot
         {
             Epoch = _epoch,
             KeyA = envId,
@@ -3954,7 +3948,7 @@ internal sealed partial class ValueStore
 
         if (env == _flat.EnvId && high < _flat.PushLen)
         {
-            ref uint flatLast = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_flatPool), _flat.Top);
+            ref uint flatLast = ref Table.At(_flatPool, _flat.Top);
             uint m = mask;
             do
             {
@@ -3968,7 +3962,7 @@ internal sealed partial class ValueStore
         }
         else if (env == _alt.EnvId && env != 0 && high < _alt.PushLen)
         {
-            ref uint altLast = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_flatPool), _alt.Top);
+            ref uint altLast = ref Table.At(_flatPool, _alt.Top);
             uint m = mask;
             do
             {
@@ -4134,10 +4128,10 @@ internal sealed partial class ValueStore
 
             if (s.Hash == hash)
             {
-                ref readonly EnvNode n = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(Envs), (nint)s.Id);
+                ref readonly EnvNode n = ref Table.At(Envs, (nint)s.Id);
                 if (n.IsFrame && !n.IsSparse && n.B == (uint)slots.Length
 #if DIESIS_V5
-                    && SameWords(MemoryMarshal.CreateReadOnlySpan(ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(EnvPool), (nint)n.A), slots.Length), slots))
+                    && SameWords(MemoryMarshal.CreateReadOnlySpan(ref Table.At(EnvPool, (nint)n.A), slots.Length), slots))
 #else
                     && EnvPool.AsSpan((int)n.A, (int)n.B).SequenceEqual(slots))
 #endif
@@ -4264,10 +4258,10 @@ internal sealed partial class ValueStore
 
             if (s.Hash == hash)
             {
-                ref readonly EnvNode n = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(Envs), (nint)s.Id);
+                ref readonly EnvNode n = ref Table.At(Envs, (nint)s.Id);
                 if (n.IsFrame && n.IsSparse && n.B == (uint)pairCount
                     && (n.Meta >> EnvNode.SparseShift) == support
-                    && SameWords(MemoryMarshal.CreateReadOnlySpan(ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(EnvPool), (nint)n.A), pairs.Length), pairs))
+                    && SameWords(MemoryMarshal.CreateReadOnlySpan(ref Table.At(EnvPool, (nint)n.A), pairs.Length), pairs))
                 {
                     return s.Id;
                 }
@@ -4527,7 +4521,7 @@ internal sealed partial class ValueStore
         if (rest > length) return false;
         ref uint frame = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(EnvPool), start);
         // The view starts with the last push, so its words are in order.
-        ref uint source = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_flatPool), _flat.Top - pushed + 1);
+        ref uint source = ref Table.At(_flatPool, _flat.Top - pushed + 1);
         // Whole blocks go up to seven words past the last binding, and read as
         // many words before the frame. Both must exist.
         if (PicksBlocks && count <= room - 7 && (rest == 0 || start >= 8))
@@ -4662,13 +4656,13 @@ internal sealed partial class ValueStore
             int pushLen = _flat.PushLen;
             if (bvarIdx < (uint)pushLen)
             {
-                val = Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_flatPool), (nuint)(uint)(_flat.Top - (int)bvarIdx));
+                val = Table.At(_flatPool, (nint)(uint)(_flat.Top - (int)bvarIdx));
                 return true;
             }
             uint baseIdx = bvarIdx - (uint)pushLen;
             if (baseIdx < (uint)_flat.BaseLen)
             {
-                val = Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(EnvPool), (nuint)(uint)(_flat.BaseStart + (int)baseIdx));
+                val = Table.At(EnvPool, (nint)(uint)(_flat.BaseStart + (int)baseIdx));
                 return true;
             }
             if (_flat.BaseEnv == EmptyEnv) { val = 0; return false; }
@@ -4685,7 +4679,7 @@ internal sealed partial class ValueStore
                 uint idx = bvarIdx - 1;
                 if (idx < parent.B)
                 {
-                    val = Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(EnvPool), (nint)(parent.A + idx));
+                    val = Table.At(EnvPool, (nint)(parent.A + idx));
                     return true;
                 }
                 val = 0;
@@ -4698,7 +4692,7 @@ internal sealed partial class ValueStore
         {
             if (bvarIdx < n.B)
             {
-                val = Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(EnvPool), (nint)(n.A + bvarIdx));
+                val = Table.At(EnvPool, (nint)(n.A + bvarIdx));
                 return true;
             }
             val = 0;
@@ -4715,13 +4709,13 @@ internal sealed partial class ValueStore
             int pushLen = _flat.PushLen;
             if (bvarIdx < (uint)pushLen)
             {
-                val = Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_flatPool), (nuint)(uint)(_flat.Top - (int)bvarIdx));
+                val = Table.At(_flatPool, (nint)(uint)(_flat.Top - (int)bvarIdx));
                 return true;
             }
             uint baseIdx = bvarIdx - (uint)pushLen;
             if (baseIdx < (uint)_flat.BaseLen)
             {
-                val = Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(EnvPool), (nuint)(uint)(_flat.BaseStart + (int)baseIdx));
+                val = Table.At(EnvPool, (nint)(uint)(_flat.BaseStart + (int)baseIdx));
                 return true;
             }
             if (_flat.BaseEnv == EmptyEnv) { val = 0; return false; }
@@ -4746,7 +4740,7 @@ internal sealed partial class ValueStore
                 uint baseIdx2 = bvarIdx - (uint)pushLen;
                 if (baseIdx2 < (uint)_flat.BaseLen)
                 {
-                    val = Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(EnvPool), (nuint)(uint)(_flat.BaseStart + (int)baseIdx2));
+                    val = Table.At(EnvPool, (nint)(uint)(_flat.BaseStart + (int)baseIdx2));
                     return true;
                 }
                 if (_flat.BaseEnv == EmptyEnv) { val = 0; return false; }
@@ -4761,7 +4755,7 @@ internal sealed partial class ValueStore
                     uint idx = bvarIdx - 1;
                     if (idx < parent.B)
                     {
-                        val = Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(EnvPool), (nint)(parent.A + idx));
+                        val = Table.At(EnvPool, (nint)(parent.A + idx));
                         return true;
                     }
                     val = 0;
@@ -4774,13 +4768,13 @@ internal sealed partial class ValueStore
             int pushLen3 = _flat.PushLen;
             if (bvarIdx < (uint)pushLen3)
             {
-                val = Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_flatPool), (nuint)(uint)(_flat.Top - (int)bvarIdx));
+                val = Table.At(_flatPool, (nint)(uint)(_flat.Top - (int)bvarIdx));
                 return true;
             }
             uint baseIdx = bvarIdx - (uint)pushLen3;
             if (baseIdx < (uint)_flat.BaseLen)
             {
-                val = Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(EnvPool), (nuint)(uint)(_flat.BaseStart + (int)baseIdx));
+                val = Table.At(EnvPool, (nint)(uint)(_flat.BaseStart + (int)baseIdx));
                 return true;
             }
             if (_flat.BaseEnv == EmptyEnv) { val = 0; return false; }
@@ -4790,7 +4784,7 @@ internal sealed partial class ValueStore
         {
             if (bvarIdx < n.B)
             {
-                val = Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(EnvPool), (nint)(n.A + bvarIdx));
+                val = Table.At(EnvPool, (nint)(n.A + bvarIdx));
                 return true;
             }
             val = 0;
@@ -4807,7 +4801,7 @@ internal sealed partial class ValueStore
         {
             if (last < (uint)_flat.PushLen)
             {
-                ref uint bufTop = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_flatPool), _flat.Top);
+                ref uint bufTop = ref Table.At(_flatPool, _flat.Top);
                 v0 = Unsafe.Add(ref bufTop, -(nint)first);
                 v1 = Unsafe.Add(ref bufTop, -(nint)last);
                 return true;
@@ -4819,7 +4813,7 @@ internal sealed partial class ValueStore
         {
             if (last < n.B)
             {
-                ref uint pool = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(EnvPool), (nint)n.A);
+                ref uint pool = ref Table.At(EnvPool, (nint)n.A);
                 v0 = Unsafe.Add(ref pool, (nuint)first);
                 v1 = Unsafe.Add(ref pool, (nuint)last);
                 return true;
@@ -4837,12 +4831,12 @@ internal sealed partial class ValueStore
         int pushLen = _flat.PushLen;
         if (first < (uint)pushLen)
         {
-            v0 = Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_flatPool), (nuint)(uint)(_flat.Top - (int)first));
+            v0 = Table.At(_flatPool, (nint)(uint)(_flat.Top - (int)first));
         }
         else
         {
             uint b0 = first - (uint)pushLen;
-            if (b0 < (uint)_flat.BaseLen) v0 = Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(EnvPool), (nuint)(uint)(_flat.BaseStart + (int)b0));
+            if (b0 < (uint)_flat.BaseLen) v0 = Table.At(EnvPool, (nint)(uint)(_flat.BaseStart + (int)b0));
             else if (_flat.BaseEnv == EmptyEnv || !TryFollowEnv(_flat.BaseEnv, b0, out v0))
             {
                 v0 = 0;
@@ -4853,7 +4847,7 @@ internal sealed partial class ValueStore
         uint b1 = last - (uint)pushLen;
         if (b1 < (uint)_flat.BaseLen)
         {
-            v1 = Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(EnvPool), (nuint)(uint)(_flat.BaseStart + (int)b1));
+            v1 = Table.At(EnvPool, (nint)(uint)(_flat.BaseStart + (int)b1));
             return true;
         }
         if (_flat.BaseEnv == EmptyEnv) { v0 = 0; v1 = 0; return false; }
@@ -4867,7 +4861,7 @@ internal sealed partial class ValueStore
             SwapFlatEnvs();
             if (last < (uint)_flat.PushLen)
             {
-                ref uint bufTop = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_flatPool), _flat.Top);
+                ref uint bufTop = ref Table.At(_flatPool, _flat.Top);
                 v0 = Unsafe.Add(ref bufTop, -(nint)first);
                 v1 = Unsafe.Add(ref bufTop, -(nint)last);
                 return true;
@@ -4902,7 +4896,7 @@ internal sealed partial class ValueStore
                     uint lastIdx = last - 1;
                     if (lastIdx < parent.B)
                     {
-                        ref uint pool = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(EnvPool), (nint)parent.A);
+                        ref uint pool = ref Table.At(EnvPool, (nint)parent.A);
                         v0 = first == 0 ? n.B : Unsafe.Add(ref pool, (nuint)(first - 1));
                         v1 = Unsafe.Add(ref pool, (nuint)lastIdx);
                         return true;
@@ -4924,7 +4918,7 @@ internal sealed partial class ValueStore
             SyncFlatEnv(envId);
             if (last < (uint)_flat.PushLen)
             {
-                ref uint bufTop = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_flatPool), _flat.Top);
+                ref uint bufTop = ref Table.At(_flatPool, _flat.Top);
                 v0 = Unsafe.Add(ref bufTop, -(nint)first);
                 v1 = Unsafe.Add(ref bufTop, -(nint)last);
                 return true;
@@ -4935,7 +4929,7 @@ internal sealed partial class ValueStore
         {
             if (last < n.B)
             {
-                ref uint pool = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(EnvPool), (nint)n.A);
+                ref uint pool = ref Table.At(EnvPool, (nint)n.A);
                 v0 = Unsafe.Add(ref pool, (nuint)first);
                 v1 = Unsafe.Add(ref pool, (nuint)last);
                 return true;
@@ -4951,7 +4945,7 @@ internal sealed partial class ValueStore
             uint b1 = 1u << (int)last;
             uint both = b0 | b1;
             if ((support & both) != both) { v0 = 0; v1 = 0; return false; }
-            ref uint pool = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(EnvPool), (nint)n.A);
+            ref uint pool = ref Table.At(EnvPool, (nint)n.A);
             v0 = Unsafe.Add(ref pool, (nuint)(uint)(2 * BitOperations.PopCount(support & (b0 - 1)) + 1));
             v1 = Unsafe.Add(ref pool, (nuint)(uint)(2 * BitOperations.PopCount(support & (b1 - 1)) + 1));
             return true;
@@ -4969,10 +4963,10 @@ internal sealed partial class ValueStore
         {
             int pushLen = _flat.PushLen;
             if (bvarIdx < (uint)pushLen)
-                return Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_flatPool), (nuint)(uint)(_flat.Top - (int)bvarIdx));
+                return Table.At(_flatPool, (nint)(uint)(_flat.Top - (int)bvarIdx));
             uint baseIdx = bvarIdx - (uint)pushLen;
             if (baseIdx < (uint)_flat.BaseLen)
-                return Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(EnvPool), (nuint)(uint)(_flat.BaseStart + (int)baseIdx));
+                return Table.At(EnvPool, (nint)(uint)(_flat.BaseStart + (int)baseIdx));
             if (_flat.BaseEnv == EmptyEnv) return -1L;
             return TryFollowEnv(_flat.BaseEnv, baseIdx, out uint fv) ? (long)fv : -1L;
         }
@@ -4986,7 +4980,7 @@ internal sealed partial class ValueStore
             {
                 uint idx = bvarIdx - 1;
                 return idx < parent.B
-                    ? Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(EnvPool), (nint)(parent.A + idx))
+                    ? Table.At(EnvPool, (nint)(parent.A + idx))
                     : -1L;
             }
             if (!parent.IsFrame && bvarIdx == 1) return parent.B;
@@ -4995,7 +4989,7 @@ internal sealed partial class ValueStore
         if (!n.IsSparse)
         {
             return bvarIdx < n.B
-                ? Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(EnvPool), (nint)(n.A + bvarIdx))
+                ? Table.At(EnvPool, (nint)(n.A + bvarIdx))
                 : -1L;
         }
         return TryLookupSparseFrame(in n, bvarIdx, out uint sv) ? (long)sv : -1L;
@@ -5012,7 +5006,7 @@ internal sealed partial class ValueStore
         {
             if (last < (uint)_flat.PushLen)
             {
-                ref uint bufTop = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_flatPool), _flat.Top);
+                ref uint bufTop = ref Table.At(_flatPool, _flat.Top);
                 uint v0 = Unsafe.Add(ref bufTop, -(nint)first);
                 uint v1 = Unsafe.Add(ref bufTop, -(nint)last);
                 return ((long)v1 << 32) | v0;
@@ -5024,7 +5018,7 @@ internal sealed partial class ValueStore
         {
             if (last < n.B)
             {
-                ref uint pool = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(EnvPool), (nint)n.A);
+                ref uint pool = ref Table.At(EnvPool, (nint)n.A);
                 uint v0 = Unsafe.Add(ref pool, (nuint)first);
                 uint v1 = Unsafe.Add(ref pool, (nuint)last);
                 return ((long)v1 << 32) | v0;
@@ -5046,7 +5040,7 @@ internal sealed partial class ValueStore
             SwapFlatEnvs();
             if (last < (uint)_flat.PushLen)
             {
-                ref uint bufTop = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_flatPool), _flat.Top);
+                ref uint bufTop = ref Table.At(_flatPool, _flat.Top);
                 uint v0 = Unsafe.Add(ref bufTop, -(nint)first);
                 uint v1 = Unsafe.Add(ref bufTop, -(nint)last);
                 return ((long)v1 << 32) | v0;
@@ -5073,7 +5067,7 @@ internal sealed partial class ValueStore
             else if (!n.IsSparse)
             {
                 if (bvarIdx >= n.B) { val = 0; return false; }
-                val = Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(EnvPool), (nint)(n.A + bvarIdx));
+                val = Table.At(EnvPool, (nint)(n.A + bvarIdx));
                 return true;
             }
             else
@@ -5090,10 +5084,10 @@ internal sealed partial class ValueStore
         {
             int pushLen = _flat.PushLen;
             if (bvarIdx < (uint)pushLen)
-                return Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_flatPool), (nuint)(uint)(_flat.Top - (int)bvarIdx));
+                return Table.At(_flatPool, (nint)(uint)(_flat.Top - (int)bvarIdx));
             uint baseIdx = bvarIdx - (uint)pushLen;
             if (baseIdx < (uint)_flat.BaseLen)
-                return Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(EnvPool), (nuint)(uint)(_flat.BaseStart + (int)baseIdx));
+                return Table.At(EnvPool, (nint)(uint)(_flat.BaseStart + (int)baseIdx));
             return FollowEnv(_flat.BaseEnv, baseIdx);
         }
         ref EnvNode envBase = ref MemoryMarshal.GetArrayDataReference(Envs);
@@ -5106,7 +5100,7 @@ internal sealed partial class ValueStore
             {
                 uint idx = bvarIdx - 1;
                 if (idx < parent.B)
-                    return Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(EnvPool), (nint)(parent.A + idx));
+                    return Table.At(EnvPool, (nint)(parent.A + idx));
             }
             else if (!parent.IsFrame && bvarIdx == 1)
             {
@@ -5115,7 +5109,7 @@ internal sealed partial class ValueStore
             return EnvLookupOther(envId, bvarIdx);
         }
         if (!n.IsSparse && bvarIdx < n.B)
-            return Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(EnvPool), (nint)(n.A + bvarIdx));
+            return Table.At(EnvPool, (nint)(n.A + bvarIdx));
         return EnvLookupOther(envId, bvarIdx);
     }
 
@@ -5126,10 +5120,10 @@ internal sealed partial class ValueStore
             SwapFlatEnvs();
             int pushLen = _flat.PushLen;
             if (bvarIdx < (uint)pushLen)
-                return Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_flatPool), (nuint)(uint)(_flat.Top - (int)bvarIdx));
+                return Table.At(_flatPool, (nint)(uint)(_flat.Top - (int)bvarIdx));
             uint baseIdx = bvarIdx - (uint)pushLen;
             if (baseIdx < (uint)_flat.BaseLen)
-                return Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(EnvPool), (nuint)(uint)(_flat.BaseStart + (int)baseIdx));
+                return Table.At(EnvPool, (nint)(uint)(_flat.BaseStart + (int)baseIdx));
             return FollowEnv(_flat.BaseEnv, baseIdx);
         }
         ref EnvNode envBase = ref MemoryMarshal.GetArrayDataReference(Envs);
@@ -5147,7 +5141,7 @@ internal sealed partial class ValueStore
                     return Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_flatPool), (nuint)(uint)(top - (int)bvarIdx));
                 uint baseIdx2 = bvarIdx - (uint)pushLen;
                 if (baseIdx2 < (uint)_flat.BaseLen)
-                    return Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(EnvPool), (nuint)(uint)(_flat.BaseStart + (int)baseIdx2));
+                    return Table.At(EnvPool, (nint)(uint)(_flat.BaseStart + (int)baseIdx2));
                 return FollowEnv(_flat.BaseEnv, baseIdx2);
             }
             uint parentId = current.A;
@@ -5158,7 +5152,7 @@ internal sealed partial class ValueStore
                 {
                     uint idx = bvarIdx - 1;
                     if (idx < parent.B)
-                        return Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(EnvPool), (nint)(parent.A + idx));
+                        return Table.At(EnvPool, (nint)(parent.A + idx));
                     return LooseVariable(idx);
                 }
                 if (TryLookupSparseFrame(in parent, bvarIdx - 1, out uint sv)) return sv;
@@ -5168,14 +5162,14 @@ internal sealed partial class ValueStore
             SyncFlatEnv(envId);
             int pushLen3 = _flat.PushLen;
             if (bvarIdx < (uint)pushLen3)
-                return Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_flatPool), (nuint)(uint)(_flat.Top - (int)bvarIdx));
+                return Table.At(_flatPool, (nint)(uint)(_flat.Top - (int)bvarIdx));
             uint baseIdx = bvarIdx - (uint)pushLen3;
             if (baseIdx < (uint)_flat.BaseLen)
-                return Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(EnvPool), (nuint)(uint)(_flat.BaseStart + (int)baseIdx));
+                return Table.At(EnvPool, (nint)(uint)(_flat.BaseStart + (int)baseIdx));
             return FollowEnv(_flat.BaseEnv, baseIdx);
         }
         if (!current.IsSparse && bvarIdx < current.B)
-            return Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(EnvPool), (nint)(current.A + bvarIdx));
+            return Table.At(EnvPool, (nint)(current.A + bvarIdx));
         return FollowEnv(envId, bvarIdx);
     }
 #else
@@ -5322,8 +5316,8 @@ internal sealed partial class ValueStore
 #if DIESIS_V5
         if (env == _flat.EnvId && high < _flat.PushLen)
         {
-            ref uint bufTop = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_flatPool), _flat.Top);
-            ref uint poolStart = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(EnvPool), (nint)other.A);
+            ref uint bufTop = ref Table.At(_flatPool, _flat.Top);
+            ref uint poolStart = ref Table.At(EnvPool, (nint)other.A);
             do
             {
                 nuint k = (nuint)(uint)BitOperations.TrailingZeroCount(mask);
@@ -5334,8 +5328,8 @@ internal sealed partial class ValueStore
         }
         if (env == _alt.EnvId && env != 0 && high < _alt.PushLen)
         {
-            ref uint bufTop = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_flatPool), _alt.Top);
-            ref uint poolStart = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(EnvPool), (nint)other.A);
+            ref uint bufTop = ref Table.At(_flatPool, _alt.Top);
+            ref uint poolStart = ref Table.At(EnvPool, (nint)other.A);
             do
             {
                 nuint k = (nuint)(uint)BitOperations.TrailingZeroCount(mask);
@@ -5346,7 +5340,7 @@ internal sealed partial class ValueStore
         }
 #endif
         ref EnvNode envBase = ref MemoryMarshal.GetArrayDataReference(Envs);
-        ref uint poolWalkStart = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(EnvPool), (nint)other.A);
+        ref uint poolWalkStart = ref Table.At(EnvPool, (nint)other.A);
         int offset = 0;
         while (mask != 0)
         {
@@ -5503,13 +5497,13 @@ internal sealed partial class ValueStore
     {
         diffBit = -1;
         uint otherLen = other.B;
-        ref uint poolStart = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(EnvPool), (nint)other.A);
+        ref uint poolStart = ref Table.At(EnvPool, (nint)other.A);
         if (env == _flat.EnvId)
         {
             int high = BitOperations.Log2(mask);
             if (high < _flat.PushLen)
             {
-                ref uint bufTop = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_flatPool), _flat.Top);
+                ref uint bufTop = ref Table.At(_flatPool, _flat.Top);
                 do
                 {
                     int k = BitOperations.TrailingZeroCount(mask);
@@ -5528,7 +5522,7 @@ internal sealed partial class ValueStore
             int high = BitOperations.Log2(mask);
             if (high < _alt.PushLen)
             {
-                ref uint bufTop = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_flatPool), _alt.Top);
+                ref uint bufTop = ref Table.At(_flatPool, _alt.Top);
                 do
                 {
                     int k = BitOperations.TrailingZeroCount(mask);
@@ -5644,8 +5638,8 @@ internal sealed partial class ValueStore
                 {
                     int high = BitOperations.Log2(support);
                     return high < (int)a.B && high < (int)b.B && WordsAgree(
-                        ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(EnvPool), (nint)a.A),
-                        ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(EnvPool), (nint)b.A), support);
+                        ref Table.At(EnvPool, (nint)a.A),
+                        ref Table.At(EnvPool, (nint)b.A), support);
                 }
                 return LookupsAgree(envA, envB, support);
             }
@@ -6166,7 +6160,7 @@ internal sealed partial class ValueStore
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool TryGetLevelListSubst(uint subId, uint srcListId, out uint dstListId)
     {
-        ref readonly Key2ValSlot s = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_lvlListSubstSlots), (nuint)(Hash2(subId, srcListId) & LevelListSubstMask));
+        ref readonly Key2ValSlot s = ref Table.AtDoubled(_lvlListSubstSlots, Hash2(subId, srcListId) & LevelListSubstMask);
         if (s.Epoch == _levelEpoch && s.KeyA == subId && s.KeyB == srcListId)
         {
             dstListId = s.Val;
@@ -6179,7 +6173,7 @@ internal sealed partial class ValueStore
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void PutLevelListSubst(uint subId, uint srcListId, uint dstListId)
     {
-        ref Key2ValSlot s = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_lvlListSubstSlots), (nuint)(Hash2(subId, srcListId) & LevelListSubstMask));
+        ref Key2ValSlot s = ref Table.AtDoubled(_lvlListSubstSlots, Hash2(subId, srcListId) & LevelListSubstMask);
         s.Epoch = _levelEpoch;
         s.KeyA = subId;
         s.KeyB = srcListId;
@@ -6225,7 +6219,7 @@ internal sealed partial class ValueStore
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private ref ConversionEntry Entry(ulong pair)
-        => ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_conversions), (nuint)(BucketHash(pair) & DefEqPosMask));
+        => ref Table.At(_conversions, (nint)(BucketHash(pair) & DefEqPosMask));
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal Conversion LookupConversion(ulong pair)
@@ -6372,7 +6366,7 @@ internal sealed partial class ValueStore
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool TryGetConstValue(NameId name, uint levelListId, out uint val)
     {
-        ref readonly Key2ValSlot s = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_constValSlots), (nuint)(Hash2((uint)name.Value, levelListId) & ConstCacheMask));
+        ref readonly Key2ValSlot s = ref Table.AtDoubled(_constValSlots, Hash2((uint)name.Value, levelListId) & ConstCacheMask);
         if (s.Epoch == _epoch && s.KeyA == (uint)name.Value && s.KeyB == levelListId)
         {
             val = s.Val;
@@ -6385,7 +6379,7 @@ internal sealed partial class ValueStore
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void PutConstValue(NameId name, uint levelListId, uint val)
     {
-        ref Key2ValSlot s = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_constValSlots), (nuint)(Hash2((uint)name.Value, levelListId) & ConstCacheMask));
+        ref Key2ValSlot s = ref Table.AtDoubled(_constValSlots, Hash2((uint)name.Value, levelListId) & ConstCacheMask);
         s.Epoch = _epoch;
         s.KeyA = (uint)name.Value;
         s.KeyB = levelListId;
@@ -6395,7 +6389,7 @@ internal sealed partial class ValueStore
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool TryGetConstType(NameId name, uint levelListId, out uint val)
     {
-        ref readonly Key2ValSlot s = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_constTypeSlots), (nuint)(Hash2((uint)name.Value, levelListId) & ConstCacheMask));
+        ref readonly Key2ValSlot s = ref Table.AtDoubled(_constTypeSlots, Hash2((uint)name.Value, levelListId) & ConstCacheMask);
         if (s.Epoch == _epoch && s.KeyA == (uint)name.Value && s.KeyB == levelListId)
         {
             val = s.Val;
@@ -6408,7 +6402,7 @@ internal sealed partial class ValueStore
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void PutConstType(NameId name, uint levelListId, uint val)
     {
-        ref Key2ValSlot s = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_constTypeSlots), (nuint)(Hash2((uint)name.Value, levelListId) & ConstCacheMask));
+        ref Key2ValSlot s = ref Table.AtDoubled(_constTypeSlots, Hash2((uint)name.Value, levelListId) & ConstCacheMask);
         s.Epoch = _epoch;
         s.KeyA = (uint)name.Value;
         s.KeyB = levelListId;
@@ -6419,7 +6413,7 @@ internal sealed partial class ValueStore
     internal ref readonly Key2ValSlot EvalClosedFirst(ExprId expr, uint subId)
     {
         Key2ValSlot[] slots = _evalClosedSlots;
-        return ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(slots), (nuint)(Hash2(expr.Value, subId) & ((uint)slots.Length - 1)));
+        return ref Table.AtDoubled(slots, Hash2(expr.Value, subId) & ((uint)slots.Length * 2 - 2));
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -6427,8 +6421,8 @@ internal sealed partial class ValueStore
     {
 #if DIESIS_V5
         Key2ValSlot[] slots = _evalClosedSlots;
-        uint slot = Hash2(expr.Value, subId) & ((uint)slots.Length - 1);
-        ref readonly Key2ValSlot first = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(slots), (nuint)slot);
+        uint slot = Hash2(expr.Value, subId) & ((uint)slots.Length * 2 - 2);
+        ref readonly Key2ValSlot first = ref Table.AtDoubled(slots, slot);
         if (first.Epoch != _epoch) return 0;
         if (first.KeyA == expr.Value && first.KeyB == subId) return first.Val;
         return KnownClosedFurther(expr.Value, subId, slot);
@@ -6442,13 +6436,12 @@ internal sealed partial class ValueStore
     private uint KnownClosedFurther(uint exprVal, uint subId, uint slot)
     {
         Key2ValSlot[] slots = _evalClosedSlots;
-        ref Key2ValSlot slotsRef = ref MemoryMarshal.GetArrayDataReference(slots);
-        uint mask = (uint)slots.Length - 1;
+        uint mask = (uint)slots.Length * 2 - 2;
         uint epoch = _epoch;
         while (true)
         {
-            slot = (slot + 1) & mask;
-            ref readonly Key2ValSlot s = ref Unsafe.Add(ref slotsRef, (nuint)slot);
+            slot = (slot + 2) & mask;
+            ref readonly Key2ValSlot s = ref Table.AtDoubled(slots, slot);
             if (s.Epoch != epoch) return 0;
             if (s.KeyA == exprVal && s.KeyB == subId) return s.Val;
         }
@@ -6460,8 +6453,8 @@ internal sealed partial class ValueStore
     {
 #if DIESIS_V5
         Key2ValSlot[] slots = _evalClosedSlots;
-        uint slot = Hash2(expr.Value, subId) & ((uint)slots.Length - 1);
-        ref readonly Key2ValSlot first = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(slots), (nuint)slot);
+        uint slot = Hash2(expr.Value, subId) & ((uint)slots.Length * 2 - 2);
+        ref readonly Key2ValSlot first = ref Table.AtDoubled(slots, slot);
         if (first.Epoch != _epoch)
         {
             val = 0;
@@ -6481,23 +6474,22 @@ internal sealed partial class ValueStore
     private uint FindEvalClosedFurther(uint exprVal, uint subId, uint slot)
     {
         Key2ValSlot[] slots = _evalClosedSlots;
-        ref Key2ValSlot slotsRef = ref MemoryMarshal.GetArrayDataReference(slots);
-        uint mask = (uint)slots.Length - 1;
+        uint mask = (uint)slots.Length * 2 - 2;
         uint epoch = _epoch;
         while (true)
         {
-            slot = (slot + 1) & mask;
-            ref readonly Key2ValSlot s = ref Unsafe.Add(ref slotsRef, (nuint)slot);
+            slot = (slot + 2) & mask;
+            ref readonly Key2ValSlot s = ref Table.AtDoubled(slots, slot);
             if (s.Epoch != epoch) return 0;
             if (s.KeyA == exprVal && s.KeyB == subId) return s.Val;
         }
 #else
-        uint mask = (uint)_evalClosedSlots.Length - 1;
+        uint mask = (uint)_evalClosedSlots.Length * 2 - 2;
         uint slot = Hash2(expr.Value, subId) & mask;
         uint epoch = _epoch;
         while (true)
         {
-            ref readonly Key2ValSlot s = ref _evalClosedSlots[slot];
+            ref readonly Key2ValSlot s = ref _evalClosedSlots[slot >> 1];
             if (s.Epoch != epoch)
             {
                 val = 0;
@@ -6508,7 +6500,7 @@ internal sealed partial class ValueStore
                 val = s.Val;
                 return true;
             }
-            slot = (slot + 1) & mask;
+            slot = (slot + 2) & mask;
         }
 #endif
     }
@@ -6517,13 +6509,12 @@ internal sealed partial class ValueStore
     {
 #if DIESIS_V5
         Key2ValSlot[] slots = _evalClosedSlots;
-        ref Key2ValSlot slotsRef = ref MemoryMarshal.GetArrayDataReference(slots);
-        uint mask = (uint)slots.Length - 1;
+        uint mask = (uint)slots.Length * 2 - 2;
         uint slot = Hash2(expr.Value, subId) & mask;
         uint epoch = _epoch;
         while (true)
         {
-            ref Key2ValSlot s = ref Unsafe.Add(ref slotsRef, (nuint)slot);
+            ref Key2ValSlot s = ref Table.AtDoubled(slots, slot);
             if (s.Epoch != epoch)
             {
                 if (!HasRoom(_evalClosedCount, slots.Length))
@@ -6540,15 +6531,15 @@ internal sealed partial class ValueStore
                 s.Val = val;
                 return;
             }
-            slot = (slot + 1) & mask;
+            slot = (slot + 2) & mask;
         }
 #else
-        uint mask = (uint)_evalClosedSlots.Length - 1;
+        uint mask = (uint)_evalClosedSlots.Length * 2 - 2;
         uint slot = Hash2(expr.Value, subId) & mask;
         uint epoch = _epoch;
         while (true)
         {
-            ref Key2ValSlot s = ref _evalClosedSlots[slot];
+            ref Key2ValSlot s = ref _evalClosedSlots[slot >> 1];
             if (s.Epoch != epoch)
             {
                 if (!HasRoom(_evalClosedCount, _evalClosedSlots.Length))
@@ -6565,7 +6556,7 @@ internal sealed partial class ValueStore
                 s.Val = val;
                 return;
             }
-            slot = (slot + 1) & mask;
+            slot = (slot + 2) & mask;
         }
 #endif
     }
@@ -6580,7 +6571,7 @@ internal sealed partial class ValueStore
         for (int i = 0; i < old.Length; i++)
         {
             if (old[i].Epoch != epoch) continue;
-            uint j = Hash2(old[i].KeyA, old[i].KeyB) & mask;
+            uint j = (Hash2(old[i].KeyA, old[i].KeyB) >> 1) & mask;
             while (next[j].Epoch == epoch) j = (j + 1) & mask;
             next[j] = old[i];
         }
@@ -6745,7 +6736,7 @@ internal sealed partial class ValueStore
 #if DIESIS_V5
         => (CheckedOpenWord(expr) & (1UL << (int)expr.Value)) != 0;
 #else
-        => (Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_checkedOpenBits), (nint)((expr.Value >> 6) & InferCheckOpenSupMask)) & (1UL << (int)expr.Value)) != 0;
+        => (Table.At(_checkedOpenBits, (nint)((expr.Value >> 6) & InferCheckOpenSupMask)) & (1UL << (int)expr.Value)) != 0;
 #endif
 
 #if DIESIS_V5
@@ -6755,7 +6746,7 @@ internal sealed partial class ValueStore
     internal ref ulong CheckedOpenWord(ExprId expr)
     {
         ulong[] bits = _checkedOpenBits;
-        return ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(bits), (nint)((expr.Value >> 6) & (uint)(bits.Length - 1)));
+        return ref Table.At(bits, (nint)((expr.Value >> 6) & (uint)(bits.Length - 1)));
     }
 
     // A large file shares each bit of the small filter between many terms, so
@@ -6958,7 +6949,7 @@ internal sealed partial class ValueStore
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal ref readonly CheckedExprSlot CheckedExprSlotAt(ExprId expr)
-        => ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_checkedExprSlots), (nint)(IdBucket(expr.Value) & CheckedExprMask));
+        => ref Table.At(_checkedExprSlots, (nint)(IdBucket(expr.Value) & CheckedExprMask));
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool TryGetCheckedExpr(ExprId expr, out CheckedExprSlot found)
@@ -6976,7 +6967,7 @@ internal sealed partial class ValueStore
 #if DIESIS_V5 && DIESIS_GRAPH
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool MayHaveCheckedClosed(ExprId expr)
-        => (Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_checkedClosedBits), (nint)((expr.Value >> 6) & 4095u)) & (1UL << (int)expr.Value)) != 0;
+        => (Table.At(_checkedClosedBits, (nint)((expr.Value >> 6) & 4095u)) & (1UL << (int)expr.Value)) != 0;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void MarkCheckedClosed(ExprId expr)

@@ -1812,8 +1812,7 @@ internal sealed partial class ValueChecker
     [MethodImpl(NativeCode.Inline)]
     private bool TryChainEnd(uint source, NameId structure, uint field, int rest, out uint end)
     {
-        ref ChainEnd slot = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_chainEnds),
-            (nint)(BitOperations.Crc32C(source, field) & (uint)(_chainEnds.Length - 1)));
+        ref ChainEnd slot = ref Table.At(_chainEnds, (nint)(BitOperations.Crc32C(source, field) & (uint)(_chainEnds.Length - 1)));
         if (slot.Source == source && slot.Field == field && slot.Generation == _generation && slot.Structure == structure)
         {
             end = slot.Value;
@@ -2166,7 +2165,7 @@ internal sealed partial class ValueChecker
         ref ValNode nodes = ref MemoryMarshal.GetArrayDataReference(_store.Nodes);
         ref readonly ValNode n = ref Unsafe.Add(ref nodes, (nuint)call);
         if (n.Kind != ValKind.NeuApp) return false;
-        ref uint args = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_store.SpinePool), (nuint)n.B);
+        ref uint args = ref Table.At(_store.SpinePool, (nint)n.B);
         uint i = n.C;
         do
         {
@@ -2557,7 +2556,7 @@ internal sealed partial class ValueChecker
 
         ConstantInfo? info = FindConstant(new NameId((int)hn.A));
         if (info is null || !info.IsDeltaCandidate) return null;
-        return Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_store.LevelListLen), (nint)hn.B) == info.LevelParams.Length
+        return Table.At(_store.LevelListLen, (nint)hn.B) == info.LevelParams.Length
             ? info : null;
     }
 

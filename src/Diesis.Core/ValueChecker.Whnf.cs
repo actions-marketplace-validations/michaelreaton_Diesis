@@ -59,7 +59,7 @@ internal sealed partial class ValueChecker
                 {
                     if (!_absentRead) node.Memo.WhnfCore = val;
                     delta = info is not null && info.IsDeltaCandidate
-                        && Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_store.LevelListLen), (nint)head.B) == info.LevelParams.Length
+                        && Table.At(_store.LevelListLen, (nint)head.B) == info.LevelParams.Length
                         ? info : null;
                     return val;
                 }
@@ -81,7 +81,7 @@ internal sealed partial class ValueChecker
         {
             ConstantInfo? info = headInfo ?? FindConstant(new NameId((int)node.A));
             delta = info is not null && info.IsDeltaCandidate
-                && Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_store.LevelListLen), (nint)node.B) == info.LevelParams.Length
+                && Table.At(_store.LevelListLen, (nint)node.B) == info.LevelParams.Length
                 ? info : null;
             return val;
         }
@@ -1533,7 +1533,7 @@ internal sealed partial class ValueChecker
                         && tn.C == meta.NumParams + meta.NumFields && field < meta.NumFields
                         && FindConstant(meta.InductiveName) is not null)
                     {
-                        fieldVal = Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_store.SpinePool), (int)tn.B + (int)(meta.NumParams + field));
+                        fieldVal = Table.At(_store.SpinePool, (int)tn.B + (int)(meta.NumParams + field));
                         return true;
                     }
                     fieldVal = 0;
@@ -1546,7 +1546,7 @@ internal sealed partial class ValueChecker
                 }
                 if (!allowDef) { fieldVal = 0; return false; }
                 if (headInfo.IsDeltaCandidate
-                    && Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_store.LevelListLen), (nint)hn.B) == headInfo.LevelParams.Length)
+                    && Table.At(_store.LevelListLen, (nint)hn.B) == headInfo.LevelParams.Length)
                     knownDelta = headInfo;
             }
             else if (hn.Kind == ValKind.NeuLocal)
@@ -1573,7 +1573,7 @@ internal sealed partial class ValueChecker
             }
             if (!allowDef) { fieldVal = 0; return false; }
             if (headInfo.IsDeltaCandidate
-                && Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_store.LevelListLen), (nint)tn.B) == headInfo.LevelParams.Length)
+                && Table.At(_store.LevelListLen, (nint)tn.B) == headInfo.LevelParams.Length)
                 knownDelta = headInfo;
         }
         else if (tk == ValKind.LitRef)
@@ -1675,8 +1675,7 @@ internal sealed partial class ValueChecker
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private ref FieldRead FieldReadAt(uint target, uint field)
-        => ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_fieldReads),
-            (nint)(BitOperations.Crc32C(target, field) & (uint)(_fieldReads.Length - 1)));
+        => ref Table.At(_fieldReads, (nint)(BitOperations.Crc32C(target, field) & (uint)(_fieldReads.Length - 1)));
 
     // Only a finished read comes here, and none that met an absent constant.
     [MethodImpl(NativeCode.Inline)]
@@ -2576,7 +2575,7 @@ internal sealed partial class ValueChecker
             return false;
         }
 
-        fieldVal = Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_store.SpinePool), spineStart + (int)(meta.NumParams + fieldIdx));
+        fieldVal = Table.At(_store.SpinePool, spineStart + (int)(meta.NumParams + fieldIdx));
         return true;
     }
 

@@ -1172,7 +1172,7 @@ internal sealed partial class ValueChecker
         // Values are numbers of one store. A closed reduction on the way uses another one and
         // puts this one back before it returns, so it is the same during the whole plan.
         ValueStore store = _store;
-        ref TeleOp op = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_teleOps), plan.OpStart);
+        ref TeleOp op = ref Table.At(_teleOps, plan.OpStart);
         while (true)
         {
             uint val;
@@ -1391,7 +1391,7 @@ internal sealed partial class ValueChecker
     [MethodImpl(NativeCode.InlineOnlyThere)]
     private uint ExecPlanAppConstNUnified(uint fn, int argStart, int arity, ref uint origin)
     {
-        ref byte argBase = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_teleArgOps), argStart);
+        ref byte argBase = ref Table.At(_teleArgOps, (nint)(uint)argStart);
         if (arity == 6)
         {
             uint a0 = ReadSlot(argBase, ref origin);
@@ -1451,7 +1451,7 @@ internal sealed partial class ValueChecker
     {
         Unsafe.SkipInit(out Spine32Val valBuf);
         Span<uint> vals = valBuf;
-        ref byte argBase = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_teleArgOps), argStart);
+        ref byte argBase = ref Table.At(_teleArgOps, (nint)(uint)argStart);
         ref uint dstBase = ref MemoryMarshal.GetReference(vals);
         for (int k = 0; k < arity; k++)
             Unsafe.Add(ref dstBase, k) = ReadSlot(Unsafe.Add(ref argBase, k), ref origin);
@@ -1465,7 +1465,7 @@ internal sealed partial class ValueChecker
     {
         Span<uint> vals = _leafScratch.AsSpan(0, arity);
         var key = new ValueStore.SpineHash(fn, arity);
-        ref byte argBase = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_teleArgOps), argStart);
+        ref byte argBase = ref Table.At(_teleArgOps, (nint)(uint)argStart);
         ref uint dstBase = ref MemoryMarshal.GetReference(vals);
         for (int k = 0; k < arity; k++)
         {
@@ -1531,7 +1531,7 @@ internal sealed partial class ValueChecker
         {
             Span<uint> slice = _planTempBuf.AsSpan(tempBase, need);
             ref uint dst = ref MemoryMarshal.GetReference(slice);
-            ref uint flatLast = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_store.FlatPool), _store.FlatTop);
+            ref uint flatLast = ref Table.At(_store.FlatPool, _store.FlatTop);
             for (int k = 0; k < pushLen; k++)
                 Unsafe.Add(ref dst, k) = Unsafe.Add(ref flatLast, -(nint)k);
             int baseNeed = envLen - pushLen;
@@ -1568,7 +1568,7 @@ internal sealed partial class ValueChecker
     private uint ExecTelePlanFlatCore(TelePlan plan, uint envId, uint sub, Span<uint> temps)
     {
         int end = plan.OpStart + plan.OpCount;
-        ref uint revLast = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_store.FlatPool), _store.FlatTop);
+        ref uint revLast = ref Table.At(_store.FlatPool, _store.FlatTop);
         ref uint tmpBase = ref MemoryMarshal.GetReference(temps);
         ref TeleOp opBase = ref MemoryMarshal.GetArrayDataReference(_teleOps);
         for (int pc = plan.OpStart; pc < end; pc++)
@@ -1644,7 +1644,7 @@ internal sealed partial class ValueChecker
                         uint lamSub = lam.C;
                         Unsafe.Add(ref tmpBase, op.Dst) = EvalSingleBind(bodyExpr, lamEnv, lamSub, a0);
                         if (_store.FlatEnvId != envId) _store.SyncFlatEnv(envId);
-                        revLast = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_store.FlatPool), _store.FlatTop);
+                        revLast = ref Table.At(_store.FlatPool, _store.FlatTop);
                         opBase = ref MemoryMarshal.GetArrayDataReference(_teleOps);
                     }
                     else
@@ -1663,7 +1663,7 @@ internal sealed partial class ValueChecker
                     {
                         Unsafe.Add(ref tmpBase, op.Dst) = ApplyPlanVal2(headVal, a0, a1);
                         if (_store.FlatEnvId != envId) _store.SyncFlatEnv(envId);
-                        revLast = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_store.FlatPool), _store.FlatTop);
+                        revLast = ref Table.At(_store.FlatPool, _store.FlatTop);
                         opBase = ref MemoryMarshal.GetArrayDataReference(_teleOps);
                     }
                     else
@@ -1678,7 +1678,7 @@ internal sealed partial class ValueChecker
                     Unsafe.Add(ref tmpBase, op.Dst) = ExecPlanAppValN(headVal, (int)op.B, op.ArityOrFlags,
                         _store.FlatPushSpan, temps);
                     if (_store.FlatEnvId != envId) _store.SyncFlatEnv(envId);
-                    revLast = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_store.FlatPool), _store.FlatTop);
+                    revLast = ref Table.At(_store.FlatPool, _store.FlatTop);
                     opBase = ref MemoryMarshal.GetArrayDataReference(_teleOps);
                     break;
                 }
@@ -1712,7 +1712,7 @@ internal sealed partial class ValueChecker
                     {
                         val = Eval(new ExprId(op.A), ValueStore.EmptyEnv, effSub);
                         if (_store.FlatEnvId != envId) _store.SyncFlatEnv(envId);
-                        revLast = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_store.FlatPool), _store.FlatTop);
+                        revLast = ref Table.At(_store.FlatPool, _store.FlatTop);
                         opBase = ref MemoryMarshal.GetArrayDataReference(_teleOps);
                     }
                     Unsafe.Add(ref tmpBase, op.Dst) = val;
@@ -1734,7 +1734,7 @@ internal sealed partial class ValueChecker
                     uint bodySub = (op.ArityOrFlags & 1) != 0 ? sub : ValueStore.EmptySub;
                     Unsafe.Add(ref tmpBase, op.Dst) = _store.MkForall(domVal, bodyExpr, bodyEnv, bodySub, (op.ArityOrFlags & 2) != 0);
                     if (_store.FlatEnvId != envId) _store.SyncFlatEnv(envId);
-                    revLast = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_store.FlatPool), _store.FlatTop);
+                    revLast = ref Table.At(_store.FlatPool, _store.FlatTop);
                     break;
                 }
                 case TeleOpKind.Lam:
@@ -1744,7 +1744,7 @@ internal sealed partial class ValueChecker
                     uint effSub = (op.ArityOrFlags & 1) != 0 ? sub : ValueStore.EmptySub;
                     Unsafe.Add(ref tmpBase, op.Dst) = _store.MkLam(lamExpr, frame, effSub, (op.ArityOrFlags & 2) != 0);
                     if (_store.FlatEnvId != envId) _store.SyncFlatEnv(envId);
-                    revLast = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_store.FlatPool), _store.FlatTop);
+                    revLast = ref Table.At(_store.FlatPool, _store.FlatTop);
                     break;
                 }
             }
@@ -1950,7 +1950,7 @@ internal sealed partial class ValueChecker
     {
         Span<uint> vals = _leafScratch.AsSpan(0, arity);
         var key = new ValueStore.SpineHash(fn, arity);
-        ref byte argBase = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_teleArgOps), argStart);
+        ref byte argBase = ref Table.At(_teleArgOps, (nint)(uint)argStart);
         ref uint tmpBase = ref MemoryMarshal.GetReference(temps);
         ref uint dstBase = ref MemoryMarshal.GetReference(vals);
         for (int k = 0; k < arity; k++)
@@ -1967,7 +1967,7 @@ internal sealed partial class ValueChecker
     {
         Unsafe.SkipInit(out Spine32Val valBuf);
         Span<uint> vals = valBuf;
-        ref byte argBase = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_teleArgOps), argStart);
+        ref byte argBase = ref Table.At(_teleArgOps, (nint)(uint)argStart);
         ref uint tmpBase = ref MemoryMarshal.GetReference(temps);
         ref uint dstBase = ref MemoryMarshal.GetReference(vals);
         for (int k = 0; k < arity; k++)
@@ -2584,8 +2584,8 @@ internal sealed partial class ValueChecker
                 {
                     ref readonly Node wn = ref _a[walk];
                     if (wn.Tag != ExprKind.App) break;
-                    if (start == 0) return false;
-                    argExprs[--start] = new ExprId(wn.B);
+                    if (--start < 0) return false;
+                    argExprs[start] = new ExprId(wn.B);
                     walk = new ExprId(wn.A);
                 }
                 int arity = 32 - start;
@@ -2747,7 +2747,7 @@ internal sealed partial class ValueChecker
                     okA = MatchPat((int)p.A, vn.A, revEnv, sub, allowIndConv: false, default);
                 }
                 if (!okA) return false;
-                ref readonly TelePatNode pb = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_telePats), (int)p.B);
+                ref readonly TelePatNode pb = ref Table.At(_telePats, (int)p.B);
                 if (pb.Kind == TelePatKind.BVar)
                 {
                     if (pb.A >= (uint)revEnv.Length) return false;
@@ -2862,7 +2862,7 @@ internal sealed partial class ValueChecker
 
         uint count = (uint)revEnv.Length;
         ref uint regEnd = ref Unsafe.Add(ref MemoryMarshal.GetReference(revEnv), (nint)count);
-        ref uint spine = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(store.SpinePool), (nint)value.B);
+        ref uint spine = ref Table.At(store.SpinePool, (nint)value.B);
         ref TelePatNode child = ref Unsafe.Add(ref pats, (nint)p.B);
         int k = 0;
         do
@@ -2944,7 +2944,7 @@ internal sealed partial class ValueChecker
                     return MatchPatRest(patIdx, actualVal, ref regEnd, count, sub, (int)waiting);
                 if (known != value.A) return false;
             }
-            ref uint spine = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(store.SpinePool), (nint)value.B);
+            ref uint spine = ref Table.At(store.SpinePool, (nint)value.B);
             nint childStart = (nint)p.B;
             ref TelePatNode child = ref Unsafe.Add(ref pats, childStart);
             nint k = 0;
@@ -2969,8 +2969,7 @@ internal sealed partial class ValueChecker
                 }
                 child = ref Unsafe.Add(ref child, 1);
             } while (++k < arity);
-            if (waiting == 0) return true;
-            waiting--;
+            if (--waiting < 0) return true;
             ulong next = Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_waitingPatterns), waiting);
             patIdx = (int)(uint)next;
             actualVal = (uint)(next >> 32);
@@ -3014,7 +3013,7 @@ internal sealed partial class ValueChecker
                     if (levels != ValueStore.EmptyLevelList) return false;
                 }
                 else if (EvalPlanConstHead(p.A, p.Aux, sub) != value.A) return false;
-                ref uint spine = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(store.SpinePool), (nint)value.B);
+                ref uint spine = ref Table.At(store.SpinePool, (nint)value.B);
                 int childStart = (int)p.B;
                 ref TelePatNode child = ref Unsafe.Add(ref pats, (nint)childStart);
                 int k = 0;
@@ -3746,7 +3745,7 @@ internal sealed partial class ValueChecker
         else if (!store.TryGetEvalConst(app.Head, (info & (1u << 30)) != 0 ? sub : ValueStore.EmptySub, out uint expected)
             || expected != actual.A) return false;
 
-        ref uint spine = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(store.SpinePool), (nint)actual.B);
+        ref uint spine = ref Table.At(store.SpinePool, (nint)actual.B);
         ulong ops = app.Operands;
         do
         {
@@ -4004,7 +4003,7 @@ internal sealed partial class ValueChecker
         out int teleIndex,
         out uint piSub)
     {
-        ref readonly ClosedPrefixSlot slot = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_closedPrefixes), (nint)(prefixExpr.Value & ClosedPrefixMask));
+        ref readonly ClosedPrefixSlot slot = ref Table.At(_closedPrefixes, (nint)(prefixExpr.Value & ClosedPrefixMask));
         if (slot.Generation == _generation
             && slot.Expr == prefixExpr.Value
             && slot.MaxOrder < _visibleBelow
@@ -4065,7 +4064,7 @@ internal sealed partial class ValueChecker
         int demand,
         Span<ExprId> suffix)
     {
-        ref readonly ClosedPrefixSlot slot = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_closedPrefixes), (nint)(prefixExpr.Value & ClosedPrefixMask));
+        ref readonly ClosedPrefixSlot slot = ref Table.At(_closedPrefixes, (nint)(prefixExpr.Value & ClosedPrefixMask));
         uint meta = slot.PoolAndMeta;
         int k = (int)((meta >> 24) & 0x7Fu);
         if (slot.Expr != prefixExpr.Value || slot.Generation != _generation || _scratchDepth != 0
@@ -4099,7 +4098,7 @@ internal sealed partial class ValueChecker
     {
         if (_scratchDepth == 0)
         {
-            ref readonly ClosedPrefixSlot slot = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_closedPrefixes), (nint)(prefixExpr.Value & ClosedPrefixMask));
+            ref readonly ClosedPrefixSlot slot = ref Table.At(_closedPrefixes, (nint)(prefixExpr.Value & ClosedPrefixMask));
             if (slot.Generation == _generation
                 && slot.Expr == prefixExpr.Value
                 && slot.MaxOrder < _visibleBelow
@@ -4471,7 +4470,7 @@ internal sealed partial class ValueChecker
     {
         uint parameters = (node.Flags & ExprTraits.HasLevelParam) != 0 ? _currentUParamSetId : 0;
         CallLink[] links = _links;
-        ref CallLink slot = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(links), (nint)(head.Value & (uint)(links.Length - 1)));
+        ref CallLink slot = ref Table.At(links, (nint)(head.Value & (uint)(links.Length - 1)));
         // The same head under another declaration's parameter set hits too.
         // The substitution, order and telescope never depended on that set,
         // only the proof that its levels are declared did. A mask with the
@@ -4850,7 +4849,7 @@ internal sealed partial class ValueChecker
     private ApplicationCode Program(ExprId expr, in Node node)
     {
 #if DIESIS_V5
-        ref ApplicationCode slot = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_programs), (nint)(expr.Value & ProgramMask));
+        ref ApplicationCode slot = ref Table.At(_programs, (nint)(expr.Value & ProgramMask));
 #else
         ref ApplicationCode slot = ref _programs[expr.Value & (uint)(_programs.Length - 1)];
 #endif

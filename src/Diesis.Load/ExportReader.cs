@@ -2049,6 +2049,14 @@ public sealed class ExportReader
         return ref Unsafe.Add(ref words, at - origin);
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static ref BinderFields FieldsAt<TPlace>(ref byte slot) where TPlace : struct, IRunPlace
+        => ref Unsafe.As<byte, BinderFields>(ref Unsafe.AddByteOffset(ref slot, TPlace.Nine ? BinderLayouts.NineFields : BinderLayouts.Fields));
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static ref AppLayout AppAt<TPlace>(ref byte slot) where TPlace : struct, IRunPlace
+        => ref Unsafe.As<byte, AppLayout>(ref Unsafe.AddByteOffset(ref slot, TPlace.Nine ? BinderLayouts.NineApps : 0));
+
     // Canonical `app`, `forallE`, `lam` and constant records in any order in the contiguous
     // loaded array, or in the block after it, with indices of up to nine digits. True when the next index
     // needs its tail built anew. Applications have a loop of their own inside, and going from
@@ -2124,23 +2132,23 @@ public sealed class ExportReader
                         // The bytes up to the argument are checked here, or were with the line before.
                         app:
                         Vector256<byte> appFields = Vector256.LoadUnsafe(ref line, 14);
-                        ref AppLayout appLayout = ref Unsafe.As<byte, AppLayout>(ref Unsafe.Add(ref tables,
+                        // As for the fields of a binder below: the distance goes into each address.
+                        ref byte appSlot = ref Unsafe.Add(ref tables,
                             (nint)Bmi2.ParallelBitExtract(
                                 Vector256.GreaterThan(appFields.AsSByte(), TPlace.Nine ? NineAppLimits : AppLimits).ExtractMostSignificantBits(),
-                                Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref tables, BinderLayouts.AppBits))) * 8));
-                        if (TPlace.Nine) appLayout = ref Unsafe.AddByteOffset(ref appLayout, (nint)BinderLayouts.NineApps);
-                        nint tail = appLayout.Tail;
+                                Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref tables, BinderLayouts.AppBits))) * 8);
+                        nint tail = AppAt<TPlace>(ref appSlot).Tail;
                         // Nothing is entered before both are checked, at the end. Until then the two
                         // numbers can be wrong, but both are below 2^32 / 5 and compared with next.
-                        Vector256<byte> appErrors = Avx2.SubtractSaturate(appFields - appLayout.Lower, appLayout.Range);
+                        Vector256<byte> appErrors = Avx2.SubtractSaturate(appFields - AppAt<TPlace>(ref appSlot).Lower, AppAt<TPlace>(ref appSlot).Range);
                         Vector256<byte> tailErrors = Vector256.LoadUnsafe(ref line, (nuint)tail) ^ tailExp;
 
-                        Vector128<byte> vDigits = Ssse3.Shuffle(appFields.GetLower(), appLayout.Argument).AsUInt64()
-                            .WithElement(0, Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref line, tail - 8))).AsByte() & appLayout.Digits;
+                        Vector128<byte> vDigits = Ssse3.Shuffle(appFields.GetLower(), AppAt<TPlace>(ref appSlot).Argument).AsUInt64()
+                            .WithElement(0, Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref line, tail - 8))).AsByte() & AppAt<TPlace>(ref appSlot).Digits;
                         Vector128<short> appPairs = Ssse3.MultiplyAddAdjacent(vDigits, Vector128.Create((sbyte)10, 1, 10, 1, 10, 1, 10, 1, 10, 1, 10, 1, 10, 1, 10, 1));
                         if (TPlace.Nine)
                             appPairs += Ssse3.MultiplyAddAdjacent(
-                                Ssse3.Shuffle(appFields.GetLower(), appLayout.Lead) & Vector128.Create((byte)3), LeadWeights);
+                                Ssse3.Shuffle(appFields.GetLower(), AppAt<TPlace>(ref appSlot).Lead) & Vector128.Create((byte)3), LeadWeights);
                         Vector128<int> appQuads = Sse2.MultiplyAddAdjacent(appPairs, Vector128.Create((short)100, 1, 100, 1, 100, 1, 100, 1));
                         nint fnAt, argAt;
                         uint head;
@@ -2271,7 +2279,7 @@ public sealed class ExportReader
                             // The next line begins as an application does.
                             next += 5;
                             if (TPlace.Words) mark = ref Unsafe.Add(ref mark, 2);
-                            line = ref Unsafe.Add(ref line, TPlace.Words ? appLayout.Line : tail + st.Tail);
+                            line = ref Unsafe.Add(ref line, TPlace.Words ? AppAt<TPlace>(ref appSlot).Line : tail + st.Tail);
                             tailExp += tailStep;
                             if (next != st.Stop) goto app;
                             // The step past the last line is in the expected tail already, and the
@@ -2285,7 +2293,7 @@ public sealed class ExportReader
                         if (!Avx.TestZ(appErrors, appErrors) || !Avx.TestZ(tailErrors, st.TailMask)) goto done;
                         next += 5;
                         if (TPlace.Words) mark = ref Unsafe.Add(ref mark, 2);
-                        line = ref Unsafe.Add(ref line, TPlace.Words ? appLayout.Line : tail + st.Tail);
+                        line = ref Unsafe.Add(ref line, TPlace.Words ? AppAt<TPlace>(ref appSlot).Line : tail + st.Tail);
                         tailExp += tailStep;
                         if (next != st.Stop) continue;
                         if (next >= st.Simple) goto refill;
@@ -2394,15 +2402,16 @@ public sealed class ExportReader
                     Vector128<uint> knownHead = known.Head;
 
                     Vector256<byte> fields = Vector256.LoadUnsafe(ref at);
-                    ref BinderFields layout = ref Unsafe.As<byte, BinderFields>(ref Unsafe.Add(ref Unsafe.Add(ref tables,
+                    // The distance to the entries is added where they are read. There it is part of
+                    // the address, and here it would be an addition of its own.
+                    ref byte fieldSlot = ref Unsafe.Add(ref tables,
                         (nint)Bmi2.ParallelBitExtract(
                             Vector256.GreaterThan(fields.AsSByte(), TPlace.Nine ? NineFieldLimits : FieldLimits).ExtractMostSignificantBits(),
-                            Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref tables, BinderLayouts.FieldBits))) * 8),
-                        TPlace.Nine ? BinderLayouts.NineFields : BinderLayouts.Fields));
-                    Vector256<byte> errors = Avx2.SubtractSaturate(fields - layout.Lower, layout.Range);
+                            Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref tables, BinderLayouts.FieldBits))) * 8);
+                    Vector256<byte> errors = Avx2.SubtractSaturate(fields - FieldsAt<TPlace>(ref fieldSlot).Lower, FieldsAt<TPlace>(ref fieldSlot).Range);
 
                     // The brace after the type is the first byte from its start with bit six set.
-                    nint nameEnd = layout.NameEnd;
+                    nint nameEnd = FieldsAt<TPlace>(ref fieldSlot).NameEnd;
                     ref byte last = ref kind;
                     ref byte typeWord = ref at;
                     Vector128<byte> typeBytes, typeErrors;
@@ -2439,8 +2448,8 @@ public sealed class ExportReader
                         after = ref Unsafe.Add(ref after, st.Tail);
                     }
 
-                    Vector128<byte> nameBody = Ssse3.Shuffle(fields.GetLower(), layout.Body).AsUInt64()
-                        .WithElement(0, Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref at, nameEnd - 8))).AsByte() & layout.Digits;
+                    Vector128<byte> nameBody = Ssse3.Shuffle(fields.GetLower(), FieldsAt<TPlace>(ref fieldSlot).Body).AsUInt64()
+                        .WithElement(0, Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref at, nameEnd - 8))).AsByte() & FieldsAt<TPlace>(ref fieldSlot).Digits;
                     Vector128<byte> typeDigits = TPlace.Nine
                         ? Ssse3.Shuffle(typeBytes, Vector128.LoadUnsafe(ref last, 2 * BinderLayouts.NineTypeSize)) & Vector128.Create((byte)0x0F)
                         : typeBytes & Vector128.LoadUnsafe(ref last, 2 * BinderLayouts.TypeSize);
@@ -2452,7 +2461,7 @@ public sealed class ExportReader
                     if (TPlace.Nine)
                         pairs += Ssse3.MultiplyAddAdjacent(
                             (typeBytes & Vector128.LoadUnsafe(ref last, 3 * BinderLayouts.NineTypeSize))
-                                | (Ssse3.Shuffle(fields.GetLower(), layout.Lead) & Vector128.Create((byte)3)), LeadWeights).ToVector256();
+                                | (Ssse3.Shuffle(fields.GetLower(), FieldsAt<TPlace>(ref fieldSlot).Lead) & Vector128.Create((byte)3)), LeadWeights).ToVector256();
                     Vector256<int> quads = Avx2.MultiplyAddAdjacent(
                         pairs, Vector256.Create((short)100, 1, 100, 1, 100, 1, 100, 1, 100, 1, 100, 1, 100, 1, 100, 1));
                     // The type and the body, then five times each, and in the upper half the name.

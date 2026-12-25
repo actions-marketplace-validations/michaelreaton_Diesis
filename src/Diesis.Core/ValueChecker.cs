@@ -2092,7 +2092,7 @@ internal sealed partial class ValueChecker
         if (below > 0) return argCount < below;
         int retIdx = c.NotProofArgument;
         if (retIdx >= 0 && retIdx < argCount && argCount <= c.NotProofBinders)
-            return TypeValIsStaticallyNotProp(Unsafe.Add(ref System.Runtime.InteropServices.MemoryMarshal.GetArrayDataReference(_store.SpinePool), (nint)(app.B + (uint)retIdx)));
+            return TypeValIsStaticallyNotProp(Table.At(_store.SpinePool, (nint)(app.B + (uint)retIdx)));
         return false;
     }
 

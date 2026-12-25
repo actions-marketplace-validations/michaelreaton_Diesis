@@ -291,7 +291,7 @@ internal sealed partial class ValueChecker
     private ref CheckOnlySlot CheckOnly(ExprId expr)
     {
         CheckOnlySlot[] slots = _checkOnly;
-        return ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(slots), (nint)(expr.Value & (uint)(slots.Length - 1)));
+        return ref Table.At(slots, (nint)(expr.Value & (uint)(slots.Length - 1)));
     }
 
     private bool CanStageCheck
@@ -363,8 +363,8 @@ internal sealed partial class ValueChecker
                         return false;
                 }
             }
-            if (count == 0) return true;
-            expr = pending[--count];
+            if (--count < 0) return true;
+            expr = pending[count];
         }
         return false;
     }
@@ -540,7 +540,7 @@ internal sealed partial class ValueChecker
         ref ValueStore.ExactClosure slot = ref _store.ExactClosureSlot(expr, envId);
         if (slot.Expr == expr.Value && slot.Env == envId && slot.Epoch == _store.Epoch)
         {
-            ref readonly ValueStore.Closure entry = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_store.Graph), slot.Closure);
+            ref readonly ValueStore.Closure entry = ref Table.At(_store.Graph, slot.Closure);
             if (entry.CheckedType != 0 && entry.MaxOrder < _visibleBelow)
             {
                 if (entry.Parameters != _currentUParamSetId && entry.Parameters != 0)
@@ -1041,7 +1041,7 @@ internal sealed partial class ValueChecker
         else
         {
             ref readonly Node prevApp = ref (node.A < loadedLen
-                ? ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(loaded), (nint)node.A)
+                ? ref Table.At(loaded, (nint)node.A)
                 : ref _a[new ExprId(node.A)]);
             if (!TryArgSignature(new ExprId(prevApp.B), node.LooseBVars, loaded, loadedLen, out uint arg2Sig))
                 return;
@@ -1507,8 +1507,7 @@ internal sealed partial class ValueChecker
                     }
                 }
             next:
-                if (first == 0) return CheckLongApplication(new ExprId(kept.Root), new ExprId((uint)cur), ref frame, envId);
-                first--;
+                if (--first < 0) return CheckLongApplication(new ExprId(kept.Root), new ExprId((uint)cur), ref frame, envId);
                 Unsafe.Add(ref frame, first) = head.B;
                 cur = head.A;
             }
@@ -1595,7 +1594,7 @@ internal sealed partial class ValueChecker
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private uint EvalReturnInFrame(ref uint regs, scoped ref KeptWords kept)
     {
-        ref readonly TelescopeHeader tele = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_telescopes), kept.Tele);
+        ref readonly TelescopeHeader tele = ref Table.At(_telescopes, kept.Tele);
         byte tag = tele.RetTag;
         if (tag == (byte)ExprKind.BVar)
         {
@@ -1630,7 +1629,7 @@ internal sealed partial class ValueChecker
     private uint ResultOfHead(uint head, uint level, uint sub, ExprId constant)
     {
         HeadResult[] results = _headResults;
-        ref HeadResult slot = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(results), (nint)(head & (uint)(results.Length - 1)));
+        ref HeadResult slot = ref Table.At(results, (nint)(head & (uint)(results.Length - 1)));
         // A scratch store numbers its values on its own.
         return slot.Key == ((ulong)head << 32 | _generation) && _scratchDepth == 0 ? slot.Value : MakeResultOfHead(head, level, sub, constant, ref slot);
     }
@@ -1649,7 +1648,7 @@ internal sealed partial class ValueChecker
     // here every way out is one. So it needs no frame.
     private uint EvalCompoundInFrame(ref uint regs, scoped ref KeptWords kept)
     {
-        ref readonly TelescopeHeader tele = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_telescopes), kept.Tele);
+        ref readonly TelescopeHeader tele = ref Table.At(_telescopes, kept.Tele);
         int arity = kept.Arity;
         if (tele.RetAppOperands != 0)
         {
@@ -1660,7 +1659,7 @@ internal sealed partial class ValueChecker
         {
             // Without further arguments the last one ends at word 32 of the frame. The plan
             // finds its variables before that word and has room for its temporaries after it.
-            ref readonly TelePlan plan = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_telePlans), (nuint)tele.RetPayload);
+            ref readonly TelePlan plan = ref Table.At(_telePlans, (nint)tele.RetPayload);
             if (plan.Short && kept.Count == arity && plan.MinRegs <= arity)
             {
                 CountPlan(in plan);
@@ -1804,7 +1803,7 @@ internal sealed partial class ValueChecker
         // Checking an argument may compile telescopes and move this table.
         // The old array keeps every binder of this one. At worst it lacks
         // a domain compiled since, and the uncompiled form is as good.
-        ref TelescopeBinder binders = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_teleBinders), kept.Start);
+        ref TelescopeBinder binders = ref Table.At(_teleBinders, kept.Start);
         do
         {
             ExprId arg = new(Unsafe.Add(ref regs, i));

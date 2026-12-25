@@ -1374,8 +1374,8 @@ internal sealed partial class ValueChecker
                     {
                         ref readonly Node wn = ref arena[walk];
                         if (wn.Tag != ExprKind.App) break;
-                        if (pos == 0) return false;
-                        uint actual = store.SpinePool[spineStart + --pos];
+                        if (--pos < 0) return false;
+                        uint actual = store.SpinePool[spineStart + pos];
                         ExprId arg = new ExprId(wn.B);
                         ref readonly Node child = ref arena[arg];
                         if (child.Tag >= ExprKind.App && (child.Tag is ExprKind.App or ExprKind.Proj or ExprKind.ForallE))
@@ -1605,14 +1605,14 @@ internal sealed partial class ValueChecker
     [MethodImpl(MethodImplOptions.NoInlining)]
     private uint EvalRevForCall(ExprId expr, in Node node, ReadOnlySpan<uint> revEnv, uint subId, uint revEpoch)
     {
-        ref RevMemoSlot ms = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_revMemo), (nint)(expr.Value & RevMemoMask));
+        ref RevMemoSlot ms = ref Table.At(_revMemo, (nint)(expr.Value & RevMemoMask));
         if (ms.Epoch == revEpoch && ms.Len == (uint)revEnv.Length)
         {
             if (ms.ExprId == expr.Value) return ms.Val;
             return EvalRevCollision(expr, revEnv, subId);
         }
         uint res = EvalRevParts(expr, in node, revEnv, subId, revEpoch);
-        ms = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_revMemo), (nint)(expr.Value & RevMemoMask));
+        ms = ref Table.At(_revMemo, (nint)(expr.Value & RevMemoMask));
         ms.Epoch = revEpoch;
         ms.ExprId = expr.Value;
         ms.Len = (uint)revEnv.Length;
@@ -1624,7 +1624,7 @@ internal sealed partial class ValueChecker
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private uint EvalRevParts(ExprId expr, in Node node, ReadOnlySpan<uint> revEnv, uint subId, uint revEpoch)
     {
-        ref readonly ApplicationCode code = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_programs), (nint)(expr.Value & ProgramMask));
+        ref readonly ApplicationCode code = ref Table.At(_programs, (nint)(expr.Value & ProgramMask));
         if (code.Key != ProgramKey(expr))
             return EvalRevUnplanned(expr, in node, revEnv, subId, revEpoch);
         if ((long)code.Operands > 0)
@@ -2446,7 +2446,7 @@ internal sealed partial class ValueChecker
         }
 
         EnsureStack();
-        ref EnvPlan plan = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_envPlans), (nint)(expr.Value & EnvPlanMask));
+        ref EnvPlan plan = ref Table.At(_envPlans, (nint)(expr.Value & EnvPlanMask));
         uint result;
         if (plan.Expr == expr.Value)
         {
@@ -2472,7 +2472,7 @@ internal sealed partial class ValueChecker
         Node[] loaded = _a.LoadedNodes;
         if (expr.Value < (uint)loaded.Length)
         {
-            ref readonly Node hn = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(loaded), (nint)head.Value);
+            ref readonly Node hn = ref Table.At(loaded, (nint)head.Value);
             result = hn.Tag == ExprKind.Const
                 ? EvalNeutralFrom<FrameArgs, LoadedSyntax>(expr, in node, head, in hn, new FrameArgs(envId), effSub)
                 : EvalOtherHead(expr, in node, envId, effSub);
