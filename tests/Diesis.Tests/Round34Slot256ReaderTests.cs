@@ -280,10 +280,28 @@ public sealed class Round34Slot256ReaderTests
     [MemberData(nameof(Shapes))]
     public void Every_byte_of_a_line_with_nine_digits_is_compared(int shape)
     {
-        if (!Room) return;
-        const int from = Hundred + 10, at = from + 30;
-        var general = new Far(from, direct: false);
-        var direct = new Far(from, direct: true);
+        if (Room) EveryByteIsCompared(Hundred + 10, shape, tail: false);
+    }
+
+    public static TheoryData<int> ShapesOfEightDigits() => [.. Enumerable.Range(0, 16)];
+
+    /// <summary>
+    /// With eight digits the end of a line is longer than the sixteen bytes that are compared for shorter ones. A line
+    /// that the run refuses is compared again by the reader of single lines, which must refuse it too.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(ShapesOfEightDigits))]
+    public void Every_byte_of_a_line_with_eight_digits_is_compared(int shape)
+    {
+        EveryByteIsCompared(12_345_670, shape, tail: false);
+        EveryByteIsCompared((47 * Block) + 10, shape, tail: true);
+    }
+
+    private static void EveryByteIsCompared(int from, int shape, bool tail)
+    {
+        int at = from + 30, digits = at < Hundred ? 8 : 9;
+        var general = new Far(from, direct: false, tail);
+        var direct = new Far(from, direct: true, tail);
         var lines = new List<string>();
         for (int ie = from; ie < at; ie++) lines.Add(App(ie, ie % 45 + 1, ie * 7L % 45));
         lines.Add(shape switch
@@ -294,7 +312,10 @@ public sealed class Round34Slot256ReaderTests
             < 7 => Forall(at, at - 4, at - 5, Binders[shape - 3]),
             < 11 => Lam(at, at - 4, at - 5, Binders[shape - 7]),
             11 => Let(at, 1, at - 1, 3),
-            _ => $"{{\"ie\":{at},\"sort\":0}}",
+            12 => $"{{\"ie\":{at},\"sort\":0}}",
+            13 => $"{{\"const\":{{\"name\":1,\"us\":[]}},\"ie\":{at}}}",
+            14 => $"{{\"const\":{{\"name\":1,\"us\":[0,0,0]}},\"ie\":{at}}}",
+            _ => $"{{\"const\":{{\"name\":1,\"us\":[0,0,0,0,0,0,0,0,0]}},\"ie\":{at}}}",
         });
         lines.Add(shape % 2 == 0 ? App(at + 1, at, 3) : Lam(at + 1, 1, at, "default"));
         for (int ie = at + 2; ie < at + 14; ie++) lines.Add(App(ie, ie - 1, 3));
@@ -317,7 +338,7 @@ public sealed class Round34Slot256ReaderTests
 
         // The own index is compared in every digit.
         int index = lines[30].IndexOf("\"ie\":", StringComparison.Ordinal) + 5;
-        for (int digit = 0; digit < 9; digit++)
+        for (int digit = 0; digit < digits; digit++)
         {
             byte old = good[start + index + digit];
             good[start + index + digit] = (byte)(old == '9' ? '8' : old + 1);

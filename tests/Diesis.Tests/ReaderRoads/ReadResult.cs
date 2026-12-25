@@ -22,13 +22,22 @@ internal sealed class ReadResult
 
     public string Error => _error ?? "none";
 
-    public static ReadResult Of(byte[] text, int length, ExportReaderOptions options)
+    /// <summary>
+    /// A text that says it has the length of a large file. The reader then makes room for many terms at once and
+    /// enters them in a way of its own, which a text of this size would not reach.
+    /// </summary>
+    private sealed class SaysItIsLarge(byte[] text, int length) : MemoryStream(text, 0, length, writable: false)
+    {
+        public override long Length => 59L << 19;
+    }
+
+    public static ReadResult Of(byte[] text, int length, ExportReaderOptions options, bool asLarge = false)
     {
         var reader = new ExportReader(options);
         var result = new ReadResult();
         try
         {
-            result._file = reader.Read(new MemoryStream(text, 0, length, writable: false));
+            result._file = reader.Read(asLarge ? new SaysItIsLarge(text, length) : new MemoryStream(text, 0, length, writable: false));
         }
         catch (ExportFormatException problem)
         {

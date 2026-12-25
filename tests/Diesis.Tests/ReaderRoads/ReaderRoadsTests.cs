@@ -60,7 +60,7 @@ public sealed class ReaderRoadsTests
     };
 
     /// <summary>Reads a text in every way. Terms that are the same have one index if they are interned, so those ways are compared among themselves.</summary>
-    private static string ReadAlike(byte[] text, int length, bool onThreads = false, params int[] pieces)
+    private static string ReadAlike(byte[] text, int length, bool onThreads = false, bool asLarge = false, params int[] pieces)
     {
         ReadResult slow = ReadResult.Of(text, length, Options(fast: false));
         // An error is the same either way; only what is read of a good text differs in the indices.
@@ -69,6 +69,7 @@ public sealed class ReaderRoadsTests
         Compare("fast", Options(fast: true), slow);
         Compare("line by line", Options(fast: true, interned: true), slowInterned);
         foreach (int piece in pieces) Compare($"in pieces of {piece}", Options(fast: true, piece: piece), slow);
+        if (asLarge) Same("as a large file", null, ReadResult.Of(text, length, Options(fast: true), asLarge: true).DifferenceFrom(slow));
         if (onThreads)
         {
             Compare("ahead", Options(fast: true, interned: true, workers: 1), slowInterned);
@@ -130,33 +131,35 @@ public sealed class ReaderRoadsTests
         byte[] after = After(shape, own);
         byte[] beginning = Beginning(shape);
         byte[] whole = [.. beginning, .. line, .. after];
-        Assert.Equal("none", ReadAlike(whole, whole.Length, onThreads: true, 64, 97, 200));
+        Assert.Equal("none", ReadAlike(whole, whole.Length, onThreads: true, asLarge: true, 64, 97, 200));
 
         // A declaration is changed at the beginning of a run and in the middle of one.
         bool declares = shape.Table == 'd';
         byte[] inRun = declares ? [.. beginning, .. RunBefore(shape)] : beginning;
         byte[] afterInRun = declares ? After(shape, own, Terms + 2) : after;
         whole = [.. inRun, .. line, .. afterInRun];
-        Assert.Equal("none", ReadAlike(whole, whole.Length, onThreads: true, 64, 97, 200));
+        Assert.Equal("none", ReadAlike(whole, whole.Length, onThreads: true, asLarge: true, 64, 97, 200));
 
         int phase = kind.Length + own;
         foreach (byte[] changed in OneIn(4000, LineGrammar.OneByte(line).Concat(LineGrammar.TwoBytes(line)).Concat(LineGrammar.Structure(line)))
             .Concat(OneIn(100, LineGrammar.Numbers(line, numbers, own))))
         {
             byte[] text = [.. beginning, .. changed, .. after];
-            ReadAlike(text, text.Length, onThreads: ++phase % 16 == 0, 97);
+            ReadAlike(text, text.Length, onThreads: ++phase % 16 == 0, asLarge: phase % 2 == 0, 97);
             // The file can end with the line too.
             if (phase % 4 == 0) ReadAlike(text, beginning.Length + changed.Length + 1);
         }
 
         // Applications alone have ways of their own at the end of a file and on threads.
         bool applies = kind.StartsWith("application", StringComparison.Ordinal);
+        // Texts and numbers are never read by the run that a large file has of its own.
+        bool asLarge = shape.Table == 'e' && !kind.StartsWith("text", StringComparison.Ordinal) && kind != "number";
         // Only the JSON reader reads an inductive type, whose line is long, so one in eight of its changes is enough.
         int share = line.Length > 400 ? 8 : 1;
         foreach (byte[] changed in OneIn(share, LineGrammar.EveryByte(line).Concat(LineGrammar.FirstNumbers(line, numbers, own))))
         {
             byte[] text = [.. inRun, .. changed, .. afterInRun];
-            ReadAlike(text, text.Length, onThreads: applies);
+            ReadAlike(text, text.Length, onThreads: applies, asLarge: asLarge);
             if (applies) ReadAlike(text, inRun.Length + changed.Length + 1);
         }
 
@@ -182,7 +185,7 @@ public sealed class ReaderRoadsTests
         byte[] whole = [.. beginning, .. line, .. After(shape, own)];
         // At every byte of the line, and then so far on that the line is no longer near the end.
         for (int more = 0; more < line.Length + 260 && beginning.Length + more <= whole.Length; more += more < line.Length + 2 ? 1 : 7)
-            ReadAlike(whole, beginning.Length + more);
+            ReadAlike(whole, beginning.Length + more, asLarge: shape.Table == 'e');
     }
 
     /// <summary>
@@ -199,7 +202,7 @@ public sealed class ReaderRoadsTests
     public void Long_runs_of_all_kinds_of_lines_are_read_alike(int terms, int lines, int seed)
     {
         byte[] text = Encoding.UTF8.GetBytes(LineGrammar.Beginning(terms) + MixedLines(terms, lines, seed));
-        Assert.Equal("none", ReadAlike(text, text.Length, onThreads: true, terms == 142 ? [64, 71, 97, 200, 1000] : [97]));
+        Assert.Equal("none", ReadAlike(text, text.Length, onThreads: true, asLarge: true, terms == 142 ? [64, 71, 97, 200, 1000] : [97]));
     }
 
     /// <summary>
@@ -216,7 +219,7 @@ public sealed class ReaderRoadsTests
         string text = LineGrammar.Beginning(Terms) + Line(131, "before") + Line(132, new string('x', 200)) + Line(index, "after")
             + Line(index + 1, "one") + Line(index + 2, "two") + Line(index + 3, "three") + Line(index + 4, "four");
         byte[] bytes = Encoding.UTF8.GetBytes(text);
-        Assert.StartsWith(expected, ReadAlike(bytes, bytes.Length, onThreads: true, 97, 200, 311), StringComparison.Ordinal);
+        Assert.StartsWith(expected, ReadAlike(bytes, bytes.Length, onThreads: true, asLarge: true, 97, 200, 311), StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -234,7 +237,7 @@ public sealed class ReaderRoadsTests
         string filled = string.Concat(Enumerable.Repeat(one, times)).TrimStart(',');
         byte[] line = Encoding.UTF8.GetBytes(pattern.Replace("«»", filled, StringComparison.Ordinal));
         byte[] whole = [.. beginning, .. line, .. "\n"u8];
-        Assert.Equal("none", ReadAlike(whole, whole.Length, onThreads: true, 128, 150, 200));
+        Assert.Equal("none", ReadAlike(whole, whole.Length, onThreads: true, asLarge: true, 128, 150, 200));
         for (int length = 1; length < line.Length; length++)
         {
             // Cut off, and with an end of the line where it is cut.
