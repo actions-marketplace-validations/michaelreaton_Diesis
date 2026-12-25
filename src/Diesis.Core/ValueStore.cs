@@ -6933,7 +6933,7 @@ internal sealed partial class ValueStore
         uint epoch = _epoch;
         ref readonly InferOnlyOpenSlot exact = ref _inferOnlyOpenSlots[OpenExact(expr.Value, envId, subId) & InferOnlyOpenMask];
         if (exact.Epoch == epoch && exact.ExprId == expr.Value && exact.EnvId == envId && exact.SubId == subId
-            && exact.MaxConstOrder < visibleBelow)
+            && Sees(exact.MaxConstOrder, visibleBelow))
         {
             val = exact.TypeVal;
             candidateEnvId = envId;
@@ -6942,7 +6942,7 @@ internal sealed partial class ValueStore
 
         ref readonly InferOnlyOpenSlot sup = ref _inferOnlyOpenSupSlots[OpenGroup(expr.Value, subId) & InferOnlyOpenSupMask];
         if (sup.Epoch == epoch && sup.ExprId == expr.Value && sup.SubId == subId
-            && sup.MaxConstOrder < visibleBelow)
+            && Sees(sup.MaxConstOrder, visibleBelow))
         {
             val = sup.TypeVal;
             candidateEnvId = sup.EnvId;
@@ -7056,6 +7056,9 @@ internal sealed partial class ValueStore
         _checkedClosedBits[(expr.Value >> 6) & 16383u] |= 1UL << (int)expr.Value;
 #endif
         ref CheckedExprSlot s = ref _checkedExprSlots[IdBucket(expr.Value) & CheckedExprMask];
+#if DIESIS_PLACES
+        if (s.Epoch == _epoch && s.ExprId == expr.Value && typeVal != DummyVal) Places.FoundAgain(s.TypeVal, typeVal);
+#endif
         s.Epoch = _epoch;
         s.ExprId = expr.Value;
         s.TypeVal = typeVal;
@@ -7082,7 +7085,7 @@ internal sealed partial class ValueStore
     public bool TryGetInferOnly(ExprId expr, int visibleBelow, out uint typeVal)
     {
         ref readonly InferOnlySlot s = ref _inferOnlySlots[IdBucket(expr.Value, 0xA5A5A5A5u) & InferOnlyMask];
-        if (s.Epoch == _epoch && s.ExprId == expr.Value && s.MaxConstOrder < visibleBelow)
+        if (s.Epoch == _epoch && s.ExprId == expr.Value && Sees(s.MaxConstOrder, visibleBelow))
         {
             typeVal = s.TypeVal;
             return true;

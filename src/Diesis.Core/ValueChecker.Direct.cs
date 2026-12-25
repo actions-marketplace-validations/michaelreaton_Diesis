@@ -77,6 +77,7 @@ internal sealed partial class ValueChecker
             // failed for one before, since what followed from that may be stored.
             && !_comparisonFailed
             && _a.Epoch == _lastArenaEpoch
+            && SeesWhatWasSeen(visibleBelow)
             && envCount == _lastEnvCount
             && localCount == _lastLocalCount
             && localGeneration == _lastLocalGeneration
@@ -89,6 +90,7 @@ internal sealed partial class ValueChecker
         {
             _levelsStand = false;
             ResetSessionStore();
+            _seenBelow = 0;
             _sessionDirty = false;
             _lastWasDirect = true;
             _lastOrder = -1;
@@ -103,8 +105,9 @@ internal sealed partial class ValueChecker
             _store.NextDeclaration();
         }
 
+        NoteView(visibleBelow);
         _visibleBelow = visibleBelow;
-        _lookupsFrom++;
+        LookAgain();
         _checkState = checkState;
         RefreshPlainBelow();
         _readableState = readableState;
@@ -335,7 +338,7 @@ internal sealed partial class ValueChecker
         bool overBudget = _store.ValueCount >= SessionValueBudget
             || _store.EvalOpenExactCount >= SessionValueBudget
             || _store.InferCheckOpenExactCount >= SessionValueBudget;
-        if (!ok || _absentRead || overBudget)
+        if (!ok || _absentMet || overBudget)
         {
             _sessionDirty = true;
             if (overBudget || _store.ExceedsRetention(SessionValueBudget))

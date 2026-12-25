@@ -894,6 +894,9 @@ internal sealed partial class ValueStore
     internal void CheckClosure(ref Closure n, uint type, int order, uint parameters)
     {
         MarkCheckedOpen(new ExprId(n.Expr));
+#if DIESIS_PLACES
+        if (n.CheckedType != 0) Places.FoundAgain(n.CheckedType, type);
+#endif
         if (n.CheckedType == 0) _inferCheckOpenExactCount++;
         n.CheckedType = type;
         n.MaxOrder = order;

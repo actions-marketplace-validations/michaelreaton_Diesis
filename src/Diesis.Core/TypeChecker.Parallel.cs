@@ -922,6 +922,24 @@ public sealed partial class TypeChecker
     public bool NamesOnlyEarlierConstants()
     {
         if (_isFork) throw new InvalidOperationException("A fork registers nothing.");
+        int registered = _registered.Count;
+        bool earlier = ReadNamesOnlyEarlier();
+        Volatile.Write(ref _earlierOf, earlier ? registered : -1);
+        return earlier;
+    }
+
+    // How many declarations were registered when all of them were found to name earlier constants
+    // only, or -1. A fork takes no other word for it, as nothing it keeps says what it has read. One
+    // that sees a constant declared since was registered since, so the number tells that too.
+    private int _earlierOf = -1;
+
+    /// <summary>Whether <see cref="NamesOnlyEarlierConstants"/> was found for all that is registered now
+    /// by the checker that this one is a fork of.</summary>
+    internal bool NamesOnlyEarlier
+        => _forkOf is { } parent && Volatile.Read(ref parent._earlierOf) == parent._registered.Count;
+
+    private bool ReadNamesOnlyEarlier()
+    {
         uint covered = _a.NamingTerms(out ReadOnlySpan<uint> firstConstants, out ReadOnlySpan<uint> projections);
         if (covered != 0) return NamesOnlyEarlierConstants(firstConstants, projections, covered);
         ReadOnlySpan<Node> terms = _a.LoadedNodes;

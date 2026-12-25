@@ -122,7 +122,9 @@ public sealed class OpenNodeResolutionTests
         public uint Infer(ExprId term)
         {
             Set("_checkDeclaredLevels", true);
+#if DIESIS_PLACES
             Set("_subtreeMaxOrder", -1);
+#endif
             Checker.SetVisibilityForTesting(int.MaxValue);
             return (uint)Call("Infer", [typeof(ExprId), typeof(uint), typeof(uint), typeof(bool)], term, ValueStore.EmptyEnv, ValueStore.EmptySub, true)!;
         }

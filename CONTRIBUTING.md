@@ -106,6 +106,11 @@ not verdicts and need no fixture: a usage error (64) and a missing input file (6
 `run-tests.sh` fails unless every test the suite lists ran and passed. A plain `dotnet test` runs
 the same tests in one process.
 
+CI also builds each profile on Linux with `-p:DiesisPlaces=true` and runs the suite there. That kernel notes with every
+kept answer the latest constant it has read and compares it at each reuse, and a test fails if a
+check was given an answer it may not see. It writes over the ordinary build, so use another checkout. A
+test that reads the noted place itself stands under `#if DIESIS_PLACES` and runs only there.
+
 `check-lean-profiles.sh` builds and tests the other Lean profiles, runs the CLI smoke test on each
 and checks that each build refuses the other builds’ manifests. CI gives each profile its own job
 and runs only the `manifests` part of the script in another. Keep optimizations in the shared

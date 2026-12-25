@@ -85,7 +85,7 @@ internal sealed partial class ValueChecker
         ref ValueStore.Closure entry = ref Unsafe.Add(ref graph, closure);
         ref ValueStore.Closure known = ref Unsafe.Add(ref graph, candidate);
         // The highest constant is that of the term, which both closures share.
-        if (known.CheckedType == 0 || known.Expr != entry.Expr || known.MaxOrder >= _visibleBelow
+        if (known.CheckedType == 0 || known.Expr != entry.Expr || !Sees(known.MaxOrder)
             || (known.Env & entry.Env & ValueStore.CaptureTag) == 0
             || (known.Sub == ValueStore.CaptureTag) != (entry.Sub == ValueStore.CaptureTag))
             return ValueStore.DummyVal;
@@ -107,7 +107,7 @@ internal sealed partial class ValueChecker
         if (oldest == 0 || !(UParamSetIsSubset(known.Parameters, _currentUParamSetId) || LevelsDeclared(expr)))
             return ValueStore.DummyVal;
 
-        if (known.MaxOrder > _subtreeMaxOrder) _subtreeMaxOrder = known.MaxOrder;
+        NoteRead(known.MaxOrder);
         // A type that is older than every renamed variable names none of them.
         uint type = known.CheckedType;
         if (type < oldest || !_store.Nodes[type].IsOpen) return type;

@@ -62,8 +62,8 @@ turns in a fixed order, so that a repeat gives the same count.
 
 | Workers | 1.7.0 | Now | Reduction |
 | --- | ---: | ---: | ---: |
-| One | 113.36 billion | 103.84 billion | 8.40% |
-| Eight, in turns | 107.40 billion | 98.60 billion | 8.20% |
+| One | 113.36 billion | 102.68 billion | 9.42% |
+| Eight, in turns | 107.40 billion | 97.48 billion | 9.24% |
 
 **Names of bound variables, 1.8%.** The kernel gives the copies of a term one number, so that work on one
 serves the others. Terms read from a file were copies only if the names written at their binders agreed too.
@@ -76,6 +76,13 @@ others. Terms that read a variable past the 30th had none and were described ane
 while the file is read, by the same rule, after comparing every part exactly. In 46 pairs of runs the processor time was 1.2% lower,
 with a 95% interval of 0.1 to 2.4%. The wall time was 1.1% lower, but its interval, from 1.2% higher to 3.3% lower, includes no change.
 The peak memory was 0.25% lower. Small files gain nothing: the 480 test inputs together take 0.3% more instructions.
+
+**Places that need no note, 1.1%.** With every answer it kept, the kernel noted the latest constant that was read for it, and
+compared that at each reuse with what the declaration at hand may see. In file order the comparison never fails, and when a
+session goes back it has been found before that every declaration names earlier constants only. Both are proved for a model
+([`proofs/reuse`](../proofs/reuse)). So the note is gone, and one condition at the start of a check takes its place. The kernel with the
+notes is still built for the tests, where it compares them at each reuse. In 72 pairs of runs with eight workers the processor time was 0.9%
+lower, with a 95% interval of 0.0 to 1.7%. No change of the wall time could be shown, and the peak memory was the same.
 
 **Questions before a comparison, 0.46%.** Before two values are compared in full, cheap questions can settle the answer:
 whether the pair failed before, whether two chains of projections meet, whether the arguments are of different families.

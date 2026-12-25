@@ -64,10 +64,11 @@ the answer holds as long as each of these things is as it was. `Reuse.Asks.kept_
 weaker test will do for a checker that knows only what was read and what came out: once one thing has
 changed, there is a computation with the same record and another answer.
 
-For the constants of an environment the kernel compares the highest place it read with the places that are
-visible now (`Reuse.kept_visible`). `absent_matters`, `place_matters` and `withdrawal_matters` are examples
+For the constants of an environment it is enough to compare the highest place that was read with the places that are
+visible now (`Reuse.kept_visible`). The kernel did so up to version 1.7, and does it still in the build for its
+tests (`-p:DiesisPlaces=true`). `absent_matters`, `place_matters` and `withdrawal_matters` are examples
 that go wrong without the test for a missing constant, for the place, and for a constant that was taken out
-again. Two theorems say when the place needs no test: in file order (`Reuse.kept_in_order`), and in any
+again. Two theorems say when the place needs no test, and the kernel now rests on them: in file order (`Reuse.kept_in_order`), and in any
 order if each declaration names earlier constants only (`Reuse.kept_any_place`). `earlier_matters` shows
 that this condition is needed.
 

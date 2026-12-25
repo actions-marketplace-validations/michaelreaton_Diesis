@@ -287,6 +287,7 @@ public sealed class Round35ChainEndTests
         Assert.False(b.Holds(fresh));
     }
 
+#if DIESIS_PLACES
     [Fact]
     public void Nothing_is_kept_once_an_absent_constant_was_read()
     {
@@ -301,6 +302,7 @@ public sealed class Round35ChainEndTests
         b.Follow(w.Call(w.Of("same", 1), 2, 1));
         Assert.True(b.Holds(record));
     }
+#endif
 
     [Fact]
     public void Chains_that_share_a_place_keep_their_own_ends()

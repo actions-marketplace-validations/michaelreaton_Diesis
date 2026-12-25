@@ -18,6 +18,8 @@
     <DefineConstants Condition="'$(DiesisV3)' == 'true'">$(DefineConstants);DIESIS_GRAPH;DIESIS_V2;DIESIS_V3</DefineConstants>
     <DefineConstants Condition="'$(DiesisV4)' == 'true'">$(DefineConstants);DIESIS_GRAPH;DIESIS_V2;DIESIS_V3;DIESIS_V4</DefineConstants>
     <DefineConstants Condition="'$(DiesisV5)' == 'true'">$(DefineConstants);DIESIS_GRAPH;DIESIS_V2;DIESIS_V3;DIESIS_V4;DIESIS_V5</DefineConstants>
+    <!-- Notes the latest constant each kept answer has read, and counts reuses that may not see it (Places.cs). -->
+    <DefineConstants Condition="'$(DiesisPlaces)' == 'true'">$(DefineConstants);DIESIS_PLACES</DefineConstants>
     <TargetFramework>net11.0</TargetFramework>
     <!-- Manifests pin the DLL bytes. Map checkout paths out of Release debug records. -->
     <ContinuousIntegrationBuild Condition="'$(Configuration)' == 'Release'">true</ContinuousIntegrationBuild>

@@ -23,16 +23,16 @@ namespace Diesis;
 /// </para>
 /// <para>
 /// Soundness invariants for session sharing across declarations:
-/// 1. A session continues across declarations only when declaration order strictly increases
-///    and the validated built-in bitmask is unchanged. Any failure, absent constant lookup,
+/// 1. A session continues across declarations only when the next one sees every constant that the
+///    session can have found, or leads to earlier constants only, and the validated built-in
+///    bitmask is unchanged. So no answer says which constants it has read (<see cref="Places"/>). Any failure, absent constant lookup,
 ///    withdrawal, built-in validation, backwards order, or session budget overrun resets the
 ///    store by clearing its value slots and advancing its epochs.
 /// 2. Canonical locals with equal domains get distinct slots while live. OpenLocal counts
 ///    earlier binders of that domain in the current scope. Deeper binders use a disjoint
 ///    range of depth slots. Direct readback and scratch stores use depth throughout.
-/// 3. Checked expression memos record both <c>MaxConstOrder</c> and <c>UParamSetId</c>,
-///    admitting a hit only when <c>MaxConstOrder &lt; _visibleBelow</c> and the cached universe
-///    parameter set is a subset of the current declaration's declared parameters.
+/// 3. Checked expression memos record <c>UParamSetId</c>, admitting a hit only when the cached
+///    universe parameter set is a subset of the current declaration's declared parameters.
 /// 4. Negative definitional-equality results and argument-comparison failures are stamped with
 ///    a per-declaration epoch and never populated while <c>_eagerReduce</c> is active.
 /// </para>
@@ -64,7 +64,6 @@ internal sealed partial class ValueChecker
     private uint _lastBuiltinsMask = uint.MaxValue;
     private long _lastWithdrawals = -1;
     private int _lastArenaEpoch = -1;
-    private bool _absentRead;
     // Whether this declaration has met an absent constant at all. Unlike the one above it is
     // never set aside, so an exception cannot lose it.
     private bool _absentMet;
@@ -79,10 +78,11 @@ internal sealed partial class ValueChecker
 
     private void RefreshPlainBelow() => _plainBelow = _checkState is null ? _visibleBelow : int.MinValue;
 
-    // Advances whenever what a check may read can have changed: at the start of every check and
-    // when the environment gives names back. A constant found since then is found again: within
-    // one check nothing is withdrawn, the bound on places stands, and a check state only moves
-    // on towards checked. It never repeats, so a stamp from an earlier check is never current.
+    // Advances whenever a constant that was found may not be found again: at the start of every
+    // session and of every direct question, when the environment gives names back, and when
+    // constants that nobody has checked are no longer to be read. A session goes on only where every
+    // constant it has found is visible (SeesWhatWasSeen), and a check state only moves on towards
+    // checked. It never repeats, so a stamp from an earlier session is never current. LookAgain advances it.
     private long _lookupsFrom = 1;
     private byte[]? _checkState;
     private byte _readableState;
@@ -121,9 +121,10 @@ internal sealed partial class ValueChecker
     /// no declaration names a constant of its own place or a later one, in what it states or in
     /// what that leads to (<see cref="TypeChecker.NamesOnlyEarlierConstants"/>). Then what a session
     /// knows about the terms of a declaration was found from constants which that one sees.
-    /// Several memos do not compare places, since sessions ascend otherwise.
+    /// Nothing that is kept says what it has read, since sessions ascend otherwise. So this holds only
+    /// while the checker that registered the declarations knows it of all of them.
     /// </summary>
-    internal bool AnyPlace { get; set; }
+    internal bool AnyPlace { get => field && _owner.NamesOnlyEarlier; set; }
 
     private long _fuel
     {
@@ -232,8 +233,6 @@ internal sealed partial class ValueChecker
         uint last = Vector256.Equals(Vector256.Create(open), wanted).ExtractMostSignificantBits();
         return (uint)(found + BitOperations.PopCount(last & ((1u << depth) - 1)));
     }
-
-    private int _subtreeMaxOrder = -1;
 
     // Declared universe parameters for the declaration currently being checked.
     // Interned in an unbounded dictionary (cleared on session reset) so any number of distinct
@@ -498,13 +497,13 @@ internal sealed partial class ValueChecker
     /// <summary>Forces a fresh session on the next declaration (e.g. after withdrawal or inductive admission).</summary>
     public void InvalidateSession()
     {
-        _lookupsFrom++;
+        LookAgain();
         _sessionDirty = true;
     }
 
     public void InvalidateEnvironmentCaches()
     {
-        _lookupsFrom++;
+        LookAgain();
         BumpEnvCacheEpoch();
 #if DIESIS_V5
         ClearRuleShapes();
@@ -786,9 +785,9 @@ internal sealed partial class ValueChecker
         PrepareSession(order, visibleBelow, builtinsMask, nat, str, natName, stringName);
 
         _visibleBelow = visibleBelow;
-        _lookupsFrom++;
         if (!ReferenceEquals(_checkState, checkState)) _checkState = checkState;
         RefreshPlainBelow();
+        BeginLookups(readableState < _readableState);
         _readableState = readableState;
         if (!ReferenceEquals(_cancellation, cancellation)) _cancellation = cancellation;
         if (!ReferenceEquals(_resourceBudget, resourceBudget)) _resourceBudget = resourceBudget;
@@ -964,7 +963,7 @@ internal sealed partial class ValueChecker
                 || _store.EvalOpenExactCount >= SessionValueBudget
                 || _store.InferCheckOpenExactCount >= SessionValueBudget;
             if (!ok) _levelsStand = false;
-            if (!ok || _absentRead || overBudget)
+            if (!ok || _absentMet || overBudget)
             {
                 _sessionDirty = true;
                 if (overBudget || _store.ExceedsRetention(SessionValueBudget))
@@ -1024,9 +1023,9 @@ internal sealed partial class ValueChecker
         PrepareSession(order, int.MaxValue, builtinsMask, nat, str, natName, stringName);
 
         _visibleBelow = int.MaxValue;
-        _lookupsFrom++;
         _checkState = checkState;
         RefreshPlainBelow();
+        BeginLookups(readableState < _readableState);
         _readableState = readableState;
         _cancellation = cancellation;
         _resourceBudget = resourceBudget;
@@ -1093,7 +1092,7 @@ internal sealed partial class ValueChecker
                 || _store.EvalOpenExactCount >= SessionValueBudget
                 || _store.InferCheckOpenExactCount >= SessionValueBudget;
             if (!ok) _levelsStand = false;
-            if (!ok || _absentRead || overBudget)
+            if (!ok || _absentMet || overBudget)
             {
                 _sessionDirty = true;
                 if (overBudget || _store.ExceedsRetention(SessionValueBudget))
@@ -1173,9 +1172,9 @@ internal sealed partial class ValueChecker
             && !_lastWasDirect
             && arenaEpochOk
 #if DIESIS_V5
-            && (order > _latestOrder || AnyPlace)
+            && ((order > _latestOrder && MayGoOn(visibleBelow)) || AnyPlace)
 #else
-            && order > _lastOrder
+            && order > _lastOrder && MayGoOn(visibleBelow)
 #endif
             && builtinsMask == _lastBuiltinsMask
             && _store.ValueCount < SessionValueBudget
@@ -1186,6 +1185,8 @@ internal sealed partial class ValueChecker
         {
             if (_lastWasDirect) _levelsStand = false;
             ResetSessionStore();
+            LookAgain();
+            _seenBelow = 0;
             _sessionDirty = false;
             _lastWasDirect = false;
             _lastOrder = -1;
@@ -1206,6 +1207,7 @@ internal sealed partial class ValueChecker
             DeclarationsContinuingARun++;
         }
         _failedBefore = _comparisonFailed;
+        NoteView(visibleBelow);
 
         // Nearly always the same as before, and storing a reference costs a call.
         if (!ReferenceEquals(_nat, nat)) _nat = nat;
@@ -1477,7 +1479,7 @@ internal sealed partial class ValueChecker
         if (c is null) goto guarded;
         int place = c.Order;
         if (place >= _plainBelow) goto guarded;
-        if (place > _subtreeMaxOrder) _subtreeMaxOrder = place;
+        NoteRead(place);
         return c;
 
     guarded:
@@ -1504,7 +1506,7 @@ internal sealed partial class ValueChecker
                 $"Constant #{name.Value} is registered and has not been checked, and a check was about to read it.");
 
 #endif
-        if (order > _subtreeMaxOrder) _subtreeMaxOrder = order;
+        NoteRead(order);
         return c;
     }
 
@@ -1514,7 +1516,7 @@ internal sealed partial class ValueChecker
     [MethodImpl(MethodImplOptions.NoInlining)]
     private void ResumeAfterException(int latestRead)
     {
-        if (latestRead > _subtreeMaxOrder) _subtreeMaxOrder = latestRead;
+        NoteRead(latestRead);
         if (_absentMet) _absentRead = true;
     }
 
@@ -1551,7 +1553,7 @@ internal sealed partial class ValueChecker
     {
         _visibleBelow = visibleBelow;
         RefreshPlainBelow();
-        _lookupsFrom++;
+        LookAgain();
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

@@ -222,6 +222,7 @@ public sealed class Round33FieldMemoTests
         Assert.False(b.Holds(s, 0));
     }
 
+#if DIESIS_PLACES
     [Fact]
     public void Nothing_is_kept_once_an_absent_constant_was_read()
     {
@@ -234,6 +235,7 @@ public sealed class Round33FieldMemoTests
         b.Set("_absentRead", false);
         Assert.False(b.Holds(r, 0));
     }
+#endif
 
     [Fact]
     public void Reads_that_share_a_place_keep_their_own_values()
@@ -517,16 +519,19 @@ public sealed class Round33FieldMemoTests
         Assert.Equal(record, (uint)b.Call("ReduceValue", record)!);
         Assert.Equal(before + 1, Fuel());
         Assert.Equal(record, b.Store.Memos[record].Whnf);
+#if DIESIS_PLACES
         b.Set("_absentRead", true);
         Assert.Equal(other, (uint)b.Call("ReduceValue", other)!);
         Assert.Equal(0u, b.Store.Memos[other].Whnf);
         b.Set("_absentRead", false);
+#endif
         uint call = b.Eval(w.Pair(2, 3));
         Assert.Equal(b.Eval(w.R(w.F(2), w.F(3))), (uint)b.Call("ReduceValue", call)!);
         uint stuck = b.Eval(w.F(2));
         Assert.Equal(stuck, (uint)b.Call("ReduceValue", stuck)!);
     }
 
+#if DIESIS_PLACES
     // A constructor the declaration being checked may not see is not a constructor to it.
     [Fact]
     public void A_constructor_out_of_sight_is_not_taken_as_finished()
@@ -543,5 +548,6 @@ public sealed class Round33FieldMemoTests
         b.Set("_absentRead", false);
         Assert.Equal(b.Eval(b.W.F(0)), b.Read(record, "R", 0));
     }
+#endif
 }
 #endif

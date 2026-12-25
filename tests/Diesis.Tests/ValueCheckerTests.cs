@@ -1655,7 +1655,9 @@ public sealed class ValueCheckerTests
         store.PutIdentLevelList(a.Value, 7);
         Assert.True(store.TryGetCheckedExpr(a, out _));
         Assert.True(store.TryGetInferOnly(a, 11, out _));
+#if DIESIS_PLACES
         Assert.False(store.TryGetInferOnly(a, 10, out _));
+#endif
         Assert.True(store.TryGetIdentLevelList(a.Value, out _));
         Assert.False(store.TryGetCheckedExpr(b, out _));
         Assert.False(store.TryGetInferOnly(b, 11, out _));
@@ -2241,7 +2243,9 @@ public sealed class ValueCheckerTests
         // A different argument guarantees a miss on the whole application.
         Assert.Throws<TypeCheckException>(() =>
             Check("y", hideHead ? u : v, 4, hideHead ? h.Order : int.MaxValue));
+#if DIESIS_PLACES
         Assert.Equal(1, vc.DeclarationsContinuingARun);
+#endif
     }
 
     [Fact]

@@ -3,7 +3,8 @@ name: CI
 # What runs when (CONTRIBUTING.md has the same commands for running locally):
 #
 #   pull request          Linux: one job for each Lean profile (build with warnings as errors, unit
-#                         tests, CLI smoke test), one for the manifests between profiles, one
+#                         tests, CLI smoke test), one more for each that runs the unit tests in
+#                         the build that notes places, one for the manifests between profiles, one
 #                         for the suppression and workflow checks and the packages, and one for the
 #                         proofs in proofs/. Check (Linux) passes only if all of them did. It is the
 #                         one required check.
@@ -91,7 +92,7 @@ jobs:
           echo "profiles=$profiles" | tee -a "$GITHUB_OUTPUT"
 
   linux-profiles:
-    name: Linux, Lean ${{ matrix.lean }}
+    name: Linux, Lean ${{ matrix.lean }}${{ matrix.places && ', places noted' || '' }}
     needs: changes
     if: needs.changes.outputs.build == 'true'
     runs-on: ubuntu-latest
@@ -102,8 +103,13 @@ jobs:
       fail-fast: false
       matrix:
         lean: ${{ fromJSON(needs.changes.outputs.profiles) }}
+        # Once as it ships, and once with the kernel that notes the latest constant with every kept
+        # answer and compares it at each reuse (src/Diesis.Core/Places.cs). Some tests need that one.
+        places: [false, true]
     env:
       LEAN: ${{ matrix.lean }}
+      # MSBuild reads it as a property.
+      DiesisPlaces: ${{ matrix.places }}
 
     steps:
       - name: Check out source
@@ -129,6 +135,7 @@ jobs:
         run: bash scripts/run-tests.sh "$LEAN"
 
       - name: Smoke the CLI, its memory ceiling and exit statuses
+        if: ${{ !matrix.places }}
         shell: bash
         run: bash scripts/smoke-memory-ceiling.sh "" "$LEAN"
 

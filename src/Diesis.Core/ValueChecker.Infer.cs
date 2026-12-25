@@ -22,7 +22,8 @@ internal sealed partial class ValueChecker
     private const int Width = 16;
     private struct GroupFact
     {
-        internal int Start, Order, Len;
+        internal int Start, Len;
+        internal int Order;
         internal uint Epoch, Env, Sub, Parameters;
         internal Words Args, Values;
     }
@@ -41,7 +42,7 @@ internal sealed partial class ValueChecker
     {
         ref readonly GroupFact fact = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_facts), index);
         if (fact.Epoch != _prefixEpoch || fact.Epoch == 0 || fact.Env != env || fact.Sub != sub
-            || fact.Parameters != _currentUParamSetId || fact.Order >= _visibleBelow) return 0;
+            || fact.Parameters != _currentUParamSetId || !Sees(fact.Order)) return 0;
         int checkLim = limit < fact.Len ? limit : fact.Len;
         ref uint regBase = ref MemoryMarshal.GetReference(regs);
         ref uint factArgs = ref Unsafe.As<Words, uint>(ref Unsafe.AsRef(in fact.Args));
@@ -61,7 +62,7 @@ internal sealed partial class ValueChecker
             }
             Unsafe.Add(ref regBase, i++) = value;
         }
-        if (i > 0 && fact.Order > _subtreeMaxOrder) _subtreeMaxOrder = fact.Order;
+        if (i > 0) NoteRead(fact.Order);
         return i;
     }
 
@@ -126,11 +127,10 @@ internal sealed partial class ValueChecker
 #else
                 ref readonly ValueStore.CheckedExprSlot cached = ref _store.CheckedExprSlotAt(expr);
                 if (cached.Epoch == _store.CheckedExprEpoch && cached.ExprId == expr.Value
-                    && cached.MaxConstOrder < _visibleBelow
+                    && Sees(cached.MaxConstOrder)
                     && UParamSetIsSubset(cached.UParamSetId, _currentUParamSetId))
                 {
-                    if (cached.MaxConstOrder > _subtreeMaxOrder)
-                        _subtreeMaxOrder = cached.MaxConstOrder;
+                    NoteRead(cached.MaxConstOrder);
                     return cached.TypeVal;
                 }
 
@@ -173,10 +173,9 @@ internal sealed partial class ValueChecker
             {
                 ref readonly ValueStore.CheckedExprSlot checkedHit = ref _store.CheckedExprSlotAt(expr);
                 if (checkedHit.Epoch == _store.CheckedExprEpoch && checkedHit.ExprId == expr.Value
-                    && checkedHit.MaxConstOrder < _visibleBelow)
+                    && Sees(checkedHit.MaxConstOrder))
                 {
-                    if (checkedHit.MaxConstOrder > _subtreeMaxOrder)
-                        _subtreeMaxOrder = checkedHit.MaxConstOrder;
+                    NoteRead(checkedHit.MaxConstOrder);
                     return checkedHit.TypeVal;
                 }
                 if (_store.TryGetInferOnly(expr, _visibleBelow, out uint cached))
@@ -214,10 +213,9 @@ internal sealed partial class ValueChecker
             else
             {
                 if (TryInferCheckOpen(expr, envId, effSub, out ValueStore.InferCheckOpenSlot checkedHit)
-                    && checkedHit.MaxConstOrder < _visibleBelow)
+                    && Sees(checkedHit.MaxConstOrder))
                 {
-                    if (checkedHit.MaxConstOrder > _subtreeMaxOrder)
-                        _subtreeMaxOrder = checkedHit.MaxConstOrder;
+                    NoteRead(checkedHit.MaxConstOrder);
                     return checkedHit.TypeVal;
                 }
                 if (TryInferOnlyOpen(expr, envId, effSub, out uint cachedOpen))
@@ -259,10 +257,10 @@ internal sealed partial class ValueChecker
             if (exact != 0)
             {
                 ref readonly ValueStore.Closure entry = ref _store.Graph[exact];
-                if (entry.CheckedType != 0 && entry.MaxOrder < _visibleBelow
+                if (entry.CheckedType != 0 && Sees(entry.MaxOrder)
                     && UParamSetIsSubset(entry.Parameters, _currentUParamSetId))
                 {
-                    if (entry.MaxOrder > _subtreeMaxOrder) _subtreeMaxOrder = entry.MaxOrder;
+                    NoteRead(entry.MaxOrder);
                     closure = exact;
                     available = entry.Value;
                     return entry.CheckedType;
@@ -418,11 +416,11 @@ internal sealed partial class ValueChecker
     private uint RecentCheck(ExprId expr, in Node node, uint env)
     {
         ref readonly CheckOnlySlot slot = ref CheckOnly(expr);
-        if (slot.Epoch != _generation || slot.Order >= _visibleBelow
+        if (slot.Epoch != _generation || !Sees(slot.Order)
             || (slot.Env != env && (TopBindingsDiffer(in node, env, slot.Env)
                 || !SameBindings(expr, in node, env, slot.Env)))
             || !(UParamSetIsSubset(slot.Parameters, _currentUParamSetId) || LevelsDeclared(expr))) return 0;
-        if (slot.Order > _subtreeMaxOrder) _subtreeMaxOrder = slot.Order;
+        NoteRead(slot.Order);
         return slot.Type;
     }
 
@@ -498,7 +496,7 @@ internal sealed partial class ValueChecker
         ref readonly ValueStore.Closure entry = ref _store.Graph[closure];
         if (IsSubsetByMask(entry.Parameters, _currentUParamSetId))
         {
-            if (entry.MaxOrder > _subtreeMaxOrder) _subtreeMaxOrder = entry.MaxOrder;
+            NoteRead(entry.MaxOrder);
             available = entry.Value;
             return entry.CheckedType;
         }
@@ -511,7 +509,7 @@ internal sealed partial class ValueChecker
         ref readonly ValueStore.Closure entry = ref _store.Graph[closure];
         if (UParamSetIsSubset(entry.Parameters, _currentUParamSetId))
         {
-            if (entry.MaxOrder > _subtreeMaxOrder) _subtreeMaxOrder = entry.MaxOrder;
+            NoteRead(entry.MaxOrder);
             available = entry.Value;
             return entry.CheckedType;
         }
@@ -524,7 +522,7 @@ internal sealed partial class ValueChecker
         ref readonly ValueStore.Closure entry = ref _store.Graph[closure];
         if (IsSubsetByMask(entry.Parameters, _currentUParamSetId))
         {
-            if (entry.MaxOrder > _subtreeMaxOrder) _subtreeMaxOrder = entry.MaxOrder;
+            NoteRead(entry.MaxOrder);
             return entry.CheckedType;
         }
         return UnderOtherParametersSlow(expr, envId, closure);
@@ -536,7 +534,7 @@ internal sealed partial class ValueChecker
         ref readonly ValueStore.Closure entry = ref _store.Graph[closure];
         if (!UParamSetIsSubset(entry.Parameters, _currentUParamSetId))
             return VerifyOpenAppNoDemandResolve(expr, in _a[expr], envId, ref _store.ExactClosureSlot(expr, envId));
-        if (entry.MaxOrder > _subtreeMaxOrder) _subtreeMaxOrder = entry.MaxOrder;
+        NoteRead(entry.MaxOrder);
         return entry.CheckedType;
     }
 
@@ -566,11 +564,11 @@ internal sealed partial class ValueChecker
         if (slot.Expr == expr.Value && slot.Env == envId && slot.Epoch == _store.Epoch)
         {
             ref readonly ValueStore.Closure entry = ref Table.At(_store.Graph, slot.Closure);
-            if (entry.CheckedType != 0 && entry.MaxOrder < _visibleBelow)
+            if (entry.CheckedType != 0 && Sees(entry.MaxOrder))
             {
                 if (entry.Parameters != _currentUParamSetId && entry.Parameters != 0)
                     return UnderOtherParameters(expr, envId, slot.Closure);
-                if (entry.MaxOrder > _subtreeMaxOrder) _subtreeMaxOrder = entry.MaxOrder;
+                NoteRead(entry.MaxOrder);
                 return entry.CheckedType;
             }
         }
@@ -588,10 +586,10 @@ internal sealed partial class ValueChecker
         // looks for copies of it.
         if ((entry.CheckedType != 0
             || (expr.Value >= (uint)_shapeLoaded.Length && ReusedRenamedApplication(expr, in node, closure)))
-            && entry.MaxOrder < _visibleBelow
+            && Sees(entry.MaxOrder)
             && (UParamSetIsSubset(entry.Parameters, _currentUParamSetId) || AdoptClosure(expr, closure)))
         {
-            if (entry.MaxOrder > _subtreeMaxOrder) _subtreeMaxOrder = entry.MaxOrder;
+            NoteRead(entry.MaxOrder);
             return entry.CheckedType;
         }
 
@@ -643,10 +641,10 @@ internal sealed partial class ValueChecker
         {
             int exact = slot.Closure;
             ref readonly ValueStore.Closure entry = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_store.Graph), exact);
-            if (entry.CheckedType != 0 && entry.MaxOrder < _visibleBelow
+            if (entry.CheckedType != 0 && Sees(entry.MaxOrder)
                 && UParamSetIsSubset(entry.Parameters, _currentUParamSetId))
             {
-                if (entry.MaxOrder > _subtreeMaxOrder) _subtreeMaxOrder = entry.MaxOrder;
+                NoteRead(entry.MaxOrder);
                 _outClosure = exact;
                 _outVal = entry.Value;
                 return entry.CheckedType;
@@ -680,11 +678,11 @@ internal sealed partial class ValueChecker
         if (slot.Expr == expr.Value && slot.Env == envId && slot.Epoch == _store.Epoch)
         {
             ref readonly ValueStore.Closure entry = ref _store.Graph[slot.Closure];
-            if (entry.CheckedType != 0 && entry.MaxOrder < _visibleBelow)
+            if (entry.CheckedType != 0 && Sees(entry.MaxOrder))
             {
                 if (entry.Parameters != _currentUParamSetId && entry.Parameters != 0)
                     return UnderOtherParameters(expr, envId, slot.Closure, out available);
-                if (entry.MaxOrder > _subtreeMaxOrder) _subtreeMaxOrder = entry.MaxOrder;
+                NoteRead(entry.MaxOrder);
                 available = entry.Value;
                 return entry.CheckedType;
             }
@@ -704,10 +702,10 @@ internal sealed partial class ValueChecker
         // looks for copies of it.
         if ((entry.CheckedType != 0
             || (expr.Value >= (uint)_shapeLoaded.Length && ReusedRenamedApplication(expr, in node, closure)))
-            && entry.MaxOrder < _visibleBelow
+            && Sees(entry.MaxOrder)
             && (UParamSetIsSubset(entry.Parameters, _currentUParamSetId) || AdoptClosure(expr, closure)))
         {
-            if (entry.MaxOrder > _subtreeMaxOrder) _subtreeMaxOrder = entry.MaxOrder;
+            NoteRead(entry.MaxOrder);
             available = entry.Value;
             _outClosure = closure;
             return entry.CheckedType;
@@ -782,15 +780,15 @@ internal sealed partial class ValueChecker
         else if (expr.Value >= (uint)_shapeLoaded.Length && entry.CheckedType == 0
             && node.Tag == ExprKind.App && subId == ValueStore.EmptySub)
             ReusedRenamedApplication(expr, in node, closure);
-        if (entry.CheckedType != 0 && entry.MaxOrder < _visibleBelow
+        if (entry.CheckedType != 0 && Sees(entry.MaxOrder)
             && (UParamSetIsSubset(entry.Parameters, _currentUParamSetId)
                 || (subId == ValueStore.EmptySub && AdoptClosure(expr, closure))))
 #else
-        if (entry.CheckedType != 0 && entry.MaxOrder < _visibleBelow
+        if (entry.CheckedType != 0 && Sees(entry.MaxOrder)
             && UParamSetIsSubset(entry.Parameters, _currentUParamSetId))
 #endif
         {
-            if (entry.MaxOrder > _subtreeMaxOrder) _subtreeMaxOrder = entry.MaxOrder;
+            NoteRead(entry.MaxOrder);
 #if DIESIS_V5
             // A verified hit already has its graph entry in hand. Pass the value
             // through without forcing an erased argument or retaining a graph ref.
@@ -801,10 +799,10 @@ internal sealed partial class ValueChecker
 #else
         closure = 0;
         if (TryInferCheckOpen(expr, envId, effSub, out ValueStore.InferCheckOpenSlot hit)
-            && hit.MaxConstOrder < _visibleBelow
+            && Sees(hit.MaxConstOrder)
             && UParamSetIsSubset(hit.UParamSetId, _currentUParamSetId))
         {
-            if (hit.MaxConstOrder > _subtreeMaxOrder) _subtreeMaxOrder = hit.MaxConstOrder;
+            NoteRead(hit.MaxConstOrder);
             return hit.TypeVal;
         }
 #endif
@@ -898,11 +896,10 @@ internal sealed partial class ValueChecker
         ref readonly ValueStore.CheckedExprSlot cached = ref store.CheckedExprSlotAt(expr);
         uint typeVal;
         if (cached.Epoch == store.CheckedExprEpoch && cached.ExprId == expr.Value
-            && cached.MaxConstOrder < _visibleBelow
+            && Sees(cached.MaxConstOrder)
             && (cached.UParamSetId == 0 || cached.UParamSetId == _currentUParamSetId))
         {
-            if (cached.MaxConstOrder > _subtreeMaxOrder)
-                _subtreeMaxOrder = cached.MaxConstOrder;
+            NoteRead(cached.MaxConstOrder);
             typeVal = cached.TypeVal;
         }
         else
@@ -922,11 +919,10 @@ internal sealed partial class ValueChecker
         ValueStore store = _store;
         ref readonly ValueStore.CheckedExprSlot cached = ref store.CheckedExprSlotAt(expr);
         if (cached.ExprId == expr.Value && cached.Epoch == store.CheckedExprEpoch
-            && cached.MaxConstOrder < _visibleBelow
+            && Sees(cached.MaxConstOrder)
             && (cached.UParamSetId == 0 || cached.UParamSetId == _currentUParamSetId))
         {
-            if (cached.MaxConstOrder > _subtreeMaxOrder)
-                _subtreeMaxOrder = cached.MaxConstOrder;
+            NoteRead(cached.MaxConstOrder);
             return cached.TypeVal;
         }
         return CheckClosedSlow<TMode>(expr, in node);
@@ -938,17 +934,16 @@ internal sealed partial class ValueChecker
         ValueStore store = _store;
         ref readonly ValueStore.CheckedExprSlot cached = ref store.CheckedExprSlotAt(expr);
         if (cached.Epoch == store.CheckedExprEpoch && cached.ExprId == expr.Value
-            && cached.MaxConstOrder < _visibleBelow
+            && Sees(cached.MaxConstOrder)
             && (UParamSetIsSubset(cached.UParamSetId, _currentUParamSetId) || AdoptClosed(expr, in cached)))
         {
-            if (cached.MaxConstOrder > _subtreeMaxOrder)
-                _subtreeMaxOrder = cached.MaxConstOrder;
+            NoteRead(cached.MaxConstOrder);
             return cached.TypeVal;
         }
         if (typeof(TMode) == typeof(PrefixMode) && cached.Epoch == store.CheckedExprEpoch && cached.ExprId == ~expr.Value
-            && cached.MaxConstOrder < _visibleBelow && UParamSetIsSubset(cached.UParamSetId, _currentUParamSetId))
+            && Sees(cached.MaxConstOrder) && UParamSetIsSubset(cached.UParamSetId, _currentUParamSetId))
         {
-            if (cached.MaxConstOrder > _subtreeMaxOrder) _subtreeMaxOrder = cached.MaxConstOrder;
+            NoteRead(cached.MaxConstOrder);
             return ValueStore.DummyVal;
         }
 
@@ -1110,7 +1105,7 @@ internal sealed partial class ValueChecker
     {
         ref readonly ValueStore.Closure old = ref _store.Graph[prior];
         if (old.CheckedType == 0 || old.Env != entry.Env || old.Sub != entry.Sub
-            || old.MaxOrder >= _visibleBelow || !UParamSetIsSubset(old.Parameters, _currentUParamSetId))
+            || !Sees(old.MaxOrder) || !UParamSetIsSubset(old.Parameters, _currentUParamSetId))
             return false;
         ExprId other = new(old.Expr);
         ref readonly Node prev = ref _a[other];
@@ -1404,7 +1399,7 @@ internal sealed partial class ValueChecker
         }
         ref readonly ValueStore.CheckedExprSlot chkHit = ref _store.CheckedExprSlotAt(cur);
         if (chkHit.Epoch == _store.CheckedExprEpoch && (chkHit.ExprId == cur.Value || chkHit.ExprId == ~cur.Value)
-            && chkHit.MaxConstOrder < _visibleBelow
+            && Sees(chkHit.MaxConstOrder)
             && UParamSetIsSubset(chkHit.UParamSetId, _currentUParamSetId))
         {
             ResolvedPrefix resolved = ResolveClosedPrefixSlow(cur, in cn, count, demand, suffix);
@@ -2732,11 +2727,10 @@ internal sealed partial class ValueChecker
             {
                 ref readonly ValueStore.CheckedExprSlot cached = ref _store.CheckedExprSlotAt(expr);
                 if (cached.Epoch == _store.CheckedExprEpoch && cached.ExprId == expr.Value
-                    && cached.MaxConstOrder < _visibleBelow
+                    && Sees(cached.MaxConstOrder)
                     && UParamSetIsSubset(cached.UParamSetId, _currentUParamSetId))
                 {
-                    if (cached.MaxConstOrder > _subtreeMaxOrder)
-                        _subtreeMaxOrder = cached.MaxConstOrder;
+                    NoteRead(cached.MaxConstOrder);
                     typeVal = cached.TypeVal;
                     return true;
                 }
@@ -2747,10 +2741,9 @@ internal sealed partial class ValueChecker
             {
                 ref readonly ValueStore.CheckedExprSlot checkedHit = ref _store.CheckedExprSlotAt(expr);
                 if (checkedHit.Epoch == _store.CheckedExprEpoch && checkedHit.ExprId == expr.Value
-                    && checkedHit.MaxConstOrder < _visibleBelow)
+                    && Sees(checkedHit.MaxConstOrder))
                 {
-                    if (checkedHit.MaxConstOrder > _subtreeMaxOrder)
-                        _subtreeMaxOrder = checkedHit.MaxConstOrder;
+                    NoteRead(checkedHit.MaxConstOrder);
                     typeVal = checkedHit.TypeVal;
                     return true;
                 }
@@ -2772,11 +2765,10 @@ internal sealed partial class ValueChecker
             }
 #endif
             if (TryInferCheckOpen(expr, envId, effSub, out ValueStore.InferCheckOpenSlot openHit)
-                && openHit.MaxConstOrder < _visibleBelow
+                && Sees(openHit.MaxConstOrder)
                 && UParamSetIsSubset(openHit.UParamSetId, _currentUParamSetId))
             {
-                if (openHit.MaxConstOrder > _subtreeMaxOrder)
-                    _subtreeMaxOrder = openHit.MaxConstOrder;
+                NoteRead(openHit.MaxConstOrder);
                 typeVal = openHit.TypeVal;
                 return true;
             }
@@ -2785,10 +2777,9 @@ internal sealed partial class ValueChecker
         }
 
         if (TryInferCheckOpen(expr, envId, effSub, out ValueStore.InferCheckOpenSlot openChecked)
-            && openChecked.MaxConstOrder < _visibleBelow)
+            && Sees(openChecked.MaxConstOrder))
         {
-            if (openChecked.MaxConstOrder > _subtreeMaxOrder)
-                _subtreeMaxOrder = openChecked.MaxConstOrder;
+            NoteRead(openChecked.MaxConstOrder);
             typeVal = openChecked.TypeVal;
             return true;
         }
@@ -3119,7 +3110,7 @@ internal sealed partial class ValueChecker
         {
             uint effSub = (_a.Flags(term) & ExprTraits.HasLevelParam) != 0 ? subId : ValueStore.EmptySub;
             if (_store.TryGetLamCheck(term, envId, effSub, expectedTypeVal, out ValueStore.LamCheckSlot lamHit)
-                && lamHit.MaxConstOrder < _visibleBelow
+                && Sees(lamHit.MaxConstOrder)
 #if DIESIS_V5
                 && (UParamSetIsSubset(lamHit.UParamSetId, _currentUParamSetId)
                     || (subId == ValueStore.EmptySub && LevelsDeclared(term))))
@@ -3127,8 +3118,7 @@ internal sealed partial class ValueChecker
                 && UParamSetIsSubset(lamHit.UParamSetId, _currentUParamSetId))
 #endif
             {
-                if (lamHit.MaxConstOrder > _subtreeMaxOrder)
-                    _subtreeMaxOrder = lamHit.MaxConstOrder;
+                NoteRead(lamHit.MaxConstOrder);
                 return;
             }
 
@@ -3173,10 +3163,10 @@ internal sealed partial class ValueChecker
         uint sub = (_a.Flags(term) & ExprTraits.HasLevelParam) != 0 ? subId : ValueStore.EmptySub;
         uint key = TrimEnv(envId, term);
         if (_store.TryGetLamCheck(term, key, sub, expected, out ValueStore.LamCheckSlot hit)
-            && hit.MaxConstOrder < _visibleBelow
+            && Sees(hit.MaxConstOrder)
             && UParamSetIsSubset(hit.UParamSetId, _currentUParamSetId))
         {
-            if (hit.MaxConstOrder > _subtreeMaxOrder) _subtreeMaxOrder = hit.MaxConstOrder;
+            NoteRead(hit.MaxConstOrder);
             return;
         }
 

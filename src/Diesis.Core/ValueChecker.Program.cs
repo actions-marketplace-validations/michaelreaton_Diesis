@@ -4036,15 +4036,14 @@ internal sealed partial class ValueChecker
         ref readonly ClosedPrefixSlot slot = ref Table.At(_closedPrefixes, (nint)(prefixExpr.Value & ClosedPrefixMask));
         if (slot.Generation == _generation
             && slot.Expr == prefixExpr.Value
-            && slot.MaxOrder < _visibleBelow
+            && Sees(slot.MaxOrder)
             && UParamSetIsSubset(slot.Parameters, _currentUParamSetId))
         {
             uint meta = slot.PoolAndMeta;
             int k = (int)((meta >> 24) & 0x7Fu);
             if ((demand == 0 || (meta >> 31) != 0) && k + suffixCount <= suffix.Length)
             {
-                if (slot.MaxOrder > _subtreeMaxOrder)
-                    _subtreeMaxOrder = slot.MaxOrder;
+                NoteRead(slot.MaxOrder);
                 int poolStart = (int)(meta & 0x00FF_FFFFu);
                 Span<uint> dst = System.Runtime.InteropServices.MemoryMarshal.Cast<ExprId, uint>(
                     suffix.Slice(suffix.Length - suffixCount - k, k));
@@ -4098,11 +4097,11 @@ internal sealed partial class ValueChecker
         uint meta = slot.PoolAndMeta;
         int k = (int)((meta >> 24) & 0x7Fu);
         if (slot.Expr != prefixExpr.Value || slot.Generation != _generation || _scratchDepth != 0
-            || slot.MaxOrder >= _visibleBelow
+            || !Sees(slot.MaxOrder)
             || !IsSubsetByMask(slot.Parameters, _currentUParamSetId)
             || (demand != 0 && (int)meta >= 0) || k + suffixCount > suffix.Length)
             return ResolveOtherPrefix(prefixExpr, in prefixNode, suffixCount, demand, suffix);
-        if (slot.MaxOrder > _subtreeMaxOrder) _subtreeMaxOrder = slot.MaxOrder;
+        NoteRead(slot.MaxOrder);
         _outTele = slot.TeleIndex;
         _outSub = slot.PiSub;
         int dstStart = suffix.Length - suffixCount - k;
@@ -4133,15 +4132,14 @@ internal sealed partial class ValueChecker
             ref readonly ClosedPrefixSlot slot = ref Table.At(_closedPrefixes, (nint)(prefixExpr.Value & ClosedPrefixMask));
             if (slot.Generation == _generation
                 && slot.Expr == prefixExpr.Value
-                && slot.MaxOrder < _visibleBelow
+                && Sees(slot.MaxOrder)
                 && UParamSetIsSubset(slot.Parameters, _currentUParamSetId))
             {
                 uint meta = slot.PoolAndMeta;
                 int k = (int)((meta >> 24) & 0x7Fu);
                 if ((demand == 0 || (meta >> 31) != 0) && k + suffixCount <= suffix.Length)
                 {
-                    if (slot.MaxOrder > _subtreeMaxOrder)
-                        _subtreeMaxOrder = slot.MaxOrder;
+                    NoteRead(slot.MaxOrder);
                     int poolStart = (int)(meta & 0x00FF_FFFFu);
                     Span<uint> dst = System.Runtime.InteropServices.MemoryMarshal.Cast<ExprId, uint>(
                         suffix.Slice(suffix.Length - suffixCount - k, k));
@@ -4212,7 +4210,7 @@ internal sealed partial class ValueChecker
 
                         if (!_absentRead && _scratchDepth == 0 && _checkDeclaredLevels && k <= 127
                             && _store.TryGetCheckedPrefix(prefixExpr, out ValueStore.CheckedExprSlot cs)
-                            && cs.MaxConstOrder < _visibleBelow
+                            && Sees(cs.MaxConstOrder)
                             && UParamSetIsSubset(cs.UParamSetId, _currentUParamSetId))
                         {
                             ref ClosedPrefixSlot slot = ref _closedPrefixes[prefixExpr.Value & ClosedPrefixMask];
@@ -4509,12 +4507,12 @@ internal sealed partial class ValueChecker
         // overflow bit names parameters it cannot list, so it proves nothing.
         if (check && sub == ValueStore.EmptySub
             && slot.Expr == head.Value && slot.Generation == _linkGeneration
-            && slot.Order < _visibleBelow
+            && Sees(slot.Order)
             && (slot.Parameters == parameters
                 || (slot.Proven & (UParamOverflowBit | ~_uparamMasks[parameters])) == 0))
         {
             int order = slot.Order;
-            if (order > _subtreeMaxOrder) _subtreeMaxOrder = order;
+            NoteRead(order);
             slot.Parameters = parameters;
             teleIndex = slot.TeleIndex;
             piSub = slot.Sub;

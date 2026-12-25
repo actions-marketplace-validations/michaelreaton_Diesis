@@ -80,9 +80,13 @@ public sealed class ApplicationFrameTests
             Set("_currentLevelParams", names);
             Set("_currentUParamSetId", Call("InternUParamSet", [typeof(NameId[])], (object)names));
             Set("_depth", 0u);
+#if DIESIS_PLACES
             Set("_absentRead", false);
+#endif
             Set("_checkDeclaredLevels", true);
+#if DIESIS_PLACES
             Set("_subtreeMaxOrder", -1);
+#endif
             Checker.SetVisibilityForTesting(int.MaxValue);
             return (uint)Call("Infer", [typeof(ExprId), typeof(uint), typeof(uint), typeof(bool)], term, ValueStore.EmptyEnv, ValueStore.EmptySub, true)!;
         }
@@ -396,7 +400,9 @@ public sealed class ApplicationFrameTests
         }
         w.Axiom("k", kType, "a");       // Its order is above that of all heads.
         w.Infer(first, "uv");
+#if DIESIS_PLACES
         Assert.Equal(w.Place("k"), w.Get("_subtreeMaxOrder"));
+#endif
         for (int i = 0; i < lists.Length; i++)
         {
             if (!lists[i].Contains('u'))
@@ -405,7 +411,9 @@ public sealed class ApplicationFrameTests
                 continue;
             }
             Assert.NotEqual(ValueStore.DummyVal, w.Infer(asks[i], lists[i]));
+#if DIESIS_PLACES
             Assert.Equal(w.Place("k"), w.Get("_subtreeMaxOrder"));
+#endif
         }
     }
 

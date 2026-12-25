@@ -745,7 +745,9 @@ public sealed class RetainedCodeTests(ValueKernelClassGuard guard) : CompiledTel
         {
             int hidden = f.Env.Find(f.N("good"))!.Order;
             Assert.Throws<TypeCheckException>(() => Check(101, hidden, outer2, call));
+#if DIESIS_PLACES
             Assert.Equal(1, checker.DeclarationsContinuingARun);
+#endif
         }
     }
 

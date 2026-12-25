@@ -1719,14 +1719,13 @@ met at the end. Constructors of `Nat` are left out: full reduction looks for a
 literal below every successor, so `x + 2^64` would take 2^64 steps
 (`Round35FullReductionTests`, `Round33Slot253NatOffsetTests`).
 
-**Lookups kept for one check.** A definition that chooses by cases is compiled
+**Lookups kept for a session.** A definition that chooses by cases is compiled
 to a tree. A node of it remembers its recursor and each branch its constructor,
 once they were found and compared with what the tree was made for. They hold only
-under the current stamp. The stamp advances when a check starts, because that is
-where the limit on visible constants and the state of earlier checks change, and
-when names are withdrawn. Within one check a constant that was visible stays so.
-Only a success is kept. A later use still records the latest constant read, on
-which the reuse of judgments depends, and counts the same steps.
+under the current stamp. The stamp advances when a session starts and for every
+direct question, when names are withdrawn, and when constants that nobody has
+checked are no longer to be read. Within a session a constant that was visible
+stays so. Only a success is kept. A later use counts the same steps.
 
 **Counting steps.** A step that only walks syntax adds one to the traversal
 count and does not compare it with `MaxTraverseStepsPerDeclaration`. The
@@ -1812,20 +1811,31 @@ short by one.
    later than all before it in the session (or the last round may go back, next item), the validated built-in
    bitmask is identical (`BuiltinsMaskAsOf` checks `_validatedAt[b] != int.MaxValue && _validatedAt[b] <= order`),
    `_env.Withdrawals` is unchanged, the main arena's rollback epoch `_a.Epoch` is unchanged, the
-   prior declaration succeeded with no absent-constant lookup (`!_absentRead`), and `ValueCount`,
+   prior declaration succeeded with no absent-constant lookup (`!_absentMet`), and `ValueCount`,
    `EvalOpenExactCount`, and `InferCheckOpenExactCount` are all below `SessionValueBudget`. Any
    failure, budget stop, withdrawal, inductive admission, built-in validation, arena rollback, or
    non-monotonic order resets the session via `_store.ResetSession`,
    invalidating every interned value and memo table.
 
+   So no kept answer says which constants it has read. The session itself notes the end of what it
+   can have found, and goes on, for a declaration as for a direct question, only if the next one
+   sees all of that (`SeesWhatWasSeen` in `Places.cs`). `Reuse.kept_in_order` and `Reuse.kept_any_place` in
+   [`proofs/reuse`](../proofs/reuse) prove for a model that an answer then stands. That the conditions in the
+   code are those of the model is read and tested, not proved. With `-p:DiesisPlaces=true` the
+   kernel notes the latest constant with every answer, as up to version 1.7, and compares it at each
+   reuse. The tests of a kernel built so fail when a check would have been given an answer it
+   may not see. Where a session goes back (next item) the noted place is only a bound, as a list of arguments
+   has one place for all of them; there the answer is found once more and compared. That build is for tests only: it is slower and gives the same verdicts.
+
    In the last round of a large file with `--arena-export` a session may also go on with a
-   declaration from an earlier place (`AnyPlace`). Several memos do not compare places, so this
+   declaration from an earlier place (`AnyPlace`). Nothing kept says what it has read, so this
    needs a proof: before the round `TypeChecker.NamesOnlyEarlierConstants` goes over the terms and
    says yes only if every registered declaration comes after every constant that any term up to its
    own last one names. The parts of a term have lower ids, so this covers its type and its value,
    and by the same check, or by their full admission, all that those constants lead to. What a
    session knows about the terms of a declaration then rests only on constants which that
-   declaration may see. A literal names nothing, but its constants are trusted built-ins, and
+   declaration may see. A fork asks the checker it comes from whether that was found, and for as many
+   declarations as are registered now; the caller's word is not enough. A literal names nothing, but its constants are trusted built-ins, and
    another set of those ends the session. If the answer is no, a session never goes back. Without
    the proof two theorems could each be used to check the other (`Round37Slot285Tests`).
 2. **Declaration visibility, dense-table gating, and unbounded universe-parameter sets.** Every
@@ -1839,10 +1849,9 @@ short by one.
    `ProofArgumentMaskOf`, `ConstStaticallyNotProof`), so a declaration checked on a worker fork can
    never read metadata from a later constant. Every checked-mode expression memo (closed
    `_checkedExprSlots`, exact growable open `_inferCheckOpenExactSlots`, support-agreeing open
-   `_inferCheckOpenSupSlots`, and `_lamCheckSlots`) records both `MaxConstOrder` and `UParamSetId`
+   `_inferCheckOpenSupSlots`, and `_lamCheckSlots`) records `UParamSetId`
    (interned in an unbounded `Dictionary<UParamSetKey, uint>` with no fixed set-count cap). A
-   lookup hits only when `MaxConstOrder < _visibleBelow` and `UParamSetIsSubset(cached, current)`
-   holds. Unchecked-mode memos (`_inferOnlySlots`, `_inferOnlyOpenSlots`, `_inferOnlyOpenSupSlots`)
+   lookup hits only when `UParamSetIsSubset(cached, current)` holds. Unchecked-mode memos (`_inferOnlySlots`, `_inferOnlyOpenSlots`, `_inferOnlyOpenSupSlots`)
    are stored in separate tables and never answer checked-mode queries.
 3. **Support-agreeing open-environment sharing, wide binders, and sparse frames.** Tier-2 open
    caches (`_evalOpenSlots`, `_inferCheckOpenSupSlots`, `_inferOnlyOpenSupSlots`) reuse a result
@@ -2857,8 +2866,8 @@ parent index, parent and fork-local level trees are then strictly pairwise struc
 preserving hash-consing uniqueness so `LevelArena.LeqCore` (`l == r`) and `Substitute` stay exact.
 Only when `ReusedForkLevelsFrom(spent)` is true does `TypeChecker.Fork` call
 `spentVc.RebindForNextRound(this, _a, _lv)` to keep the worker's `ValueStore` warm across rounds
-(still guarded on every declaration by `order > _lastOrder`, unchanged `builtinsMask`, and
-`MaxConstOrder < _visibleBelow`); on any parent-level overlap, `ForkReusable` declines reuse and
+(still guarded on every declaration by `order > _lastOrder`, unchanged `builtinsMask`, and a
+view that is no smaller); on any parent-level overlap, `ForkReusable` declines reuse and
 the worker starts a fresh value session.
 
 **Single-pass sequential scan and parallel chunk decoding.** The CLI uses the single-pass

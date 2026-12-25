@@ -326,6 +326,7 @@ public sealed class EarlyExitTests
 
     // ---- the mark for a constant that is not there -------------------------
 
+#if DIESIS_PLACES
     // The mark after a comparison is what it was before or what the comparison read, and only
     // what the comparison itself read keeps its answer from being remembered.
     [Theory]
@@ -356,6 +357,7 @@ public sealed class EarlyExitTests
             Assert.Equal(equal, store.LookupConversion(ValueStore.ConversionKey(Call("id", a), equal ? a : b)) == ValueStore.Conversion.Equal || Call("id", a) == a);
         }
     }
+#endif
 
     // ---- arguments that failed before ---------------------------------------
 

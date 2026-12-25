@@ -1666,7 +1666,7 @@ internal sealed partial class ValueChecker
                     else
                     {
                         // The same reads and steps as in CheckNode.
-                        if (node.LatestRead > _subtreeMaxOrder) _subtreeMaxOrder = node.LatestRead;
+                        NoteRead(node.LatestRead);
                         if (node.Wrappers is { } wrappers)
                             for (int w = 0; w < wrappers.Length; w++) BurnOnly();
                     }
@@ -1865,10 +1865,31 @@ internal sealed partial class ValueChecker
         }
     }
 
+#if DIESIS_PLACES
+    // As the shipped kernel does not look again here, what was found before has to be found again.
+    private bool CheckNode(CasesCode code, CasesNode node, NameId name)
+    {
+        if (!StandsInSession(node.CheckedAt)) return LookAtNode(code, node, name);
+        var before = (node.Meta, node.LatestRead, node.OnNat, node.OnNatComparison, node.ConstantMinor, node.StuckOnZero, node.StuckOnSuccessor);
+        bool same = false;
+        try
+        {
+            bool found = LookAtNode(code, node, name);
+            same = found && before == (node.Meta, node.LatestRead, node.OnNat, node.OnNatComparison, node.ConstantMinor, node.StuckOnZero, node.StuckOnSuccessor);
+            return found;
+        }
+        finally { if (!same) Places.Differs(node.LatestRead, _visibleBelow); }
+    }
+#endif
+
     // Finds the wrappers and the recursor of a node as this check sees them. What it finds
     // stands until _lookupsFrom advances; a node that is refused is looked at again each time.
     [MethodImpl(MethodImplOptions.NoInlining)]
+#if DIESIS_PLACES
+    private bool LookAtNode(CasesCode code, CasesNode node, NameId name)
+#else
     private bool CheckNode(CasesCode code, CasesNode node, NameId name)
+#endif
     {
         int latest = -1;
         if (node.Wrappers is { } wrappers)
@@ -1941,14 +1962,34 @@ internal sealed partial class ValueChecker
         if (branches.Length > MostKnownBranches) return null;
         foreach (CasesBranch branch in branches)
         {
+#if DIESIS_PLACES
+            if (branch.CtorName == hn.A && branch.CheckedAt != _lookupsFrom && StandsInSession(branch.CheckedAt)) CompareBranch(branch);
+#endif
             if (branch.CtorName != hn.A || branch.CheckedAt != _lookupsFrom) continue;
             if (branch.CtorLength != length) return null;
-            if (branch.LatestRead > _subtreeMaxOrder) _subtreeMaxOrder = branch.LatestRead;
+            NoteRead(branch.LatestRead);
             fieldsAt = start + branch.CtorParams;
             return branch;
         }
         return null;
     }
+
+#if DIESIS_PLACES
+    // As the shipped kernel does not look again here, what was found before has to be found again.
+    // Nothing is noted: whether the constructor is read here depends on what was kept.
+    private void CompareBranch(CasesBranch branch)
+    {
+        bool same = _owner.FindConstructor(new NameId((int)branch.CtorName)) is { } ctor
+            && Readable(ctor.Name) is { } found && Readable(ctor.InductiveName) is { } inductive
+            && branch.CtorParams == (int)ctor.NumParams && branch.CtorFields == (int)ctor.NumFields
+            && branch.LatestRead == Math.Max(found.Order, inductive.Order);
+        if (!same) Places.Differs(branch.LatestRead, _visibleBelow);
+
+        ConstantInfo? Readable(NameId name)
+            => _env.Find(name) is { } c && c.Order < _visibleBelow
+                && !(_checkState is { } state && (uint)c.Order < (uint)state.Length && state[c.Order] > _readableState) ? c : null;
+    }
+#endif
 
     // Called when every test of the constructor against the node has passed.
     [MethodImpl(MethodImplOptions.NoInlining)]

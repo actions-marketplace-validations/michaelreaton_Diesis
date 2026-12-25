@@ -74,6 +74,7 @@ public sealed class InterruptedJudgmentTests
     // of variables, one with a part around a variable, or read from a record.
     public static TheoryData<string> Comparisons => ["closed", "variables", "nested", "record"];
 
+#if DIESIS_PLACES
     [Theory]
     [MemberData(nameof(Comparisons))]
     public void A_comparison_that_is_given_up_keeps_the_latest_constant_read_before_it(string way)
@@ -147,6 +148,7 @@ public sealed class InterruptedJudgmentTests
         // Only the comparison of two calls of one definition is counted when it is given up.
         Assert.True(abandoned > 0 || way != "closed");
     }
+#endif
 
     public static TheoryData<string, int> Failures
     {
@@ -167,6 +169,7 @@ public sealed class InterruptedJudgmentTests
         { "TryEtaExpandStructure", 0 },
     };
 
+#if DIESIS_PLACES
     [Theory]
     [MemberData(nameof(Failures))]
     public void A_question_that_a_failed_inference_answers_keeps_both_notes(string question, int at)
@@ -255,4 +258,5 @@ public sealed class InterruptedJudgmentTests
         Assert.True((int)latest.GetValue(checker)! >= f.Place("read"));
         Assert.True((bool)missed.GetValue(checker)!);
     }
+#endif
 }
