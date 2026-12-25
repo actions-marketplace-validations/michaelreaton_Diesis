@@ -596,9 +596,15 @@ public sealed partial class TypeChecker
 
     /// <summary>
     /// The switch for <see cref="ProofArgumentMask"/>. On by default; off, every argument is
-    /// compared, as before.
+    /// compared, as Lean does.
     /// </summary>
     public bool MaskProofArguments { get; set; } = true;
+
+    /// <summary>
+    /// Whether the declaration checked now leaves proofs uncompared: the switch is on, and no
+    /// constant can take data out of a proof (<see cref="Env.LooksIntoProofs"/>).
+    /// </summary>
+    internal bool LeavesProofsUncompared => MaskProofArguments && !_env.LooksIntoProofs;
 
     /// <summary>Pairs of differing arguments left uncompared because they are proofs.</summary>
     public long ProofArgumentsNotCompared { get; private set; }

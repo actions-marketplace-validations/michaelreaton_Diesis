@@ -3,4 +3,4 @@ defaultTargets = ["Reuse"]
 
 [[lean_lib]]
 name = "Reuse"
-roots = ["Calculus", "Renaming", "Rule", "Needed"]
+roots = ["Calculus", "Renaming", "Rule", "Skipped", "Needed"]

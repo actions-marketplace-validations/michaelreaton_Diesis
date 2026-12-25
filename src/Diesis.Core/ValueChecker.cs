@@ -807,7 +807,7 @@ internal sealed partial class ValueChecker
         _checkDeclaredLevels = true;
 
         bool outerMask = _proofArgumentsMasked;
-        _proofArgumentsMasked = _owner.MaskProofArguments;
+        _proofArgumentsMasked = _owner.LeavesProofsUncompared;
         bool ok = false;
         try
         {
@@ -1043,7 +1043,7 @@ internal sealed partial class ValueChecker
         _checkDeclaredLevels = true;
 
         bool outerMask = _proofArgumentsMasked;
-        _proofArgumentsMasked = _owner.MaskProofArguments;
+        _proofArgumentsMasked = _owner.LeavesProofsUncompared;
         bool ok = false;
         try
         {

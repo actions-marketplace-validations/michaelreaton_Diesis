@@ -2879,7 +2879,7 @@ public sealed partial class TypeChecker
         // Here every term that is compared has been inferred with all checks first, which is
         // what leaving proofs uncompared rests on (see ProofArgumentMask).
         bool outer = _proofArgumentsMasked;
-        _proofArgumentsMasked = MaskProofArguments;
+        _proofArgumentsMasked = LeavesProofsUncompared;
         try
         {
             // The declared type must itself be a type.

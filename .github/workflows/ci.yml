@@ -204,11 +204,13 @@ jobs:
         uses: ./
         with:
           path: proofs/reuse
-          version: 1.7.0
+          version: 1.7.1
           theorems: |
             Reuse.reuse_sound
             Reuse.reuse_wide
             Reuse.reuse_wide_equal
+            Reuse.skipped_sound
+            Reuse.skipped_conv
             Reuse.Holds.ren
             Reuse.Holds.instL
             Reuse.mayName_sound

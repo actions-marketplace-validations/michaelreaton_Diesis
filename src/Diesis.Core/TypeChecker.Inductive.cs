@@ -1117,6 +1117,18 @@ public sealed partial class TypeChecker
         InvalidateEnvironmentCaches();
     }
 
+    /// <summary>
+    /// Notes a recursor into data for a proposition with constructors, unless it is one that
+    /// gives the same for equal proofs. With the flags of Lean 4.38 there is no other. Earlier
+    /// versions grant them, and there each comparison follows the switch alone.
+    /// </summary>
+    private void NoteElimination(InductiveDecl decl, bool largeElim, LevelId level, bool withoutFields)
+    {
+        if (!LeanProfile.Renovated || decl.Features is not null || !largeElim || decl.Ctors.Length == 0 || IsNeverZero(level)) return;
+        bool kLike = withoutFields && _lv.IsZero(_lv.Normalize(level, _levelStep));
+        if (!kLike) _env.NoteLookIntoProofs();
+    }
+
     /// <summary>Withdraws every constant admitted since <paramref name="mark"/>, with what is kept about it.</summary>
     private void Withdraw(int mark)
     {
@@ -3335,6 +3347,7 @@ public sealed partial class TypeChecker
                 if (!isAnIndex) { largeElim = false; break; }
             }
         }
+        NoteElimination(decl, largeElim, indLevel, nCtors == 1 && rawCtorFields[0].Count == 0);
 
         NameId motiveUniverse = largeElim ? MotiveUniverseName() : NameId.None;
         LevelId motiveLevel = largeElim ? _lv.Param(motiveUniverse) : LevelArena.Zero;
@@ -3832,6 +3845,7 @@ public sealed partial class TypeChecker
         ValidateFeatures(decl, indLevel, isRec, false, ctorFieldBinders.Count == 1 && ctorFieldBinders[0].Count == 0);
         bool largeElim = decl.Features?.LargeElim
             ?? (IsNeverZero(indLevel) || IsSubsingleton(decl, ctorFieldBinders, ctorIndexArgs));
+        NoteElimination(decl, largeElim, indLevel, ctorFieldBinders.Count == 1 && ctorFieldBinders[0].Count == 0);
         NameId motiveUniverse = largeElim ? MotiveUniverseName() : NameId.None;
         LevelId motiveLevel = largeElim ? _lv.Param(motiveUniverse) : LevelArena.Zero;
 

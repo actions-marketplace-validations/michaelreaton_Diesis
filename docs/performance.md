@@ -99,6 +99,9 @@ constant. The values for level parameters are found by the names of the paramete
 the check that every level is declared takes two shorter ways. Every answer is the one given before. In 16 pairs of runs on a busy
 machine neither time nor memory changed measurably.
 
+**A repair, +0.004%.** If a declaration given in code brings a recursor that takes data out of a proof, every argument is
+compared from then on, as Lean does ([design.md](design.md)). No export of Lean 4.38 has one, so there it costs one test for each declaration.
+
 **Results that read no argument, 0.06%.** When the type of a function ends in a sort or a constant, the result of applying it is the
 same whatever the arguments are. It is now kept for the function as it is written, with its levels, and looked up there. The table
 takes 256 KB for each checker.

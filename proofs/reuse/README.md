@@ -22,6 +22,15 @@ comparison as the kernel makes it, with its test of age and its limited search.
   kernel refuses a declaration that has one, and
   [tests](../../tests/Diesis.Tests/DeclaredFreeVariableTests.cs) hold every way in to it.
 
+## May the comparison leave proofs out?
+
+When two applications of one constant are compared, the kernel does not look at an argument that is a
+proof by the constant's written type. `Reuse.skipped_sound` in [`Skipped.lean`](Skipped.lean) proves
+for the same calculus that the two applications are then equal by its rules, which chain equalities
+and hold any two proofs of a proposition equal. Lean's own comparison does not chain them, so it can
+refuse such a pair ([design.md](../../docs/design.md) has the known case). The limits named above hold
+here too.
+
 ## The files
 
 | File | Content |
@@ -29,6 +38,7 @@ comparison as the kernel makes it, with its test of age and its limited search.
 | [`Calculus.lean`](Calculus.lean) | Terms, universe levels, conversion and typing. Transitivity, eta and irrelevance of proofs are switches, and the proof holds for every setting |
 | [`Renaming.lean`](Renaming.lean) | A judgment stays one when variables are replaced by terms of their types, or universe parameters by levels |
 | [`Rule.lean`](Rule.lean) | The kernel's comparison, `reuse_sound`, and a wider rule that is sound as well |
+| [`Skipped.lean`](Skipped.lean) | `skipped_sound`: arguments that are proofs may be left out of a comparison |
 | [`Needed.lean`](Needed.lean) | For most conditions of the rule an example that goes wrong without it, and three that could go |
 
 ## Check it yourself
@@ -40,5 +50,5 @@ cd proofs/reuse
 lake build
 ```
 
-`#print axioms Reuse.reuse_sound` names Lean's three standard axioms and nothing else. Every change of
-this repository also has the proof checked by Diesis, with [its own GitHub Action](../../docs/github-action.md).
+`#print axioms` for `Reuse.reuse_sound` and `Reuse.skipped_sound` names Lean's three standard axioms
+and nothing else. Every change of this repository also has the proofs checked by Diesis, with [its own GitHub Action](../../docs/github-action.md).

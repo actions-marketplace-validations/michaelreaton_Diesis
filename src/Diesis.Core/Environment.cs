@@ -179,6 +179,26 @@ public sealed class Env
     internal int NextOrder => _nextOrder;
     internal long Withdrawals { get; private set; }
     private bool _frozen;
+    private volatile bool _looksIntoProofs;
+
+    /// <summary>
+    /// Whether some constant can take data out of a proof, so that two equal proofs give data
+    /// that is not found equal. Set for good, before a declaration can name the constant.
+    /// </summary>
+    /// <remarks>
+    /// Lean compares two proofs at the same argument place by what they prove, and a comparison
+    /// here leaves them out (<see cref="TypeChecker.ProofArgumentMask"/>). The answers differ
+    /// only where equality does not chain: a proof of one statement, a proof of another, and
+    /// between the two a third to which both are equal. That takes such a constant: a recursor
+    /// into data that finds the constructor of a proof when it is written out, and finds none in
+    /// an equal proof that is a variable. The rules of Lean 4.38 grant none. A proposition with
+    /// constructors only has a recursor into data if it is K-like or has eta, and either gives
+    /// the same for equal proofs, and a quotient is never a proposition. But a declaration can
+    /// be stated here without the flags of 4.38, and then has the recursor of earlier versions.
+    /// </remarks>
+    internal bool LooksIntoProofs => _looksIntoProofs;
+
+    internal void NoteLookIntoProofs() => _looksIntoProofs = true;
 
     /// <summary>
     /// Forbids admitting or withdrawing a constant until <see cref="Thaw"/>, so that several
