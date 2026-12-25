@@ -787,7 +787,7 @@ internal sealed partial class ValueStore
         _lambdaSlots = new TripleKeySlot[1 << (12 - s)];
         _copiedLambdaSlots = new TripleKeySlot[1 << (12 - s)];
 #if DIESIS_GRAPH
-        _exactClosures = LargePages.NewArray<ExactClosure>(1 << (s == 0 ? 18 : 10 - s));
+        _exactClosures = LargePages.NewArray<ExactClosure>(1 << (s == 0 ? 19 : 10 - s));
 #endif
         _sortSlots = new MonoSlot[1 << (10 - s)];
 #if DIESIS_V5

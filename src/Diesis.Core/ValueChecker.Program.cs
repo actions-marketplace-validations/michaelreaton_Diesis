@@ -510,7 +510,7 @@ internal sealed partial class ValueChecker
         internal int State;
     }
 
-    private const uint EnvPlanMask = 65535;
+    private const uint EnvPlanMask = 262143;
     private const int EnvPlanMisses = 6;
     private const int EnvPlanRefused = int.MinValue;
     private const int EnvPlanWidth = 64;
@@ -1289,7 +1289,9 @@ internal sealed partial class ValueChecker
     // leave by a jump, which NoInlining would forbid. A head without levels never gets here.
     private uint EvalPlanConstSlow(ExprId ce, uint effSub)
     {
-        ref readonly Node cn = ref _a[ce];
+        Node[] loaded = _a.LoadedNodes;
+        if (ce.Value >= (uint)loaded.Length) return EvalPlanConstNewList(ce, effSub);
+        ref readonly Node cn = ref loaded[ce.Value];
         ValueStore store = _store;
         uint name = cn.A, list = cn.B;
         ref readonly ValueStore.Key2ValSlot known = ref store.LevelListSubstAt(effSub, list);
@@ -2292,16 +2294,14 @@ internal sealed partial class ValueChecker
                 && value.A == registers[registers.Length - 1 - (int)domReg]
                 && value.B == registers[registers.Length - (int)codReg];
         }
-        if (operand == AppGeneralDomain)
+        if (operand is AppGeneralDomain or GeneralDomain)
         {
-            if (_teleBinders[binderIdx].Operand == AppGeneralDomain)
-                _teleBinders[binderIdx].Operand = AppSeenOnce;
-            return MatchesValRev(actual, b.Domain, registers, sub);
-        }
-        if (operand == GeneralDomain)
-        {
-            if (_teleBinders[binderIdx].Operand == GeneralDomain)
-                _teleBinders[binderIdx].Operand = GeneralSeenOnce;
+            if (_teleBinders[binderIdx].Operand == operand)
+            {
+                uint known = KnownPatternOperand(b.Domain);
+                _teleBinders[binderIdx].Operand = known != 0 ? known : operand == AppGeneralDomain ? AppSeenOnce : GeneralSeenOnce;
+                if (known != 0) return MatchPatRoot((int)(known - PatDomainBase), actual, registers, sub, argExpr);
+            }
             return MatchesValRev(actual, b.Domain, registers, sub);
         }
         if (operand == AppSeenOnce || operand == GeneralSeenOnce)
@@ -2481,6 +2481,15 @@ internal sealed partial class ValueChecker
             memo = new PlanMemo { Expr = root.Value, Plan = compiled < 0 ? PatternRefused : compiled + 1 };
         }
         return compiled;
+    }
+
+    // The operand of a domain that another telescope has a pattern for, or 0.
+    private uint KnownPatternOperand(ExprId domain)
+    {
+        ref readonly PlanMemo memo = ref _patternMemo[domain.Value & (uint)(_patternMemo.Length - 1)];
+        if (memo.Expr != domain.Value || memo.Plan <= 0 || domain.Value >= (uint)_a.ScratchStart) return 0;
+        uint pattern = (uint)memo.Plan - 1;
+        return pattern < WrapperDomainBase - PatDomainBase ? PatDomainBase + pattern : 0;
     }
 
     private int TryCompilePatTree(ExprId root)
@@ -3264,7 +3273,9 @@ internal sealed partial class ValueChecker
         uint operand = binder.Operand;
         if (operand == GeneralDomain)
         {
-            _teleBinders[binderIdx].Operand = GeneralSeenOnce;
+            uint known = KnownPatternOperand(binder.Domain);
+            _teleBinders[binderIdx].Operand = known != 0 ? known : GeneralSeenOnce;
+            if (known != 0) operand = known;
         }
         else if (operand == GeneralSeenOnce)
         {
@@ -3500,13 +3511,17 @@ internal sealed partial class ValueChecker
                 ? TypeOf(_store.EnvLookup(envId, remTn.A))
                 : CheckBody(term, in remTn, envId, subId);
             ref readonly Node last = ref _a[piExpr];
-            if (last.Tag == ExprKind.App && _a[new ExprId(last.A)] is { Tag: ExprKind.BVar } fn && fn.A < (uint)n
+            if (last.Tag == ExprKind.App && _a[new ExprId(last.C)] is { Tag: ExprKind.BVar } fn && fn.A < (uint)n
                 && _store.Nodes[ext[n - 1 - (int)fn.A]].Kind == ValKind.Lam)
             {
-                // A motive applied to one argument. Nothing matches it before it is reduced.
+                // A motive with its arguments. Nothing matches it before it is reduced.
                 if (revEpoch == 0) revEpoch = NextRevEpoch();
                 CountStep();
-                uint expApp = EvalRevApp1(new ExprId(last.A), new ExprId(last.B), ext[..n], piSub, revEpoch);
+                uint expApp = last.A == last.C
+                    ? EvalRevApp1(new ExprId(last.A), new ExprId(last.B), ext[..n], piSub, revEpoch)
+                    : _a.Kind(new ExprId(_a[new ExprId(last.A)].A)) != ExprKind.App
+                        ? EvalRevApp2(piExpr, new ExprId(last.A), ext[..n], piSub, revEpoch)
+                        : EvalRevAppMulti(piExpr, new ExprId(last.A), ext[..n], piSub, revEpoch);
                 if (actualVal != expApp && !IsDefEq(actualVal, expApp))
                     ThrowArgumentType(argIndex);
             }
@@ -4043,10 +4058,17 @@ internal sealed partial class ValueChecker
         if (slot.MaxOrder > _subtreeMaxOrder) _subtreeMaxOrder = slot.MaxOrder;
         _outTele = slot.TeleIndex;
         _outSub = slot.PiSub;
-        Span<ExprId> target = suffix.Slice(suffix.Length - suffixCount - k, k);
-        ReadOnlySpan<uint> words = _prefixPool.AsSpan((int)(meta & 0x00FF_FFFFu), k);
-        for (int i = 0; i < words.Length && i < target.Length; i++) target[i] = new ExprId(words[i]);
-        return k;
+        int dstStart = suffix.Length - suffixCount - k;
+        int srcStart = (int)(meta & 0x00FF_FFFFu);
+        uint[] pool = _prefixPool;
+        if ((ulong)(uint)dstStart + (uint)k <= (ulong)(uint)suffix.Length
+            && (ulong)(uint)srcStart + (uint)k <= (ulong)(uint)pool.Length)
+        {
+            for (int i = 0; i < k; i++)
+                suffix[dstStart + i] = new ExprId(pool[srcStart + i]);
+            return k;
+        }
+        return ResolveOtherPrefix(prefixExpr, in prefixNode, suffixCount, demand, suffix);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]

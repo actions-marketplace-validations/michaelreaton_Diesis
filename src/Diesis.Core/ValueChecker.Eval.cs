@@ -1265,15 +1265,29 @@ internal sealed partial class ValueChecker
             return dstId;
         }
 #if DIESIS_V5
+        ValueStore store = _store;
         if (len == 2)
         {
-            ref readonly LevelSubNode sub = ref _store.Subs[subId];
+            ref readonly LevelSubNode sub = ref store.Subs[subId];
             if (sub.Params.Length == 2
                 && _lv.TryGetParamName(src[0], out int p0) && sub.Param0 == p0
                 && _lv.TryGetParamName(src[1], out int p1) && sub.Param1 == p1)
             {
                 uint idDst = sub.LevelListId;
-                _store.PutLevelListSubst(subId, srcListId, idDst);
+                store.PutLevelListSubst(subId, srcListId, idDst);
+                return idDst;
+            }
+        }
+        else if (len == 3)
+        {
+            ref readonly LevelSubNode sub = ref store.Subs[subId];
+            if (sub.Params.Length == 3
+                && _lv.TryGetParamName(src[0], out int p0) && sub.Param0 == p0
+                && _lv.TryGetParamName(src[1], out int p1) && sub.Param1 == p1
+                && _lv.TryGetParamName(src[2], out int p2) && sub.Param2 == p2)
+            {
+                uint idDst = sub.LevelListId;
+                store.PutLevelListSubst(subId, srcListId, idDst);
                 return idDst;
             }
         }
@@ -1284,9 +1298,9 @@ internal sealed partial class ValueChecker
             ref LevelId dstBase = ref MemoryMarshal.GetArrayDataReference(buf);
             // The common levels are read here, as EvalLevelNormal would read
             // them. It keeps every other level and the successor of a maximum.
-            ref readonly LevelSubNode by = ref _store.Subs[subId];
+            ref readonly LevelSubNode by = ref store.Subs[subId];
             LevelArena levels = _lv;
-            for (int i = 0; i < len; i++)
+            for (nint i = 0, n = len; i < n; i++)
             {
                 LevelId level = Unsafe.Add(ref srcBase, i);
                 LevelId mapped;
@@ -1851,7 +1865,7 @@ internal sealed partial class ValueChecker
     private uint _lastRevAppMark = RevAppsOfDeclaration;
 
     private const int RevAppCaptures = 4;
-    private const int RevAppMask = (1 << 15) - 1;
+    private const int RevAppMask = (1 << 17) - 1;
     private readonly RevApp[] _revApps = LargePages.NewArray<RevApp>(RevAppMask + 1);
 
     [InlineArray(Captures)]
@@ -1870,7 +1884,7 @@ internal sealed partial class ValueChecker
         internal uint Sub, Value;
     }
 
-    private const int WideRevAppMask = 8191;
+    private const int WideRevAppMask = 32767;
     private readonly WideRevApp[] _wideRevApps = LargePages.NewArray<WideRevApp>(WideRevAppMask + 1);
 
     // The value of the entry with this key, or its new mark.
@@ -1961,7 +1975,7 @@ internal sealed partial class ValueChecker
         {
             ExprId source = new ExprId(rep);
             ref readonly Node node = ref _shapeLoaded[rep];
-            uint mask = node.LooseBVars > 31 ? 0u : (uint)ExactSupport(source, in node);
+            ulong mask = node.LooseBVars > 64 ? 0UL : ExactSupport(source, in node);
             if (mask != 0)
             {
                 uint frame = FrameOfCopy(mask, (int)node.LooseBVars, support, revEnv);
@@ -1974,11 +1988,11 @@ internal sealed partial class ValueChecker
     // Variable k of the representative takes the value that the copy reads
     // through its own k-th variable. Both sets have the same size.
     [MethodImpl(NativeCode.Inline)]
-    private uint FrameOfCopy(uint mask, int length, ulong support, ReadOnlySpan<uint> revEnv)
+    private uint FrameOfCopy(ulong mask, int length, ulong support, ReadOnlySpan<uint> revEnv)
     {
         Span<uint> frame = _leafScratch.AsSpan(0, 64);
         int last = revEnv.Length - 1;
-        if (DenseSupport((uint)length, mask))
+        if (length <= 8 || BitOperations.PopCount(mask) * 2 >= length)
         {
             // The value of an unread position, DummyVal, is zero.
             frame[..length].Clear();

@@ -2290,47 +2290,7 @@ internal sealed partial class ValueChecker
                 : ValueStore.EmptySub;
 
             if (restLen > 0 && selNode.Tag == ExprKind.Lam)
-            {
-                // Peel leading lambdas of a projected function field (e.g. instHAdd's
-                // `fun x y => Add.add α inst x y`) directly against `rest` without
-                // allocating an intermediate Lam closure or EnvFrame.
-                ExprId inner = selected;
-                int peeled = 0;
-                while (peeled < restLen && _a[inner].Tag == ExprKind.Lam)
-                {
-                    inner = new ExprId(_a[inner].B);
-                    peeled++;
-                }
-                int totalRegs = (int)arity + peeled;
-                uint[]? rentedRegs = totalRegs <= 32 ? null : ArrayPool<uint>.Shared.Rent(totalRegs);
-                Unsafe.SkipInit(out Inline32<uint> revEnvFrame);
-                Span<uint> revEnv = rentedRegs is null ? revEnvFrame[..totalRegs] : rentedRegs.AsSpan(0, totalRegs);
-                try
-                {
-                    if (arity > 0)
-                        _store.SpinePool.AsSpan((int)app.B, (int)arity).CopyWords(revEnv);
-                    _store.SpinePool.AsSpan(restStart, peeled).CopyWords(revEnv[(int)arity..]);
-
-                    // Fast chain: if the peeled body directly applies a projection wrapper
-                    // (e.g. instHAdd's `Add.add α inst x y`), project `inst` directly
-                    // without interning the intermediate `NeuApp(Add.add, ...)`.
-                    if (TryProjectPeeledApp(inner, revEnv, sub, fuseFull, restLen - peeled, out uint chainedVal, out bool chainWhnf))
-                    {
-                        result = chainedVal;
-                        usedWhnf = chainWhnf;
-                        consumedRest = peeled;
-                        return true;
-                    }
-
-                    result = EvalRev(inner, revEnv, sub, NextRevEpoch());
-                    consumedRest = peeled;
-                    return true;
-                }
-                finally
-                {
-                    if (rentedRegs is not null) ArrayPool<uint>.Shared.Return(rentedRegs);
-                }
-            }
+                return ProjectDefinitionPeeledLam(selected, app.B, arity, sub, restStart, restLen, fuseFull, out result, out consumedRest, out usedWhnf);
 
             // Trivial Const fields never duplicate work; compound fields share the
             // materialized record on a second demand.
@@ -2348,43 +2308,7 @@ internal sealed partial class ValueChecker
             return true;
         }
 
-        _store.Nodes[target].Meta |= ValNode.ProjectedBit;
-        uint letSub = _store.InternSubForConst(info.Name, info.LevelParams, _store.Nodes[headVal].B);
-        ExprId body = ctorCode.Body;
-        ExprId record = ctorCode.Record;
-        if (arity <= 16 && TryLetsRead(body, record, selected, out uint wanted))
-        {
-            // At most 16 bindings follow the arguments. All of them are registers,
-            // so neither an environment nor a closure of a part is made. One that
-            // the field does not read is not evaluated.
-            Unsafe.SkipInit(out Inline32<uint> frame);
-            Span<uint> registers = frame;
-            if (arity != 0) _store.SpinePool.AsSpan((int)app.B, (int)arity).CopyWords(registers);
-            int count = (int)arity;
-            uint epoch = NextRevEpoch();
-            for (; body != record; wanted >>= 1)
-            {
-                ref readonly Node let = ref _a[body];
-                body = new ExprId(let.C);
-                registers[count] = (wanted & 1) != 0
-                    ? EvalRev(new ExprId(let.B), registers[..count], letSub, epoch) : ValueStore.DummyVal;
-                count++;
-            }
-            result = EvalRev(selected, registers[..count], letSub, epoch);
-            return true;
-        }
-        uint env = ValueStore.EmptyEnv;
-        for (uint i = 0; i < arity; i++)
-            env = _store.EnvPush(env, _store.SpinePool[app.B + i]);
-        while (body != record)
-        {
-            ref readonly Node let = ref _a[body];
-            body = new ExprId(let.C);
-            uint value = _a.UsesBVar0(body) ? Eval(new ExprId(let.B), env, letSub) : ValueStore.DummyVal;
-            env = _store.EnvPush(env, value);
-        }
-        result = Eval(selected, env, letSub);
-        return true;
+        return ProjectDefinitionWithLets(target, app.B, headVal, arity, info, ctorCode, selected, out result);
 #else
         ExprId body = info.Value!.Value;
         for (uint i = 0; i < arity; i++)
@@ -2436,6 +2360,98 @@ internal sealed partial class ValueChecker
     }
 
 #if DIESIS_V5
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool ProjectDefinitionPeeledLam(
+        ExprId selected, uint spineStart, uint arity, uint sub,
+        int restStart, int restLen, bool fuseFull,
+        out uint result, out int consumedRest, out bool usedWhnf)
+    {
+        usedWhnf = false;
+        // Peel leading lambdas of a projected function field (e.g. instHAdd's
+        // `fun x y => Add.add α inst x y`) directly against `rest` without
+        // allocating an intermediate Lam closure or EnvFrame.
+        ExprId inner = selected;
+        int peeled = 0;
+        while (peeled < restLen && _a[inner].Tag == ExprKind.Lam)
+        {
+            inner = new ExprId(_a[inner].B);
+            peeled++;
+        }
+        int totalRegs = (int)arity + peeled;
+        uint[]? rentedRegs = totalRegs <= 32 ? null : ArrayPool<uint>.Shared.Rent(totalRegs);
+        Unsafe.SkipInit(out Inline32<uint> revEnvFrame);
+        Span<uint> revEnv = rentedRegs is null ? revEnvFrame[..totalRegs] : rentedRegs.AsSpan(0, totalRegs);
+        try
+        {
+            if (arity > 0)
+                _store.SpinePool.AsSpan((int)spineStart, (int)arity).CopyWords(revEnv);
+            _store.SpinePool.AsSpan(restStart, peeled).CopyWords(revEnv[(int)arity..]);
+
+            // Fast chain: if the peeled body directly applies a projection wrapper
+            // (e.g. instHAdd's `Add.add α inst x y`), project `inst` directly
+            // without interning the intermediate `NeuApp(Add.add, ...)`.
+            if (TryProjectPeeledApp(inner, revEnv, sub, fuseFull, restLen - peeled, out uint chainedVal, out bool chainWhnf))
+            {
+                result = chainedVal;
+                usedWhnf = chainWhnf;
+                consumedRest = peeled;
+                return true;
+            }
+
+            result = EvalRev(inner, revEnv, sub, NextRevEpoch());
+            consumedRest = peeled;
+            return true;
+        }
+        finally
+        {
+            if (rentedRegs is not null) ArrayPool<uint>.Shared.Return(rentedRegs);
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool ProjectDefinitionWithLets(
+        uint target, uint spineStart, uint headVal, uint arity,
+        ConstantInfo info, CtorDefCode ctorCode, ExprId selected, out uint result)
+    {
+        _store.Nodes[target].Meta |= ValNode.ProjectedBit;
+        uint letSub = _store.InternSubForConst(info.Name, info.LevelParams, _store.Nodes[headVal].B);
+        ExprId body = ctorCode.Body;
+        ExprId record = ctorCode.Record;
+        if (arity <= 16 && TryLetsRead(body, record, selected, out uint wanted))
+        {
+            // At most 16 bindings follow the arguments. All of them are registers,
+            // so neither an environment nor a closure of a part is made. One that
+            // the field does not read is not evaluated.
+            Unsafe.SkipInit(out Inline32<uint> frame);
+            Span<uint> registers = frame;
+            if (arity != 0) _store.SpinePool.AsSpan((int)spineStart, (int)arity).CopyWords(registers);
+            int count = (int)arity;
+            uint epoch = NextRevEpoch();
+            for (; body != record; wanted >>= 1)
+            {
+                ref readonly Node let = ref _a[body];
+                body = new ExprId(let.C);
+                registers[count] = (wanted & 1) != 0
+                    ? EvalRev(new ExprId(let.B), registers[..count], letSub, epoch) : ValueStore.DummyVal;
+                count++;
+            }
+            result = EvalRev(selected, registers[..count], letSub, epoch);
+            return true;
+        }
+        uint env = ValueStore.EmptyEnv;
+        for (uint i = 0; i < arity; i++)
+            env = _store.EnvPush(env, _store.SpinePool[spineStart + i]);
+        while (body != record)
+        {
+            ref readonly Node let = ref _a[body];
+            body = new ExprId(let.C);
+            uint value = _a.UsesBVar0(body) ? Eval(new ExprId(let.B), env, letSub) : ValueStore.DummyVal;
+            env = _store.EnvPush(env, value);
+        }
+        result = Eval(selected, env, letSub);
+        return true;
+    }
+
     // Directly reduce `inner = App(Const(projWrapper), args...)` inside a peeled
     // lambda field (such as `instHAdd`'s `Add.add α inst x y`) without interning
     // the intermediate `NeuApp(Add.add, ...)`.
@@ -2517,35 +2533,25 @@ internal sealed partial class ValueChecker
     {
         ref ValNode nodesBase = ref MemoryMarshal.GetArrayDataReference(_store.Nodes);
         ref readonly ValNode n = ref Unsafe.Add(ref nodesBase, (nint)val);
-        NameId ctorName;
-        int spineStart = 0;
-        int spineLen = 0;
         if (n.Kind == ValKind.NeuApp)
         {
             ref readonly ValNode hn = ref Unsafe.Add(ref nodesBase, (nint)n.A);
-            if (hn.Kind != ValKind.NeuConst)
-            {
-                fieldVal = 0;
-                return false;
-            }
-            ctorName = new NameId((int)hn.A);
-            spineStart = (int)n.B;
-            spineLen = (int)n.C;
-        }
-        else if (n.Kind == ValKind.NeuConst)
-        {
-            ctorName = new NameId((int)n.A);
-        }
-        else if (n.Kind == ValKind.LitRef)
-        {
-            return TryStringLiteralField(val, structName, fieldIdx, out fieldVal);
-        }
-        else
-        {
+            if (hn.Kind == ValKind.NeuConst)
+                return TryConstructorFieldMatch(new NameId((int)hn.A), (int)n.B, (int)n.C, structName, fieldIdx, out fieldVal);
             fieldVal = 0;
             return false;
         }
+        if (n.Kind == ValKind.NeuConst)
+            return TryConstructorFieldMatch(new NameId((int)n.A), 0, 0, structName, fieldIdx, out fieldVal);
+        if (n.Kind == ValKind.LitRef)
+            return TryStringLiteralField(val, structName, fieldIdx, out fieldVal);
+        fieldVal = 0;
+        return false;
+    }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool TryConstructorFieldMatch(NameId ctorName, int spineStart, int spineLen, NameId structName, uint fieldIdx, out uint fieldVal)
+    {
         ConstructorMeta? meta = FindVisibleConstructor(ctorName);
         if (meta is null || meta.InductiveName != structName
             || (uint)spineLen != meta.NumParams + meta.NumFields || fieldIdx >= meta.NumFields)

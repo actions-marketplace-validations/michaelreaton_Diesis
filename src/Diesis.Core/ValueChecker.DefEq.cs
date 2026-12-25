@@ -97,17 +97,18 @@ internal sealed partial class ValueChecker
         // key and fixed-table slot across recursion and publish once closed.
         if (!hadAbsent)
         {
-            if (equal) _store.RememberConversionAt(slot, pair, ValueStore.Conversion.Equal);
+            ValueStore store = _store;
+            if (equal) store.RememberConversionAt(slot, pair, ValueStore.Conversion.Equal);
             else if (!_eagerReduce)
             {
-                ref ValNode nodesBase = ref MemoryMarshal.GetArrayDataReference(_store.Nodes);
+                ref ValNode nodesBase = ref MemoryMarshal.GetArrayDataReference(store.Nodes);
                 if (Unsafe.Add(ref nodesBase, (nuint)t).Kind != ValKind.Lam
                     && Unsafe.Add(ref nodesBase, (nuint)s).Kind != ValKind.Lam)
                 {
                     // Nested speculation restores its deadline in finally. Only
                     // a failed comparison needs to retain this distinction.
                     bool speculative = _earlyDeadline != long.MaxValue;
-                    _store.RememberConversionAt(slot, pair, speculative ? ValueStore.Conversion.Speculative : ValueStore.Conversion.Failed);
+                    store.RememberConversionAt(slot, pair, speculative ? ValueStore.Conversion.Speculative : ValueStore.Conversion.Failed);
                 }
             }
         }

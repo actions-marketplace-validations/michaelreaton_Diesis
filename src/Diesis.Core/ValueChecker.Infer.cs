@@ -285,7 +285,7 @@ internal sealed partial class ValueChecker
 
     // The main store and compiled links share a generation. ResetPrograms
     // clears these slots on wrap, even when the syntax itself survives.
-    private readonly CheckOnlySlot[] _checkOnly = LargePages.NewArray<CheckOnlySlot>(8192);
+    private readonly CheckOnlySlot[] _checkOnly = LargePages.NewArray<CheckOnlySlot>(32768);
 
     // The length is a power of two, so the masked index lies in the table.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -903,7 +903,7 @@ internal sealed partial class ValueChecker
     {
         ValueStore store = _store;
         ref readonly ValueStore.CheckedExprSlot cached = ref store.CheckedExprSlotAt(expr);
-        if (cached.Epoch == store.CheckedExprEpoch && cached.ExprId == expr.Value
+        if (cached.ExprId == expr.Value && cached.Epoch == store.CheckedExprEpoch
             && cached.MaxConstOrder < _visibleBelow
             && IsSubsetByMask(cached.UParamSetId, _currentUParamSetId))
         {
@@ -1633,7 +1633,7 @@ internal sealed partial class ValueChecker
     // Stands for the level of a result that is a constant.
     private const uint NoLevel = uint.MaxValue;
 
-    private readonly HeadResult[] _headResults = LargePages.NewArray<HeadResult>(16384);
+    private readonly HeadResult[] _headResults = LargePages.NewArray<HeadResult>(65536);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private uint ResultOfHead(uint head, uint level, uint sub, ExprId constant)
@@ -1684,7 +1684,6 @@ internal sealed partial class ValueChecker
         return EvalTelescopeReturnCompound(kept.Tele, MemoryMarshal.CreateReadOnlySpan(ref regs, arity), kept.Sub, kept.RevEpoch);
     }
 
-    [MethodImpl(MethodImplOptions.NoInlining)]
     private uint GatherInFrame(in TelescopeHeader tele, ref uint regs, int arity, uint sub)
     {
         ulong operands = tele.RetAppOperands;
@@ -2058,10 +2057,11 @@ internal sealed partial class ValueChecker
     private uint MaterializeDemandedSpine(ExprId expr, ExprId cur, uint subId, ReadOnlySpan<uint> revEnv, int demand)
     {
         CountStep();
+        ValueStore store = _store;
         uint head = EvalConst(cur, in _a[cur], subId);
-        uint spine = _store.ConstantApplication(head, revEnv);
-        if (demand > 0) _store.ForceClosure(demand, spine);
-        else _store.PutEvalClosed(expr, ValueStore.EmptySub, spine);
+        uint spine = store.ConstantApplication(head, revEnv);
+        if (demand > 0) store.ForceClosure(demand, spine);
+        else store.PutEvalClosed(expr, ValueStore.EmptySub, spine);
         return spine;
     }
 

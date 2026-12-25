@@ -396,12 +396,15 @@ public sealed partial class LevelArena
     {
         Check(a);
         Check(b);
-        if (IsZero(b)) return Zero;                       // imax a 0 = 0
+        if (b == Zero) return Zero;                       // imax a 0 = 0
         if (a == b) return a;                             // imax a a = a
-        if (IsZero(a)) return b;                          // imax 0 b = b  (b known non-zero here only if...)
-        if (Kind(b) == LevelKind.Succ) return Max(a, b);  // b definitely non-zero
-        return Mk(LevelKind.IMax, a.Value, b.Value);
+        if (a == Zero) return b;                          // imax 0 b = b
+        return IMaxOther(a, b);
     }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private LevelId IMaxOther(LevelId a, LevelId b)
+        => Kind(b) == LevelKind.Succ ? Mk(LevelKind.Max, a.Value, b.Value) : Mk(LevelKind.IMax, a.Value, b.Value);
 
     /// <summary>Builds the literal level <paramref name="n"/>, i.e. <c>Succ^n Zero</c>.</summary>
     public LevelId Literal(int n)

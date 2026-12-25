@@ -106,6 +106,12 @@ instances, is no longer compared when both calls can be unfolded.
 `Nat` and `Fin n`, their arguments cannot all agree. This was seen for types with arguments and is now seen for those without too.
 Unfolding still decides whether the calls are equal.
 
+**Larger tables and shorter ways, 0.27%.** Seven tables that keep values for later were nearly full on long files and are two to four
+times as large. That takes about 12 MB more for each worker. A copied function that reads up to 64 variables now shares the value of the
+first one, as those with up to 31 did. A pattern made for the type of one argument serves every other argument of that type from its
+first use, and a motive applied to several arguments is reduced at once, as one with a single argument was. The comparison that decides
+stays the same in each case. With eight workers in turns it is 0.18%, the mean over five lengths of turn.
+
 **Wrappers and small steps, 0.09%.** A domain such as `optParam α v` is compared as `α` at once where Lean unfolds the wrapper first,
 which holds when the wrapper is an abbreviation and the other type is not. The rest is shorter code for the same steps.
 

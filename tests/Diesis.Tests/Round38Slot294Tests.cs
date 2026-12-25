@@ -177,7 +177,8 @@ public sealed class Round38Slot294Tests
             {
                 Array.Resize(ref values, 4);
                 uint hash = BitOperations.Crc32C(rep, values[0] | ((ulong)values[1] << 32));
-                return (int)(BitOperations.Crc32C(hash, values[2] | ((ulong)values[3] << 32)) & 32767);
+                uint mask = (uint)(((Array)Get("_revApps")).Length - 1);
+                return (int)(BitOperations.Crc32C(hash, values[2] | ((ulong)values[3] << 32)) & mask);
             }
             uint[] key = new uint[16];
             values.CopyTo(key, 0);
@@ -185,7 +186,7 @@ public sealed class Round38Slot294Tests
             key[13] = rep;
             uint wide = 0;
             for (int i = 0; i < 16; i += 2) wide = BitOperations.Crc32C(wide, key[i] | ((ulong)key[i + 1] << 32));
-            return (int)(wide & 8191);
+            return (int)(wide & (uint)(((Array)Get("_wideRevApps")).Length - 1));
         }
     }
 
@@ -238,8 +239,8 @@ public sealed class Round38Slot294Tests
     }
 
     [Theory]
-    [InlineData(false, 200)]
-    [InlineData(true, 100)]
+    [InlineData(false, 370)]
+    [InlineData(true, 190)]
     public void Values_that_share_a_place_keep_apart(bool wide, int atoms)
     {
         var r = new Rig();
@@ -365,7 +366,7 @@ public sealed class Round38Slot294Tests
         ref uint last = ref registers[registers.Length - captures];
         int j = 0;
         do last = r.Atom(j);
-        while (r.Place(outer, registers) != r.Place(part, registers) && ++j < 1 << 18);
+        while (r.Place(outer, registers) != r.Place(part, registers) && ++j < 1 << 20);
         int met = 0, after = 0;
         for (int i = 0; i < 20; i++)
         {

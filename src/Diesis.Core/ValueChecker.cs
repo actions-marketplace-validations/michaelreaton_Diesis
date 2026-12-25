@@ -395,7 +395,7 @@ internal sealed partial class ValueChecker
         _defProjs = new DefProjEntry[large ? 32_768 : 2_048];
         _fieldReads = LargePages.NewArray<FieldRead>(large ? 65_536 : 4_096);
         _chainEnds = LargePages.NewArray<ChainEnd>(large ? 8_192 : 2_048);
-        _revLambdas = LargePages.NewArray<RevLambda>(large ? 32_768 : 8_192);
+        _revLambdas = LargePages.NewArray<RevLambda>(large ? 65_536 : 8_192);
 #endif
         _levelStep = Burn;
 #if DIESIS_V5

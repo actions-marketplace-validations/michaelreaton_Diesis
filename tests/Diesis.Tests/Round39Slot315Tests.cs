@@ -184,7 +184,7 @@ public sealed class Round39Slot315Tests
         ValueChecker checker = Checker(new World(large: true));
         int Places(string name) => ((Array)typeof(ValueChecker).GetField(name, Hidden)!.GetValue(checker)!).Length;
         Assert.Equal((65536, 32768, 65536), (Places("_cases"), Places("_defProjs"), Places("_fieldReads")));
-        Assert.Equal((8192, 32768), (Places("_chainEnds"), Places("_revLambdas")));
+        Assert.Equal((8192, 65536), (Places("_chainEnds"), Places("_revLambdas")));
     }
 
     private static ValueChecker Checker(World w)

@@ -269,7 +269,8 @@ internal sealed partial class ValueStore
         ref uint staged = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_captures), (nint)_captureCount + 1);
         uint hash = WordsHash(unchecked(expr * 0x9E3779B1u), ref staged, ref end);
         int count = (int)(Unsafe.ByteOffset(ref staged, ref end) >>> 2);
-        int id = Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_graphIndex), (nint)(hash & (uint)(_graphIndex.Length - 1)));
+        ref int bucket = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_graphIndex), (nint)(hash & (uint)(_graphIndex.Length - 1)));
+        int id = bucket;
         if (id != 0)
         {
             ref readonly Closure n = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(Graph), (nuint)(uint)id);
@@ -278,7 +279,7 @@ internal sealed partial class ValueStore
                     ref staged, count)) return id;
             return FindOrAddBehind(expr, create, hash, count, id);
         }
-        return create ? AddCaptured(expr, hash, count, ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_graphIndex), (nint)(hash & (uint)(_graphIndex.Length - 1)))) : 0;
+        return create ? AddCaptured(expr, hash, count, ref bucket) : 0;
 
     Other:
         return FindOrAddCapturedOneByOne(expr, env, support, create);
