@@ -62,8 +62,8 @@ turns in a fixed order, so that a repeat gives the same count.
 
 | Workers | 1.7.0 | Now | Reduction |
 | --- | ---: | ---: | ---: |
-| One | 113.36 billion | 106.60 billion | 5.96% |
-| Eight, in turns | 107.40 billion | 101.11 billion | 5.85% |
+| One | 113.36 billion | 106.39 billion | 6.15% |
+| Eight, in turns | 107.40 billion | 100.98 billion | 5.98% |
 
 **Names of bound variables, 1.8%.** The kernel gives the copies of a term one number, so that work on one
 serves the others. Terms read from a file were copies only if the names written at their binders agreed too.
@@ -117,6 +117,10 @@ which holds when the wrapper is an abbreviation and the other type is not. The r
 
 **A repair, +0.004%.** If a declaration given in code brings a recursor that takes data out of a proof, every argument is
 compared from then on, as Lean does ([design.md](design.md)). No export of Lean 4.38 has one, so there it costs one test for each declaration.
+
+**A second repair, +0.07%.** Five short ways could call two proofs equal because both come to one value. Lean compares the types of
+two proofs first and leaves it at that, so with the rules up to 4.37 the types are now compared there too ([design.md](design.md)).
+With the rules of 4.38 the answers for a file stay as they were, and the cost is the test that decides whether to ask.
 
 **Results that read no argument, 0.06%.** When the type of a function ends in a sort or a constant, the result of applying it is the
 same whatever the arguments are. It is now kept for the function as it is written, with its levels, and looked up there. The table

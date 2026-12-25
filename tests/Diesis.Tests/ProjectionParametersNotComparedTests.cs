@@ -158,6 +158,115 @@ public sealed class ProjectionParametersNotComparedTests
         }
     }
 
+    // structure R (t : Type) where law : K t; lawOf : E -> K t; use : K t -> E, with r : R middle
+    // and a proof of K left, K middle and K right each.
+    private void AddLaws()
+    {
+        ExprId type0 = _a.Sort(_levels.Literal(1)), e = C("E");
+        Assume("K", Arrow(type0, _a.Sort(LevelArena.Zero)));
+        ExprId K(uint t) => App(C("K"), _a.BVar(t));
+        ExprId fields = Arrow(K(0), Arrow(Arrow(e, K(2)), Arrow(Arrow(K(2), e), App(C("R"), _a.BVar(3)))));
+        _tc.AddInductive(new InductiveDecl(N("R"), [], Arrow(type0, type0), 1, 0,
+            [new ConstructorDecl(N("R.mk"), _a.Forall(N("t"), type0, fields))]), N("R.rec"));
+        ExprId r0 = App(C("R"), _a.BVar(0));
+        void Read(string name, uint field, ExprId result) => Define(name, _a.Forall(N("t"), type0, _a.Forall(N("x"), r0, result)),
+            _a.Lam(N("t"), type0, _a.Lam(N("x"), r0, _a.Proj(N("R"), field, _a.BVar(0)))), ReducibilityKind.Abbrev);
+        Read("law", 0, K(1));
+        Read("lawOf", 1, Arrow(e, K(2)));
+        Read("use", 2, Arrow(K(1), e));
+        Assume("r", App(C("R"), _middle)); Assume("r2", App(C("R"), _middle));
+        Assume("kl", App(C("K"), _left)); Assume("kl2", App(C("K"), _left)); Assume("km", App(C("K"), _middle)); Assume("kr", App(C("K"), _right));
+    }
+
+    // Lean asks whether the two are proofs before it unfolds them, and then the answer for their types is final.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Calls_that_are_proofs_are_judged_by_their_types(bool useValueChecker)
+    {
+        _tc.UseValueChecker = useValueChecker;
+        AddLaws();
+        ExprId r = C("r"), a = C("a"), b = C("b");
+        Assert.False(_tc.IsDefEq(App(C("law"), _left, r), App(C("law"), _right, r)));
+        Assert.True(_tc.IsDefEq(App(C("law"), _left, r), App(C("law"), _middle, r)));
+        Assert.True(_tc.IsDefEq(App(C("law"), _left, r), App(C("law"), _left, C("r2"))));
+        Assert.False(_tc.IsDefEq(App(C("lawOf"), _left, r, a), App(C("lawOf"), _right, r, a)));
+        Assert.True(_tc.IsDefEq(App(C("lawOf"), _left, r, a), App(C("lawOf"), _left, r, b)));
+    }
+
+    // Two proofs that reduce to one proof. What is remembered of a reduction does not make them equal either.
+    [Theory]
+    [InlineData("", true)]
+    [InlineData("reduced", true)]
+    [InlineData("compared", true)]
+    [InlineData("", false)]
+    [InlineData("reduced", false)]
+    [InlineData("compared", false)]
+    public void Proofs_with_one_reduct_are_judged_by_their_types(string before, bool useValueChecker)
+    {
+        _tc.UseValueChecker = useValueChecker;
+        AddLaws();
+        ExprId e = C("E"), shared = App(C("law"), _middle, C("r"));
+        Define("asLeft", App(C("K"), _left), shared);
+        Define("asRight", App(C("K"), _right), shared);
+        Define("asMiddle", App(C("K"), _middle), shared);
+        Define("toLeft", Arrow(e, App(C("K"), _left)), _a.Lam(N("x"), e, shared));
+        Define("toRight", Arrow(e, App(C("K"), _right)), _a.Lam(N("x"), e, shared));
+        (ExprId Left, ExprId Right)[] pairs =
+        [
+            (C("asLeft"), C("asRight")),
+            (App(C("toLeft"), C("a")), App(C("toRight"), C("a"))),
+            (App(C("law"), _left, C("r")), App(C("law"), _right, C("r"))),
+            (App(C("lawOf"), _left, C("r"), C("a")), App(C("lawOf"), _right, C("r"), C("a"))),
+        ];
+        foreach ((ExprId left, ExprId right) in pairs)
+        {
+            if (before == "reduced") Assert.Equal(_tc.Whnf(left), _tc.Whnf(right));
+            if (before == "compared")
+            {
+                // Each is followed to where its chain ends, and that is kept with it.
+                Assert.True(_tc.IsDefEq(left, C("asMiddle")));
+                Assert.True(_tc.IsDefEq(C("asMiddle"), right));
+            }
+            Assert.False(_tc.IsDefEq(left, right));
+            Assert.True(_tc.IsDefEq(left, C("asMiddle")));
+            Assert.True(_tc.IsDefEq(C("asMiddle"), right));
+        }
+    }
+
+    // The same in a declaration, where the two are met in the types of its parts.
+    [Fact]
+    public void A_declaration_that_needs_two_such_proofs_equal_is_refused()
+    {
+        AddLaws();
+        ExprId prop = _a.Sort(LevelArena.Zero);
+        // About m k : Prop for a proof k of K middle, where About reads its proof.
+        Assume("Same", _a.Forall(N("p"), prop, Arrow(_a.BVar(0), Arrow(_a.BVar(1), prop))));
+        Assume("self", _a.Forall(N("p"), prop, _a.Forall(N("k"), _a.BVar(0), App(C("Same"), _a.BVar(1), _a.BVar(0), _a.BVar(0)))));
+        ExprId k = App(C("K"), _middle), left = App(C("law"), _left, C("r")), right = App(C("law"), _right, C("r"));
+        _tc.MaskProofArguments = false;
+        _tc.AddDeclaration(ConstantKind.Theorem, N("fine"), [], App(C("Same"), k, left, left), App(C("self"), k, left));
+        Assert.Throws<TypeCheckException>(() =>
+            _tc.AddDeclaration(ConstantKind.Theorem, N("wrong"), [], App(C("Same"), k, left, right), App(C("self"), k, left)));
+    }
+
+    // The type of a proof behind the structure can name a parameter that was passed over.
+    [Theory]
+    [InlineData("kl", "kl2", 0, true)]
+    [InlineData("kl", "km", 1, true)]
+    [InlineData("kl", "kr", 2, false)]
+    public void A_proof_behind_another_parameter_is_judged_by_its_type(string x, string y, int parameter, bool equal)
+    {
+        AddLaws();
+        ExprId other = parameter == 0 ? _left : parameter == 1 ? _middle : _right;
+        ExprId left = App(C("use"), _left, C("r"), C(x)), right = App(C("use"), other, C("r"), C(y));
+        Assert.Equal(equal, _tc.IsDefEq(left, right));
+        Assume("given", App(C("Q"), left));
+        Exception? refused = Record.Exception(() => _tc.AddDeclaration(ConstantKind.Theorem, N("stated"), [], App(C("Q"), right), C("given")));
+        Assert.Equal(equal, refused is null);
+        if (!equal) Assert.IsType<TypeCheckException>(refused);
+    }
+
     [Theory]
     [InlineData(62)]
     [InlineData(63)]

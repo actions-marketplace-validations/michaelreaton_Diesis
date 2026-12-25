@@ -863,7 +863,16 @@ steps of the check fell by 13.5% ([performance.md](performance.md)).
 calls leaves `x.i` and the arguments behind the parameters, so the others have no part in the answer. Lean
 unfolds the two at once, as such functions are abbreviations, and does not compare them either. This holds only
 for a call with at least as many arguments as the body has binders: `LE.le Nat` does not unfold, and there the
-parameter is all there is to compare.
+parameter is all there is to compare. And it holds only for a call that is no proof, by the next paragraph. If
+a parameter was passed over, the proofs among the other arguments are compared, as their types can name it too.
+
+**Two proofs that come to one value.** Lean compares the types of two proofs before it unfolds anything, and that
+answer is final. Several short ways look further first: two terms with one kept normal form or one kept
+unfolding, two chains of projections with one end, a definition that unfolds to the recursor call on the other
+side, and two calls that differ in an unread parameter. When one of them says "equal" for terms that may be proofs, their types
+are compared, and the answer for the types counts (`EqualBelow`). The two can differ only where equality does
+not chain (below), so this is asked with the rules up to 4.37, and with those of 4.38 only once
+`Env.LooksIntoProofs` is set. Versions 1.7.1 and before do not ask, and accept two such proofs.
 
 The argument for proofs needs both applications to be well typed, so the marks are read only while a
 declaration's own type and value are checked (`CheckTypeAndValue`, on one thread and in a fork
@@ -928,7 +937,7 @@ Lean 4.38 can have one, as far as we can tell: a proposition with constructors h
 data only if it is K-like or has eta, and a quotient is not a proposition. A declaration given in
 code without the flags of 4.38 still gets the recursor of earlier versions. When one is admitted,
 `Env.LooksIntoProofs` is set, and from the next declaration on every argument is compared. Builds for
-earlier versions keep the difference, because `Acc` would set the flag at the start of every library;
+earlier versions keep the difference for arguments, because `Acc` would set the flag at the start of every library;
 comparing every argument costs 12.3% more instructions on 97,880 declarations of the 4.36 export.
 
 That leaving the proofs out accepts only equations of the type theory is proved in Lean for a model of

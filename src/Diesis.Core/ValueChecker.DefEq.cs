@@ -207,14 +207,26 @@ internal sealed partial class ValueChecker
             ref readonly ValNode first = ref Unsafe.Add(ref nodesBase0, (nuint)t);
             ref readonly ValNode second = ref Unsafe.Add(ref nodesBase0, (nuint)s);
             uint known = first.Memo.WhnfPlus1;
-            if (known != 0 && known == second.Memo.WhnfPlus1) return true;
+            if (known != 0 && known == second.Memo.WhnfPlus1)
+            {
+                Verdict met = EqualBelow(t, s);
+                if (met != Verdict.Unknown) return met == Verdict.Equal;
+            }
             if (first.Kind == ValKind.NeuProj && second.Kind == ValKind.NeuProj && first.A == second.A && first.B == second.B
                 && ArgumentsEqualWithinSteps(t, s, null)) return true;
             return IsDefEqBodyTail(t, s, null);
         }
 
         uint wt = left.Memo.WhnfPlus1;
-        if (wt != 0 && wt == right.Memo.WhnfPlus1) return true;
+        if (wt != 0 && wt == right.Memo.WhnfPlus1)
+        {
+            Verdict met = EqualBelow(t, s);
+            if (met != Verdict.Unknown) return met == Verdict.Equal;
+            // Read again, for the question can have moved the values.
+            nodesBase0 = ref MemoryMarshal.GetArrayDataReference(_store.Nodes);
+            left = ref Unsafe.Add(ref nodesBase0, (nuint)t);
+            right = ref Unsafe.Add(ref nodesBase0, (nuint)s);
+        }
 #else
         Verdict quick = QuickIsDefEq(t, s);
         if (quick != Verdict.Unknown) return quick == Verdict.Equal;
@@ -256,7 +268,11 @@ internal sealed partial class ValueChecker
                             // Zero and one encode missing and blocked steps. Successful
                             // conversions through a third term need not be transitive.
                             uint delta = left.Memo.DeltaOrDomain;
-                            if (delta >= 2 && delta == right.Memo.DeltaOrDomain) return true;
+                            if (delta >= 2 && delta == right.Memo.DeltaOrDomain)
+                            {
+                                Verdict met = EqualBelow(t, s);
+                                if (met != Verdict.Unknown) return met == Verdict.Equal;
+                            }
                             if (ArgumentsEqualWithinSteps(t, s, info, firstDiff)) return true;
                             return IsDefEqBodyTail(t, s, info);
                         }
@@ -380,8 +396,8 @@ internal sealed partial class ValueChecker
             // Both heads are known here at no cost. One recursor among them is rare.
             if (leftInfo is not null && rightInfo is not null
                 && (leftInfo.Kind == ConstantKind.Recursor) != (rightInfo.Kind == ConstantKind.Recursor)
-                && UnfoldsToRecursor(t, s, leftInfo, rightInfo))
-                return true;
+                && UnfoldsToRecursor(t, s, leftInfo, rightInfo) && EqualBelow(t, s) is var unfolded and not Verdict.Unknown)
+                return unfolded == Verdict.Equal;
             if (leftInfo is not null && rightInfo is not null && !ReferenceEquals(leftInfo, rightInfo)
                 && ((!chainLeft && WrittenWith(t, leftInfo, rightInfo)) || (!chainRight && WrittenWith(s, rightInfo, leftInfo)))
                 && MeetsAfterOneStep(t, s, leftInfo, rightInfo, chainLeft))
@@ -391,7 +407,7 @@ internal sealed partial class ValueChecker
                 && (!chainRight || rightInfo is { Kind: ConstantKind.Definition }))
             {
                 Verdict met = CompareChainEnds(t, s, chainLeft, chainRight, leftInfo, rightInfo);
-                if (met == Verdict.Equal) return true;
+                if (met == Verdict.Equal && EqualBelow(t, s) is var ends and not Verdict.Unknown) return ends == Verdict.Equal;
                 follow = met == Verdict.Unknown;
                 chainLeft = chainRight = false;
             }
@@ -399,8 +415,8 @@ internal sealed partial class ValueChecker
         else if (leftKind == ValKind.NeuApp && rightKind == ValKind.NeuApp && left.A != right.A
             && HeadConstant(left.A) is { } leftHead && HeadConstant(right.A) is { } rightHead
             && (leftHead.Kind == ConstantKind.Recursor) != (rightHead.Kind == ConstantKind.Recursor)
-            && UnfoldsToRecursor(t, s, leftHead, rightHead))
-            return true;
+            && UnfoldsToRecursor(t, s, leftHead, rightHead) && EqualBelow(t, s) is var unfolded and not Verdict.Unknown)
+            return unfolded == Verdict.Equal;
 #endif
         if (LeanProfile.EarlyProofIrrelevance)
         {
@@ -430,7 +446,9 @@ internal sealed partial class ValueChecker
         if (chainLeft | chainRight)
         {
             Verdict met = CompareChainEnds(t, s, chainLeft, chainRight, leftInfo, rightInfo);
-            if (met == Verdict.Equal) return true;
+            // With the rules of 4.36 the proof check is still to come.
+            if (met == Verdict.Equal && (LeanProfile.EarlyProofIrrelevance ? Verdict.Equal : EqualBelow(t, s)) is var ends and not Verdict.Unknown)
+                return ends == Verdict.Equal;
             follow = met == Verdict.Unknown;
         }
 
@@ -603,10 +621,11 @@ internal sealed partial class ValueChecker
         uint[] args = _store.SpinePool;
         ref uint poolBase = ref MemoryMarshal.GetArrayDataReference(args);
         int count = (int)left.C;
-        ulong mask = _proofArgumentsMasked ? VisibleProofMask(info) : 0;
+        ulong proofs = _proofArgumentsMasked ? VisibleProofMask(info) : 0;
         // Nor what a projection function does not read, if the call has all it takes to unfold.
         ProjectionCode projection = ProjectionOf(info);
-        if (count >= projection.Arity) mask |= projection.Unread;
+        ulong unread = count >= projection.Arity ? projection.Unread : 0;
+        ulong mask = proofs | unread;
         for (int pos = count - 1; pos >= start; pos--)
         {
             uint x = Unsafe.Add(ref poolBase, (nint)(leftStart + (uint)pos));
@@ -616,7 +635,43 @@ internal sealed partial class ValueChecker
                 ProofArgumentsNotCompared++;
             else if (!IsDefEq(x, y)) return false;
         }
-        return true;
+        return unread == 0 || !TypesNeedNotChain || ParametersDoNotMatter(t, s, proofs & ~unread, unread);
+    }
+
+    // Whether two types that both equal a third can fail to be found equal themselves. That takes a recursor from
+    // a proof into data, which the rules up to 4.37 grant and those of 4.38 only outside a file (Env.LooksIntoProofs).
+    // Where types chain, two proofs that come to one value have types that are found equal, and nothing need be asked.
+    private bool TypesNeedNotChain
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => !LeanProfile.Renovated || _env.LooksIntoProofs;
+    }
+
+    // Two calls of a projection function agree but for parameters that it does not read. Lean unfolds both without
+    // a look at those, if the calls are data. Of two proofs it compares the types, which can name the parameters.
+    // The type of an argument behind the structure can name them too, so the proofs among those are compared now.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool ParametersDoNotMatter(uint t, uint s, ulong proofs, ulong unread)
+    {
+        uint leftStart = _store.Nodes[t].B, rightStart = _store.Nodes[s].B;
+        uint[] args = _store.SpinePool;
+        bool differs = false;
+        for (; unread != 0 && !differs; unread &= unread - 1)
+        {
+            uint pos = (uint)BitOperations.TrailingZeroCount(unread);
+            differs = args[leftStart + pos] != args[rightStart + pos];
+        }
+        if (!differs) return true;
+        uint count = _store.Nodes[t].C;
+        for (; proofs != 0; proofs &= proofs - 1)
+        {
+            uint pos = (uint)BitOperations.TrailingZeroCount(proofs);
+            if (pos >= count) break;
+            // Read again each time, for a comparison can move the pool.
+            args = _store.SpinePool;
+            if (!IsDefEq(args[leftStart + pos], args[rightStart + pos])) return false;
+        }
+        return EqualBelow(t, s) == Verdict.Equal;
     }
 #else
     private bool IsRigidFamily(uint head, uint arity)
@@ -1512,6 +1567,28 @@ internal sealed partial class ValueChecker
 
     // ---- proof irrelevance -----------------------------------------------
 
+#if DIESIS_V5
+    // The answer for two terms that come to one value below, by steps past the terms as they stand. Of
+    // two proofs Lean compares the types before it unfolds anything, and that is final: they can fail to
+    // be found equal although the proofs reduce to one. Unknown leaves the pair to the ordinary path, for
+    // the rules of 4.36 compare the types only after the first steps of reduction.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private Verdict EqualBelow(uint t, uint s) => TypesNeedNotChain ? EqualByTypes(t, s) : Verdict.Equal;
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private Verdict EqualByTypes(uint t, uint s)
+    {
+        if (StaticallyNotProof(t, out _) || StaticallyNotProof(s, out _)) return Verdict.Equal;
+        uint left, right;
+        try { left = TypeOf(t); right = TypeOf(s); }
+        catch (TypeCheckException) { ResumeAfterFailure(); return Verdict.Equal; }
+        // Mostly the two have one type, and then it does not matter whether that is a proposition.
+        if (left == right || !IsPropVal(left)) return Verdict.Equal;
+        ProofIrrelevanceChecks++;
+        return LeanProfile.EarlyProofIrrelevance ? Decided(IsDefEq(left, right)) : Verdict.Unknown;
+    }
+
+#endif
     private Verdict IsDefEqProofIrrelevant(uint t, uint s)
     {
 #if DIESIS_V5
