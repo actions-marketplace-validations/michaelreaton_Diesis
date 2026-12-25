@@ -413,11 +413,12 @@ internal sealed partial class ValueChecker
         return true;
     }
 
+    // The caller has seen that the slot holds this term.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private uint RecentCheck(ExprId expr, in Node node, uint env)
     {
         ref readonly CheckOnlySlot slot = ref CheckOnly(expr);
-        if (slot.Expr != expr.Value || slot.Epoch != _generation || slot.Order >= _visibleBelow
+        if (slot.Epoch != _generation || slot.Order >= _visibleBelow
             || (slot.Env != env && (TopBindingsDiffer(in node, env, slot.Env)
                 || !SameBindings(expr, in node, env, slot.Env)))
             || !(UParamSetIsSubset(slot.Parameters, _currentUParamSetId) || LevelsDeclared(expr))) return 0;
