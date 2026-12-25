@@ -18,11 +18,12 @@ internal sealed partial class ValueStore
 {
     // An unreduced closure is a node of the source DAG paired with its captures.
     // The children are implicit: follow the source edges in that environment.
-    // Forcing may erase arguments. It can fill ValuePlusOne, never CheckedType.
+    // Forcing may erase arguments. It can fill Value, never CheckedType. Both are
+    // DummyVal, which is zero and names no value, until they are known.
     internal struct Closure
     {
         internal uint Expr, Env, Sub;
-        internal uint ValuePlusOne, CheckedType;
+        internal uint Value, CheckedType;
         internal int MaxOrder;
         internal uint Parameters;
 #if DIESIS_V4
@@ -905,8 +906,8 @@ internal sealed partial class ValueStore
     internal void ForceClosure(int id, uint value)
     {
         ref Closure node = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(Graph), id);
-        if (node.ValuePlusOne == 0) _evalOpenExactCount++;
-        node.ValuePlusOne = value + 1;
+        if (node.Value == 0) _evalOpenExactCount++;
+        node.Value = value;
     }
 #else
     internal void CheckClosure(int id, uint type, int order, uint parameters)
@@ -922,8 +923,8 @@ internal sealed partial class ValueStore
     internal void ForceClosure(int id, uint value)
     {
         ref Closure node = ref Graph[id];
-        if (node.ValuePlusOne == 0) _evalOpenExactCount++;
-        node.ValuePlusOne = value + 1;
+        if (node.Value == 0) _evalOpenExactCount++;
+        node.Value = value;
     }
 #endif
 

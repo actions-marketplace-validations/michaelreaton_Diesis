@@ -374,15 +374,15 @@ public sealed class ValueCheckerTests
             for (int i = 0; i < ids.Length; i++)
             {
                 uint id = ids[i] = Make(i);
-                Assert.Equal(0u, store.Memos[id].WhnfPlus1);
-                store.Memos[id].WhnfPlus1 = id + 1;
+                Assert.Equal(0u, store.Memos[id].Whnf);
+                store.Memos[id].Whnf = id;
             }
             Assert.Equal(2 + ids.Length * 2, store.ValueCount);
             for (int i = ids.Length - 1; i >= 0; i--)
             {
                 uint id = Make(i);
                 Assert.Equal(ids[i], id);
-                Assert.Equal(id + 1, store.Memos[id].WhnfPlus1);
+                Assert.Equal(id, store.Memos[id].Whnf);
             }
             if (compact) store.ResetForCompaction();
             else store.ResetSession(maxRetainedValues: 4096, compactNow: false);
@@ -1579,7 +1579,7 @@ public sealed class ValueCheckerTests
         Assert.NotEqual(external, unknown);
         Assert.NotEqual(external, store.GetOrCreateExternalFVar(0x8000_0007u, type));
         Assert.Equal(type, store.Nodes[external].B);
-        Assert.Equal(type + 1, store.Memos[external].TypePlus1);
+        Assert.Equal(type, store.Memos[external].Type);
 
         for (uint i = 0; i < 4096; i++)
             store.GetOrCreateCanonicalLocal(i, type);
@@ -2001,7 +2001,7 @@ public sealed class ValueCheckerTests
             Assert.Equal(id, store.FindClosure(expr, env, sub, out _));
             ref readonly ValueStore.Closure node = ref store.Graph[id];
             Assert.Equal(env == first ? type : 0u, node.CheckedType);
-            Assert.Equal(env == second ? type + 1 : 0u, node.ValuePlusOne);
+            Assert.Equal(env == second ? type : 0u, node.Value);
         }
 
         if (compact) store.ResetForCompaction();
@@ -2106,7 +2106,7 @@ public sealed class ValueCheckerTests
         }
 
         int root = Add(env, 1);
-        store.ForceClosure(root, ValueStore.DummyVal);
+        store.ForceClosure(root, env + 40);
         Assert.Equal(0u, store.Graph[root].CheckedType);
         Assert.False(store.MayHaveCheckedOpen(expr));
         uint nested = env;
@@ -2128,12 +2128,12 @@ public sealed class ValueCheckerTests
         int other = Add(env, 2);
         store.CheckClosure(root, type, 12, 7);
         Assert.True(store.MayHaveCheckedOpen(expr));
-        Assert.Equal(1u, store.Graph[root].ValuePlusOne);
+        Assert.Equal(env + 40, store.Graph[root].Value);
         Assert.Equal(type, store.Graph[root].CheckedType);
         Assert.Equal(12, store.Graph[root].MaxOrder);
         Assert.Equal(7u, store.Graph[root].Parameters);
         Assert.Equal(0u, store.Graph[other].CheckedType);
-        Assert.Equal(0u, store.Graph[other].ValuePlusOne);
+        Assert.Equal(0u, store.Graph[other].Value);
 
         if (compact) store.ResetForCompaction();
         else store.ResetSession();
@@ -2141,7 +2141,7 @@ public sealed class ValueCheckerTests
         Assert.False(store.MayHaveCheckedOpen(expr));
         int fresh = Add(env, 1);
         Assert.Equal(0u, store.Graph[fresh].CheckedType);
-        Assert.Equal(0u, store.Graph[fresh].ValuePlusOne);
+        Assert.Equal(0u, store.Graph[fresh].Value);
     }
 #endif
 

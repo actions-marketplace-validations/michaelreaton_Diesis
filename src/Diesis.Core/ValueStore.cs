@@ -98,9 +98,9 @@ internal struct ValNode
 /// </summary>
 internal struct ValMemo
 {
-    public uint WhnfCorePlus1;
-    public uint WhnfPlus1;
-    public uint TypePlus1;
+    public uint WhnfCore;
+    public uint Whnf;
+    public uint Type;
     // For a neutral head, 0 means unknown, 1 means stuck and n+2 means
     // unfolded to n. V3 reuses this word for product domains and for
     // forced lambda domains plus one. A domain belongs to its own store.
@@ -3613,7 +3613,7 @@ internal sealed partial class ValueStore
                     A = localId,
                     B = typeValId,
                     C = 0,
-                    Memo = new ValMemo { TypePlus1 = typeValId + 1 },
+                    Memo = new ValMemo { Type = typeValId },
                 };
                 s.Epoch = epoch;
                 s.Index = index;
@@ -3649,7 +3649,7 @@ internal sealed partial class ValueStore
                     B = typeValId,
                     C = 0,
                 };
-                Memos[valId] = new ValMemo { TypePlus1 = typeValId + 1 };
+                Memos[valId] = new ValMemo { Type = typeValId };
                 s.Epoch = epoch;
                 s.Index = index;
                 s.TypeKey = typeKey;
@@ -6270,18 +6270,16 @@ internal sealed partial class ValueStore
     internal int FirstDiffCongruent(in ValNode left, in ValNode right)
     {
         nint count = (nint)left.C;
-        if (count == 0) return -1;
         ref uint pool = ref MemoryMarshal.GetArrayDataReference(SpinePool);
         ref uint lPtr = ref Unsafe.Add(ref pool, (nint)left.B);
         ref uint rPtr = ref Unsafe.Add(ref pool, (nint)right.B);
-        for (nint i = 0; i < count; i++)
+        nint i = 0;
+        do
         {
             uint a = Unsafe.Add(ref lPtr, i);
             uint b = Unsafe.Add(ref rPtr, i);
-            if (a == b) continue;
-            ulong pair = ConversionKey(a, b);
-            if (LookupConversion(pair) != Conversion.Equal) return (int)i;
-        }
+            if (a != b && LookupConversion(ConversionKey(a, b)) != Conversion.Equal) return (int)i;
+        } while (++i < count);
         return -1;
     }
 
@@ -6425,23 +6423,23 @@ internal sealed partial class ValueStore
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal uint EvalClosedPlus1(ExprId expr, uint subId)
+    internal uint KnownClosed(ExprId expr, uint subId)
     {
 #if DIESIS_V5
         Key2ValSlot[] slots = _evalClosedSlots;
         uint slot = Hash2(expr.Value, subId) & ((uint)slots.Length - 1);
         ref readonly Key2ValSlot first = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(slots), (nuint)slot);
         if (first.Epoch != _epoch) return 0;
-        if (first.KeyA == expr.Value && first.KeyB == subId) return first.Val + 1;
-        return EvalClosedCollisionPlus1(expr.Value, subId, slot);
+        if (first.KeyA == expr.Value && first.KeyB == subId) return first.Val;
+        return KnownClosedFurther(expr.Value, subId, slot);
 #else
-        return TryGetEvalClosed(expr, subId, out uint val) ? val + 1 : 0;
+        return TryGetEvalClosed(expr, subId, out uint val) ? val : DummyVal;
 #endif
     }
 
 #if DIESIS_V5
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private uint EvalClosedCollisionPlus1(uint exprVal, uint subId, uint slot)
+    private uint KnownClosedFurther(uint exprVal, uint subId, uint slot)
     {
         Key2ValSlot[] slots = _evalClosedSlots;
         ref Key2ValSlot slotsRef = ref MemoryMarshal.GetArrayDataReference(slots);
@@ -6452,7 +6450,7 @@ internal sealed partial class ValueStore
             slot = (slot + 1) & mask;
             ref readonly Key2ValSlot s = ref Unsafe.Add(ref slotsRef, (nuint)slot);
             if (s.Epoch != epoch) return 0;
-            if (s.KeyA == exprVal && s.KeyB == subId) return s.Val + 1;
+            if (s.KeyA == exprVal && s.KeyB == subId) return s.Val;
         }
     }
 #endif

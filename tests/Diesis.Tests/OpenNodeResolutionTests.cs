@@ -373,7 +373,7 @@ public sealed class OpenNodeResolutionTests
         w.Infer(w.Lam(a, w.App(w.C("join"), first, w.App(w.C("r"), first), w.Lam(a, w.App(w.C("r"), copy)))));
         ValueStore.Closure[] Of(ExprId term) => [.. w.Store.Graph.Take(w.Store.GraphCount + 1).Where(n => n.Expr == term.Value && n.CheckedType != 0)];
         ValueStore.Closure one = Assert.Single(Of(first)), two = Assert.Single(Of(copy));
-        Assert.Equal((one.CheckedType, one.ValuePlusOne, one.MaxOrder), (two.CheckedType, two.ValuePlusOne, two.MaxOrder));
+        Assert.Equal((one.CheckedType, one.Value, one.MaxOrder), (two.CheckedType, two.Value, two.MaxOrder));
         Assert.Empty(Of(inner));
     }
 

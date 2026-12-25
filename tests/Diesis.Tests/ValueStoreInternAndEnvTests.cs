@@ -516,8 +516,8 @@ public sealed class ValueStoreInternAndEnvTests
         foreach (uint id in new[] { c1, c2, fc, a1, a2, a3, loc, n0, n63, n64 })
         {
             ref ValMemo m = ref store.Memos[id];
-            m.WhnfPlus1 = 0xDEAD_0001u;
-            m.TypePlus1 = 0xDEAD_0002u;
+            m.Whnf = 0xDEAD_0001u;
+            m.Type = 0xDEAD_0002u;
         }
 
         Reset();
@@ -543,9 +543,9 @@ public sealed class ValueStoreInternAndEnvTests
         foreach (uint id in fresh)
         {
             Assert.True(id > 0 && id < (uint)store.ValueCount);
-            Assert.Equal(0u, store.Memos[id].WhnfPlus1);
+            Assert.Equal(0u, store.Memos[id].Whnf);
             if (id != r2loc)
-                Assert.Equal(0u, store.Memos[id].TypePlus1);
+                Assert.Equal(0u, store.Memos[id].Type);
         }
 
         Assert.Equal(ValKind.LitNatSmall, store.Nodes[r2n0].Kind);
@@ -598,7 +598,7 @@ public sealed class ValueStoreInternAndEnvTests
             var (expr, env, sub) = keys[i];
             int found = store.FindClosure(expr, env, sub, out _);
             Assert.True(found > 0);
-            Assert.Equal((uint)(i + 11), store.Graph[found].ValuePlusOne);
+            Assert.Equal((uint)(i + 10), store.Graph[found].Value);
             Assert.Equal((uint)(i + 20), store.Graph[found].CheckedType);
             Assert.True(store.MayHaveCheckedOpen(expr));
         }
@@ -615,12 +615,12 @@ public sealed class ValueStoreInternAndEnvTests
             Assert.False(store.MayHaveCheckedOpen(expr));
         }
 
-        // Re-inserting one key must start completely fresh with empty ValuePlusOne and CheckedType.
+        // Re-inserting one key must start completely fresh with empty Value and CheckedType.
         var first = keys[0];
         Assert.Equal(0, store.FindClosure(first.Expr, first.Env, first.Sub, out uint b0));
         int freshId = store.AddClosure(first.Expr, first.Env, first.Sub, b0);
         Assert.Equal(1, freshId);
-        Assert.Equal(0u, store.Graph[freshId].ValuePlusOne);
+        Assert.Equal(0u, store.Graph[freshId].Value);
         Assert.Equal(0u, store.Graph[freshId].CheckedType);
     }
 

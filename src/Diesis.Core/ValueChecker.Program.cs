@@ -30,6 +30,24 @@ internal sealed partial class ValueChecker
     }
 
     private uint _generation = 1;
+
+#if DIESIS_V5
+    // The generation of the slots while an ordinary check runs on the main store, and zero
+    // while levels need not be declared or a scratch store is in use. No slot is ever
+    // written with zero, and no expression has the id zero that an empty slot has.
+    private uint _linkGeneration = 1;
+
+    // The bound of a run without any limit in the same case, and below every bound otherwise.
+    private long _stageLimit = TypeChecker.NoLimit;
+
+    // Called wherever one of the three values read here changes.
+    private void RefreshOrdinary()
+    {
+        bool ordinary = _checkDeclaredLevels && _scratchDepth == 0;
+        _linkGeneration = ordinary ? _generation : 0;
+        _stageLimit = ordinary ? TypeChecker.NoLimit : -1;
+    }
+#endif
 #if DIESIS_V5
     private readonly CallLink[] _links = LargePages.NewArray<CallLink>(131072);
 #else
@@ -1232,8 +1250,8 @@ internal sealed partial class ValueChecker
                         uint effSub = op.ArityOrFlags != 0 ? sub : ValueStore.EmptySub;
                         // The lookup takes the address of its answer, which
                         // must not pin the result of every operation to memory.
-                        uint c1 = store.EvalClosedPlus1(new ExprId(op.A), effSub);
-                        val = c1 != 0 ? c1 - 1 : Eval(new ExprId(op.A), ValueStore.EmptyEnv, effSub);
+                        uint c1 = store.KnownClosed(new ExprId(op.A), effSub);
+                        val = c1 != 0 ? c1 : Eval(new ExprId(op.A), ValueStore.EmptyEnv, effSub);
                         break;
                     }
                     case TeleOpKind.Lit:
@@ -2221,14 +2239,10 @@ internal sealed partial class ValueChecker
     private bool MatchesLeafDomain(uint operand, in TelescopeBinder binder, uint actual, uint sub)
     {
         ref readonly ValNode value = ref _store.Nodes[actual];
-        if (operand >= MonoDomain)
-            return value.Kind == ValKind.NeuConst && value.A == (operand ^ MonoDomain)
-                && value.B == ValueStore.EmptyLevelList;
-        if (value.Kind != ValKind.Sort) return false;
-        if (operand >= SortConstDomain)
-            return value.A == (operand ^ SortConstDomain);
-        if (operand >= SortParamDomain)
+        // Three in four are a sort at a parameter, or at its successor.
+        if (operand - SortParamDomain < SortConstDomain - SortParamDomain)
         {
+            if (value.Kind != ValKind.Sort) return false;
             if (sub == ValueStore.EmptySub)
                 return value.A == _a[binder.Domain].A;
             int pName = (int)(operand & SortPayloadMask);
@@ -2242,6 +2256,12 @@ internal sealed partial class ValueChecker
                 ? _lv.IsEarlySuccOf(new LevelId((int)value.A), ev) || IsSuccessor(value.A, ev)
                 : value.A == (uint)ev.Value;
         }
+        if (operand >= MonoDomain)
+            return value.Kind == ValKind.NeuConst && value.A == (operand ^ MonoDomain)
+                && value.B == ValueStore.EmptyLevelList;
+        if (value.Kind != ValKind.Sort) return false;
+        if (operand >= SortConstDomain)
+            return value.A == (operand ^ SortConstDomain);
         return MatchesSortLevel(value.A, new LevelId((int)(operand ^ SortDomain)), sub);
     }
 
@@ -2695,8 +2715,8 @@ internal sealed partial class ValueChecker
             case TelePatKind.Closed:
             {
                 uint effSub = p.Aux != 0 ? sub : ValueStore.EmptySub;
-                uint c1 = _store.EvalClosedPlus1(new ExprId(p.A), effSub);
-                uint expected = c1 != 0 ? c1 - 1 : Eval(new ExprId(p.A), ValueStore.EmptyEnv, effSub);
+                uint c1 = _store.KnownClosed(new ExprId(p.A), effSub);
+                uint expected = c1 != 0 ? c1 : Eval(new ExprId(p.A), ValueStore.EmptyEnv, effSub);
                 return actualVal == expected;
             }
             case TelePatKind.Arrow:
@@ -2829,13 +2849,14 @@ internal sealed partial class ValueChecker
         ref readonly ValNode head = ref Unsafe.Add(ref nodes, (nint)value.A);
         if (head.Kind != ValKind.NeuConst || head.A != p.C) return false;
         uint levels = head.B;
-        if ((p.Aux & TeleFlagMono) != 0)
-        {
-            if (levels != ValueStore.EmptyLevelList) return false;
-        }
-        else if (p.Extra != 0)
+        // Most heads have a level list, and one without levels never names a list.
+        if (p.Extra != 0)
         {
             if (EvalNonZeroList(p.Extra, (p.Aux & TeleFlagHasLevelParam) != 0 ? sub : ValueStore.EmptySub) != levels) return false;
+        }
+        else if ((p.Aux & TeleFlagMono) != 0)
+        {
+            if (levels != ValueStore.EmptyLevelList) return false;
         }
         else if (EvalPlanConstHead(p.A, p.Aux, sub) != value.A) return false;
 
@@ -2905,26 +2926,23 @@ internal sealed partial class ValueChecker
             if (value.Kind != ValKind.NeuApp || value.C != (uint)arity) return false;
             ref readonly ValNode head = ref Unsafe.Add(ref nodes, (nint)value.A);
             if (head.Kind != ValKind.NeuConst || head.A != p.C) return false;
-            if ((p.Aux & TeleFlagMono) != 0)
+            uint known;
+            if (p.Extra != 0)
+            {
+                uint levelSub = (p.Aux & TeleFlagHasLevelParam) != 0 ? sub : ValueStore.EmptySub;
+                if (levelSub == ValueStore.EmptySub ? !store.TryGetIdentLevelList(p.Extra, out known) : !store.TryGetLevelListSubst(levelSub, p.Extra, out known))
+                    return MatchPatRest(patIdx, actualVal, ref regEnd, count, sub, (int)waiting);
+                if (known != head.B) return false;
+            }
+            else if ((p.Aux & TeleFlagMono) != 0)
             {
                 if (head.B != ValueStore.EmptyLevelList) return false;
             }
             else
             {
-                uint levelSub = (p.Aux & TeleFlagHasLevelParam) != 0 ? sub : ValueStore.EmptySub;
-                uint known;
-                if (p.Extra == 0)
-                {
-                    if (!store.TryGetEvalConst(new ExprId(p.A), levelSub, out known))
-                        return MatchPatRest(patIdx, actualVal, ref regEnd, count, sub, (int)waiting);
-                    if (known != value.A) return false;
-                }
-                else
-                {
-                    if (levelSub == ValueStore.EmptySub ? !store.TryGetIdentLevelList(p.Extra, out known) : !store.TryGetLevelListSubst(levelSub, p.Extra, out known))
-                        return MatchPatRest(patIdx, actualVal, ref regEnd, count, sub, (int)waiting);
-                    if (known != head.B) return false;
-                }
+                if (!store.TryGetEvalConst(new ExprId(p.A), (p.Aux & TeleFlagHasLevelParam) != 0 ? sub : ValueStore.EmptySub, out known))
+                    return MatchPatRest(patIdx, actualVal, ref regEnd, count, sub, (int)waiting);
+                if (known != value.A) return false;
             }
             ref uint spine = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(store.SpinePool), (nint)value.B);
             nint childStart = (nint)p.B;
@@ -2987,13 +3005,13 @@ internal sealed partial class ValueChecker
                 ref readonly ValNode head = ref Unsafe.Add(ref nodes, (nint)value.A);
                 if (head.Kind != ValKind.NeuConst || head.A != p.C) return false;
                 uint levels = head.B;
-                if ((p.Aux & TeleFlagMono) != 0)
-                {
-                    if (levels != ValueStore.EmptyLevelList) return false;
-                }
-                else if (p.Extra != 0)
+                if (p.Extra != 0)
                 {
                     if (EvalNonZeroList(p.Extra, (p.Aux & TeleFlagHasLevelParam) != 0 ? sub : ValueStore.EmptySub) != levels) return false;
+                }
+                else if ((p.Aux & TeleFlagMono) != 0)
+                {
+                    if (levels != ValueStore.EmptyLevelList) return false;
                 }
                 else if (EvalPlanConstHead(p.A, p.Aux, sub) != value.A) return false;
                 ref uint spine = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(store.SpinePool), (nint)value.B);
@@ -3042,7 +3060,7 @@ internal sealed partial class ValueChecker
         uint sub)
     {
         ConstantInfo? info = FindConstant(new NameId((int)headName));
-        if (info is null || info.LevelParams.Length != _store.LevelListLen[headLevels])
+        if (info is null || !TakesLevels(info, headLevels))
             return false;
 
         bool isInductive = info.Kind == ConstantKind.Inductive && VisibleNotProof(info, arity);
@@ -3165,8 +3183,8 @@ internal sealed partial class ValueChecker
             case TelePatKind.Closed:
             {
                 uint effSub = p.Aux != 0 ? sub : ValueStore.EmptySub;
-                uint c1 = _store.EvalClosedPlus1(new ExprId(p.A), effSub);
-                return c1 != 0 ? c1 - 1 : Eval(new ExprId(p.A), ValueStore.EmptyEnv, effSub);
+                uint c1 = _store.KnownClosed(new ExprId(p.A), effSub);
+                return c1 != 0 ? c1 : Eval(new ExprId(p.A), ValueStore.EmptyEnv, effSub);
             }
             case TelePatKind.Arrow:
                 return _store.MkForallConst(EvalPatPart((int)p.A, revEnv, sub), EvalPatPart((int)p.B, revEnv, sub));
@@ -3845,7 +3863,7 @@ internal sealed partial class ValueChecker
         ReadOnlySpan<uint> registers)
     {
         ConstantInfo? info = FindConstant(new NameId((int)headName));
-        if (info is null || info.LevelParams.Length != _store.LevelListLen[headLevels])
+        if (info is null || !TakesLevels(info, headLevels))
             return false;
 
         bool isInductive = info.Kind == ConstantKind.Inductive && VisibleNotProof(info, arity);
@@ -4316,6 +4334,7 @@ internal sealed partial class ValueChecker
             _generation = 1;
         }
 #if DIESIS_V5
+        RefreshOrdinary();
         if (ReferenceEquals(_codeArena, _a))
         {
             if (_codeEpoch == _a.Epoch) return;
@@ -4458,8 +4477,7 @@ internal sealed partial class ValueChecker
         // only the proof that its levels are declared did. A mask with the
         // overflow bit names parameters it cannot list, so it proves nothing.
         if (check && sub == ValueStore.EmptySub
-            && slot.Generation == _generation && slot.Expr == head.Value
-            && _checkDeclaredLevels && _scratchDepth == 0
+            && slot.Expr == head.Value && slot.Generation == _linkGeneration
             && slot.Order < _visibleBelow
             && (slot.Parameters == parameters
                 || (slot.Proven & (UParamOverflowBit | ~_uparamMasks[parameters])) == 0))
@@ -4475,7 +4493,7 @@ internal sealed partial class ValueChecker
             if (_checkState is not null) CheckReadableOrder(order, node.A);
             return true;
         }
-        bool link = check && sub == ValueStore.EmptySub && _checkDeclaredLevels && _scratchDepth == 0;
+        bool link = check && sub == ValueStore.EmptySub && _linkGeneration != 0;
         bool linked = LinkTelescopeSlow(head, in node, sub, check, link, parameters, ref slot);
         teleIndex = _outTele;
         piSub = _outSub;

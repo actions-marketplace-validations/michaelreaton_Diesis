@@ -62,8 +62,8 @@ turns in a fixed order, so that a repeat gives the same count.
 
 | Workers | 1.7.0 | Now | Reduction |
 | --- | ---: | ---: | ---: |
-| One | 113.36 billion | 106.39 billion | 6.15% |
-| Eight, in turns | 107.40 billion | 100.98 billion | 5.98% |
+| One | 113.36 billion | 105.25 billion | 7.15% |
+| Eight, in turns | 107.40 billion | 99.98 billion | 6.91% |
 
 **Names of bound variables, 1.8%.** The kernel gives the copies of a term one number, so that work on one
 serves the others. Terms read from a file were copies only if the names written at their binders agreed too.
@@ -117,6 +117,15 @@ which holds when the wrapper is an abbreviation and the other type is not. The r
 
 **A repair, +0.004%.** If a declaration given in code brings a recursor that takes data out of a proof, every argument is
 compared from then on, as Lean does ([design.md](design.md)). No export of Lean 4.38 has one, so there it costs one test for each declaration.
+
+**Questions in their cheapest order, 1.07%.** A shortcut asks several questions before it applies. How often each combination of answers
+occurs was recorded over all of Mathlib, and the cheapest order was calculated from that. Eleven places now
+ask in that order. Prices do not know how a processor's registers are used: four
+orders that should have been cheaper were dearer when counted, and were left out. The larger part comes from fewer questions for the
+same answers: one field now says at once whether a kept link may be used, and one bound says whether a constant may be read. Values are
+kept without the 1 that marked them as known. The number of levels of a constant is no longer counted during a check, because the check
+of the term has counted it; questions from outside, whose terms nobody checked, still count it. With eight workers in turns it is 0.98%.
+The repair below now costs 0.005%. Time was not measured.
 
 **A second repair, +0.07%.** Five short ways could call two proofs equal because both come to one value. Lean compares the types of
 two proofs first and leaves it at that, so with the rules up to 4.37 the types are now compared there too ([design.md](design.md)).

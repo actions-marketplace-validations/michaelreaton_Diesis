@@ -11,6 +11,17 @@ namespace Diesis;
 internal sealed partial class ValueChecker
 {
     private bool _checkDeclaredLevels = true;
+
+    private bool CheckDeclaredLevels
+    {
+        set
+        {
+            _checkDeclaredLevels = value;
+#if DIESIS_V5
+            RefreshOrdinary();
+#endif
+        }
+    }
     private bool _lastWasDirect;
     private int _lastEnvCount = -1;
     private int _lastLocalCount = -1;
@@ -95,6 +106,7 @@ internal sealed partial class ValueChecker
         _visibleBelow = visibleBelow;
         _lookupsFrom++;
         _checkState = checkState;
+        RefreshPlainBelow();
         _readableState = readableState;
         _cancellation = cancellation;
         _resourceBudget = resourceBudget;
@@ -117,7 +129,7 @@ internal sealed partial class ValueChecker
         _subtreeMaxOrder = -1;
         _currentLevelParams = [];
         _currentUParamSetId = 0;
-        _checkDeclaredLevels = false;
+        CheckDeclaredLevels = false;
 
         _nat = nat;
         _str = str;
@@ -215,7 +227,7 @@ internal sealed partial class ValueChecker
             fuel = _fuel;
             _owner.EarlyStepsSpent = _earlyStepsSpent;
             _proofArgumentsMasked = outerMask;
-            _checkDeclaredLevels = true;
+            CheckDeclaredLevels = true;
             _eagerReduce = false;
             _earlyDeadline = long.MaxValue;
             _depth = 0;
@@ -261,7 +273,7 @@ internal sealed partial class ValueChecker
             fuel = _fuel;
             _owner.EarlyStepsSpent = _earlyStepsSpent;
             _proofArgumentsMasked = outerMask;
-            _checkDeclaredLevels = true;
+            CheckDeclaredLevels = true;
             _eagerReduce = false;
             _earlyDeadline = long.MaxValue;
             _depth = 0;
@@ -310,7 +322,7 @@ internal sealed partial class ValueChecker
             fuel = _fuel;
             _owner.EarlyStepsSpent = _earlyStepsSpent;
             _proofArgumentsMasked = outerMask;
-            _checkDeclaredLevels = true;
+            CheckDeclaredLevels = true;
             _eagerReduce = false;
             _earlyDeadline = long.MaxValue;
             _depth = 0;

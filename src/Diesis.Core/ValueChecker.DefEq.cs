@@ -206,22 +206,22 @@ internal sealed partial class ValueChecker
             nodesBase0 = ref MemoryMarshal.GetArrayDataReference(_store.Nodes);
             ref readonly ValNode first = ref Unsafe.Add(ref nodesBase0, (nuint)t);
             ref readonly ValNode second = ref Unsafe.Add(ref nodesBase0, (nuint)s);
-            uint known = first.Memo.WhnfPlus1;
-            if (known != 0 && known == second.Memo.WhnfPlus1)
+            uint known = first.Memo.Whnf;
+            if (known != 0 && known == second.Memo.Whnf)
             {
                 Verdict met = EqualBelow(t, s);
-                if (met != Verdict.Unknown) return met == Verdict.Equal;
+                if (Settles(met)) return met == Verdict.Equal;
             }
             if (first.Kind == ValKind.NeuProj && second.Kind == ValKind.NeuProj && first.A == second.A && first.B == second.B
                 && ArgumentsEqualWithinSteps(t, s, null)) return true;
             return IsDefEqBodyTail(t, s, null);
         }
 
-        uint wt = left.Memo.WhnfPlus1;
-        if (wt != 0 && wt == right.Memo.WhnfPlus1)
+        uint wt = left.Memo.Whnf;
+        if (wt != 0 && wt == right.Memo.Whnf)
         {
             Verdict met = EqualBelow(t, s);
-            if (met != Verdict.Unknown) return met == Verdict.Equal;
+            if (Settles(met)) return met == Verdict.Equal;
             // Read again, for the question can have moved the values.
             nodesBase0 = ref MemoryMarshal.GetArrayDataReference(_store.Nodes);
             left = ref Unsafe.Add(ref nodesBase0, (nuint)t);
@@ -232,8 +232,8 @@ internal sealed partial class ValueChecker
         if (quick != Verdict.Unknown) return quick == Verdict.Equal;
         if (LeanProfile.Renovated && _nat is { Pow.IsNone: false }
             && (PowerExceedsLiteral(t, s) || PowerExceedsLiteral(s, t))) return false;
-        uint wt = _store.Memos[t].WhnfPlus1;
-        if (wt != 0 && wt == _store.Memos[s].WhnfPlus1) return true;
+        uint wt = _store.Memos[t].Whnf;
+        if (wt != 0 && wt == _store.Memos[s].Whnf) return true;
 #endif
 
 #if DIESIS_V3
@@ -257,11 +257,8 @@ internal sealed partial class ValueChecker
                 ConstantInfo? info = FindConstant(new NameId((int)head.A));
                 if (info is not null)
                 {
-                    if (info.LevelParams.Length == _store.LevelListLen[head.B])
+                    if (TakesLevels(info, head.B))
                     {
-                        if (info.Kind is ConstantKind.Inductive or ConstantKind.Constructor or ConstantKind.Axiom
-                            && VisibleNotProof(info, (int)left.C))
-                            return CompareRigidSpines(t, s, info, firstDiff);
                         if (info.IsDeltaCandidate)
                         {
                             // Only reuse the actual result of unfolding each application.
@@ -271,11 +268,14 @@ internal sealed partial class ValueChecker
                             if (delta >= 2 && delta == right.Memo.DeltaOrDomain)
                             {
                                 Verdict met = EqualBelow(t, s);
-                                if (met != Verdict.Unknown) return met == Verdict.Equal;
+                                if (Settles(met)) return met == Verdict.Equal;
                             }
                             if (ArgumentsEqualWithinSteps(t, s, info, firstDiff)) return true;
                             return IsDefEqBodyTail(t, s, info);
                         }
+                        if (info.Kind is ConstantKind.Inductive or ConstantKind.Constructor or ConstantKind.Axiom
+                            && VisibleNotProof(info, (int)left.C))
+                            return CompareRigidSpines(t, s, info, firstDiff);
                     }
                     if (info.Kind == ConstantKind.Recursor)
                     {
@@ -394,20 +394,21 @@ internal sealed partial class ValueChecker
             chainLeft = StartsChain(t, ref leftInfo);
             chainRight = StartsChain(s, ref rightInfo);
             // Both heads are known here at no cost. One recursor among them is rare.
-            if (leftInfo is not null && rightInfo is not null
-                && (leftInfo.Kind == ConstantKind.Recursor) != (rightInfo.Kind == ConstantKind.Recursor)
-                && UnfoldsToRecursor(t, s, leftInfo, rightInfo) && EqualBelow(t, s) is var unfolded and not Verdict.Unknown)
-                return unfolded == Verdict.Equal;
-            if (leftInfo is not null && rightInfo is not null && !ReferenceEquals(leftInfo, rightInfo)
-                && ((!chainLeft && WrittenWith(t, leftInfo, rightInfo)) || (!chainRight && WrittenWith(s, rightInfo, leftInfo)))
-                && MeetsAfterOneStep(t, s, leftInfo, rightInfo, chainLeft))
-                return true;
+            if (leftInfo is not null && rightInfo is not null && !ReferenceEquals(leftInfo, rightInfo))
+            {
+                if ((leftInfo.Kind == ConstantKind.Recursor) != (rightInfo.Kind == ConstantKind.Recursor)
+                    && UnfoldsToRecursor(t, s, leftInfo, rightInfo) && EqualBelow(t, s) is var unfolded && Settles(unfolded))
+                    return unfolded == Verdict.Equal;
+                if (((!chainLeft && WrittenWith(t, leftInfo, rightInfo)) || (!chainRight && WrittenWith(s, rightInfo, leftInfo)))
+                    && MeetsAfterOneStep(t, s, leftInfo, rightInfo, chainLeft))
+                    return true;
+            }
             if ((chainLeft | chainRight)
                 && (!chainLeft || leftInfo is { Kind: ConstantKind.Definition })
                 && (!chainRight || rightInfo is { Kind: ConstantKind.Definition }))
             {
                 Verdict met = CompareChainEnds(t, s, chainLeft, chainRight, leftInfo, rightInfo);
-                if (met == Verdict.Equal && EqualBelow(t, s) is var ends and not Verdict.Unknown) return ends == Verdict.Equal;
+                if (met == Verdict.Equal && EqualBelow(t, s) is var ends && Settles(ends)) return ends == Verdict.Equal;
                 follow = met == Verdict.Unknown;
                 chainLeft = chainRight = false;
             }
@@ -415,7 +416,7 @@ internal sealed partial class ValueChecker
         else if (leftKind == ValKind.NeuApp && rightKind == ValKind.NeuApp && left.A != right.A
             && HeadConstant(left.A) is { } leftHead && HeadConstant(right.A) is { } rightHead
             && (leftHead.Kind == ConstantKind.Recursor) != (rightHead.Kind == ConstantKind.Recursor)
-            && UnfoldsToRecursor(t, s, leftHead, rightHead) && EqualBelow(t, s) is var unfolded and not Verdict.Unknown)
+            && UnfoldsToRecursor(t, s, leftHead, rightHead) && EqualBelow(t, s) is var unfolded && Settles(unfolded))
             return unfolded == Verdict.Equal;
 #endif
         if (LeanProfile.EarlyProofIrrelevance)
@@ -427,10 +428,15 @@ internal sealed partial class ValueChecker
             bool skipProofCheck = knownSameDelta is not null
                 ? ConstAppStaticallyNotProofWithInfo(knownSameDelta, in left)
                     || ConstAppStaticallyNotProofWithInfo(knownSameDelta, in right)
-                : (leftKind <= ValKind.ForallLam && leftKind != ValKind.Lam)
-                    || (rightKind <= ValKind.ForallLam && rightKind != ValKind.Lam)
-                    || (leftInfo is not null ? ConstAppStaticallyNotProofWithInfo(leftInfo, in left) : StaticallyNotProof(t, out _))
-                    || (rightInfo is not null ? ConstAppStaticallyNotProofWithInfo(rightInfo, in right) : StaticallyNotProof(s, out _));
+                // What has a declaration at its head is a call, so its kind says nothing more.
+                : leftInfo is not null
+                    ? ConstAppStaticallyNotProofWithInfo(leftInfo, in left)
+                        || (rightInfo is not null ? ConstAppStaticallyNotProofWithInfo(rightInfo, in right)
+                            : (rightKind <= ValKind.ForallLam && rightKind != ValKind.Lam) || StaticallyNotProof(s, out _))
+                    : (leftKind <= ValKind.ForallLam && leftKind != ValKind.Lam)
+                        || (rightKind <= ValKind.ForallLam && rightKind != ValKind.Lam)
+                        || StaticallyNotProof(t, out _)
+                        || (rightInfo is not null ? ConstAppStaticallyNotProofWithInfo(rightInfo, in right) : StaticallyNotProof(s, out _));
             if (!skipProofCheck)
             {
                 Verdict early = CompareProofTypes(t, s);
@@ -464,8 +470,8 @@ internal sealed partial class ValueChecker
             if (!_absentRead)
             {
                 ref ValNode nodesBase = ref MemoryMarshal.GetArrayDataReference(_store.Nodes);
-                Unsafe.Add(ref nodesBase, (nuint)t).Memo.WhnfCorePlus1 = t + 1;
-                Unsafe.Add(ref nodesBase, (nuint)s).Memo.WhnfCorePlus1 = s + 1;
+                Unsafe.Add(ref nodesBase, (nuint)t).Memo.WhnfCore = t;
+                Unsafe.Add(ref nodesBase, (nuint)s).Memo.WhnfCore = s;
             }
         }
         else
@@ -569,8 +575,8 @@ internal sealed partial class ValueChecker
     {
         if (!_absentRead)
         {
-            _store.Memos[t].WhnfCorePlus1 = t + 1;
-            _store.Memos[s].WhnfCorePlus1 = s + 1;
+            _store.Memos[t].WhnfCore = t;
+            _store.Memos[s].WhnfCore = s;
         }
         return CompareStuck(t, s);
     }
@@ -587,8 +593,8 @@ internal sealed partial class ValueChecker
         ref ValNode right = ref _store.Nodes[s];
         if (!_absentRead)
         {
-            left.Memo.WhnfCorePlus1 = t + 1;
-            right.Memo.WhnfCorePlus1 = s + 1;
+            left.Memo.WhnfCore = t;
+            right.Memo.WhnfCore = s;
         }
         ulong mask = family is not null && _proofArgumentsMasked ? VisibleProofMask(family) : 0;
         int count = (int)left.C;
@@ -612,6 +618,37 @@ internal sealed partial class ValueChecker
     // first unresolved entry before we reach it, so probe it again here.
     [MethodImpl(NativeCode.Inline)]
     private bool CompareDefinitionSpines(uint t, uint s, ConstantInfo info, int start)
+    {
+        // With the rules of 4.38, proofs go uncompared only where types chain. Then no question is left for
+        // the end, so nothing has to be kept for one over the calls below.
+        if (!LeanProfile.Renovated || !_proofArgumentsMasked) return CompareDefinitionSpinesAsking(t, s, info, start);
+        ref ValNode nodesBase = ref MemoryMarshal.GetArrayDataReference(_store.Nodes);
+        ref readonly ValNode left = ref Unsafe.Add(ref nodesBase, (nuint)t);
+        ref readonly ValNode right = ref Unsafe.Add(ref nodesBase, (nuint)s);
+        uint leftStart = left.B;
+        uint rightStart = right.B;
+        uint[] args = _store.SpinePool;
+        ref uint poolBase = ref MemoryMarshal.GetArrayDataReference(args);
+        int count = (int)left.C;
+        ulong mask = VisibleProofMask(info);
+        // Nor what a projection function does not read, if the call has all it takes to unfold.
+        ProjectionCode projection = ProjectionOf(info);
+        if (count >= projection.Arity) mask |= projection.Unread;
+        for (int pos = count - 1; pos >= start; pos--)
+        {
+            uint x = Unsafe.Add(ref poolBase, (nint)(leftStart + (uint)pos));
+            uint y = Unsafe.Add(ref poolBase, (nint)(rightStart + (uint)pos));
+            if (x == y) continue;
+            if (pos < 64 && ((mask >> pos) & 1) != 0)
+                ProofArgumentsNotCompared++;
+            else if (!IsDefEq(x, y)) return false;
+        }
+        return true;
+    }
+
+    // The same where two proofs may come to one value and still have types that are not found equal.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool CompareDefinitionSpinesAsking(uint t, uint s, ConstantInfo info, int start)
     {
         ref ValNode nodesBase = ref MemoryMarshal.GetArrayDataReference(_store.Nodes);
         ref readonly ValNode left = ref Unsafe.Add(ref nodesBase, (nuint)t);
@@ -641,10 +678,11 @@ internal sealed partial class ValueChecker
     // Whether two types that both equal a third can fail to be found equal themselves. That takes a recursor from
     // a proof into data, which the rules up to 4.37 grant and those of 4.38 only outside a file (Env.LooksIntoProofs).
     // Where types chain, two proofs that come to one value have types that are found equal, and nothing need be asked.
+    // Proof arguments go uncompared only where no recursor does so (TypeChecker.LeavesProofsUncompared).
     private bool TypesNeedNotChain
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        get => !LeanProfile.Renovated || _env.LooksIntoProofs;
+        get => !LeanProfile.Renovated || (!_proofArgumentsMasked && _env.LooksIntoProofs);
     }
 
     // Two calls of a projection function agree but for parameters that it does not read. Lean unfolds both without
@@ -715,7 +753,7 @@ internal sealed partial class ValueChecker
         ref ValNode nodesBase = ref MemoryMarshal.GetArrayDataReference(_store.Nodes);
         ref readonly ValNode app = ref Unsafe.Add(ref nodesBase, (nuint)call);
         ref readonly ValNode head = ref Unsafe.Add(ref nodesBase, (nuint)app.A);
-        if (!info.IsDeltaCandidate || _store.LevelListLen[head.B] != info.LevelParams.Length) return false;
+        if (!info.IsDeltaCandidate || !TakesLevels(info, head.B)) return false;
 
         int applied = System.Threading.Volatile.Read(ref info.AppliedBelowBinders), binders = info.BindersAbove;
         if (applied == 0) applied = FindAppliedBelowBinders(info, out binders);
@@ -731,11 +769,16 @@ internal sealed partial class ValueChecker
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private bool WrittenWith(uint call, ConstantInfo info, ConstantInfo other)
     {
-        if (info.Kind != ConstantKind.Definition || other.Kind == ConstantKind.Recursor) return false;
-        // Mostly another constant stands there, which one number shows.
+        // Mostly another constant stands there, which one number shows. The number is zero
+        // until someone asks, and zero is also the name without parts, which gets no rule.
         int applied = System.Threading.Volatile.Read(ref info.AppliedBelowBinders), binders = info.BindersAbove;
-        if (applied == 0) applied = FindAppliedBelowBinders(info, out binders);
-        if (applied != other.Name.Value) return false;
+        if (applied != other.Name.Value)
+        {
+            if (applied != 0 || info.Kind != ConstantKind.Definition) return false;
+            applied = FindAppliedBelowBinders(info, out binders);
+            if (applied != other.Name.Value) return false;
+        }
+        if (applied == 0 || info.Kind != ConstantKind.Definition || other.Kind == ConstantKind.Recursor) return false;
         ref readonly ValNode app = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_store.Nodes), (nuint)call);
         // With fewer arguments the call is still a function.
         return app.Kind == ValKind.NeuApp && (uint)binders <= Math.Min(app.C, MostBindersOfCall);
@@ -782,7 +825,7 @@ internal sealed partial class ValueChecker
         // Two proofs are equal by their types, whatever their arguments cost.
         if (!ConstAppStaticallyNotProofWithInfo(info, in app)) return false;
         uint levels = _store.Nodes[app.A].B, delta = app.Memo.DeltaOrDomain;
-        if (delta == 1 || _store.LevelListLen[levels] != info.LevelParams.Length) return false;
+        if (delta == 1 || !TakesLevels(info, levels)) return false;
         Burn();
         uint step = delta >= 2 ? delta - 2 : UnfoldVisible(call, info, levels, (int)app.B, (int)app.C);
         _followDepth++;
@@ -1575,6 +1618,9 @@ internal sealed partial class ValueChecker
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private Verdict EqualBelow(uint t, uint s) => TypesNeedNotChain ? EqualByTypes(t, s) : Verdict.Equal;
 
+    // With the types compared first, that answer always settles the pair.
+    private static bool Settles(Verdict verdict) => LeanProfile.EarlyProofIrrelevance || verdict != Verdict.Unknown;
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     private Verdict EqualByTypes(uint t, uint s)
     {
@@ -1603,10 +1649,10 @@ internal sealed partial class ValueChecker
             return Verdict.Unknown;
 #endif
 #if DIESIS_V5
-        uint tc = _store.Nodes[t].Memo.TypePlus1;
-        if (tc != 0 && TypeValIsStaticallyNotProp(tc - 1)) return Verdict.Unknown;
-        uint sc = _store.Nodes[s].Memo.TypePlus1;
-        if (sc != 0 && TypeValIsStaticallyNotProp(sc - 1)) return Verdict.Unknown;
+        uint tc = _store.Nodes[t].Memo.Type;
+        if (tc != 0 && TypeValIsStaticallyNotProp(tc)) return Verdict.Unknown;
+        uint sc = _store.Nodes[s].Memo.Type;
+        if (sc != 0 && TypeValIsStaticallyNotProp(sc)) return Verdict.Unknown;
 #endif
 
         ProofIrrelevanceChecks++;
@@ -1614,7 +1660,7 @@ internal sealed partial class ValueChecker
         uint tType;
 #if DIESIS_V5
         if (tc != 0)
-            tType = tc - 1; // Already checked above.
+            tType = tc; // Already checked above.
         else
         {
             try { tType = TypeOf(t); }
@@ -1630,7 +1676,7 @@ internal sealed partial class ValueChecker
         uint sType;
 #if DIESIS_V5
         if (sc != 0)
-            sType = sc - 1;
+            sType = sc;
         else
 #endif
         try { sType = TypeOf(s); }
@@ -1649,12 +1695,12 @@ internal sealed partial class ValueChecker
     {
         ref ValNode nodesBase = ref MemoryMarshal.GetArrayDataReference(_store.Nodes);
         ref readonly ValNode n = ref Unsafe.Add(ref nodesBase, (nuint)val);
-        if (n.Kind == ValKind.NeuProj) return true;
-        if (n.Kind != ValKind.NeuApp) return false;
+        if (n.Kind != ValKind.NeuApp) return n.Kind == ValKind.NeuProj;
         ref readonly ValNode head = ref Unsafe.Add(ref nodesBase, (nuint)n.A);
         if (head.Kind != ValKind.NeuConst) return head.Kind == ValKind.NeuProj;
         info ??= FindConstant(new NameId((int)head.A));
-        return info is not null && info.IsDeltaCandidate && (uint)ProjectionOf(info).Arity - 1 < n.C;
+        // What is not a definition projects nothing, so its arity here is zero.
+        return info is not null && (uint)ProjectionOf(info).Arity - 1 < n.C;
     }
 
     // Whether the value is a call of a definition that projects one argument.
@@ -1793,7 +1839,7 @@ internal sealed partial class ValueChecker
             if (call.Kind != ValKind.NeuApp) return value;
             ref readonly ValNode head = ref _store.Nodes[call.A];
             if (head.Kind != ValKind.NeuConst || FindConstant(new NameId((int)head.A)) is not { IsDeltaCandidate: true } info
-                || _store.LevelListLen[head.B] != info.LevelParams.Length)
+                || !TakesLevels(info, head.B))
                 return value;
             ProjectionCode code = ProjectionOf(info);
             // With fewer arguments the function is not a projection yet, with more it is one of a chain already followed.
@@ -1856,23 +1902,25 @@ internal sealed partial class ValueChecker
         {
             ref ValNode nodesBase = ref MemoryMarshal.GetArrayDataReference(store.Nodes);
             ref readonly ValNode n = ref Unsafe.Add(ref nodesBase, (nuint)val);
-            if ((n.Kind != ValKind.NeuApp && n.Kind != ValKind.NeuProj) || val == wanted || val == other) break;
-            ref readonly ValNode head = ref Unsafe.Add(ref nodesBase, (nuint)n.A);
-            if (n.Kind == ValKind.NeuProj || head.Kind == ValKind.NeuProj)
+            if (val == wanted || val == other) break;
+            if (n.Kind != ValKind.NeuApp)
             {
-                uint read = WhnfCore(val, cheapProj: false);
-                if (read == val) break;
-                val = read;
-                info = null;
-                continue;
+                if (n.Kind != ValKind.NeuProj) break;
+                goto Read;
             }
-            if (head.Kind != ValKind.NeuConst) break;
+            ref readonly ValNode head = ref Unsafe.Add(ref nodesBase, (nuint)n.A);
+            if (head.Kind != ValKind.NeuConst)
+            {
+                if (head.Kind != ValKind.NeuProj) break;
+                goto Read;
+            }
             info ??= FindConstant(new NameId((int)head.A));
-            if (info is null || !info.IsDeltaCandidate || store.LevelListLen[head.B] != info.LevelParams.Length) break;
+            if (info is null || !TakesLevels(info, head.B)) break;
             int start = (int)n.B, rest = (int)n.C;
             ProjectionCode code = ProjectionOf(info);
             int arity = code.Arity;
-            if (arity == 0 || arity > rest) break;
+            // Zero for all that is not a definition which only projects.
+            if ((uint)arity - 1 >= (uint)rest) break;
             info = null;
             uint known = n.Memo.DeltaOrDomain;
             if (known >= 2)
@@ -1897,6 +1945,13 @@ internal sealed partial class ValueChecker
             if (!ReadField(source, structure, index, out uint field))
                 field = store.MkProj(structure, index, source);
             val = rest == 0 ? field : ApplySpineFromPool(field, start, rest);
+            continue;
+
+        Read:
+            uint read = WhnfCore(val, cheapProj: false);
+            if (read == val) break;
+            val = read;
+            info = null;
         }
         // Every reader of this memo may continue from any later reduct. Only the
         // unfolding loop needs the single step, and it takes that step afresh.
@@ -2071,7 +2126,7 @@ internal sealed partial class ValueChecker
         foreach (uint operand in _store.SpinePool.AsSpan(start, count))
         {
             ref readonly ValNode n = ref _store.Nodes[operand];
-            if (n.Kind is ValKind.NeuApp or ValKind.NeuConst or ValKind.NeuProj && n.Memo.WhnfPlus1 == 0) return true;
+            if (n.Kind is ValKind.NeuApp or ValKind.NeuConst or ValKind.NeuProj && n.Memo.Whnf == 0) return true;
         }
         return false;
     }
@@ -2156,7 +2211,6 @@ internal sealed partial class ValueChecker
             Verdict step = LazyDeltaReductionStepCore(ref tn, ref sn, dt, ds, offsets: true, out DeltaTargets next);
             if (step != Verdict.Unknown) return step;
             if (tn == sn) return Verdict.Equal;
-            if (tn == prevT && sn == prevS) return Verdict.Unknown;
 
             nodesBase = ref MemoryMarshal.GetArrayDataReference(_store.Nodes);
             ref readonly ValNode ntn = ref Unsafe.Add(ref nodesBase, (nuint)tn);
@@ -2167,8 +2221,8 @@ internal sealed partial class ValueChecker
                 Verdict quick = QuickIsDefEq(tn, sn);
                 if (quick != Verdict.Unknown) return quick;
             }
-            uint wt = ntn.Memo.WhnfPlus1;
-            if (wt != 0 && wt == nsn.Memo.WhnfPlus1) return Verdict.Equal;
+            uint wt = ntn.Memo.Whnf;
+            if (wt != 0 && wt == nsn.Memo.Whnf) return Verdict.Equal;
 
             if (ntn.Kind == ValKind.NeuApp && nsn.Kind == ValKind.NeuApp
                 && ntn.A == nsn.A && ntn.C == nsn.C)
@@ -2184,11 +2238,12 @@ internal sealed partial class ValueChecker
                 if (head.Kind == ValKind.NeuConst
                     && FindConstant(new NameId((int)head.A)) is
                         { Kind: ConstantKind.Inductive or ConstantKind.Constructor or ConstantKind.Axiom } rigid
-                    && rigid.LevelParams.Length == _store.LevelListLen[head.B]
+                    && TakesLevels(rigid, head.B)
                     && VisibleNotProof(rigid, (int)ntn.C))
                     return Decided(CompareRigidSpines(tn, sn, rigid, firstDiff));
             }
 
+            if (tn == prevT && sn == prevS) return Verdict.Unknown;
             bool chain = false;
             if (tn != prevT)
             {
@@ -2472,12 +2527,8 @@ internal sealed partial class ValueChecker
         ref ValNode nodesBase = ref MemoryMarshal.GetArrayDataReference(_store.Nodes);
         ref readonly ValNode n = ref Unsafe.Add(ref nodesBase, (nint)val);
         ref readonly ValNode hn = ref n;
-        if (n.Kind != ValKind.NeuConst)
-        {
-            if (n.Kind != ValKind.NeuApp) return null;
-            hn = ref Unsafe.Add(ref nodesBase, (nint)n.A);
-            if (hn.Kind != ValKind.NeuConst) return null;
-        }
+        if (n.Kind == ValKind.NeuApp) hn = ref Unsafe.Add(ref nodesBase, (nint)n.A);
+        if (hn.Kind != ValKind.NeuConst) return null;
 
         ConstantInfo? info = FindConstant(new NameId((int)hn.A));
         if (info is null || !info.IsDeltaCandidate) return null;
@@ -2926,13 +2977,13 @@ internal sealed partial class ValueChecker
         NameId otherConst = targetConst == _nat!.BoolTrue ? _nat.BoolFalse : _nat.BoolTrue;
         if (IsConstVal(term, otherConst)) return false;
 
-        uint cachedWhnf = _store.Memos[term].WhnfPlus1;
+        uint cachedWhnf = _store.Memos[term].Whnf;
         if (cachedWhnf != 0)
-            return IsConstVal(cachedWhnf - 1, targetConst);
+            return IsConstVal(cachedWhnf, targetConst);
 
         if (TryReduceNatOp(term, out uint natRed))
         {
-            if (!_absentRead) _store.Memos[term].WhnfPlus1 = natRed + 1;
+            if (!_absentRead) _store.Memos[term].Whnf = natRed;
             return IsConstVal(natRed, targetConst);
         }
 
@@ -2949,7 +3000,7 @@ internal sealed partial class ValueChecker
 
         if (TryWhnfClosedIsConst(term, targetConst, out bool matches))
         {
-            if (matches && !_absentRead) _store.Memos[term].WhnfPlus1 = constVal + 1;
+            if (matches && !_absentRead) _store.Memos[term].Whnf = constVal;
 #if DIESIS_V5
             // Only the values decide that the two differ, so that a comparison that ends
             // within its limit has the same answer as one without.
@@ -3201,7 +3252,7 @@ internal sealed partial class ValueChecker
                 if (info.Kind is ConstantKind.Constructor or ConstantKind.Axiom or ConstantKind.Inductive or ConstantKind.Opaque)
                     return true;
                 if (info.Kind is ConstantKind.Recursor or ConstantKind.Quot)
-                    return n.Memo.WhnfCorePlus1 == val + 1 || n.Memo.WhnfPlus1 == val + 1;
+                    return n.Memo.WhnfCore == val || n.Memo.Whnf == val;
                 return false;
 #else
                 if (hn.Kind != ValKind.NeuConst) return false;

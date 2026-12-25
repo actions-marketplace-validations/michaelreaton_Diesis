@@ -74,6 +74,7 @@ public sealed class ConstantInfo
         LevelParams = levelParams;
         Type = type;
         Value = value;
+        IsDeltaCandidate = value.HasValue && kind is ConstantKind.Definition or ConstantKind.Theorem;
         Reducibility = reducibility;
         Height = height;
     }
@@ -144,11 +145,7 @@ public sealed class ConstantInfo
     internal bool ProofArgumentsKnown;
 #endif
 
-    public bool IsDeltaCandidate
-    {
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        get => Value.HasValue && Kind is ConstantKind.Definition or ConstantKind.Theorem;
-    }
+    public bool IsDeltaCandidate { get; }
 
     /// <summary>
     /// Whether this constant is an assumption rather than a construction: an axiom, or one of

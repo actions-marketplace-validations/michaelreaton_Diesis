@@ -71,7 +71,7 @@ public sealed class WhnfWholeChainMemoTests
         ValueStore store = vc.StoreForTesting;
         uint end = Const(vc, f, "P");
         for (int i = 1; i <= 40; i++)
-            Assert.Equal(end + 1, store.Memos[Const(vc, f, "d" + i)].WhnfPlus1);
+            Assert.Equal(end, store.Memos[Const(vc, f, "d" + i)].Whnf);
     }
 
     [Fact]
@@ -125,12 +125,12 @@ public sealed class WhnfWholeChainMemoTests
         ValueStore store = vc.StoreForTesting;
         uint p = Const(vc, f, "P");
         uint bt = Const(vc, f, "bt");
-        Assert.Equal(p + 1, store.Memos[Const(vc, f, "a1")].WhnfPlus1);
+        Assert.Equal(p, store.Memos[Const(vc, f, "a1")].Whnf);
         for (int i = 1; i <= 8; i++)
         {
             // The outer chain's values end in P, the nested chain's in bt.
-            Assert.Equal(p + 1, store.Memos[Const(vc, f, "s" + i)].WhnfPlus1);
-            Assert.Equal(bt + 1, store.Memos[Const(vc, f, "m" + i)].WhnfPlus1);
+            Assert.Equal(p, store.Memos[Const(vc, f, "s" + i)].Whnf);
+            Assert.Equal(bt, store.Memos[Const(vc, f, "m" + i)].Whnf);
         }
     }
 
@@ -154,14 +154,14 @@ public sealed class WhnfWholeChainMemoTests
         uint q = Const(vc, f, "Q");
         for (int i = 1; i <= 40; i++)
         {
-            uint memo = store.Memos[Const(vc, f, "d" + i)].WhnfPlus1;
-            Assert.NotEqual(q + 1, memo);
+            uint memo = store.Memos[Const(vc, f, "d" + i)].Whnf;
+            Assert.NotEqual(q, memo);
         }
 
         Assert.Equal(f.C("P"), Whnf(vc, f.C("d40")));
         uint p = Const(vc, f, "P");
         for (int i = 1; i <= 40; i++)
-            Assert.Equal(p + 1, store.Memos[Const(vc, f, "d" + i)].WhnfPlus1);
+            Assert.Equal(p, store.Memos[Const(vc, f, "d" + i)].Whnf);
     }
 
     [Fact]
@@ -182,9 +182,9 @@ public sealed class WhnfWholeChainMemoTests
         int kept = 0;
         for (int i = 1; i <= length; i++)
         {
-            uint memo = store.Memos[Const(vc, f, "d" + i)].WhnfPlus1;
+            uint memo = store.Memos[Const(vc, f, "d" + i)].Whnf;
             if (memo == 0) continue;
-            Assert.Equal(end + 1, memo);
+            Assert.Equal(end, memo);
             kept++;
         }
         Assert.True(kept >= probe.ChainCapacityForTesting);

@@ -252,9 +252,9 @@ public sealed class Round33EvaluationTests
 
         // The node loses its value. The entry still leads to it, and the value comes back.
         int own = (int)F("Closure").GetValue(slots.GetValue(At(term))!)!;
-        rig.Store.Graph[own].ValuePlusOne = 0;
+        rig.Store.Graph[own].Value = 0;
         Assert.Equal(expected, rig.Eval(term, env, 0));
-        Assert.Equal(expected + 1, rig.Store.Graph[own].ValuePlusOne);
+        Assert.Equal(expected, rig.Store.Graph[own].Value);
     }
 
     // A function is known by the values it reads, and by all of them. The far variable is

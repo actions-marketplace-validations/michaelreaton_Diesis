@@ -402,9 +402,9 @@ public sealed class Round31FieldReadTests
             return (uint)args[3]!;
         }
         uint x = Read(0);
-        Assert.Equal(0u, store.Memos[value].WhnfPlus1);
+        Assert.Equal(0u, store.Memos[value].Whnf);
         uint y = Read(1);
-        Assert.NotEqual(0u, store.Memos[value].WhnfPlus1);
+        Assert.NotEqual(0u, store.Memos[value].Whnf);
         Assert.NotEqual(x, y);
         Assert.Equal(x, Read(0));
         Assert.Equal(y, Read(1));
@@ -424,9 +424,9 @@ public sealed class Round31FieldReadTests
         uint record = store.MkApp(store.MkConst(f.N("firstR"), ValueStore.EmptyLevelList), [alias, alias]);
         object?[] args = [record, f.N("R"), 0u, null];
         Assert.False((bool)typeof(ValueChecker).GetMethod("ReadField", Hidden)!.Invoke(f.Values, args)!);
-        uint kept = store.Memos[record].WhnfPlus1;
+        uint kept = store.Memos[record].Whnf;
         Assert.NotEqual(0u, kept);
-        ValNode stuck = store.Nodes[kept - 1];
+        ValNode stuck = store.Nodes[kept];
         Assert.Equal(ValKind.NeuProj, stuck.Kind);
         Assert.Equal((uint)f.N("W").Value, stuck.A);
         Assert.Equal(1u, stuck.B);

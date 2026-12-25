@@ -72,14 +72,14 @@ public sealed class WhnfChainMemoTests
 
         ValueStore store = vc.StoreForTesting;
         uint end = Const(vc, f, "P");
-        Assert.Equal(end + 1, store.Memos[Const(vc, f, "d6")].WhnfPlus1);
+        Assert.Equal(end, store.Memos[Const(vc, f, "d6")].Whnf);
         // Values met on the way, however many are kept, never disagree.
         int kept = 0;
         for (int i = 1; i <= 5; i++)
         {
-            uint memo = store.Memos[Const(vc, f, "d" + i)].WhnfPlus1;
+            uint memo = store.Memos[Const(vc, f, "d" + i)].Whnf;
             if (memo == 0) continue;
-            Assert.Equal(end + 1, memo);
+            Assert.Equal(end, memo);
             kept++;
         }
         Assert.True(kept >= 3);
@@ -132,8 +132,8 @@ public sealed class WhnfChainMemoTests
         ];
         foreach (uint value in met)
         {
-            uint memo = store.Memos[value].WhnfPlus1;
-            if (memo != 0) Assert.Equal(end + 1, memo);
+            uint memo = store.Memos[value].Whnf;
+            if (memo != 0) Assert.Equal(end, memo);
         }
 
         // Each value met also reduces to the same result alone.
@@ -158,11 +158,11 @@ public sealed class WhnfChainMemoTests
 
         ValueStore store = vc.StoreForTesting;
         uint end = store.MkApp1(Const(vc, f, "F"), Const(vc, f, "P"));
-        Assert.Equal(end + 1, store.Memos[end].WhnfPlus1);
+        Assert.Equal(end, store.Memos[end].Whnf);
         foreach (string name in new[] { "a4", "a3", "a2", "a1" })
         {
-            uint memo = store.Memos[Const(vc, f, name)].WhnfPlus1;
-            if (memo != 0) Assert.Equal(end + 1, memo);
+            uint memo = store.Memos[Const(vc, f, name)].Whnf;
+            if (memo != 0) Assert.Equal(end, memo);
         }
         Assert.Equal(stuck, Whnf(vc, f.C("a2")));
     }

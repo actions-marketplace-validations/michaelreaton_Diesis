@@ -39,14 +39,14 @@ internal sealed partial class ValueChecker
         ValKind k = node.Kind;
         if (k == ValKind.NeuApp)
         {
-            uint known = node.Memo.WhnfCorePlus1;
+            uint known = node.Memo.WhnfCore;
             if (known != 0)
             {
-                uint r = known - 1;
+                uint r = known;
                 // A reduced application may have a different head. Reuse
                 // the visible declaration only for the original value.
                 delta = r == val && headInfo is not null
-                    ? headInfo.IsDeltaCandidate && _store.LevelListLen[_store.Nodes[node.A].B] == headInfo.LevelParams.Length
+                    ? headInfo.IsDeltaCandidate && TakesLevels(headInfo, _store.Nodes[node.A].B)
                         ? headInfo : null
                     : DeltaTarget(r);
                 return r;
@@ -57,7 +57,7 @@ internal sealed partial class ValueChecker
                 ConstantInfo? info = headInfo ?? FindConstant(new NameId((int)head.A));
                 if (info is null || info.Kind is not (ConstantKind.Recursor or ConstantKind.Quot))
                 {
-                    if (!_absentRead) node.Memo.WhnfCorePlus1 = val + 1;
+                    if (!_absentRead) node.Memo.WhnfCore = val;
                     delta = info is not null && info.IsDeltaCandidate
                         && Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_store.LevelListLen), (nint)head.B) == info.LevelParams.Length
                         ? info : null;
@@ -69,7 +69,7 @@ internal sealed partial class ValueChecker
             }
             if (head.Kind != ValKind.NeuProj)
             {
-                if (!_absentRead) node.Memo.WhnfCorePlus1 = val + 1;
+                if (!_absentRead) node.Memo.WhnfCore = val;
                 delta = null;
                 return val;
             }
@@ -87,8 +87,8 @@ internal sealed partial class ValueChecker
         }
         if (k == ValKind.NeuProj)
         {
-            uint known = node.Memo.WhnfCorePlus1;
-            uint r = known != 0 ? known - 1 : ReduceCoreLoop(val, cheapProj: true, null);
+            uint known = node.Memo.WhnfCore;
+            uint r = known != 0 ? known : ReduceCoreLoop(val, cheapProj: true, null);
             delta = DeltaTarget(r);
             return r;
         }
@@ -107,8 +107,8 @@ internal sealed partial class ValueChecker
         ref readonly ValNode node = ref Unsafe.Add(ref System.Runtime.InteropServices.MemoryMarshal.GetArrayDataReference(_store.Nodes), (nuint)val);
         if (node.Kind is not (ValKind.NeuApp or ValKind.NeuProj))
             return val;
-        uint known = node.Memo.WhnfCorePlus1;
-        if (known != 0) return known - 1;
+        uint known = node.Memo.WhnfCore;
+        if (known != 0) return known;
 #else
         if (_store.Nodes[val].Kind is not (ValKind.NeuApp or ValKind.NeuProj))
             return val;
@@ -119,8 +119,8 @@ internal sealed partial class ValueChecker
     private uint ReduceCoreValue(uint val, bool cheapProj)
     {
 #if !DIESIS_V5
-        uint cached = _store.Memos[val].WhnfCorePlus1;
-        if (cached != 0) return cached - 1;
+        uint cached = _store.Memos[val].WhnfCore;
+        if (cached != 0) return cached;
         uint cur = val;
         bool usedCheapProj = false;
         bool isClosed = !_store.IsOpen(val);
@@ -152,8 +152,8 @@ internal sealed partial class ValueChecker
 
         if (!usedCheapProj && !_absentRead)
         {
-            _store.Memos[val].WhnfCorePlus1 = cur + 1;
-            _store.Memos[cur].WhnfCorePlus1 = cur + 1;
+            _store.Memos[val].WhnfCore = cur;
+            _store.Memos[cur].WhnfCore = cur;
         }
         return cur;
 #else
@@ -171,13 +171,13 @@ internal sealed partial class ValueChecker
                 firstHeadInfo = FindConstant(new NameId((int)head.A));
                 if (firstHeadInfo is null || firstHeadInfo.Kind is not (ConstantKind.Recursor or ConstantKind.Quot))
                 {
-                    if (!_absentRead) app.Memo.WhnfCorePlus1 = val + 1;
+                    if (!_absentRead) app.Memo.WhnfCore = val;
                     return val;
                 }
             }
             else if (head.Kind != ValKind.NeuProj)
             {
-                if (!_absentRead) app.Memo.WhnfCorePlus1 = val + 1;
+                if (!_absentRead) app.Memo.WhnfCore = val;
                 return val;
             }
         }
@@ -197,10 +197,10 @@ internal sealed partial class ValueChecker
         {
             if (cur != val)
             {
-                uint curCached = Unsafe.Add(ref System.Runtime.InteropServices.MemoryMarshal.GetArrayDataReference(_store.Nodes), (nuint)cur).Memo.WhnfCorePlus1;
+                uint curCached = Unsafe.Add(ref System.Runtime.InteropServices.MemoryMarshal.GetArrayDataReference(_store.Nodes), (nuint)cur).Memo.WhnfCore;
                 if (curCached != 0)
                 {
-                    cur = curCached - 1;
+                    cur = curCached;
                     break;
                 }
             }
@@ -229,8 +229,8 @@ internal sealed partial class ValueChecker
         if (!usedCheapProj && !_absentRead)
         {
             ref ValNode nodesRef = ref System.Runtime.InteropServices.MemoryMarshal.GetArrayDataReference(_store.Nodes);
-            Unsafe.Add(ref nodesRef, (nuint)val).Memo.WhnfCorePlus1 = cur + 1;
-            Unsafe.Add(ref nodesRef, (nuint)cur).Memo.WhnfCorePlus1 = cur + 1;
+            Unsafe.Add(ref nodesRef, (nuint)val).Memo.WhnfCore = cur;
+            Unsafe.Add(ref nodesRef, (nuint)cur).Memo.WhnfCore = cur;
         }
         return cur;
 #endif
@@ -245,8 +245,8 @@ internal sealed partial class ValueChecker
         ref readonly ValNode node = ref Unsafe.Add(ref System.Runtime.InteropServices.MemoryMarshal.GetArrayDataReference(_store.Nodes), (nuint)val);
         if (node.Kind is not (ValKind.NeuConst or ValKind.NeuApp or ValKind.NeuProj))
             return val;
-        uint known = node.Memo.WhnfPlus1;
-        if (known != 0) return known - 1;
+        uint known = node.Memo.Whnf;
+        if (known != 0) return known;
 #else
         if (_store.Nodes[val].Kind is not (ValKind.NeuConst or ValKind.NeuApp or ValKind.NeuProj))
             return val;
@@ -254,11 +254,18 @@ internal sealed partial class ValueChecker
         return ReduceValue(val);
     }
 
+    // Whether a constant of a value has as many levels as its declaration names. The check
+    // of the term it comes from has counted them. Only a term given to a direct query,
+    // which nobody checked, can have another number.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private bool TakesLevels(ConstantInfo info, uint levels)
+        => _checkDeclaredLevels || info.LevelParams.Length == _store.LevelListLen[levels];
+
     private uint ReduceValue(uint val)
     {
 #if !DIESIS_V5
-        uint cached = _store.Memos[val].WhnfPlus1;
-        if (cached != 0) return cached - 1;
+        uint cached = _store.Memos[val].Whnf;
+        if (cached != 0) return cached;
 #endif
 
 #if DIESIS_V5
@@ -288,10 +295,10 @@ internal sealed partial class ValueChecker
         long startFuel = isOpen ? 0 : _fuelBurned;
         while (true)
         {
-            uint curCached = _store.Memos[cur].WhnfPlus1;
+            uint curCached = _store.Memos[cur].Whnf;
             if (curCached != 0)
             {
-                cur = curCached - 1;
+                cur = curCached;
                 break;
             }
 
@@ -322,10 +329,10 @@ internal sealed partial class ValueChecker
             {
                 uint core = WhnfCore(cur, cheapProj: false);
                 cur = core;
-                uint curCached = _store.Memos[cur].WhnfPlus1;
+                uint curCached = _store.Memos[cur].Whnf;
                 if (curCached != 0)
                 {
-                    cur = curCached - 1;
+                    cur = curCached;
                     break;
                 }
 
@@ -344,10 +351,10 @@ internal sealed partial class ValueChecker
             bool unusedCheap = false;
             while (true)
             {
-                uint curCached = _store.Memos[cur].WhnfPlus1;
+                uint curCached = _store.Memos[cur].Whnf;
                 if (curCached != 0)
                 {
-                    cur = curCached - 1;
+                    cur = curCached;
                     break;
                 }
 
@@ -374,12 +381,12 @@ internal sealed partial class ValueChecker
 
         if (!_absentRead)
         {
-            _store.Memos[val].WhnfPlus1 = cur + 1;
-            _store.Memos[cur].WhnfPlus1 = cur + 1;
+            _store.Memos[val].Whnf = cur;
+            _store.Memos[cur].Whnf = cur;
 #if DIESIS_V5
             uint[] chain = _chain;
             for (int i = chainBase; i < chainEnd; i++)
-                _store.Memos[chain[i]].WhnfPlus1 = cur + 1;
+                _store.Memos[chain[i]].Whnf = cur;
 #endif
         }
         return cur;
@@ -424,7 +431,7 @@ internal sealed partial class ValueChecker
                     next = delta - 2;
                     return true;
                 }
-                if (!info.IsDeltaCandidate || store.LevelListLen[hn.B] != info.LevelParams.Length)
+                if (!info.IsDeltaCandidate || !TakesLevels(info, hn.B))
                 {
                     if (!_absentRead) n.Memo.DeltaOrDomain = 1;
                     next = cur;
@@ -457,11 +464,11 @@ internal sealed partial class ValueChecker
 
                 case ConstantKind.Recursor:
                 {
-                    uint wc = n.Memo.WhnfCorePlus1;
+                    uint wc = n.Memo.WhnfCore;
                     if (wc != 0)
                     {
-                        if (wc - 1 == cur) { next = cur; return false; }
-                        next = wc - 1;
+                        if (wc == cur) { next = cur; return false; }
+                        next = wc;
                         return true;
                     }
                     RecursorMeta? rec = _owner.FindRecursor(name);
@@ -469,18 +476,18 @@ internal sealed partial class ValueChecker
                         && TryReduceRec(head, spineStart, spineLen, rec, out next, info))
                         return true;
                     if (!_absentRead)
-                        Unsafe.Add(ref System.Runtime.InteropServices.MemoryMarshal.GetArrayDataReference(_store.Nodes), (nuint)cur).Memo.WhnfCorePlus1 = cur + 1;
+                        Unsafe.Add(ref System.Runtime.InteropServices.MemoryMarshal.GetArrayDataReference(_store.Nodes), (nuint)cur).Memo.WhnfCore = cur;
                     next = cur;
                     return false;
                 }
 
                 case ConstantKind.Quot:
                 {
-                    uint wc = n.Memo.WhnfCorePlus1;
+                    uint wc = n.Memo.WhnfCore;
                     if (wc != 0)
                     {
-                        if (wc - 1 == cur) { next = cur; return false; }
-                        next = wc - 1;
+                        if (wc == cur) { next = cur; return false; }
+                        next = wc;
                         return true;
                     }
                     (int major, int fn) = VisibleQuotPositions(name);
@@ -488,7 +495,7 @@ internal sealed partial class ValueChecker
                         && TryReduceQuot(major, fn, spineStart, spineLen, out next))
                         return true;
                     if (!_absentRead)
-                        Unsafe.Add(ref System.Runtime.InteropServices.MemoryMarshal.GetArrayDataReference(_store.Nodes), (nuint)cur).Memo.WhnfCorePlus1 = cur + 1;
+                        Unsafe.Add(ref System.Runtime.InteropServices.MemoryMarshal.GetArrayDataReference(_store.Nodes), (nuint)cur).Memo.WhnfCore = cur;
                     next = cur;
                     return false;
                 }
@@ -501,11 +508,11 @@ internal sealed partial class ValueChecker
 
         if (hn.Kind == ValKind.NeuProj)
         {
-            uint wc = n.Memo.WhnfCorePlus1;
+            uint wc = n.Memo.WhnfCore;
             if (wc != 0)
             {
-                if (wc - 1 == cur) { next = cur; return false; }
-                next = wc - 1;
+                if (wc == cur) { next = cur; return false; }
+                next = wc;
                 return true;
             }
             uint headRed = WhnfCore(head, cheapProj: false);
@@ -515,7 +522,7 @@ internal sealed partial class ValueChecker
                 return true;
             }
             if (!_absentRead)
-                Unsafe.Add(ref System.Runtime.InteropServices.MemoryMarshal.GetArrayDataReference(_store.Nodes), (nuint)cur).Memo.WhnfCorePlus1 = cur + 1;
+                Unsafe.Add(ref System.Runtime.InteropServices.MemoryMarshal.GetArrayDataReference(_store.Nodes), (nuint)cur).Memo.WhnfCore = cur;
         }
 
         next = cur;
@@ -539,7 +546,7 @@ internal sealed partial class ValueChecker
                     return true;
                 }
                 ConstantInfo? info = FindConstant(new NameId((int)n.A));
-                if (info is null || !info.IsDeltaCandidate || _store.LevelListLen[n.B] != info.LevelParams.Length)
+                if (info is null || !info.IsDeltaCandidate || !TakesLevels(info, n.B))
                 {
                     if (!_absentRead) n.Memo.DeltaOrDomain = 1;
                     next = cur;
@@ -551,11 +558,11 @@ internal sealed partial class ValueChecker
 
             case ValKind.NeuProj:
             {
-                uint wc = n.Memo.WhnfCorePlus1;
+                uint wc = n.Memo.WhnfCore;
                 if (wc != 0)
                 {
-                    if (wc - 1 == cur) { next = cur; return false; }
-                    next = wc - 1;
+                    if (wc == cur) { next = cur; return false; }
+                    next = wc;
                     return true;
                 }
                 NameId structName = new((int)n.A);
@@ -564,7 +571,7 @@ internal sealed partial class ValueChecker
                 if (ReadField(target, structName, fieldIdx, out next))
                     return true;
                 if (!_absentRead)
-                    Unsafe.Add(ref System.Runtime.InteropServices.MemoryMarshal.GetArrayDataReference(_store.Nodes), (nuint)cur).Memo.WhnfCorePlus1 = cur + 1;
+                    Unsafe.Add(ref System.Runtime.InteropServices.MemoryMarshal.GetArrayDataReference(_store.Nodes), (nuint)cur).Memo.WhnfCore = cur;
                 next = cur;
                 return false;
             }
@@ -735,7 +742,7 @@ internal sealed partial class ValueChecker
 
         try
         {
-            _scratchDepth++;
+            EnterScratch(1);
             uint sCur = CopyClosedValue(mainStore, scratchA, rootVal, followWhnf: includeDelta);
             _store = scratchA;
             _depth = 0;
@@ -762,10 +769,10 @@ internal sealed partial class ValueChecker
 
                 if (includeDelta)
                 {
-                    uint curCached = _store.Memos[sCur].WhnfPlus1;
+                    uint curCached = _store.Memos[sCur].Whnf;
                     if (curCached != 0)
                     {
-                        sCur = curCached - 1;
+                        sCur = curCached;
                         break;
                     }
 #if DIESIS_V5
@@ -811,7 +818,7 @@ internal sealed partial class ValueChecker
         finally
         {
             _scratchGen++;
-            _scratchDepth--;
+            EnterScratch(-1);
             _store = mainStore;
             _depth = savedDepth;
             _propValPlus1 = savedProp;
@@ -826,6 +833,14 @@ internal sealed partial class ValueChecker
             ReturnScratchStore(scratchA);
             ReturnScratchStore(scratchB);
         }
+    }
+
+    private void EnterScratch(int levels)
+    {
+        _scratchDepth += levels;
+#if DIESIS_V5
+        RefreshOrdinary();
+#endif
     }
 
     private ValueStore RentScratchStore()
@@ -905,20 +920,20 @@ internal sealed partial class ValueChecker
         }
         else if (followWhnf)
         {
-            uint whnf = src.Memos[valId].WhnfPlus1;
-            if (whnf != 0 && whnf - 1 != valId)
+            uint whnf = src.Memos[valId].Whnf;
+            if (whnf != 0 && whnf != valId)
             {
-                uint target = CopyClosedValCore(src, dst, whnf - 1, followWhnf: true);
+                uint target = CopyClosedValCore(src, dst, whnf, followWhnf: true);
                 _copyValMemo[valId] = target;
                 return target;
             }
         }
         else
         {
-            uint whnfCore = src.Memos[valId].WhnfCorePlus1;
-            if (whnfCore != 0 && whnfCore - 1 != valId)
+            uint whnfCore = src.Memos[valId].WhnfCore;
+            if (whnfCore != 0 && whnfCore != valId)
             {
-                uint target = CopyClosedValCore(src, dst, whnfCore - 1, followWhnf: false);
+                uint target = CopyClosedValCore(src, dst, whnfCore, followWhnf: false);
                 _copyValMemo[valId] = target;
                 return target;
             }
@@ -1022,8 +1037,8 @@ internal sealed partial class ValueChecker
         }
 
         ValMemo srcMemo = src.Memos[valId];
-        if (srcMemo.WhnfPlus1 == valId + 1) dst.Memos[res].WhnfPlus1 = res + 1;
-        if (srcMemo.WhnfCorePlus1 == valId + 1) dst.Memos[res].WhnfCorePlus1 = res + 1;
+        if (srcMemo.Whnf == valId) dst.Memos[res].Whnf = res;
+        if (srcMemo.WhnfCore == valId) dst.Memos[res].WhnfCore = res;
         if ((n.Kind is ValKind.NeuConst or ValKind.NeuApp) && srcMemo.DeltaOrDomain == 1)
             dst.Memos[res].DeltaOrDomain = 1;
 
@@ -1445,6 +1460,7 @@ internal sealed partial class ValueChecker
     [MethodImpl(MethodImplOptions.NoInlining)]
     private ProjectionCode FindProjection(ConstantInfo info)
     {
+        if (!info.IsDeltaCandidate) return info.Projection = ProjectionCode.None;
         ExprId root = info.Value!.Value;
         ProjectionCode code = DecodeProjection(root);
         if (root.Value < (uint)_a.ScratchStart) info.Projection = code;
@@ -1576,10 +1592,10 @@ internal sealed partial class ValueChecker
             return false;
         }
 
-        uint tw = Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_store.Nodes), (nuint)target).Memo.WhnfPlus1;
+        uint tw = Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_store.Nodes), (nuint)target).Memo.Whnf;
         if (tw != 0)
         {
-            if (tw - 1 != target && TryConstructorField(tw - 1, structure, field, out fieldVal))
+            if (tw != target && TryConstructorField(tw, structure, field, out fieldVal))
                 return true;
             // Already reduced to WHNF and not a matching constructor.
             fieldVal = 0;
@@ -1624,8 +1640,8 @@ internal sealed partial class ValueChecker
     // writes the record down, so the other fields are never evaluated.
     private bool ReadField(uint target, NameId structure, uint field, out uint fieldVal)
     {
-        uint known = _store.Memos[target].WhnfPlus1;
-        if (known != 0) return TryConstructorField(known - 1, structure, field, out fieldVal);
+        uint known = _store.Memos[target].Whnf;
+        if (known != 0) return TryConstructorField(known, structure, field, out fieldVal);
         bool found = ReadFieldView(target, structure, field, keepRecord: default, out RecordView view);
         fieldVal = view.Value;
         return found;
@@ -1725,7 +1741,7 @@ internal sealed partial class ValueChecker
             bool again = false;
             ref ValNode nodesRef = ref MemoryMarshal.GetArrayDataReference(_store.Nodes);
             ref ValNode node = ref Unsafe.Add(ref nodesRef, (nuint)cur);
-            if (node.Memo.WhnfPlus1 != 0) break;
+            if (node.Memo.Whnf != 0) break;
             if ((node.Meta & ValNode.ProjectedBit) != 0)
             {
                 if (TryKnownFieldRead(cur, structure, field, keepRecord, ref view))
@@ -1744,10 +1760,10 @@ internal sealed partial class ValueChecker
             uint sourceField;
             if (node.Kind == ValKind.NeuProj)
             {
-                uint core = node.Memo.WhnfCorePlus1;
-                if (core == cur + 1) break;
+                uint core = node.Memo.WhnfCore;
+                if (core == cur) break;
                 node.Meta |= ValNode.ProjectedBit;
-                if (core != 0) { cur = core - 1; continue; }
+                if (core != 0) { cur = core; continue; }
                 sourceStructure = new NameId((int)node.A);
                 sourceField = node.B;
                 source = node.C;
@@ -1758,15 +1774,15 @@ internal sealed partial class ValueChecker
                 if (!isApp && node.Kind != ValKind.NeuConst) break;
                 ref readonly ValNode head = ref Unsafe.Add(ref nodesRef, (nuint)(isApp ? node.A : cur));
                 ConstantInfo? info = head.Kind == ValKind.NeuConst ? FindConstant(new NameId((int)head.A)) : null;
-                if (info is null || !info.IsDeltaCandidate || _store.LevelListLen[head.B] != info.LevelParams.Length)
+                if (info is null || !info.IsDeltaCandidate || !TakesLevels(info, head.B))
                 {
                     if (info is { Kind: ConstantKind.Constructor } && (_nat is null || info.Name != _nat.Succ)
                         && TryConstructorField(cur, structure, field, out view.Value))
                     {
                         if (!_absentRead)
                         {
-                            _store.Memos[cur].WhnfPlus1 = cur + 1;
-                            _store.Memos[target].WhnfPlus1 = cur + 1;
+                            _store.Memos[cur].Whnf = cur;
+                            _store.Memos[target].Whnf = cur;
                         }
                         return true;
                     }
@@ -1853,8 +1869,8 @@ internal sealed partial class ValueChecker
                 if (!_absentRead)
                 {
                     uint projection = _store.MkProj(sourceStructure, sourceField, source);
-                    _store.Memos[projection].WhnfPlus1 = projection + 1;
-                    _store.Memos[target].WhnfPlus1 = projection + 1;
+                    _store.Memos[projection].Whnf = projection;
+                    _store.Memos[target].Whnf = projection;
                 }
                 return false;
             }
@@ -1881,8 +1897,8 @@ internal sealed partial class ValueChecker
         uint reduced = stuckHere ? cur : Whnf(cur);
         if (!_absentRead)
         {
-            _store.Memos[cur].WhnfPlus1 = reduced + 1;
-            _store.Memos[target].WhnfPlus1 = reduced + 1;
+            _store.Memos[cur].Whnf = reduced;
+            _store.Memos[target].Whnf = reduced;
         }
         view = default;
         return TryConstructorField(reduced, structure, field, out view.Value);
@@ -2115,7 +2131,7 @@ internal sealed partial class ValueChecker
                 ConstantInfo? nextInfo = FindConstant(new NameId((int)hn.A));
                 if (nextInfo is null || !nextInfo.IsDeltaCandidate
                     || (!fuseFull && nextInfo.Reducibility != ReducibilityKind.Abbrev)
-                    || _store.LevelListLen[hn.B] != nextInfo.LevelParams.Length)
+                    || !TakesLevels(nextInfo, hn.B))
                     break;
 
                 int combined = fLen + rest;
@@ -2217,7 +2233,7 @@ internal sealed partial class ValueChecker
         ref readonly ValNode app = ref _store.Nodes[target];
         bool isApp = app.Kind == ValKind.NeuApp;
         bool marked = (app.Meta & ValNode.ProjectedBit) != 0;
-        if (app.Memo.WhnfPlus1 != 0 || app.Memo.DeltaOrDomain != 0) return false;
+        if (app.Memo.Whnf != 0 || app.Memo.DeltaOrDomain != 0) return false;
         uint arity = isApp ? app.C : 0u;
 #else
     private bool TryProjectDefinition(uint target, NameId structure, uint field, out uint result)
@@ -2225,7 +2241,7 @@ internal sealed partial class ValueChecker
         result = 0;
         ref readonly ValNode app = ref _store.Nodes[target];
         if (app.Kind != ValKind.NeuApp || (app.Meta & ValNode.ProjectedBit) != 0
-            || _store.Memos[target].WhnfPlus1 != 0 || _store.Memos[target].DeltaOrDomain != 0)
+            || _store.Memos[target].Whnf != 0 || _store.Memos[target].DeltaOrDomain != 0)
             return false;
         uint arity = app.C;
         ConstantInfo? info = DeltaTarget(target);
@@ -2607,7 +2623,7 @@ internal sealed partial class ValueChecker
 
         ConstantInfo? recInfo = FindConstant(rec.Name);
 #endif
-        if ((LeanProfile.Renovated && rec.RuleRightHandSides.Length == 0) || recInfo is null || _store.LevelListLen[recLevelListId] != recInfo.LevelParams.Length)
+        if ((LeanProfile.Renovated && rec.RuleRightHandSides.Length == 0) || recInfo is null || !TakesLevels(recInfo, recLevelListId))
         {
             result = 0;
             return false;

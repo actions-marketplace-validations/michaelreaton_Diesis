@@ -136,19 +136,19 @@ public sealed class SpineSharingTests
                 Assert.Equal(default(ValMemo), store.Memos[v]);
                 ValNode key = store.Nodes[v];
                 ref ValMemo memo = ref store.Memos[v];
-                memo.WhnfPlus1 = 0xFFFF_FFF0u;
-                memo.WhnfCorePlus1 = 0xFFFF_FFF1u;
-                memo.TypePlus1 = 0xFFFF_FFF2u;
+                memo.Whnf = 0xFFFF_FFF0u;
+                memo.WhnfCore = 0xFFFF_FFF1u;
+                memo.Type = 0xFFFF_FFF2u;
                 memo.DeltaOrDomain = 0xFFFF_FFF3u;
                 Assert.Equal(key.Meta, store.Nodes[v].Meta);
                 Assert.Equal(key.A, store.Nodes[v].A);
                 Assert.Equal(key.B, store.Nodes[v].B);
                 Assert.Equal(key.C, store.Nodes[v].C);
-                Assert.Equal(0xFFFF_FFF0u, store.Nodes[v].Memo.WhnfPlus1);
+                Assert.Equal(0xFFFF_FFF0u, store.Nodes[v].Memo.Whnf);
             }
             Assert.Equal(values[5], store.MkApp(f, [a, b, c]));
             Assert.Equal(values[6], store.MkApp2(f, b, c));
-            Assert.Equal(0xFFFF_FFF2u, store.Memos[values[7]].TypePlus1);
+            Assert.Equal(0xFFFF_FFF2u, store.Memos[values[7]].Type);
             store.ResetSession(maxRetainedValues: 4_096);
         }
     }
@@ -168,7 +168,7 @@ public sealed class SpineSharingTests
                     uint next = store.MkApp1(prev, store.MkNatSmall((ulong)i));
                     Assert.Equal(default(ValMemo), store.Memos[next]);
                     store.Memos[next].DeltaOrDomain = 1;
-                    store.Memos[next].WhnfPlus1 = next + 1;
+                    store.Memos[next].Whnf = next;
                     prev = next;
                 }
                 if (pass == 0) store.ResetSession(maxRetainedValues: 4_096);

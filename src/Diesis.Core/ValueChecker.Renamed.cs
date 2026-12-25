@@ -111,7 +111,7 @@ internal sealed partial class ValueChecker
         // A type that is older than every renamed variable names none of them.
         uint type = known.CheckedType;
         if (type < oldest || !_store.Nodes[type].IsOpen) return type;
-        return InferAppFrom<TypeOnlyMode>(expr, in node, envId, ValueStore.EmptySub, demand && entry.ValuePlusOne == 0 ? closure : 0);
+        return InferAppFrom<TypeOnlyMode>(expr, in node, envId, ValueStore.EmptySub, demand && entry.Value == 0 ? closure : 0);
     }
 
     // How many values the key of a closure of the term holds, or 0 when that is not known.

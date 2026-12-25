@@ -2367,8 +2367,8 @@ internal sealed partial class ValueChecker
         if (slot.Expr != expr.Value || slot.Env != envId || slot.Epoch != store.Epoch)
             return EvalAppOpen(expr, in node, envId, ValueStore.EmptySub, 0);
         int closure = slot.Closure;
-        uint forced = Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(store.Graph), (nint)(uint)closure).ValuePlusOne;
-        return forced != 0 ? forced - 1 : EvalAppOpen(expr, in node, envId, ValueStore.EmptySub, closure);
+        uint forced = Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(store.Graph), (nint)(uint)closure).Value;
+        return forced != 0 ? forced : EvalAppOpen(expr, in node, envId, ValueStore.EmptySub, closure);
     }
 
     // Apart, because this lookup needs more registers than are free without a frame.
@@ -2390,8 +2390,8 @@ internal sealed partial class ValueChecker
     private uint EvalApp(ExprId expr, in Node node, uint envId, uint subId, int closure)
     {
         if (closure == 0 || node.LooseBVars == 0) return EvalApp(expr, in node, envId, subId);
-        uint forced = Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_store.Graph), closure).ValuePlusOne;
-        if (forced != 0) return forced - 1;
+        uint forced = Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_store.Graph), closure).Value;
+        if (forced != 0) return forced;
         uint effSub = (node.Flags & ExprTraits.HasLevelParam) != 0 ? subId : ValueStore.EmptySub;
         return EvalAppOpen(expr, in node, envId, effSub, closure);
     }
@@ -2410,8 +2410,8 @@ internal sealed partial class ValueChecker
     [MethodImpl(MethodImplOptions.NoInlining)]
     private uint EvalNewAppClosed(ExprId expr, in Node node, uint effSub)
     {
-        uint valuePlusOne = _store.EvalClosedPlus1(expr, effSub);
-        if (valuePlusOne != 0) return valuePlusOne - 1;
+        uint known = _store.KnownClosed(expr, effSub);
+        if (known != 0) return known;
         EnsureStack();
         ExprId cHead = new ExprId(node.C);
         ref readonly Node cHn = ref _a[cHead];
@@ -2440,8 +2440,8 @@ internal sealed partial class ValueChecker
                 _store.RememberExactClosure(expr, envId, made);
             }
             else made = DemandEnvironment(expr, in node, envId, effSub, create: true);
-            uint forced = Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_store.Graph), (nint)(uint)made).ValuePlusOne;
-            if (forced != 0) return forced - 1;
+            uint forced = Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_store.Graph), (nint)(uint)made).Value;
+            if (forced != 0) return forced;
             closure = made;
         }
 
@@ -2565,8 +2565,8 @@ internal sealed partial class ValueChecker
         uint effSub = (node.Flags & ExprTraits.HasLevelParam) != 0 ? subId : ValueStore.EmptySub;
         if (node.LooseBVars == 0) return EvalClosedCompound(expr, in node, effSub);
         int closure = DemandNode(expr, in node, envId, effSub, create: true);
-        uint forced = _store.Graph[closure].ValuePlusOne;
-        if (forced != 0) return forced - 1;
+        uint forced = _store.Graph[closure].Value;
+        if (forced != 0) return forced;
 
         EnsureStack();
         uint result;
@@ -2584,8 +2584,8 @@ internal sealed partial class ValueChecker
     [MethodImpl(MethodImplOptions.NoInlining)]
     private uint EvalClosedCompound(ExprId expr, in Node node, uint effSub)
     {
-        uint known = _store.EvalClosedPlus1(expr, effSub);
-        if (known != 0) return known - 1;
+        uint known = _store.KnownClosed(expr, effSub);
+        if (known != 0) return known;
         EnsureStack();
         uint result;
         if (node.Tag == ExprKind.Proj)
@@ -2625,15 +2625,15 @@ internal sealed partial class ValueChecker
         uint effSub = (node.Flags & ExprTraits.HasLevelParam) != 0 ? subId : ValueStore.EmptySub;
         if (closed)
         {
-            uint valuePlusOne = _store.EvalClosedPlus1(expr, effSub);
-            if (valuePlusOne != 0) return valuePlusOne - 1;
+            uint known = _store.KnownClosed(expr, effSub);
+            if (known != 0) return known;
         }
 #if DIESIS_GRAPH
         else if (closure == 0)
         {
             closure = OpenClosure(expr, envId, effSub, create: true);
-            uint forced = _store.Graph[closure].ValuePlusOne;
-            if (forced != 0) return forced - 1;
+            uint forced = _store.Graph[closure].Value;
+            if (forced != 0) return forced;
         }
 #else
         else if (TryEvalOpen(expr, envId, effSub, out uint cachedOpen))

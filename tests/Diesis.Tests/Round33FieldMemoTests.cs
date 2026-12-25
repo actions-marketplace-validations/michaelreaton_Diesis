@@ -97,7 +97,7 @@ public sealed class Round33FieldMemoTests
             object?[] args = [target, W.N(structure), field, null];
             return (bool)typeof(ValueChecker).GetMethod("ReadField", Hidden)!.Invoke(Checker, args)! ? (uint)args[3]! : null;
         }
-        internal bool Built(uint value) => Store.Memos[value].WhnfPlus1 != 0;
+        internal bool Built(uint value) => Store.Memos[value].Whnf != 0;
 
         private static object? Part(object slot, string field) => slot.GetType().GetField(field, Hidden)!.GetValue(slot);
         internal int Place(uint target, uint field)
@@ -516,10 +516,10 @@ public sealed class Round33FieldMemoTests
         long before = Fuel();
         Assert.Equal(record, (uint)b.Call("ReduceValue", record)!);
         Assert.Equal(before + 1, Fuel());
-        Assert.Equal(record + 1, b.Store.Memos[record].WhnfPlus1);
+        Assert.Equal(record, b.Store.Memos[record].Whnf);
         b.Set("_absentRead", true);
         Assert.Equal(other, (uint)b.Call("ReduceValue", other)!);
-        Assert.Equal(0u, b.Store.Memos[other].WhnfPlus1);
+        Assert.Equal(0u, b.Store.Memos[other].Whnf);
         b.Set("_absentRead", false);
         uint call = b.Eval(w.Pair(2, 3));
         Assert.Equal(b.Eval(w.R(w.F(2), w.F(3))), (uint)b.Call("ReduceValue", call)!);
@@ -537,7 +537,7 @@ public sealed class Round33FieldMemoTests
         b.Set("_absentRead", false);
         Assert.Equal(record, (uint)b.Call("ReduceValue", record)!);
         Assert.True((bool)b.Get("_absentRead")!);
-        Assert.Equal(0u, b.Store.Memos[record].WhnfPlus1);
+        Assert.Equal(0u, b.Store.Memos[record].Whnf);
         Assert.Null(b.Read(record, "R", 0));
         b.Checker.SetVisibilityForTesting(int.MaxValue);
         b.Set("_absentRead", false);

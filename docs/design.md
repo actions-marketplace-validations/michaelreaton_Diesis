@@ -1220,7 +1220,7 @@ definitional equality, `ValueChecker` evaluates syntax in an environment and pen
 substitution into a session-scoped `ValueStore` of unmanaged `ValNode` values,
 support-trimmed `EnvFrame` closures, and canonical locals keyed by `(slot, typeValId)`.
 The default and V3 layouts use 20-byte and 16-byte nodes respectively with a parallel
-16-byte `ValMemo` (`WhnfCorePlus1`, `WhnfPlus1`, `TypePlus1`, `DeltaOrDomain`).
+16-byte `ValMemo` (`WhnfCore`, `Whnf`, `Type`, `DeltaOrDomain`).
 V5 puts the 16-byte key and memo together in a 32-byte node. Replacing a node clears
 the memo. Extending the newest spine in place only appends to the argument pool,
 so older nodes keep the same length and contents.
@@ -1907,7 +1907,7 @@ short by one.
      that was remembered as a normal form, and a valid theorem was refused or not according to
      what the session had unfolded before (`ClosedScratchReductionTests`); translating level lists via
      `CopyLevelListBetween` and closure substitutions via `CopySubBetween`, and preserving
-     `WhnfPlus1`/`WhnfCorePlus1` memos only on self-fixed nodes) and reclaims dead intermediates
+     `Whnf`/`WhnfCore` memos only on self-fixed nodes) and reclaims dead intermediates
      via `ResetForCompaction()`. Pooled scratch stores reuse the backing arrays within
      a declaration (avoiding LOH churn and mid-declaration `GC.Collect` pauses) and are released in
      `CheckDeclaration`'s `finally`; exiting `ReduceClosedInScratch` bumps `_scratchGen` so

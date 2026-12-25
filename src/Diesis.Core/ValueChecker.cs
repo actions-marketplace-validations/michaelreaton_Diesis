@@ -73,6 +73,12 @@ internal sealed partial class ValueChecker
     // Declaration state
     private int _visibleBelow = int.MaxValue;
 
+    // Where every visible declaration may be read, the same bound, and below every order
+    // where some may still wait for their check. One comparison then answers both.
+    private int _plainBelow = int.MaxValue;
+
+    private void RefreshPlainBelow() => _plainBelow = _checkState is null ? _visibleBelow : int.MinValue;
+
     // Advances whenever what a check may read can have changed: at the start of every check and
     // when the environment gives names back. A constant found since then is found again: within
     // one check nothing is withdrawn, the bound on places stands, and a check state only moves
@@ -779,6 +785,7 @@ internal sealed partial class ValueChecker
         _visibleBelow = visibleBelow;
         _lookupsFrom++;
         if (!ReferenceEquals(_checkState, checkState)) _checkState = checkState;
+        RefreshPlainBelow();
         _readableState = readableState;
         if (!ReferenceEquals(_cancellation, cancellation)) _cancellation = cancellation;
         if (!ReferenceEquals(_resourceBudget, resourceBudget)) _resourceBudget = resourceBudget;
@@ -804,7 +811,7 @@ internal sealed partial class ValueChecker
         CheckNoDuplicateLevelParams(levelParams);
         if (!ReferenceEquals(_currentLevelParams, levelParams)) _currentLevelParams = levelParams;
         _currentUParamSetId = InternUParamSet(levelParams);
-        _checkDeclaredLevels = true;
+        CheckDeclaredLevels = true;
 
         bool outerMask = _proofArgumentsMasked;
         _proofArgumentsMasked = _owner.LeavesProofsUncompared;
@@ -1016,6 +1023,7 @@ internal sealed partial class ValueChecker
         _visibleBelow = int.MaxValue;
         _lookupsFrom++;
         _checkState = checkState;
+        RefreshPlainBelow();
         _readableState = readableState;
         _cancellation = cancellation;
         _resourceBudget = resourceBudget;
@@ -1040,7 +1048,7 @@ internal sealed partial class ValueChecker
 
         _currentLevelParams = levelParams;
         _currentUParamSetId = InternUParamSet(levelParams);
-        _checkDeclaredLevels = true;
+        CheckDeclaredLevels = true;
 
         bool outerMask = _proofArgumentsMasked;
         _proofArgumentsMasked = _owner.LeavesProofsUncompared;
@@ -1462,6 +1470,22 @@ internal sealed partial class ValueChecker
     private ConstantInfo? FindConstant(NameId name)
     {
         ConstantInfo? c = _env.Find(name);
+#if DIESIS_V5
+        if (c is null) goto guarded;
+        int place = c.Order;
+        if (place >= _plainBelow) goto guarded;
+        if (place > _subtreeMaxOrder) _subtreeMaxOrder = place;
+        return c;
+
+    guarded:
+        return FindGuarded(name);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private ConstantInfo? FindGuarded(NameId name)
+    {
+        ConstantInfo? c = _env.Find(name);
+#endif
         if (c is null || c.Order >= _visibleBelow)
         {
             _absentRead = _absentMet = true;
@@ -1523,6 +1547,7 @@ internal sealed partial class ValueChecker
     internal void SetVisibilityForTesting(int visibleBelow)
     {
         _visibleBelow = visibleBelow;
+        RefreshPlainBelow();
         _lookupsFrom++;
     }
 
