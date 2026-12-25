@@ -183,8 +183,8 @@ public sealed class Round39Slot315Tests
     {
         ValueChecker checker = Checker(new World(large: true));
         int Places(string name) => ((Array)typeof(ValueChecker).GetField(name, Hidden)!.GetValue(checker)!).Length;
-        Assert.Equal((65536, 32768, 65536), (Places("_cases"), Places("_defProjs"), Places("_fieldReads")));
-        Assert.Equal((8192, 65536), (Places("_chainEnds"), Places("_revLambdas")));
+        Assert.Equal((65536, 32768, 262144), (Places("_cases"), Places("_defProjs"), Places("_fieldReads")));
+        Assert.Equal((32768, 65536), (Places("_chainEnds"), Places("_revLambdas")));
     }
 
     private static ValueChecker Checker(World w)
@@ -224,7 +224,7 @@ public sealed class Round39Slot315Tests
         foreach (ValueStore store in (ValueStore[])[new(), new(initialCapacity: 65_536), new(initialCapacity: 65_536, sessionValues: 1 << 17), new(cacheShift: 1)])
         {
             store.WidenCheckedOpen(int.MaxValue);
-            Assert.Equal(1 << 15, Bits(store).Length);
+            Assert.Equal(1 << 17, Bits(store).Length);
         }
     }
 

@@ -117,8 +117,8 @@ public sealed class Round32CheckedHintTests
             if (Bits(store).Length > length) grown++;
             length = Bits(store).Length;
         }
-        Assert.Equal(2, grown);
-        Assert.Equal(1 << 15, length);
+        Assert.Equal(4, grown);
+        Assert.Equal(1 << 17, length);
     }
 
     // Terms a whole wide filter apart share a bit. The hint then says yes, but

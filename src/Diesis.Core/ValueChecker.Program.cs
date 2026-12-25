@@ -600,7 +600,6 @@ internal sealed partial class ValueChecker
         ref uint first = ref Unsafe.As<NarrowEnvPlanRegisters, uint>(ref registers);
         if (!_store.TryReadBindings(envId, ref first, count, NarrowEnvPlanWidth)) return ValueStore.DummyVal;
         _traverseSteps += plan.OpCount;
-        if (_traverseSteps > _maxTraverseSteps) ThrowTraverseCeiling();
         return ExecTelePlanUnified(in plan, sub, ref Unsafe.Add(ref first, count));
     }
 
@@ -613,7 +612,6 @@ internal sealed partial class ValueChecker
         ref uint first = ref Unsafe.As<EnvPlanRegisters, uint>(ref registers);
         if (!_store.TryReadBindings(envId, ref first, count, EnvPlanWidth)) return ValueStore.DummyVal;
         _traverseSteps += plan.OpCount;
-        if (_traverseSteps > _maxTraverseSteps) ThrowTraverseCeiling();
         return ExecTelePlanUnified(in plan, sub, ref Unsafe.Add(ref first, count));
     }
 
@@ -1325,9 +1323,13 @@ internal sealed partial class ValueChecker
     [MethodImpl(MethodImplOptions.NoInlining)]
     private uint EvalPlanConstNewList(ExprId ce, uint effSub)
     {
-        ref readonly Node cn = ref _a[ce];
+        Node[] loaded = _a.LoadedNodes;
+        ref readonly Node cn = ref ce.Value < (uint)loaded.Length
+            ? ref loaded[ce.Value]
+            : ref _a[ce];
         uint levels = EvalNonZeroList(cn.B, effSub);
-        return _store.PutEvalConst(ce, effSub, _store.MkConst(new NameId((int)cn.A), levels));
+        ValueStore store = _store;
+        return store.PutEvalConst(ce, effSub, store.MkConst(new NameId((int)cn.A), levels));
     }
 
     // Not marked NoInlining: the runtime never leaves such a method by a jump, and
@@ -2138,15 +2140,36 @@ internal sealed partial class ValueChecker
         }
         if (d.Tag == ExprKind.ForallE)
         {
-            ref readonly Node domN = ref _a[new ExprId(d.A)];
-            if (domN.Tag == ExprKind.BVar && domN.A < 32)
+            Node[] loaded = _a.LoadedNodes;
+            if (d.A < (uint)loaded.Length && d.B < (uint)loaded.Length)
             {
-                ref readonly Node codN = ref _a[new ExprId(d.B)];
-                if (codN.Tag == ExprKind.BVar && codN.A >= 1 && codN.A <= 32)
-                    return ArrowBVarBase + ((domN.A << 5) | (codN.A - 1));
-                if (codN.Tag == ExprKind.Sort && codN.A == 0)
-                    return ArrowPropBase + domN.A;
+                ref readonly Node domN = ref loaded[d.A];
+                if (domN.Tag == ExprKind.BVar && domN.A < 32)
+                {
+                    ref readonly Node codN = ref loaded[d.B];
+                    if (codN.Tag == ExprKind.BVar && codN.A >= 1 && codN.A <= 32)
+                        return ArrowBVarBase + ((domN.A << 5) | (codN.A - 1));
+                    if (codN.Tag == ExprKind.Sort && codN.A == 0)
+                        return ArrowPropBase + domN.A;
+                }
+                return GeneralDomain;
             }
+            return CompileOtherForallScratch(d.A, d.B);
+        }
+        return GeneralDomain;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private uint CompileOtherForallScratch(uint a, uint b)
+    {
+        ref readonly Node domN = ref _a[new ExprId(a)];
+        if (domN.Tag == ExprKind.BVar && domN.A < 32)
+        {
+            ref readonly Node codN = ref _a[new ExprId(b)];
+            if (codN.Tag == ExprKind.BVar && codN.A >= 1 && codN.A <= 32)
+                return ArrowBVarBase + ((domN.A << 5) | (codN.A - 1));
+            if (codN.Tag == ExprKind.Sort && codN.A == 0)
+                return ArrowPropBase + domN.A;
         }
         return GeneralDomain;
     }
@@ -2291,7 +2314,6 @@ internal sealed partial class ValueChecker
     // Most binders dispatch to a compiled pattern or wrapper above. Keep the
     // remaining forms in a frame of their own: the dispatch then saves no
     // registers before its tail call.
-    [MethodImpl(MethodImplOptions.NoInlining)]
     private bool MatchBinderOther(int binderIdx, TelescopeBinder b, uint actual, ExprId argExpr, ReadOnlySpan<uint> registers, uint sub)
     {
         uint operand = b.Operand;
@@ -3046,7 +3068,6 @@ internal sealed partial class ValueChecker
         }
     }
 
-    [MethodImpl(MethodImplOptions.NoInlining)]
     private bool ConvertMatchedPatInductive(
         uint headName,
         uint headLevels,
@@ -3253,7 +3274,6 @@ internal sealed partial class ValueChecker
 
     // Evaluate a telescope binder's domain using its compiled operand/pattern
     // when available, avoiding EvalRev for compiled domains.
-    [MethodImpl(MethodImplOptions.NoInlining)]
     private uint EvalBinderDomain(TelescopeBinder binder, ReadOnlySpan<uint> registers, uint piSub, ref uint revEpoch)
     {
         uint operand = binder.Operand;
@@ -3849,7 +3869,6 @@ internal sealed partial class ValueChecker
     // universe instance of a visible non-proof inductive family with the
     // argument's inferred type, convert the remaining arguments directly
     // without materializing the expected NeuApp in ValueStore.
-    [MethodImpl(MethodImplOptions.NoInlining)]
     private bool ConvertMatchedInductiveApp(
         uint headName,
         uint headLevels,
@@ -4081,8 +4100,10 @@ internal sealed partial class ValueChecker
         if ((ulong)(uint)dstStart + (uint)k <= (ulong)(uint)suffix.Length
             && (ulong)(uint)srcStart + (uint)k <= (ulong)(uint)pool.Length)
         {
-            for (int i = 0; i < k; i++)
-                suffix[dstStart + i] = new ExprId(pool[srcStart + i]);
+            Span<uint> dst = MemoryMarshal.Cast<ExprId, uint>(suffix.Slice(dstStart, k));
+            ReadOnlySpan<uint> src = pool.AsSpan(srcStart, k);
+            for (int i = 0; i < dst.Length && i < src.Length; i++)
+                dst[i] = src[i];
             return k;
         }
         return ResolveOtherPrefix(prefixExpr, in prefixNode, suffixCount, demand, suffix);
@@ -4509,7 +4530,7 @@ internal sealed partial class ValueChecker
         internal ulong Proven;
     }
 
-    private readonly CheckedList[] _checkedLists = LargePages.NewArray<CheckedList>(16384);
+    private readonly CheckedList[] _checkedLists = LargePages.NewArray<CheckedList>(65536);
 
     // Only a completed validation can supply the arity. Unchecked calls
     // and direct queries cannot establish a declaration's universe scope.
@@ -4695,22 +4716,30 @@ internal sealed partial class ValueChecker
         return false;
     }
 
-    [MethodImpl(MethodImplOptions.NoInlining)]
     private uint TryCompileRevAppPlan(ExprId expr, ulong currentOps, bool immediate = false)
     {
         if (expr.Value >= (uint)_a.ScratchStart) return 0;
         ref ApplicationCode slot = ref _programs[expr.Value & (uint)(_programs.Length - 1)];
         if (slot.Key != ProgramKey(expr)) return 0;
-        if (!immediate && currentOps == 0)
+        if (!immediate)
         {
-            slot = new ApplicationCode(slot.Key, slot.Head, RevPlanSeen1);
-            return 0;
+            if (currentOps == 0)
+            {
+                slot = new ApplicationCode(slot.Key, slot.Head, RevPlanSeen1);
+                return 0;
+            }
+            if (currentOps == RevPlanSeen1)
+            {
+                slot = new ApplicationCode(slot.Key, slot.Head, RevPlanSeen2);
+                return 0;
+            }
         }
-        if (!immediate && currentOps == RevPlanSeen1)
-        {
-            slot = new ApplicationCode(slot.Key, slot.Head, RevPlanSeen2);
-            return 0;
-        }
+        return CompileAndStoreRevAppPlan(expr, ref slot);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private uint CompileAndStoreRevAppPlan(ExprId expr, ref ApplicationCode slot)
+    {
         int compiled = TryCompileExprPlan(expr);
         ulong stored = compiled <= 0 ? RevPlanUncompilable
             : AppliesSeveralFunctions(in _telePlans[compiled]) ? RevPlanTag | RevPlanBranches | (uint)compiled

@@ -399,8 +399,8 @@ internal sealed partial class ValueChecker
         bool large = initCap == 65_536 && arena.LoadedNodes.Length > TypeChecker.TermsOfLongRounds;
         _cases = new CasesEntry[large ? 65_536 : 4_096];
         _defProjs = new DefProjEntry[large ? 32_768 : 2_048];
-        _fieldReads = LargePages.NewArray<FieldRead>(large ? 65_536 : 4_096);
-        _chainEnds = LargePages.NewArray<ChainEnd>(large ? 8_192 : 2_048);
+        _fieldReads = LargePages.NewArray<FieldRead>(large ? 262_144 : 4_096);
+        _chainEnds = LargePages.NewArray<ChainEnd>(large ? 32_768 : 2_048);
         _revLambdas = LargePages.NewArray<RevLambda>(large ? 65_536 : 8_192);
 #endif
         _levelStep = Burn;

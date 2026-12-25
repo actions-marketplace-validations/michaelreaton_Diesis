@@ -2504,7 +2504,7 @@ internal sealed partial class ValueChecker
         internal int Order;
     }
 
-    private const int SubstitutedAppCount = 1 << 15;
+    private const int SubstitutedAppCount = 1 << 17;
     private readonly SubstitutedApp[] _substitutedApps = LargePages.NewArray<SubstitutedApp>(SubstitutedAppCount);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

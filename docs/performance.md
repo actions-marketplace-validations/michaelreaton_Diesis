@@ -62,8 +62,8 @@ turns in a fixed order, so that a repeat gives the same count.
 
 | Workers | 1.7.0 | Now | Reduction |
 | --- | ---: | ---: | ---: |
-| One | 113.36 billion | 104.86 billion | 7.50% |
-| Eight, in turns | 107.40 billion | 99.61 billion | 7.25% |
+| One | 113.36 billion | 104.37 billion | 7.93% |
+| Eight, in turns | 107.40 billion | 99.13 billion | 7.70% |
 
 **Names of bound variables, 1.8%.** The kernel gives the copies of a term one number, so that work on one
 serves the others. Terms read from a file were copies only if the names written at their binders agreed too.
@@ -131,6 +131,12 @@ The repair below now costs 0.005%. Time was not measured.
 work, and the source written so that the compiler gets there. An index is complete before the address of an entry is formed
 (`Table.At`), places in tables of sixteen-byte entries are kept doubled (`Table.AtDoubled`), and some loops count down to zero. No
 bounds test was removed. With eight workers in turns it is 0.37%. Time was not measured.
+
+**Rare cases apart and larger tables, 0.46%.** Twenty busy functions kept registers for cases that hardly ever occur. Those cases are now
+functions of their own, and an application whose value is asked for is made without a search for level parameters it cannot have. Fifteen
+tables of a long session are four times as large, which takes about 21 MB more for each worker (computed from the sizes of the
+entries). Six more tables would have saved another 0.03%, or 0.07% with eight workers, for 53 MB each, and stay as they were. With eight
+workers in turns the whole is 0.48%. Time was not measured.
 
 **A second repair, +0.07%.** Five short ways could call two proofs equal because both come to one value. Lean compares the types of
 two proofs first and leaves it at that, so with the rules up to 4.37 the types are now compared there too ([design.md](design.md)).

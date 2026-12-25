@@ -2190,13 +2190,14 @@ internal sealed partial class ValueChecker
 
     private Verdict LazyDeltaReduction(ref uint tn, ref uint sn, ConstantInfo? dt, ConstantInfo? ds, bool follow)
     {
+        ValueStore store = _store;
         bool tNatChecked = false;
         bool sNatChecked = false;
         while (true)
         {
             Burn();
 
-            ref ValNode nodesBase = ref MemoryMarshal.GetArrayDataReference(_store.Nodes);
+            ref ValNode nodesBase = ref MemoryMarshal.GetArrayDataReference(store.Nodes);
             ref readonly ValNode ntn0 = ref Unsafe.Add(ref nodesBase, (nuint)tn);
             ref readonly ValNode nsn0 = ref Unsafe.Add(ref nodesBase, (nuint)sn);
 
@@ -2236,7 +2237,7 @@ internal sealed partial class ValueChecker
             if (step != Verdict.Unknown) return step;
             if (tn == sn) return Verdict.Equal;
 
-            nodesBase = ref MemoryMarshal.GetArrayDataReference(_store.Nodes);
+            nodesBase = ref MemoryMarshal.GetArrayDataReference(store.Nodes);
             ref readonly ValNode ntn = ref Unsafe.Add(ref nodesBase, (nuint)tn);
             ref readonly ValNode nsn = ref Unsafe.Add(ref nodesBase, (nuint)sn);
             // Reuse the same pair of nodes for the quick and memo tests.
@@ -2251,7 +2252,7 @@ internal sealed partial class ValueChecker
             if (ntn.Kind == ValKind.NeuApp && nsn.Kind == ValKind.NeuApp
                 && ntn.A == nsn.A && ntn.C == nsn.C)
             {
-                int firstDiff = _store.FirstDiffCongruent(in ntn, in nsn);
+                int firstDiff = store.FirstDiffCongruent(in ntn, in nsn);
                 if (firstDiff < 0) return Verdict.Equal;
                 uint delta = ntn.Memo.DeltaOrDomain;
                 if (delta >= 2 && delta == nsn.Memo.DeltaOrDomain) return Verdict.Equal;

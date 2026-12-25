@@ -977,26 +977,9 @@ internal sealed partial class ValueChecker
                 uint head = CopyClosedValCore(src, dst, n.A, followWhnf, asHead: true);
                 int start = (int)n.B;
                 int len = (int)n.C;
-                if (len == 1)
-                {
-                    res = dst.MkApp1(head, CopyClosedValCore(src, dst, src.SpinePool[start], followWhnf));
-                }
-                else
-                {
-                    uint[]? rented = len <= 64 ? null : ArrayPool<uint>.Shared.Rent(len);
-                    Unsafe.SkipInit(out Inline64<uint> argsFrame);
-                    Span<uint> args = rented is null ? argsFrame[..len] : rented.AsSpan(0, len);
-                    try
-                    {
-                        for (int i = 0; i < len; i++)
-                            args[i] = CopyClosedValCore(src, dst, src.SpinePool[start + i], followWhnf);
-                        res = dst.MkApp(head, args);
-                    }
-                    finally
-                    {
-                        if (rented is not null) ArrayPool<uint>.Shared.Return(rented);
-                    }
-                }
+                res = len == 1
+                    ? dst.MkApp1(head, CopyClosedValCore(src, dst, src.SpinePool[start], followWhnf))
+                    : CopyClosedAppMany(src, dst, head, start, len, followWhnf);
                 break;
             }
 
@@ -1044,6 +1027,24 @@ internal sealed partial class ValueChecker
 
         memo[valId] = res;
         return res;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private uint CopyClosedAppMany(ValueStore src, ValueStore dst, uint head, int start, int len, bool followWhnf)
+    {
+        uint[]? rented = len <= 64 ? null : ArrayPool<uint>.Shared.Rent(len);
+        Unsafe.SkipInit(out Inline64<uint> argsFrame);
+        Span<uint> args = rented is null ? argsFrame[..len] : rented.AsSpan(0, len);
+        try
+        {
+            for (int i = 0; i < len; i++)
+                args[i] = CopyClosedValCore(src, dst, src.SpinePool[start + i], followWhnf);
+            return dst.MkApp(head, args);
+        }
+        finally
+        {
+            if (rented is not null) ArrayPool<uint>.Shared.Return(rented);
+        }
     }
 
     private uint CopyClosedEnvCore(ValueStore src, ValueStore dst, uint envId, bool followWhnf)
@@ -1776,7 +1777,7 @@ internal sealed partial class ValueChecker
                 if (info is null || !info.IsDeltaCandidate || !TakesLevels(info, head.B))
                 {
                     if (info is { Kind: ConstantKind.Constructor } && (_nat is null || info.Name != _nat.Succ)
-                        && TryConstructorField(cur, structure, field, out view.Value))
+                        && TryConstructorFieldMatch(info.Name, isApp ? (int)node.B : 0, isApp ? (int)node.C : 0, structure, field, out view.Value))
                     {
                         if (!_absentRead)
                         {
@@ -2754,22 +2755,8 @@ internal sealed partial class ValueChecker
                 return true;
             }
 
-            uint[]? rented = totalArgs <= 32 ? null : ArrayPool<uint>.Shared.Rent(totalArgs);
-            Unsafe.SkipInit(out Inline32<uint> callArgsFrame);
-            Span<uint> callArgs = rented is null ? callArgsFrame[..totalArgs] : rented.AsSpan(0, totalArgs);
-            try
-            {
-                if (ctor.NumFields > 0)
-                    _store.SpinePool.AsSpan(ctorSpineStart + (int)ctor.NumParams, (int)ctor.NumFields).CopyWords(callArgs);
-                if (extra > 0)
-                    _store.SpinePool.AsSpan(spineStart + rec.Arity, extra).CopyWords(callArgs[(int)ctor.NumFields..]);
-                result = ApplyMany(minorVal, callArgs);
-                return true;
-            }
-            finally
-            {
-                if (rented is not null) ArrayPool<uint>.Shared.Return(rented);
-            }
+            result = ApplyRecMinorArgs(minorVal, ctorSpineStart + (int)ctor.NumParams, (int)ctor.NumFields, spineStart + rec.Arity, extra, totalArgs);
+            return true;
         }
 
         // General path (recursive, mutual, nested): evaluate kernel-derived RuleRightHandSides[ruleIdx].
@@ -2796,21 +2783,45 @@ internal sealed partial class ValueChecker
 
         int prefix = (int)(rec.NumParams + rec.NumMotives + rec.NumMinors);
         int trailing = spineLen - rec.Arity;
-        int total = prefix + (int)ctor.NumFields + trailing;
+        result = ApplyRecRuleArgs(ruleVal, spineStart, prefix, ctorSpineStart + (int)ctor.NumParams, (int)ctor.NumFields, spineStart + rec.Arity, trailing);
+        return true;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private uint ApplyRecMinorArgs(uint minorVal, int fieldStart, int numFields, int extraStart, int extra, int totalArgs)
+    {
+        uint[]? rented = totalArgs <= 32 ? null : ArrayPool<uint>.Shared.Rent(totalArgs);
+        Unsafe.SkipInit(out Inline32<uint> callArgsFrame);
+        Span<uint> callArgs = rented is null ? callArgsFrame[..totalArgs] : rented.AsSpan(0, totalArgs);
+        try
+        {
+            if (numFields > 0)
+                _store.SpinePool.AsSpan(fieldStart, numFields).CopyWords(callArgs);
+            if (extra > 0)
+                _store.SpinePool.AsSpan(extraStart, extra).CopyWords(callArgs[numFields..]);
+            return ApplyMany(minorVal, callArgs);
+        }
+        finally
+        {
+            if (rented is not null) ArrayPool<uint>.Shared.Return(rented);
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private uint ApplyRecRuleArgs(uint ruleVal, int spineStart, int prefix, int fieldStart, int numFields, int trailingStart, int trailing)
+    {
+        int total = prefix + numFields + trailing;
         uint[]? rentedAll = total <= 32 ? null : ArrayPool<uint>.Shared.Rent(total);
         Unsafe.SkipInit(out Inline32<uint> allArgsFrame);
         Span<uint> allArgs = rentedAll is null ? allArgsFrame[..total] : rentedAll.AsSpan(0, total);
         try
         {
             _store.SpinePool.AsSpan(spineStart, prefix).CopyWords(allArgs);
-            if (ctor.NumFields > 0)
-                _store.SpinePool.AsSpan(ctorSpineStart + (int)ctor.NumParams, (int)ctor.NumFields)
-                    .CopyWords(allArgs[prefix..]);
+            if (numFields > 0)
+                _store.SpinePool.AsSpan(fieldStart, numFields).CopyWords(allArgs[prefix..]);
             if (trailing > 0)
-                _store.SpinePool.AsSpan(spineStart + rec.Arity, trailing)
-                    .CopyWords(allArgs[(prefix + (int)ctor.NumFields)..]);
-            result = ApplyMany(ruleVal, allArgs);
-            return true;
+                _store.SpinePool.AsSpan(trailingStart, trailing).CopyWords(allArgs[(prefix + numFields)..]);
+            return ApplyMany(ruleVal, allArgs);
         }
         finally
         {

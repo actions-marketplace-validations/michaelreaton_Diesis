@@ -763,7 +763,7 @@ internal sealed partial class ValueStore
         DefEqNegMask = (1u << (13 - s)) - 1;
 #endif
         ArgFailMask = (1u << (12 - s)) - 1;
-        InstForallMask = (1u << (13 - s)) - 1;
+        InstForallMask = (1u << (s == 0 ? 15 : 13 - s)) - 1;
 #if DIESIS_V5
         ConstCacheMask = ((1u << (s == 0 ? 17 : 13 - sharedShift)) - 1) * 2;
         SubFastMask = (1u << (s == 0 ? 18 : 11 - sharedShift)) - 1;
@@ -784,14 +784,14 @@ internal sealed partial class ValueStore
 
 #if DIESIS_V5
         // Graph builds already intern every push in InternBinding.
-        _lambdaSlots = new TripleKeySlot[1 << (12 - s)];
+        _lambdaSlots = new TripleKeySlot[1 << (s == 0 ? 14 : 12 - s)];
         _copiedLambdaSlots = new TripleKeySlot[1 << (12 - s)];
 #if DIESIS_GRAPH
         _exactClosures = LargePages.NewArray<ExactClosure>(1 << (s == 0 ? 19 : 10 - s));
 #endif
-        _sortSlots = new MonoSlot[1 << (10 - s)];
+        _sortSlots = new MonoSlot[1 << (s == 0 ? 12 : 10 - s)];
 #if DIESIS_V5
-        _typeFacts = new TypeFactSlot[1 << (12 - s)];
+        _typeFacts = new TypeFactSlot[1 << (s == 0 ? 14 : 12 - s)];
 #endif
 #else
         EnvPushMask = (1u << (14 - s)) - 1;
@@ -810,12 +810,12 @@ internal sealed partial class ValueStore
 #endif
         _instForallSlots = LargePages.NewArray<Key2ValSlot>((int)InstForallMask + 1);
 #if DIESIS_V5
-        _trimSlots = new Key2ValSlot[1 << (12 - s)];
+        _trimSlots = new Key2ValSlot[1 << (s == 0 ? 14 : 12 - s)];
 #endif
 #if DIESIS_V5 && DIESIS_GRAPH
         _evalOpenSlots = [];
         _checkedOpenBits = LargePages.NewArray<ulong>((int)InferCheckOpenSupMask + 1);
-        _checkedClosedBits = new ulong[4096];
+        _checkedClosedBits = new ulong[16384];
         _inferCheckOpenSupSlots = [];
 #else
         _evalOpenSlots = new TripleKeySlot[(int)EvalOpenMask + 1];
@@ -897,7 +897,7 @@ internal sealed partial class ValueStore
         _pushSlots = LargePages.NewArray<Key2ValSlot>(longSession ? room / 4 : largeMain ? 32768 : 2048);
         if (longSession) _captures = LargePages.NewArray<uint>(room * 2);
         SetPushThreshold();
-        _agreements = LargePages.NewArray<CaptureAgreement>(s == 0 ? 16384 : 4096);
+        _agreements = LargePages.NewArray<CaptureAgreement>(s == 0 ? 65536 : 4096);
 #else
         Graph = new Closure[2048];
         _graphIndex = new int[4096];
@@ -4517,25 +4517,38 @@ internal sealed partial class ValueStore
             start = (int)node.A;
             length = (int)node.B;
         }
-        int rest = count - pushed;
+        nint rest = count - pushed, fresh = pushed;
         if (rest > length) return false;
-        ref uint frame = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(EnvPool), start);
-        // The view starts with the last push, so its words are in order.
-        ref uint source = ref Table.At(_flatPool, _flat.Top - pushed + 1);
         // Whole blocks go up to seven words past the last binding, and read as
         // many words before the frame. Both must exist.
         if (PicksBlocks && count <= room - 7 && (rest == 0 || start >= 8))
         {
-            int i = 0;
-            for (; i < rest; i += 8)
-                Reversed(ref Unsafe.Add(ref frame, rest - 8 - i)).StoreUnsafe(ref Unsafe.Add(ref target, i));
-            target = ref Unsafe.Add(ref target, rest);
-            for (i = 0; i < pushed; i += 8)
-                Vector256.LoadUnsafe(ref Unsafe.Add(ref source, i)).StoreUnsafe(ref Unsafe.Add(ref target, i));
+            if (rest > 0)
+            {
+                ref uint frame = ref Table.At(EnvPool, start);
+                for (nint i = 0; i < rest; i += 8)
+                    Reversed(ref Unsafe.Add(ref frame, rest - 8 - i)).StoreUnsafe(ref Unsafe.Add(ref target, i));
+                target = ref Unsafe.Add(ref target, rest);
+            }
+            if (fresh > 0)
+            {
+                // The view starts with the last push, so its words are in order.
+                ref uint source = ref Table.At(_flatPool, _flat.Top - fresh + 1);
+                for (nint i = 0; i < fresh; i += 8)
+                    Vector256.LoadUnsafe(ref Unsafe.Add(ref source, i)).StoreUnsafe(ref Unsafe.Add(ref target, i));
+            }
             return true;
         }
-        for (int i = 0; i < rest; i++) Unsafe.Add(ref target, rest - 1 - i) = Unsafe.Add(ref frame, i);
-        for (int i = 0; i < pushed; i++) Unsafe.Add(ref target, rest + i) = Unsafe.Add(ref source, i);
+        if (rest > 0)
+        {
+            ref uint frame = ref Table.At(EnvPool, start);
+            for (nint i = 0; i < rest; i++) Unsafe.Add(ref target, rest - 1 - i) = Unsafe.Add(ref frame, i);
+        }
+        if (fresh > 0)
+        {
+            ref uint source = ref Table.At(_flatPool, _flat.Top - fresh + 1);
+            for (nint i = 0; i < fresh; i++) Unsafe.Add(ref target, rest + i) = Unsafe.Add(ref source, i);
+        }
         return true;
     }
 
@@ -4764,21 +4777,7 @@ internal sealed partial class ValueStore
                 return TryLookupSparseFrame(in parent, bvarIdx - 1, out val);
             }
             if (bvarIdx == 1) { val = parent.B; return true; }
-            SyncFlatEnv(envId);
-            int pushLen3 = _flat.PushLen;
-            if (bvarIdx < (uint)pushLen3)
-            {
-                val = Table.At(_flatPool, (nint)(uint)(_flat.Top - (int)bvarIdx));
-                return true;
-            }
-            uint baseIdx = bvarIdx - (uint)pushLen3;
-            if (baseIdx < (uint)_flat.BaseLen)
-            {
-                val = Table.At(EnvPool, (nint)(uint)(_flat.BaseStart + (int)baseIdx));
-                return true;
-            }
-            if (_flat.BaseEnv == EmptyEnv) { val = 0; return false; }
-            return TryFollowEnv(_flat.BaseEnv, baseIdx, out val);
+            return TryEnvLookupSync(envId, bvarIdx, out val);
         }
         if (!n.IsSparse)
         {
@@ -4791,6 +4790,26 @@ internal sealed partial class ValueStore
             return false;
         }
         return TryLookupSparseFrame(in n, bvarIdx, out val);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool TryEnvLookupSync(uint envId, uint bvarIdx, out uint val)
+    {
+        SyncFlatEnv(envId);
+        int pushLen = _flat.PushLen;
+        if (bvarIdx < (uint)pushLen)
+        {
+            val = Table.At(_flatPool, (nint)(uint)(_flat.Top - (int)bvarIdx));
+            return true;
+        }
+        uint baseIdx = bvarIdx - (uint)pushLen;
+        if (baseIdx < (uint)_flat.BaseLen)
+        {
+            val = Table.At(EnvPool, (nint)(uint)(_flat.BaseStart + (int)baseIdx));
+            return true;
+        }
+        if (_flat.BaseEnv == EmptyEnv) { val = 0; return false; }
+        return TryFollowEnv(_flat.BaseEnv, baseIdx, out val);
     }
 
     // Read two distinct bindings (first < last) from the same environment in one header check.
@@ -4915,15 +4934,7 @@ internal sealed partial class ValueStore
                 v1 = parent.B;
                 return true;
             }
-            SyncFlatEnv(envId);
-            if (last < (uint)_flat.PushLen)
-            {
-                ref uint bufTop = ref Table.At(_flatPool, _flat.Top);
-                v0 = Unsafe.Add(ref bufTop, -(nint)first);
-                v1 = Unsafe.Add(ref bufTop, -(nint)last);
-                return true;
-            }
-            return TryEnvLookup2FlatTail(first, last, out v0, out v1);
+            return TryEnvLookup2Sync(envId, first, last, out v0, out v1);
         }
         if (!n.IsSparse)
         {
@@ -4950,6 +4961,27 @@ internal sealed partial class ValueStore
             v1 = Unsafe.Add(ref pool, (nuint)(uint)(2 * BitOperations.PopCount(support & (b1 - 1)) + 1));
             return true;
         }
+        return TryEnvLookup2Sparse(envId, first, last, out v0, out v1);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool TryEnvLookup2Sync(uint envId, uint first, uint last, out uint v0, out uint v1)
+    {
+        SyncFlatEnv(envId);
+        if (last < (uint)_flat.PushLen)
+        {
+            ref uint bufTop = ref Table.At(_flatPool, _flat.Top);
+            v0 = Unsafe.Add(ref bufTop, -(nint)first);
+            v1 = Unsafe.Add(ref bufTop, -(nint)last);
+            return true;
+        }
+        return TryEnvLookup2FlatTail(first, last, out v0, out v1);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool TryEnvLookup2Sparse(uint envId, uint first, uint last, out uint v0, out uint v1)
+    {
+        ref readonly EnvNode n = ref Envs[envId];
         if (!TryLookupSparseFrame(in n, first, out v0)) { v1 = 0; return false; }
         return TryLookupSparseFrame(in n, last, out v1);
     }
@@ -5155,22 +5187,33 @@ internal sealed partial class ValueStore
                         return Table.At(EnvPool, (nint)(parent.A + idx));
                     return LooseVariable(idx);
                 }
-                if (TryLookupSparseFrame(in parent, bvarIdx - 1, out uint sv)) return sv;
-                return LooseVariable(bvarIdx - 1);
+                return EnvLookupParentSparse(parentId, bvarIdx - 1);
             }
             if (bvarIdx == 1) return parent.B;
-            SyncFlatEnv(envId);
-            int pushLen3 = _flat.PushLen;
-            if (bvarIdx < (uint)pushLen3)
-                return Table.At(_flatPool, (nint)(uint)(_flat.Top - (int)bvarIdx));
-            uint baseIdx = bvarIdx - (uint)pushLen3;
-            if (baseIdx < (uint)_flat.BaseLen)
-                return Table.At(EnvPool, (nint)(uint)(_flat.BaseStart + (int)baseIdx));
-            return FollowEnv(_flat.BaseEnv, baseIdx);
+            return EnvLookupSync(envId, bvarIdx);
         }
         if (!current.IsSparse && bvarIdx < current.B)
             return Table.At(EnvPool, (nint)(current.A + bvarIdx));
         return FollowEnv(envId, bvarIdx);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private uint EnvLookupParentSparse(uint parentId, uint idx)
+    {
+        ref readonly EnvNode parent = ref Envs[parentId];
+        return TryLookupSparseFrame(in parent, idx, out uint value) ? value : LooseVariable(idx);
+    }
+
+    private uint EnvLookupSync(uint envId, uint bvarIdx)
+    {
+        SyncFlatEnv(envId);
+        int pushLen = _flat.PushLen;
+        if (bvarIdx < (uint)pushLen)
+            return Table.At(_flatPool, (nint)(uint)(_flat.Top - (int)bvarIdx));
+        uint baseIdx = bvarIdx - (uint)pushLen;
+        if (baseIdx < (uint)_flat.BaseLen)
+            return Table.At(EnvPool, (nint)(uint)(_flat.BaseStart + (int)baseIdx));
+        return FollowEnv(_flat.BaseEnv, baseIdx);
     }
 #else
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -6768,7 +6811,7 @@ internal sealed partial class ValueStore
         _checkedOpenBits = wide;
     }
 
-    private const int CheckedOpenWords = 1 << 15, CheckedOpenWordsOfLongSession = 1 << 20;
+    private const int CheckedOpenWords = 1 << 17, CheckedOpenWordsOfLongSession = 1 << 20;
 
     // The store has room for the values of a large part of a large file.
     private readonly bool _longSession;
@@ -6967,18 +7010,18 @@ internal sealed partial class ValueStore
 #if DIESIS_V5 && DIESIS_GRAPH
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool MayHaveCheckedClosed(ExprId expr)
-        => (Table.At(_checkedClosedBits, (nint)((expr.Value >> 6) & 4095u)) & (1UL << (int)expr.Value)) != 0;
+        => (Table.At(_checkedClosedBits, (nint)((expr.Value >> 6) & 16383u)) & (1UL << (int)expr.Value)) != 0;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void MarkCheckedClosed(ExprId expr)
-        => _checkedClosedBits[(expr.Value >> 6) & 4095u] |= 1UL << (int)expr.Value;
+        => _checkedClosedBits[(expr.Value >> 6) & 16383u] |= 1UL << (int)expr.Value;
 #endif
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void PutCheckedExpr(ExprId expr, uint typeVal, int maxConstOrder, uint uparamSetId)
     {
 #if DIESIS_V5 && DIESIS_GRAPH
-        _checkedClosedBits[(expr.Value >> 6) & 4095u] |= 1UL << (int)expr.Value;
+        _checkedClosedBits[(expr.Value >> 6) & 16383u] |= 1UL << (int)expr.Value;
 #endif
         ref CheckedExprSlot s = ref _checkedExprSlots[IdBucket(expr.Value) & CheckedExprMask];
         s.Epoch = _epoch;

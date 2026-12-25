@@ -485,7 +485,6 @@ internal sealed partial class ValueStore
     // The values are staged behind the published captures, where there is always
     // room for the largest set and a block, and the frame behind the published
     // frames. Nothing refers to either before the frame is entered.
-    [MethodImpl(MethodImplOptions.NoInlining)]
     internal uint TryFrame(uint env, ulong support, ulong places, bool wide)
     {
         int count = BitOperations.PopCount(places);

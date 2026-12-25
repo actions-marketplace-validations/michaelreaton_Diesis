@@ -903,7 +903,6 @@ internal static class ShapeNumbers
     }
 
     // An application or a binder with a part past the 64th variable, or without a name.
-    [MethodImpl(MethodImplOptions.NoInlining)]
     private static void NamePast(ref uint nodes, uint id, ref uint node, ref WideName wide, ref WideWork work)
     {
         WideNames names = work.Names;
