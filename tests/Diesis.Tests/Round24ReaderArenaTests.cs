@@ -6,6 +6,7 @@ using System.IO;
 using System.Text;
 using Diesis.Load;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -111,7 +112,7 @@ public sealed class Round24ReaderArenaTests
         Assert.Equal(reference.Declarations.Count, fast.Declarations.Count);
         for (uint i = 0; i < (uint)reference.Exprs.Count; i++)
         {
-            var id = new ExprId(i);
+            var id = Nth(i);
             Assert.Equal(reference.Exprs[id], fast.Exprs[id]);
             Assert.Equal(reference.Exprs.SupportMask(id), fast.Exprs.SupportMask(id));
             Assert.Equal(reference.Exprs.UsesBVar0(id), fast.Exprs.UsesBVar0(id));
@@ -195,7 +196,7 @@ public sealed class Round24ReaderArenaTests
 #endif
 
         // Out-of-range ExprId must throw ArgumentOutOfRangeException.
-        var oob = new ExprId((uint)arena.Count + 5u);
+        var oob = Nth((uint)arena.Count + 5u);
         Assert.Throws<ArgumentOutOfRangeException>(() => arena.StructurallyEqual(left, oob));
         Assert.Throws<ArgumentOutOfRangeException>(() => arena.StructurallyEqual(oob, left));
     }
@@ -205,19 +206,19 @@ public sealed class Round24ReaderArenaTests
     {
         var memo = new TraversalMemo();
         for (uint i = 0; i < 64; i++)
-            memo.Set(new ExprId(i), (int)(i & 7), new ExprId(i + 1000));
+            memo.Set(Nth(i), (int)(i & 7), Nth(i + 1000));
         for (uint i = 0; i < 64; i++)
         {
-            Assert.True(memo.TryGetValue(new ExprId(i), (int)(i & 7), out ExprId val));
-            Assert.Equal(new ExprId(i + 1000), val);
+            Assert.True(memo.TryGetValue(Nth(i), (int)(i & 7), out ExprId val));
+            Assert.Equal(Nth(i + 1000), val);
         }
         // Overwrite existing key and verify miss on uninserted depth.
-        memo.Set(new ExprId(5), 5, new ExprId(9999));
-        Assert.True(memo.TryGetValue(new ExprId(5), 5, out ExprId updated));
-        Assert.Equal(new ExprId(9999), updated);
-        Assert.False(memo.TryGetValue(new ExprId(5), 6, out _));
+        memo.Set(Nth(5), 5, Nth(9999));
+        Assert.True(memo.TryGetValue(Nth(5), 5, out ExprId updated));
+        Assert.Equal(Nth(9999), updated);
+        Assert.False(memo.TryGetValue(Nth(5), 6, out _));
         memo.Clear();
-        Assert.False(memo.TryGetValue(new ExprId(5), 5, out _));
+        Assert.False(memo.TryGetValue(Nth(5), 5, out _));
 
 #if DIESIS_V5
         var walk = new TermWalk().Begin();

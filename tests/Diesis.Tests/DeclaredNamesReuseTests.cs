@@ -187,7 +187,7 @@ public sealed class DeclaredNamesReuseTests
         var w = new World(true);
         w.Expect(true, "opens the session", Term(w, shape, LevelArena.Zero));
         FieldInfo table = typeof(ValueChecker).GetField("_checkedLists", Hidden)!;
-        table.SetValue(w.Checker, Array.CreateInstance(table.FieldType.GetElementType()!, 1));
+        TableMaskTests.Replace(w.Checker, "_checkedLists", 1);
         ExprId u = Term(w, shape, w.P("u")), v = Term(w, shape, w.P("v"));
         for (int round = 0; round < 3; round++)
         {

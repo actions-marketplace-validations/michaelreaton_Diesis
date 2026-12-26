@@ -94,8 +94,8 @@ public sealed class Round39Slot315FailureTests
 #else
         internal ValueChecker Asked => Checker;
 #endif
-        internal static ValueStore StoreOf(ValueChecker checker)
-            => (ValueStore)typeof(ValueChecker).GetField("_store", Hidden)!.GetValue(checker)!;
+        internal static ValueChecker StoreOf(ValueChecker checker)
+            => checker;
 
         // Says of every pair of values that it was compared in vain, also of the equal ones. The
         // checker writes a failure only where it notes that there was one.
@@ -103,8 +103,8 @@ public sealed class Round39Slot315FailureTests
         {
             ValueStore store = StoreOf(checker);
             typeof(ValueChecker).GetField("_comparisonFailed", Hidden)?.SetValue(checker, true);
-            for (uint i = 1; i < store.ValueCount; i++)
-                for (uint j = i + 1; j < store.ValueCount; j++)
+            for (uint i = ValNodes.Step; i < store.NextValue; i += ValNodes.Step)
+                for (uint j = i + ValNodes.Step; j < store.NextValue; j += ValNodes.Step)
                     store.PutDefEqNeg(i, j);
         }
     }
@@ -310,7 +310,7 @@ public sealed class Round39Slot315FailureTests
         var w = new World();
         Assert.True(w.Tc.IsDefEq(w.P("a2"), w.P("a")));
         var direct = w.Asked;
-        var store = (ValueStore)typeof(ValueChecker).GetField("_store", Hidden)!.GetValue(direct)!;
+        ValueStore store = direct;
         for (int i = 0; i < 3; i++)
         {
             Assert.NotEqual(1, store.ValueCount);

@@ -174,8 +174,8 @@ public sealed class Round32SubstitutedAppTests
     }
 
 #if DIESIS_V5
-    private static object? Read(object owner, string name) => owner.GetType().GetField(name, Hidden)!.GetValue(owner);
-    private static void Write(object owner, string name, object value) => owner.GetType().GetField(name, Hidden)!.SetValue(owner, value);
+    private static object? Read(object owner, string name) => (owner.GetType().GetField(name, Hidden) ?? typeof(ValueStore).GetField(name, Hidden))!.GetValue(owner);
+    private static void Write(object owner, string name, object value) => (owner.GetType().GetField(name, Hidden) ?? typeof(ValueStore).GetField(name, Hidden))!.SetValue(owner, value);
     private static object? Run(ValueChecker checker, string name, params object[] args)
         => typeof(ValueChecker).GetMethod(name, Hidden)!.Invoke(checker, args);
 
@@ -183,7 +183,7 @@ public sealed class Round32SubstitutedAppTests
     {
         internal World W { get; } = new(useValueChecker: true);
         internal ValueChecker Checker { get; }
-        internal ValueStore Store => (ValueStore)Read(Checker, "_store")!;
+        internal ValueStore Store => Checker;
         internal Array Table { get; }
         internal ExprId[] Terms { get; }
         internal NameId[] Parameters { get; }
@@ -232,9 +232,9 @@ public sealed class Round32SubstitutedAppTests
             return Eval(Go(term), ValueStore.EmptyEnv, ValueStore.EmptySub);
         }
 
-        internal static int Place(ExprId term, uint env, uint sub)
-            => (int)typeof(ValueChecker).GetMethod("SubstitutedAppPlace", BindingFlags.Static | BindingFlags.NonPublic)!
-                .Invoke(null, [(uint)term.Value, env, sub])!;
+        internal int Place(ExprId term, uint env, uint sub)
+            => (int)typeof(ValueChecker).GetMethod("SubstitutedAppPlace", Hidden)!
+                .Invoke(Checker, [(uint)term.Value, env, sub])!;
         internal uint Entry(int place, string field)
         {
             object slot = Table.GetValue(place)!;
@@ -257,7 +257,7 @@ public sealed class Round32SubstitutedAppTests
             Set("Order", Read(Checker, "_lastOrder")!);
             for (int i = 0; i < Table.Length; i++) Table.SetValue(slot, i);
         }
-        internal int Closures => (int)Read(Store, "_graphCount")!;
+        internal int Closures => (int)Read(Store, "_lastClosure")!;
     }
 
     private static readonly (int, int)[] Pairs = [(1, 2), (2, 1), (1, 1), (3, 1)];
@@ -283,7 +283,7 @@ public sealed class Round32SubstitutedAppTests
                 foreach (ExprId term in b.Terms)
                 {
                     var key = (term, (x, x + 1), (l, l + 1));
-                    int place = Bench.Place(term, b.Env(x, x + 1), b.Sub(l, l + 1));
+                    int place = b.Place(term, b.Env(x, x + 1), b.Sub(l, l + 1));
                     if (!seen.TryAdd(place, key) && seen[place] is var other
                         && !other.Term.Equals(term) && other.Env != key.Item2 && other.Sub != key.Item3)
                         return (other, key);
@@ -330,7 +330,7 @@ public sealed class Round32SubstitutedAppTests
             from argument in b.Terms
             from i in Enumerable.Range(0, Atoms * Atoms)
             let whole = b.W.G(argument, b.W.Atom(i % Atoms), b.W.Atom(i / Atoms))
-            where Bench.Place(whole, env, sub) == Bench.Place(argument, env, sub)
+            where b.Place(whole, env, sub) == b.Place(argument, env, sub)
             select (argument, whole)).First();
         uint value = b.Expected(pair.Whole, (1, 2), (1, 2));
         Assert.Equal(value, b.Eval(pair.Whole, env, sub));
@@ -342,16 +342,14 @@ public sealed class Round32SubstitutedAppTests
         Assert.Equal(closures, b.Closures);
     }
 
-    private delegate bool Matcher(uint actual, ExprId pattern, ReadOnlySpan<uint> registers, uint sub);
-    private delegate uint Evaluator(ExprId term, in Node node, ReadOnlySpan<uint> registers, uint sub, uint epoch, int slot);
+    private delegate uint Evaluator(ExprId term, in Node node, ReadOnlySpan<uint> registers, uint sub, uint epoch);
 
     [Fact]
-    public void A_pattern_that_was_evaluated_before_matches_no_other_value()
+    public void A_pattern_that_was_evaluated_before_gives_no_other_value()
     {
         var b = new Bench();
         World w = b.W;
         T Bind<T>(string name) where T : Delegate => typeof(ValueChecker).GetMethod(name, Hidden)!.CreateDelegate<T>(b.Checker);
-        var matches = Bind<Matcher>("MatchesValRev");
         var evaluate = Bind<Evaluator>("EvalRevMiss");
         uint epoch = (uint)Read(b.Checker, "_revEpoch")!, sub = b.Sub(1, 2);
         // One part to follow, two of them, and one that reads universes.
@@ -359,16 +357,15 @@ public sealed class Round32SubstitutedAppTests
         {
             uint Value(int i, int j) => b.Expected(pattern, (i, j), (1, 2));
             uint[] Registers(int i, int j) => [b.Eval(w.Atom(j), 0, 0), b.Eval(w.Atom(i), 0, 0)];
-            bool followed = matches(Value(0, 1), pattern, Registers(0, 1), sub);
+            Assert.Equal(Value(0, 1), evaluate(pattern, in w.Arena[pattern], Registers(0, 1), sub, ++epoch));
             for (int i = 0; i < 6; i++)
             {
-                // A match may be missed, but only the pattern's own value is one.
+                // Another value of the registers never gives the value of these.
                 for (int j = 0; j < 6; j++)
-                    Assert.False(matches(Value(i, j), pattern, Registers(j, i + 6), sub));
-                Assert.Equal(Value(i, i + 1), evaluate(pattern, in w.Arena[pattern], Registers(i, i + 1), sub, ++epoch, 0));
+                    Assert.NotEqual(Value(i, j), evaluate(pattern, in w.Arena[pattern], Registers(j, i + 6), sub, ++epoch));
+                Assert.Equal(Value(i, i + 1), evaluate(pattern, in w.Arena[pattern], Registers(i, i + 1), sub, ++epoch));
             }
-            Assert.Equal(followed, pattern.Equals(w.G(w.G(w.V(0)), w.V(1))) || pattern.Equals(w.G(b.Terms[0], w.V(1))));
-            Assert.False(matches(Value(0, 1), pattern, Registers(0, 1), sub));
+            Assert.Equal(Value(0, 1), evaluate(pattern, in w.Arena[pattern], Registers(0, 1), sub, ++epoch));
         }
     }
 
@@ -384,7 +381,7 @@ public sealed class Round32SubstitutedAppTests
             var b = new Bench();
             uint env = b.Env(1, 2), sub = b.Sub(1, 2), generation = (uint)Read(b.Checker, "_generation")!;
             uint value = b.Expected(b.Terms[0], (1, 2), (1, 2));
-            int place = Bench.Place(b.Terms[0], env, sub);
+            int place = b.Place(b.Terms[0], env, sub);
             object slot = b.Table.GetValue(place)!;
             void Set(string field, object word) => slot.GetType().GetField(field, Hidden)!.SetValue(slot, word);
             Set("Expr", (uint)b.Terms[0].Value);
@@ -423,7 +420,7 @@ public sealed class Round32SubstitutedAppTests
         var b = new Bench();
         uint env = b.Env(1, 2), sub = b.Sub(1, 2);
         b.Eval(b.Terms[0], env, sub);
-        int place = Bench.Place(b.Terms[0], env, sub);
+        int place = b.Place(b.Terms[0], env, sub);
         // An entry of the first generation, then the last one before the counter starts again at one.
         object slot = b.Table.GetValue(place)!;
         slot.GetType().GetField("Generation", Hidden)!.SetValue(slot, 1u);
@@ -439,7 +436,7 @@ public sealed class Round32SubstitutedAppTests
     {
         var b = new Bench();
         uint env = b.Env(1, 2), sub = b.Sub(1, 2);
-        int place = Bench.Place(b.Terms[0], env, sub);
+        int place = b.Place(b.Terms[0], env, sub);
         uint value = b.Expected(b.Terms[0], (1, 2), (1, 2));
         b.Fill();
         object poisoned = b.Table.GetValue(place)!;
@@ -447,9 +444,9 @@ public sealed class Round32SubstitutedAppTests
             poisoned.GetType().GetField(field, Hidden)!.SetValue(poisoned, word);
         b.Table.SetValue(poisoned, place);
         Assert.Equal(1u, b.Eval(b.Terms[0], env, sub));
-        Write(b.Checker, "_scratchDepth", 1);
+        CheckerWays.EnterScratch(b.Checker, 1);
         try { Assert.Equal(value, b.Eval(b.Terms[0], env, sub)); }
-        finally { Write(b.Checker, "_scratchDepth", 0); }
+        finally { CheckerWays.EnterScratch(b.Checker, -1); }
         Assert.Equal(1u, b.Entry(place, "Value"));
     }
 

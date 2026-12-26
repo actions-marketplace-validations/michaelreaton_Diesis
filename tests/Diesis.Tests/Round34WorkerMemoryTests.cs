@@ -4,6 +4,7 @@
 using System;
 using System.Reflection;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -71,24 +72,24 @@ public sealed class Round34WorkerMemoryTests
         for (int i = 0; i < Count; i++)
         {
             poly[i] = store.MkConst(new NameId(i + 1), list);
-            store.PutEvalClosed(new ExprId((uint)i + 1), ValueStore.EmptySub, poly[i]);
+            store.PutEvalClosed(Nth((uint)i + 1), ValueStore.EmptySub, poly[i]);
         }
         for (int round = 0; round < 2; round++)
         {
             for (int i = 0; i < Count; i++)
             {
                 Assert.Equal(poly[i], store.MkConst(new NameId(i + 1), list));
-                Assert.True(store.TryGetEvalClosed(new ExprId((uint)i + 1), ValueStore.EmptySub, out uint value));
+                Assert.True(store.TryGetEvalClosed(Nth((uint)i + 1), ValueStore.EmptySub, out uint value));
                 Assert.Equal(poly[i], value);
             }
             Assert.NotEqual(poly[7], store.MkConst(new NameId(8), other));
-            Assert.False(store.TryGetEvalClosed(new ExprId(Count + 1), ValueStore.EmptySub, out _));
+            Assert.False(store.TryGetEvalClosed(Nth(Count + 1), ValueStore.EmptySub, out _));
             store.ReleaseRetired();
         }
 
         store.ResetSession(maxRetainedValues: 4_096, compactNow: false);
         for (int i = 0; i < Count; i += 97)
-            Assert.False(store.TryGetEvalClosed(new ExprId((uint)i + 1), ValueStore.EmptySub, out _));
+            Assert.False(store.TryGetEvalClosed(Nth((uint)i + 1), ValueStore.EmptySub, out _));
         store.ReleaseRetired();
         Assert.Equal(1, store.ValueCount);
         uint again = store.MkConst(new NameId(1), store.InternLevelList([one]));

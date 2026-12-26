@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.Reflection;
 using Diesis.Load;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -42,7 +43,7 @@ public abstract class Round31CopiedLambdaTestsBase(ValueKernelClassGuard guard) 
         ExportFile file = t.Load();
         var tc = new TypeChecker(new Env(), file.Exprs) { UseValueChecker = UseValueChecker };
         NameId N(string s) => file.Names.FromParts(s);
-        void Axiom(string s, int ty) => tc.AddDeclaration(ConstantKind.Axiom, N(s), [], new ExprId((uint)ty), null);
+        void Axiom(string s, int ty) => tc.AddDeclaration(ConstantKind.Axiom, N(s), [], Nth(ty), null);
         Axiom("B", type);
         Axiom("g", gType);
         Axiom("E", eType);
@@ -53,7 +54,7 @@ public abstract class Round31CopiedLambdaTestsBase(ValueKernelClassGuard guard) 
             {
                 var (ty, value, good, what) = cases[(k * 7 + round) % cases.Count];
                 Exception? thrown = Record.Exception(() => tc.AddDeclaration(
-                    ConstantKind.Definition, N($"d{round}_{k}"), [], new ExprId((uint)ty), new ExprId((uint)value)));
+                    ConstantKind.Definition, N($"d{round}_{k}"), [], Nth(ty), Nth(value)));
                 Assert.True(good ? thrown is null : thrown is TypeCheckException, $"{what}, good={good}: {thrown}");
             }
     }
@@ -103,6 +104,7 @@ public sealed class Round31CopiedLambdaStoreTests
             File = file ?? T.Load();
             Store = new ValueStore();
             _checker = new ValueChecker(new TypeChecker(new Env(), File.Exprs), new Env(), File.Exprs, File.Levels, Store);
+            Store = _checker; // It has taken over what the store held.
             Type type = typeof(ValueChecker);
             TDelegate Method<TDelegate>(string name) where TDelegate : Delegate
                 => type.GetMethod(name, Hidden)!.CreateDelegate<TDelegate>(_checker);
@@ -144,10 +146,10 @@ public sealed class Round31CopiedLambdaStoreTests
             return Store.EnvFrame(slots);
         }
 
-        public uint Eval(int id, uint env, uint sub = ValueStore.EmptySub) => _eval(new ExprId((uint)id), env, sub);
+        public uint Eval(int id, uint env, uint sub = ValueStore.EmptySub) => _eval(Nth(id), env, sub);
 
         public uint Longer(int id, uint env, uint sub)
-            => Store.MkLam(new ExprId((uint)id), _trim(env, new ExprId((uint)id)), sub, false);
+            => Store.MkLam(Nth(id), _trim(env, Nth(id)), sub, false);
 
         public uint Apply(uint function, uint arg)
         {
@@ -158,7 +160,7 @@ public sealed class Round31CopiedLambdaStoreTests
         // Every route, each compared with the longer way and with the body worked out by hand.
         public void Check(int id, int[] variables, uint[] registers, string what)
         {
-            var expr = new ExprId((uint)id);
+            var expr = Nth(id);
             uint pushed = Pushes(registers);
             uint left = Eval(id, pushed);
             uint right = EvalRev(expr, registers, ValueStore.EmptySub, Next());
@@ -219,7 +221,7 @@ public sealed class Round31CopiedLambdaStoreTests
             (further[20 - 5], further[20 - 12], further[20 - 20]) = (a, b, c);
             uint one = rig.Eval(near, rig.Pushes([c, b, a]));
             Assert.Equal(one, rig.Eval(far, rig.Pushes(further)));
-            Assert.Equal(one, rig.EvalRev(new ExprId((uint)far), further, ValueStore.EmptySub, rig.Next()));
+            Assert.Equal(one, rig.EvalRev(Nth(far), further, ValueStore.EmptySub, rig.Next()));
             // Read in another order this is no renamed copy, so equal values need not give one id.
             if (a != b) Assert.NotEqual(one, rig.Eval(turned, rig.Pushes(further)));
             (further[20 - 5], further[20 - 12]) = (b, a);
@@ -266,7 +268,7 @@ public sealed class Round31CopiedLambdaStoreTests
                 registers[^(at + 1)] = y;
                 uint env = rig.Pushes(registers), function = rig.Eval(id, env, sub);
                 Assert.Equal(rig.Longer(id, env, sub), function);
-                Assert.Equal(function, rig.EvalRev(new ExprId((uint)id), registers, sub, rig.Next()));
+                Assert.Equal(function, rig.EvalRev(Nth(id), registers, sub, rig.Next()));
                 Assert.Equal(rig.Store.MkApp(head, [x, y]), rig.Apply(function, x));
                 seen.Add(function);
             }
@@ -293,7 +295,7 @@ public sealed class Round31CopiedLambdaStoreTests
             {
                 Assert.Throws<TypeCheckException>(() => rig.Eval(id, rig.Pushes(few)));
                 Assert.Throws<TypeCheckException>(() => rig.Eval(id, rig.Frame(few)));
-                Assert.Throws<TypeCheckException>(() => rig.EvalRev(new ExprId((uint)id), few, ValueStore.EmptySub, rig.Next()));
+                Assert.Throws<TypeCheckException>(() => rig.EvalRev(Nth(id), few, ValueStore.EmptySub, rig.Next()));
             }
             rig.Check(far, [2, 5, 7], enough, "far");
             rig.Check(wide, [1, 14, 28], enough, "wide");

@@ -11,6 +11,7 @@ using System.Reflection;
 using System.Text;
 using Diesis.Load;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -103,8 +104,7 @@ public sealed class Round39Slot315Tests
         ValueChecker checker = Checker(w);
         foreach (string name in new[] { "_cases", "_defProjs", "_fieldReads", "_chainEnds", "_revLambdas" })
         {
-            FieldInfo field = typeof(ValueChecker).GetField(name, Hidden)!;
-            field.SetValue(checker, Array.CreateInstance(field.FieldType.GetElementType()!, 1));
+            TableMaskTests.Replace(checker, name, 1);
         }
     }
 
@@ -183,8 +183,8 @@ public sealed class Round39Slot315Tests
     {
         ValueChecker checker = Checker(new World(large: true));
         int Places(string name) => ((Array)typeof(ValueChecker).GetField(name, Hidden)!.GetValue(checker)!).Length;
-        Assert.Equal((65536, 32768, 65536), (Places("_cases"), Places("_defProjs"), Places("_fieldReads")));
-        Assert.Equal((8192, 32768), (Places("_chainEnds"), Places("_revLambdas")));
+        Assert.Equal((65536, 32768, 262144), (Places("_cases"), Places("_defProjs"), Places("_fieldReads")));
+        Assert.Equal((32768, 65536), (Places("_chainEnds"), Places("_revLambdas")));
     }
 
     private static ValueChecker Checker(World w)
@@ -224,7 +224,7 @@ public sealed class Round39Slot315Tests
         foreach (ValueStore store in (ValueStore[])[new(), new(initialCapacity: 65_536), new(initialCapacity: 65_536, sessionValues: 1 << 17), new(cacheShift: 1)])
         {
             store.WidenCheckedOpen(int.MaxValue);
-            Assert.Equal(1 << 15, Bits(store).Length);
+            Assert.Equal(1 << 17, Bits(store).Length);
         }
     }
 
@@ -246,14 +246,14 @@ public sealed class Round39Slot315Tests
                 _ => (uint)random.Next(),
             };
         int half = marked.Length / 2, step = 0;
-        foreach (uint expr in marked[..half]) store.MarkCheckedOpen(new ExprId(expr));
+        foreach (uint expr in marked[..half]) store.MarkCheckedOpen(Nth(expr));
         foreach (int terms in (int[])[600_000, 5_000_000, int.MaxValue])
         {
             store.WidenCheckedOpen(terms);
-            foreach (uint expr in marked[..half]) Assert.True(store.MayHaveCheckedOpen(new ExprId(expr)));
-            foreach (uint expr in marked[(half + step)..(half + step + 3_000)]) store.MarkCheckedOpen(new ExprId(expr));
+            foreach (uint expr in marked[..half]) Assert.True(store.MayHaveCheckedOpen(Nth(expr)));
+            foreach (uint expr in marked[(half + step)..(half + step + 3_000)]) store.MarkCheckedOpen(Nth(expr));
             step += 3_000;
-            foreach (uint expr in marked[..(half + step)]) Assert.True(store.MayHaveCheckedOpen(new ExprId(expr)));
+            foreach (uint expr in marked[..(half + step)]) Assert.True(store.MayHaveCheckedOpen(Nth(expr)));
         }
     }
 
@@ -263,10 +263,10 @@ public sealed class Round39Slot315Tests
     {
         ValueStore store = LongStore();
         uint last = (uint)Bits(store).Length * 64 - 1;
-        store.MarkCheckedOpen(new ExprId(last));
+        store.MarkCheckedOpen(Nth(last));
         store.WidenCheckedOpen(int.MaxValue);
-        Assert.True(store.MayHaveCheckedOpen(new ExprId(last)));
-        Assert.False(store.MayHaveCheckedOpen(new ExprId(last - 1)));
+        Assert.True(store.MayHaveCheckedOpen(Nth(last)));
+        Assert.False(store.MayHaveCheckedOpen(Nth(last - 1)));
     }
 
     [Fact]
@@ -275,7 +275,7 @@ public sealed class Round39Slot315Tests
         ValueStore store = LongStore();
         store.WidenCheckedOpen(int.MaxValue);
         uint size = (uint)Bits(store).Length * 64;
-        for (uint i = 0; i < size; i += 65_521) store.MarkCheckedOpen(new ExprId(i));
+        for (uint i = 0; i < size; i += 65_521) store.MarkCheckedOpen(Nth(i));
         store.ResetSession();
         Assert.Equal(size, (uint)Bits(store).Length * 64);
         Assert.True(Bits(store).All(static word => word == 0));
@@ -287,9 +287,9 @@ public sealed class Round39Slot315Tests
         ValueStore store = LongStore();
         store.WidenCheckedOpen(int.MaxValue);
         uint size = (uint)Bits(store).Length * 64;
-        for (uint i = 0; i < size; i += 10_007) store.MarkCheckedOpen(new ExprId(i));
+        for (uint i = 0; i < size; i += 10_007) store.MarkCheckedOpen(Nth(i));
         for (uint i = 0; i < size; i += 13)
-            Assert.Equal(i % 10_007 == 0, store.MayHaveCheckedOpen(new ExprId(i)));
+            Assert.Equal(i % 10_007 == 0, store.MayHaveCheckedOpen(Nth(i)));
     }
 
     private delegate uint Function(ExprId expr, ReadOnlySpan<uint> registers, uint sub, bool namesVariable);
@@ -301,6 +301,7 @@ public sealed class Round39Slot315Tests
     [InlineData(32_768)]
     public void A_remembered_function_is_the_one_made_anew(int places)
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         int[][] captured = [[0], [1], [0, 1], [1, 0], [2, 4], [4, 2], [0, 1, 2], [2, 1, 0], [0, 2, 3, 5], [5, 3, 2, 0], [3, 3], [0, 1, 2, 3, 4]];
         var lines = new List<string> { ProfileFixtures.Header, """{"il":1,"succ":0}""" };
         int next = 0;
@@ -325,17 +326,18 @@ public sealed class Round39Slot315Tests
         for (int i = 0; i < 1 << 18; i++) text.Append("{\"bvar\":0,\"ie\":").Append(next++).Append("}\n");
         ExportFile file = new ExportReader(new ExportReaderOptions { InternLoadedNodes = false, DecodeAhead = false })
             .Read(new MemoryStream(Encoding.UTF8.GetBytes(text.ToString())));
-        ulong[] numbers = ShapeNumbers.Number(file.Exprs.LoadedNodes);
+        uint[] numbers = ShapeNumbers.Number(file.Exprs.LoadedNodes, ShapeNumbers.SlotsFor(file.Exprs.LoadedCount), out _);
         typeof(ExprArena).GetField("_shapeNumbers", Hidden)!.SetValue(file.Exprs, numbers);
         var store = new ValueStore();
         var checker = new ValueChecker(new TypeChecker(new Env(), file.Exprs), new Env(), file.Exprs, file.Levels, store);
+        store = checker; // It has taken over what the store held.
         TDelegate Method<TDelegate>(string name) where TDelegate : Delegate
             => typeof(ValueChecker).GetMethod(name, Hidden)!.CreateDelegate<TDelegate>(checker);
         FieldInfo Field(string name) => typeof(ValueChecker).GetField(name, Hidden)!;
         Method<Action>("SyncShapeLoaded")();
         Field("_shapeNumbers").SetValue(checker, numbers);
         Type entry = Field("_revLambdas").FieldType.GetElementType()!;
-        if (places != 0) Field("_revLambdas").SetValue(checker, Array.CreateInstance(entry, places));
+        if (places != 0) TableMaskTests.Replace(checker, "_revLambdas", places);
         var ask = Method<Function>("EvalRevLambda");
         var make = Method<Function>("EvalRevLambdaSlow");
         var random = new Random(315);
@@ -353,7 +355,7 @@ public sealed class Round39Slot315Tests
             {
                 // Often only one part of the key changes.
                 if (random.Next(2) == 0) registers[random.Next(registers.Length)] = atoms[random.Next(atoms.Length)];
-                var expr = new ExprId((uint)functions[random.Next(functions.Count)]);
+                var expr = Nth((uint)functions[random.Next(functions.Count)]);
                 uint sub = subs[random.Next(2)];
                 uint value = ask(expr, registers, sub, false);
                 Assert.Equal(make(expr, registers, sub, false), value);

@@ -191,6 +191,23 @@ public sealed class ChangedPartsTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData(1)]
+    [InlineData(4)]
+    public void A_line_that_is_longer_than_a_part_is_read_as_one(int jobs)
+    {
+        ExportModel model = ExportModel.Load(ExportText.FixturePath("gate-a.ndjson"));
+        model.Pad();
+        string text = model.Write(), name = "\"str\":\"t_myax\"";
+        Assert.Contains(name, text, StringComparison.Ordinal);
+        byte[] export = Encoding.UTF8.GetBytes(text.Replace(name, name[..^1] + new string('y', 3 * Leaf) + "\"", StringComparison.Ordinal));
+        Skeletons one = new(), many = new();
+        ExportTables whole = Read(export, AfterHeader(export), 0, one, 1, 16 * Leaf, out _);
+        ExportTables parts = Read(export, AfterHeader(export), 0, many, jobs, Leaf, out Fingerprint[] digests);
+        Assert.Equal(Plain(export), digests);
+        AssertSame(whole, one, parts, many, 0);
+    }
+
     private static void AssertSame(ExportTables whole, Skeletons one, ExportTables rest, Skeletons other, int before)
     {
         Place start = rest.Start;
@@ -456,7 +473,7 @@ public sealed class ChangedPartsTests : IDisposable
         CheckExport.NamesKnownToKernel(names);
         int known = names.Count;
         BuiltinNames builtins = CheckExport.BuiltinNamesOf(names);
-        foreach (string[] parts in (string[][])[["eagerReduce"], ["Quot"], ["Quot", "mk"], ["Quot", "lift"], ["Quot", "ind"], ["Eq"], ["Eq", "refl"]])
+        foreach (string[] parts in (string[][])[["eagerReduce"], ["Quot"], ["Quot", "mk"], ["Quot", "lift"], ["Quot", "ind"], ["Eq"]])
             names.FromParts(parts);
         Assert.Equal(known, names.Count);
         // None of the built-ins was left without a name.
@@ -467,7 +484,7 @@ public sealed class ChangedPartsTests : IDisposable
         (uint, object)[] export = [(0, "x"), (0, "Nat"), (2, "add"), (1, "Nat"), (0, "Eq"), (5, "refl"), (4, "add")];
         uint[] ids = KnownNames.In(Parts(0, export));
         string[] all = [.. Enumerable.Range(1, known - 1).Select(i => names.Format(new NameId(i)))];
-        Assert.Equal(["Eq.refl=6", "Eq=5", "Nat.add=3", "Nat=2"],
+        Assert.Equal(["Eq=5", "Nat.add=3", "Nat=2"],
             all.Select((name, i) => (name, id: ids[i])).Where(p => p.id != 0).Select(p => $"{p.name}={p.id}").Order(StringComparer.Ordinal));
     }
 
@@ -704,6 +721,24 @@ public sealed class ChangedPartsTests : IDisposable
             Assert.Contains("{\"ie\":0,\"sort\":2}", selected);
             Assert.DoesNotContain(selected, l => l.Contains("\"strVal\"", StringComparison.Ordinal));
         }
+    }
+
+    [Theory]
+    [InlineData("max", "imax")]
+    [InlineData("imax", "max")]
+    public void A_level_is_selected_with_all_that_it_is_made_of(string kind, string other)
+    {
+        // Nothing but the second half of each names the level parameters D and const.
+        string[] original = [.. Every[..^1], "{\"il\":5,\"param\":4}", "{\"il\":6,\"param\":5}",
+            $"{{\"il\":7,\"{kind}\":[1,5]}}", $"{{\"il\":8,\"{other}\":[1,6]}}", Every[^1]];
+        string Text(IEnumerable<string> lines) => string.Concat(lines.Select(l => l + "\n"));
+        string[] selected = Selected(Text(original), Text([.. original[..^1], "{\"il\":9,\"succ\":7}", original[^1]]));
+        Assert.Contains(original[^3], selected);
+        Assert.Contains("{\"il\":1,\"param\":2}", selected);
+        Assert.Contains("{\"il\":5,\"param\":4}", selected);
+        Assert.Contains("{\"in\":4,\"str\":{\"pre\":0,\"str\":\"D\"}}", selected);
+        Assert.DoesNotContain("{\"il\":6,\"param\":5}", selected);
+        Assert.DoesNotContain(original[^2], selected);
     }
 
     [Fact]

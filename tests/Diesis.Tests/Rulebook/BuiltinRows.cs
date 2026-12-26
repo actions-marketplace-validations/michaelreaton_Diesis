@@ -439,6 +439,13 @@ internal static class BuiltinRows
         b.Inductive(new() { Types = [new Member("W", Arrow(Bytes, Type0), new Ctor("w", C("W")[declared]))], Edit = r => r[0].Type = r[0].Type.Map(0, (t, _) => T.Same(t, declared) ? stated : null) });
     };
 
+    /// <summary>A definition <c>written : ByteArray</c> of one byte, as a literal or as the <c>let</c> it is read as.</summary>
+    public static Action<Book> DefinedBytes(bool literal) => b =>
+    {
+        TextLibrary(b);
+        b.Def("written", Bytes, literal ? T.Hex("61") : T.Let("b", Bytes, BytesOf(Listed(Byte, C("UInt8.ofNat")[Num(97)])), T.Var(0)));
+    };
+
     /// <summary>
     /// A family called <c>UInt8</c> with a constructor whose type is right only if two byte arrays without
     /// a byte are equal. Each is the literal or written out, and <c>List.nil UInt8</c> in it is nested.

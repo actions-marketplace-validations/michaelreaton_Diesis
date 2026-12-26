@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
 #if DIESIS_V5
 using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.X86;
@@ -250,10 +251,14 @@ public sealed partial class TypeChecker
             return null;
         }
         if (_checkState is { } state && (uint)c.Order < (uint)state.Length && state[c.Order] > _readableState)
-            throw new InvalidOperationException(
-                $"Constant #{name.Value} is registered and has not been checked, and a check was about to read it.");
+            ThrowUnreadable(name);
         return c;
     }
+
+    [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+    private static void ThrowUnreadable(NameId name)
+        => throw new InvalidOperationException(
+            $"Constant #{name.Value} is registered and has not been checked, and a check was about to read it.");
 
     /// <summary>
     /// Sets a checker that is not a fork back to seeing the whole environment and trusting
@@ -365,7 +370,13 @@ public sealed partial class TypeChecker
         // The terms of the file are all older than this, and none of them is ever rolled
         // back: the walk for what an admission reads remembers the ones it has been over,
         // until a withdrawal from the environment makes it forget them.
-        _coneWalked ??= new ulong[((long)_a.Count + 63) / 64];
+        if (_coneWalked is null && _coneWalkedInBranch is null)
+        {
+            // A branch reads few terms of a large base, so it has a set and not a bit for each.
+            _coneTerms = _a.End;
+            if (_branchOf is null) _coneWalked = new ulong[((long)_a.End + 63) / 64];
+            else _coneWalkedInBranch = [];
+        }
 
         if (_checkState is null || info.Order >= _checkState.Length)
             Array.Resize(ref _checkState, Math.Max(checked((info.Order + 1) * 2), 1024));
@@ -408,6 +419,13 @@ public sealed partial class TypeChecker
     /// <summary>For each term of the file, by id, whether <see cref="ScheduleCone"/> has
     /// been over it since the last withdrawal from the environment.</summary>
     private ulong[]? _coneWalked;
+
+    /// <summary>The same in a branch, by the ids of the terms it has been over.</summary>
+    private HashSet<uint>? _coneWalkedInBranch;
+
+    /// <summary>How many terms there were at the first registration. None of them is ever
+    /// rolled back; the id of a later one can come to stand for another term.</summary>
+    private long _coneTerms;
 
     private uint[] _coneWaiting = new uint[256];
 
@@ -468,9 +486,9 @@ public sealed partial class TypeChecker
         _awaited.Clear();
         int awaited = found.Count;
 
-        ulong[] walked = _coneWalked!;
-        long walkedLimit = (long)walked.Length * 64;
-        HashSet<uint>? walkedAbove = null;
+        ulong[] walked = _coneWalked ?? [];
+        HashSet<uint>? walkedInBranch = _coneWalkedInBranch, walkedAbove = null;
+        long walkedLimit = walkedInBranch is null ? (long)walked.Length * 64 : _coneTerms;
         // The terms still to be walked, from the first.
         uint[] waiting = _coneWaiting;
         if (waiting.Length < roots.Length) waiting = new uint[2 * roots.Length];
@@ -484,7 +502,11 @@ public sealed partial class TypeChecker
             // One part of a term is walked at once and the others wait.
             while (true)
             {
-                if (id < walkedLimit)
+                if (id < walkedLimit && walkedInBranch is not null)
+                {
+                    if (!walkedInBranch.Add(id)) break;
+                }
+                else if (id < walkedLimit)
                 {
                     ref ulong word = ref walked[id >> 6];
                     ulong bit = 1UL << (int)(id & 63);
@@ -773,14 +795,22 @@ public sealed partial class TypeChecker
         if (_isFork || _a.IsFrozen || _env.IsFrozen)
             throw new InvalidOperationException(
                 "Checks are confirmed on the checker that registered, once no fork is in use.");
-        foreach (ConstantInfo c in checkedByForks)
-        {
-            if (_checkState is null || c.Order < 0 || c.Order >= _checkState.Length
-                || _checkState[c.Order] != StateScheduled || !ReferenceEquals(_env.Find(c.Name), c))
-                throw new InvalidOperationException($"Constant #{c.Name.Value} was not scheduled for a check.");
-            _checkState[c.Order] = StateChecked;
-            UncheckedCount--;
-        }
+        // A round is a list, and asking one for each element through the interface costs more
+        // than what is done with it.
+        if (checkedByForks is List<ConstantInfo> round)
+            foreach (ConstantInfo c in System.Runtime.InteropServices.CollectionsMarshal.AsSpan(round)) ConfirmOne(c);
+        else
+            foreach (ConstantInfo c in checkedByForks) ConfirmOne(c);
+    }
+
+    private void ConfirmOne(ConstantInfo c)
+    {
+        byte[]? state = _checkState;
+        if (state is null || (uint)c.Order >= (uint)state.Length
+            || state[c.Order] != StateScheduled || !ReferenceEquals(_env.Find(c.Name), c))
+            throw new InvalidOperationException($"Constant #{c.Name.Value} was not scheduled for a check.");
+        state[c.Order] = StateChecked;
+        UncheckedCount--;
     }
 
     /// <summary>
@@ -910,14 +940,33 @@ public sealed partial class TypeChecker
     public bool NamesOnlyEarlierConstants()
     {
         if (_isFork) throw new InvalidOperationException("A fork registers nothing.");
+        int registered = _registered.Count;
+        bool earlier = ReadNamesOnlyEarlier();
+        Volatile.Write(ref _earlierOf, earlier ? registered : -1);
+        return earlier;
+    }
+
+    // How many declarations were registered when all of them were found to name earlier constants
+    // only, or -1. A fork takes no other word for it, as nothing it keeps says what it has read. One
+    // that sees a constant declared since was registered since, so the number tells that too.
+    private int _earlierOf = -1;
+
+    /// <summary>Whether <see cref="NamesOnlyEarlierConstants"/> was found for all that is registered now
+    /// by the checker that this one is a fork of.</summary>
+    internal bool NamesOnlyEarlier
+        => _forkOf is { } parent && Volatile.Read(ref parent._earlierOf) == parent._registered.Count;
+
+    private bool ReadNamesOnlyEarlier()
+    {
         uint covered = _a.NamingTerms(out ReadOnlySpan<uint> firstConstants, out ReadOnlySpan<uint> projections);
         if (covered != 0) return NamesOnlyEarlierConstants(firstConstants, projections, covered);
-        ReadOnlySpan<Node> terms = _a.LoadedNodes;
+        ReadOnlySpan<Node> terms = MemoryMarshal.Cast<TermUnit, Node>(_a.LoadedNodes);
         int latest = -1, seen = 0;
         foreach (ConstantInfo c in _registered)
         {
             uint last = Math.Max(c.Type.Value, c.Value.GetValueOrDefault().Value);
-            if (last >= (uint)_a.Count) return false;
+            if (last >= (uint)_a.End) return false;
+            last = TermNodes.Before(last);
             int loaded = (int)Math.Min(last + 1, (uint)terms.Length);
             if (loaded > seen)
             {
@@ -926,7 +975,7 @@ public sealed partial class TypeChecker
             }
             // The few that were made after the file was read.
             for (; seen <= (int)last; seen++)
-                if (_a[new ExprId((uint)seen)] is { Tag: ExprKind.Const or ExprKind.Proj } named && !RaiseTo(in named, ref latest)) return false;
+                if (_a[TermNodes.Nth((uint)seen)] is { Tag: ExprKind.Const or ExprKind.Proj } named && !RaiseTo(in named, ref latest)) return false;
             if (latest >= c.Order) return false;
         }
 
@@ -944,7 +993,7 @@ public sealed partial class TypeChecker
         foreach (ConstantInfo c in _registered)
         {
             uint last = Math.Max(c.Type.Value, c.Value.GetValueOrDefault().Value);
-            if (last >= (uint)_a.Count || (uint)c.Order >= (uint)reach.Length) return false;
+            if (last >= (uint)_a.End || (uint)c.Order >= (uint)reach.Length) return false;
             looked = Math.Max(looked, last + 1);
             reach[c.Order] = looked;
         }
@@ -961,7 +1010,7 @@ public sealed partial class TypeChecker
         foreach (uint id in projections)
             if (!NamedLateEnough(id, _a[new ExprId(id)].A, reach, looked)) return false;
         // The few that were made after the file was read.
-        for (uint id = covered; id < looked; id++)
+        for (uint id = covered; id < looked; id += TermNodes.Step)
             if (_a[new ExprId(id)] is { Tag: ExprKind.Const or ExprKind.Proj } named && !NamedLateEnough(id, named.A, reach, looked)) return false;
         return true;
     }
@@ -982,22 +1031,20 @@ public sealed partial class TypeChecker
         int i = 0;
         if (Avx2.IsSupported && BitConverter.IsLittleEndian)
         {
-            // Eight terms are five vectors. Their first words, with the kind in the low byte, lie in
-            // different lanes, so they go into one vector: term t in lane 5t mod 8.
+            // Four terms are three vectors, and their first words, with the kind in the low byte, lie in
+            // different even lanes: that of term t in lane 6t mod 8. The next four go into the odd ones.
             var low = Vector256.Create(0xFFu);
             var constant = Vector256.Create((uint)ExprKind.Const);
             var projection = Vector256.Create((uint)ExprKind.Proj);
             for (; i <= terms.Length - 8; i += 8)
             {
                 ReadOnlySpan<uint> words = System.Runtime.InteropServices.MemoryMarshal.Cast<Node, uint>(terms.Slice(i, 8));
-                Vector256<uint> kinds = Avx2.Blend(Vector256.Create(words[..8]), Vector256.Create(words.Slice(8, 8)), 0b1000_0100);
-                kinds = Avx2.Blend(kinds, Vector256.Create(words.Slice(16, 8)), 0b0001_0000);
-                kinds = Avx2.Blend(kinds, Vector256.Create(words.Slice(24, 8)), 0b0100_0010);
-                kinds = Avx2.Blend(kinds, Vector256.Create(words.Slice(32, 8)), 0b0000_1000);
+                Vector256<uint> later = FirstWordsOfFour(words[24..]);
+                Vector256<uint> kinds = Avx2.Blend(FirstWordsOfFour(words), (later.AsUInt64() << 32).AsUInt32(), 0b1010_1010);
                 kinds &= low;
                 uint found = (Vector256.Equals(kinds, constant) | Vector256.Equals(kinds, projection)).ExtractMostSignificantBits();
                 for (; found != 0; found &= found - 1)
-                    if (!RaiseTo(terms[i + (5 * System.Numerics.BitOperations.TrailingZeroCount(found) & 7)], ref latest)) return false;
+                    if (!RaiseTo(terms[i + TermOfLane(System.Numerics.BitOperations.TrailingZeroCount(found))], ref latest)) return false;
             }
         }
 
@@ -1005,6 +1052,13 @@ public sealed partial class TypeChecker
             if (terms[i].Tag is ExprKind.Const or ExprKind.Proj && !RaiseTo(in terms[i], ref latest)) return false;
         return true;
     }
+
+    // In the even lanes. What is in the others belongs to no kind.
+    private static Vector256<uint> FirstWordsOfFour(ReadOnlySpan<uint> words)
+        => Avx2.Blend(Avx2.Blend(Vector256.Create(words[..8]), Vector256.Create(words.Slice(8, 8)), 0b0001_0000), Vector256.Create(words.Slice(16, 8)), 0b0000_0100);
+
+    // Lanes 0, 2, 4 and 6 hold the terms 0, 3, 2 and 1, and the lane after each the term four later.
+    private static int TermOfLane(int lane) => (-(lane >> 1) & 3) + (lane & 1) * 4;
 
     private bool RaiseTo(in Node named, ref int latest)
     {

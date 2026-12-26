@@ -29,13 +29,27 @@ foreach (string run in runs)
             counts[m.Text] = (m, had.Edges.Zip(r.Edges, (a, b) => (a.At, a.To, a.N + b.N)).ToList());
     }
 }
-// Methods left out on purpose. The first five got slower with their counts than without: too much is inlined into them,
-// and values move to memory (1% on 100,000 declarations). The others call themselves on deep terms; their counts are worth
-// nothing and make their stack frames two to ten times as large. A name that no longer exists does no harm.
-var better = new Regex(@":(InferAppFrom|Fill|CompilePlanNode|IsDefEqLam|EvaluateDomain"
-    + @"|EvalApp2|EvalAppMulti|EvalRevAppMulti|ApplyRuleShape|InferRemaining|InferAppLarge)\b");
+// Methods left out on purpose. They are slower with their counts than without, or call themselves on deep terms and take
+// far more stack with them: too much is inlined into them, and values move to memory. The numbers say what the first 100,000
+// declarations of Mathlib cost more if the counts of that method alone go in (26 December 2026, exact, one worker).
+// Measure them again when the recording is made for much changed code. A name that no longer exists does no harm.
+string[] better =
+[
+    "ExecTelePlan",         // 0.32%
+    "TryRunEnvPlan",        // 0.16%
+    "CheckApplication",     // 0.10%
+    "EvalCompoundInFrame",  // 0.07%
+    "IsDefEqLam",           // 0.07%
+    "EvalNeutralSpine",     // 0.06%
+    "CompilePlanNode",      // 0.06%
+    "ConsumeTermRunFast",   // 0.02%
+    "EvalApp2",             // 0.02%, and 608 bytes of stack in place of 128
+    "EvalAppMulti",         // 0.01%, and 1,376 bytes in place of 416
+    "EvalRevAppMulti",      // 0.00%, and 1,104 bytes in place of 560
+];
+var left = new Regex($@":({string.Join('|', better)})\b");
 var emit = new Emitter(world);
-foreach (var (m, edges) in counts.Values.OrderBy(v => v.M.Text, StringComparer.Ordinal)) if (edges.Count > 0 && !better.IsMatch(m.Text)) emit.Add(m, edges);
+foreach (var (m, edges) in counts.Values.OrderBy(v => v.M.Text, StringComparer.Ordinal)) if (edges.Count > 0 && !left.IsMatch(m.Text)) emit.Add(m, edges);
 emit.Write(args[0]);
 Console.WriteLine($"{emit.Done} methods written, {emit.Lost.Count} not found in the assemblies, {skipped} records without a compilation, {used} read, {new FileInfo(args[0]).Length} bytes");
 foreach (string l in emit.Lost.Where(l => l.Contains("Diesis")).Take(20)) Console.WriteLine("  lost: " + l);

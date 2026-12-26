@@ -159,6 +159,31 @@ public static class Subst
         }
     }
 
+    /// <summary>
+    /// Puts a term in the place of the loose variable 0 and keeps the binder, so that every other
+    /// variable stays as it is. Only the paths that lead to the variable are walked.
+    /// </summary>
+    private readonly struct VariableReplacer(ExprId to) : INodeMap
+    {
+        public bool Skip(ExprArena a, ExprId e, in Node node, int depth)
+        {
+            if (node.LooseBVars <= (uint)depth) return true;
+            // The wide bit says that a variable from 31 up occurs. Leaving a binder keeps it without
+            // naming the variable, so no bit of such a mask rules a variable out.
+            if (depth >= 31) return false;
+            uint support = a.SupportMask(e);
+            return (support & (ExprArena.SupportWideBit | 1u << depth)) == 0;
+        }
+
+        public bool TryMapLeaf(ExprArena a, ExprId e, in Node node, int depth, out ExprId result)
+        {
+            result = e;
+            if (node.Tag != ExprKind.BVar) return false;
+            if (node.A == (uint)depth) result = Lift(a, to, depth);
+            return true;
+        }
+    }
+
     /// <summary>Replaces the two outermost bound variables without scratch storage.</summary>
     private readonly struct PairInstantiator(ExprId first, ExprId second, Counters counters) : INodeMap
     {
@@ -524,6 +549,13 @@ public static class Subst
         return r;
     }
 #endif
+
+    /// <summary>
+    /// Replaces the loose variable 0 of <paramref name="body"/> with <paramref name="to"/>, a term under the
+    /// same binders, which can name that variable again.
+    /// </summary>
+    internal static ExprId ReplaceVariable(ExprArena a, ExprId body, ExprId to)
+        => TraverseMap(a, body, new VariableReplacer(to), memoizeImmediately: false);
 
     /// <summary>
     /// Replaces the listed free variables with bound variables, innermost last, ready for

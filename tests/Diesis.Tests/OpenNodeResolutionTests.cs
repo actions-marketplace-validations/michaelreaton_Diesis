@@ -7,6 +7,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -55,7 +56,7 @@ public sealed class OpenNodeResolutionTests
         public void EndLoad(params ExprId[] roots)
         {
             if (!_loaded) return;
-            while (Arena.Count % 256 != 0) Arena.BVar(0);
+            while (!Arena.FillsBlocks()) Arena.BVar(0);
             Arena.EndBulkLoad();
             Assert.True(Arena.CompactLoadedBlocks());
             Assert.All(roots, r => Assert.True(r.Value < (uint)Arena.LoadedNodes.Length));
@@ -100,6 +101,17 @@ public sealed class OpenNodeResolutionTests
         public int Node(ExprId term, uint env, bool create)
             => (int)Call("OpenClosure", [typeof(ExprId), typeof(uint), typeof(uint), typeof(bool)], term, env, ValueStore.EmptySub, create)!;
 
+        /// <summary>The variables and the operations of the plan that a term runs as, or zeros when it has none.</summary>
+        public (int Variables, int Operations) Plan(ExprId term)
+        {
+            static int Read(object from, string field)
+                => Convert.ToInt32(from.GetType().GetField(field, Hidden | BindingFlags.Public)!.GetValue(from), System.Globalization.CultureInfo.InvariantCulture);
+            int id = Read(((Array)Get("_envPlans")!).GetValue((int)(term.Value & 0xFFFF))!, "State");
+            if (id <= 0) return (0, 0);
+            object plan = ((Array)Get("_telePlans")!).GetValue(id)!;
+            return (Read(plan, "MinRegs"), Read(plan, "OpCount"));
+        }
+
         public uint Push(params uint[] outerFirst)
         {
             uint env = ValueStore.EmptyEnv;
@@ -111,7 +123,9 @@ public sealed class OpenNodeResolutionTests
         public uint Infer(ExprId term)
         {
             Set("_checkDeclaredLevels", true);
+#if DIESIS_PLACES
             Set("_subtreeMaxOrder", -1);
+#endif
             Checker.SetVisibilityForTesting(int.MaxValue);
             return (uint)Call("Infer", [typeof(ExprId), typeof(uint), typeof(uint), typeof(bool)], term, ValueStore.EmptyEnv, ValueStore.EmptySub, true)!;
         }
@@ -360,9 +374,9 @@ public sealed class OpenNodeResolutionTests
         w.Axiom("join", w.Pi(a, w.Pi(P(w.V(0)), w.Pi(w.Pi(a, P(w.V(2))), a))));
         w.Alone();
         w.Infer(w.Lam(a, w.App(w.C("join"), first, w.App(w.C("r"), first), w.Lam(a, w.App(w.C("r"), copy)))));
-        ValueStore.Closure[] Of(ExprId term) => [.. w.Store.Graph.Take(w.Store.GraphCount + 1).Where(n => n.Expr == term.Value && n.CheckedType != 0)];
+        ValueStore.Closure[] Of(ExprId term) => [.. Enumerable.Range(1, w.Store.GraphCount).Select(i => w.Store.Graph[i * Closures.Step]).Where(n => n.Expr == term.Value && n.CheckedType != 0)];
         ValueStore.Closure one = Assert.Single(Of(first)), two = Assert.Single(Of(copy));
-        Assert.Equal((one.CheckedType, one.ValuePlusOne, one.MaxOrder), (two.CheckedType, two.ValuePlusOne, two.MaxOrder));
+        Assert.Equal((one.CheckedType, one.Value, one.MaxOrder), (two.CheckedType, two.Value, two.MaxOrder));
         Assert.Empty(Of(inner));
     }
 
@@ -399,6 +413,198 @@ public sealed class OpenNodeResolutionTests
         for (int round = 0; round < 3; round++)
             foreach (var (value, good) in round == 1 ? cases.Reverse() : cases)
                 Assert.Equal(good, w.Accepts(goal, value));
+    }
+
+    // A plan runs in a narrow frame when its variables and results fit there, and else in a wide one.
+    // One word more than the wide frame is no plan. The values are the same on both sides of each edge.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Plans_of_every_width_give_the_value_of_their_term(bool loaded)
+    {
+        var w = new World(loaded);
+        var shapes = new List<(int Variables, int Inner)>();
+        foreach (int variables in new[] { 2, 11, 24, 31, 33, 40 })
+            foreach (int total in new[] { 31, 32, 33, 34, 63, 64, 65 })
+                if (total - variables - 1 is > 0 and < 32) shapes.Add((variables, total - variables - 1));
+        ExprId[] terms = [.. shapes.Select((s, k) => w.App(w.C("p" + k), [.. Enumerable.Range(0, s.Inner).Select(i => w.App(w.C("g" + i), w.V(i % s.Variables), w.V(0))), w.V(s.Variables - 1)]))];
+        w.EndLoad(terms);
+        w.Alone();
+        ValueStore store = w.Store;
+        uint[] g = [.. Enumerable.Range(0, 60).Select(i => w.Eval(w.C("g" + i), ValueStore.EmptyEnv))];
+        var widths = new HashSet<int>();
+        for (int k = 0; k < terms.Length; k++)
+        {
+            var (variables, inner) = shapes[k];
+            uint function = w.Eval(w.C("p" + k), ValueStore.EmptyEnv);
+            long steps = 0;
+            for (int visit = 0; visit < 24; visit++)
+            {
+                uint[] v = [.. Enumerable.Range(0, variables + visit % 2).Select(i => store.MkNatSmall((ulong)(10_000 * k + 100 * visit + i)))];
+                uint[] arguments = [.. Enumerable.Range(0, inner).Select(i => store.MkApp(g[i], [v[i % variables], v[0]])), v[variables - 1]];
+                uint expected = store.MkApp(function, arguments), env = w.Push([.. v.Reverse()]);
+                long before = w.Checker.TraverseStepsThisDeclaration;
+                Assert.Equal(expected, w.Eval(terms[k], env));
+                steps = w.Checker.TraverseStepsThisDeclaration - before;
+            }
+            // An environment with gaps, and one that ends too early, are not copied for a plan.
+            uint[] other = [.. Enumerable.Range(0, variables).Select(i => store.MkNatSmall((ulong)(10_000 * k + 5_000 + i)))];
+            uint sparse = store.EnvFrameSparse([.. other.SelectMany((x, i) => new[] { (uint)i, x })]);
+            Assert.Equal(store.MkApp(function, [.. Enumerable.Range(0, inner).Select(i => store.MkApp(g[i], [other[i % variables], other[0]])), other[variables - 1]]), w.Eval(terms[k], sparse));
+            uint shorter = w.Push([.. other.SkipLast(1).Reverse()]);
+            Assert.NotNull(Record.Exception(() => w.Eval(terms[k], shorter)));
+            var plan = w.Plan(terms[k]);
+            widths.Add(plan.Variables + plan.Operations);
+            // One step for the question and one for each operation.
+            if (plan.Operations != 0) Assert.Equal(plan.Operations + 1, steps);
+        }
+        Assert.Equal([0, 31, 32, 33, 34, 63, 64], widths.Order());
+    }
+
+    // Lets before an application, a function type, a projection and a term of another kind. The body
+    // is evaluated under the values of the lets, whether it reads them or not.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Lets_give_their_values_to_every_kind_of_body(bool loaded)
+    {
+        var w = new World(loaded);
+        ExprId f = w.C("f"), g = w.C("g"), type = w.C("T");
+        NameId s = w.N("S");
+        ExprId Lets(int count, ExprId body)
+        {
+            // let x1 := g x0; let x2 := g x1; ...
+            for (int i = 0; i < count; i++) body = w.Arena.Let(w.N("x"), type, w.App(g, w.V(0)), body);
+            return body;
+        }
+        ExprId[] bodies = [w.App(f, w.V(0), w.V(1)), w.Pi(w.V(1), w.V(1)), w.Arena.Proj(s, 1, w.V(0)), w.V(1), f, w.Pi(w.C("D"), w.C("D")), w.Arena.Proj(s, 2, f)];
+        ExprId[] terms = [.. from count in Enumerable.Range(1, 3) from body in bodies select Lets(count, body)];
+        ExprId[] outer = [.. terms.Select(t => w.App(f, t))];
+        ExprId dependent = w.Pi(w.V(0), w.App(f, w.V(0), w.V(2))), function = w.Lam(w.V(0), w.App(f, w.V(0), w.V(2)));
+        ExprId[] binders = [dependent, function, Lets(2, dependent), Lets(2, function)];
+        w.EndLoad([.. terms, .. outer, .. binders]);
+        w.Alone();
+        ValueStore store = w.Store;
+        uint F = w.Eval(f, ValueStore.EmptyEnv), G = w.Eval(g, ValueStore.EmptyEnv), D = w.Eval(w.C("D"), ValueStore.EmptyEnv);
+        for (int visit = 0; visit < 4; visit++)
+        {
+            uint a = store.MkNatSmall((ulong)visit + 300), b = store.MkNatSmall((ulong)visit + 400);
+            uint env = w.Push(b, a);
+            var x = new uint[4];
+            x[0] = a;
+            for (int i = 1; i < 4; i++) x[i] = store.MkApp(G, [x[i - 1]]);
+            for (int count = 1; count <= 3; count++)
+            {
+                uint now = x[count], before = x[count - 1];
+                uint[] expected = [store.MkApp(F, [now, before]), store.MkForallConst(before, now), store.MkProj(s, 1, now), before, F, store.MkForallConst(D, D), store.MkProj(s, 2, F)];
+                for (int k = 0; k < expected.Length; k++)
+                {
+                    int place = (count - 1) * bodies.Length + k;
+                    if (visit % 2 == 0) Assert.Equal(expected[k], w.Eval(terms[place], env));
+                    Assert.Equal(store.MkApp(F, [expected[k]]), w.Eval(outer[place], env));
+                    Assert.Equal(expected[k], w.Eval(terms[place], env));
+                }
+            }
+            uint pushed = store.EnvPush(store.EnvPush(env, x[1]), x[2]);
+            for (int k = 0; k < 2; k++)
+            {
+                Assert.Equal(w.Eval(binders[k], pushed), w.Eval(binders[k + 2], env));
+                Assert.NotEqual(w.Eval(binders[k], env), w.Eval(binders[k + 2], env));
+            }
+        }
+    }
+
+    // A function type or projection without variables has one value in every environment, one for
+    // each substitution of its levels. With variables it has one for each value that it reads.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Closed_and_open_compounds_keep_their_own_values(bool loaded)
+    {
+        var w = new World(loaded);
+        LevelId u = w.P("u");
+        NameId s = w.N("S");
+        ExprId c = w.C("c", u), d = w.C("d"), f = w.C("f", w.Levels.Succ(u));
+        ExprId[] terms =
+        [
+            w.Pi(c, d), w.Pi(d, d), w.Arena.Proj(s, 0, c), w.Arena.Proj(s, 0, d), w.Arena.Proj(s, 1, c),
+            w.Pi(w.V(0), c), w.Pi(c, w.V(1)), w.Pi(w.App(f, w.V(0)), w.V(2)), w.Pi(w.V(1), w.V(2)), w.Arena.Proj(s, 0, w.V(0)), w.Arena.Proj(s, 1, w.App(f, w.V(1))),
+        ];
+        w.EndLoad([.. terms, c, d, f]);
+        w.Alone();
+        ValueStore store = w.Store;
+        uint[] subs = [ValueStore.EmptySub, .. Enumerable.Range(1, 2).Select(n => store.InternSub([w.N("u")], store.InternLevelList([w.Levels.Literal(n)])))];
+        for (int visit = 0; visit < 6; visit++)
+            foreach (uint sub in subs)
+            {
+                uint a = store.MkNatSmall((ulong)visit / 2 + 700), b = store.MkNatSmall((ulong)visit % 2 + 800), env = w.Push(b, a);
+                uint C = w.Eval(c, env, sub), D = w.Eval(d, env, sub), F = w.Eval(f, env, sub);
+                uint[] expected =
+                [
+                    store.MkForallConst(C, D), store.MkForallConst(D, D), store.MkProj(s, 0, C), store.MkProj(s, 0, D), store.MkProj(s, 1, C),
+                    store.MkForallConst(a, C), store.MkForallConst(C, a), store.MkForallConst(store.MkApp(F, [a]), b), store.MkForallConst(b, b), store.MkProj(s, 0, a), store.MkProj(s, 1, store.MkApp(F, [b])),
+                ];
+                for (int k = 0; k < terms.Length; k++) Assert.Equal(expected[k], w.Eval(terms[k], env, sub));
+            }
+        Assert.Equal(subs.Length, subs.Select(sub => w.Eval(terms[0], ValueStore.EmptyEnv, sub)).Distinct().Count());
+    }
+
+    // Each of these goes down one frame for each level, and there are more levels than the stack has
+    // room for. That ends as a refusal, and the checker answers as before afterwards.
+    [Theory]
+    [InlineData("domain", false)]
+    [InlineData("domain", true)]
+    [InlineData("projection", false)]
+    [InlineData("projection", true)]
+    [InlineData("let", false)]
+    [InlineData("let", true)]
+    [InlineData("argument", true)]
+    [InlineData("needed argument", true)]
+    public void Deep_terms_end_at_the_limit_of_the_stack(string kind, bool open)
+    {
+        const int Levels = 40_000;
+        var w = new World(loaded: false);
+        ExprId a = w.C("A"), type = w.Arena.Sort(w.Levels.Literal(1)), prop = w.Arena.Sort(LevelArena.Zero), start = open ? w.V(0) : w.C("a");
+        ExprId Next(ExprId t) => kind switch
+        {
+            "domain" => w.Pi(t, w.C("a")),
+            "projection" => w.Arena.Proj(w.N("S"), 0, t),
+            "let" => w.Arena.Let(w.N("x"), a, t, w.App(w.C("k"), w.V(0))),
+            "argument" => w.App(w.C("k"), t),
+            _ => w.App(w.C("n"), t, w.App(w.C("r"), t)),
+        };
+        ExprId deep = start, flat = Next(start);
+        var all = new List<ExprId>();
+        for (int i = 0; i < Levels; i++) all.Add(deep = Next(deep));
+        bool check = kind.EndsWith("argument", StringComparison.Ordinal);
+        if (check)
+        {
+            w.Axiom("A", type);
+            w.Axiom("P", w.Pi(a, prop));
+            w.Axiom("k", w.Pi(a, a));
+            w.Axiom("r", w.Pi(a, w.App(w.C("P"), w.V(0))));
+            w.Axiom("n", w.Pi(a, w.Pi(w.App(w.C("P"), w.V(0)), a)));
+        }
+        w.Alone();
+        uint env = w.Push(w.Store.MkNatSmall(5));
+        uint Run(ExprId term) => check ? w.Infer(w.Lam(a, term)) : w.Eval(term, env);
+        uint before = Run(flat);
+        // The second time every application counts as met before, and goes down by its node.
+        var thrown = new Exception?[2];
+        var thread = new System.Threading.Thread(() =>
+        {
+            for (int i = 0; i < thrown.Length; i++)
+            {
+                w.Set("_stackFloor", nuint.MaxValue);
+                thrown[i] = Record.Exception(() => Run(deep));
+                foreach (ExprId term in all) w.Store.MarkCheckedOpen(term);
+            }
+        }, maxStackSize: 1 << 20);
+        thread.Start();
+        thread.Join();
+        w.Set("_stackFloor", nuint.MaxValue);
+        Assert.All(thrown, x => Assert.IsType<BudgetExceededException>(x));
+        Assert.Equal(before, Run(flat));
     }
 }
 #endif

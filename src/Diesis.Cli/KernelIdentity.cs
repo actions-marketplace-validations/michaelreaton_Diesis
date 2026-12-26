@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Reflection;
 using System.Security.Cryptography;
@@ -24,6 +27,30 @@ public static class KernelIdentity
     private static readonly Lazy<string> Computed = new(Compute);
 
     public static string Value => Computed.Value;
+
+    /// <summary>
+    /// The build and the settings that change how it checks. What a run accepted is taken over only by a run in which
+    /// both are the same.
+    /// </summary>
+    internal static string WithSettings()
+    {
+        var kernel = new StringBuilder(Value);
+        var settings = new SortedDictionary<string, string>(StringComparer.Ordinal);
+        foreach (DictionaryEntry entry in Environment.GetEnvironmentVariables())
+        {
+            // Where names of settings ignore case, one in small letters is read as well.
+            if (entry.Key is not string key || !key.StartsWith("DIESIS_", StringComparison.OrdinalIgnoreCase)) continue;
+            // Another number of threads gives the same verdict, and a limit of memory can only end a run without one.
+            if (key.Equals("DIESIS_JOBS", StringComparison.OrdinalIgnoreCase)
+                || key.Equals(ResourceGuard.MemoryLimitEnvironmentVariable, StringComparison.OrdinalIgnoreCase)) continue;
+            settings.Add(key, (string?)entry.Value ?? "");
+        }
+
+        // With the length of each value, so that no value can read like another setting.
+        foreach ((string key, string value) in settings)
+            kernel.Append(CultureInfo.InvariantCulture, $" {key}={value.Length}:{value}");
+        return kernel.ToString();
+    }
 
     private static string Compute()
     {

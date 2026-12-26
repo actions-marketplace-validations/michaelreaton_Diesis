@@ -7,6 +7,7 @@ using System.IO;
 using System.Runtime.ExceptionServices;
 using System.Threading;
 using Diesis.Cli;
+using Diesis.Cli.Session;
 
 namespace Diesis.Kernel;
 
@@ -39,7 +40,11 @@ public static class ProofChecker
     /// <exception cref="OperationCanceledException">The check was cancelled.</exception>
     /// <exception cref="CheckerFaultException">The checker itself failed. This is no verdict.</exception>
     public static CheckResult Check(string exportPath, CheckOptions? options = null)
+        => CheckAndKeep(exportPath, options, keep: false, out _);
+
+    internal static CheckResult CheckAndKeep(string exportPath, CheckOptions? options, bool keep, out CheckedBase? kept)
     {
+        kept = null;
         ArgumentException.ThrowIfNullOrEmpty(exportPath);
         options ??= new CheckOptions();
         ArgumentOutOfRangeException.ThrowIfLessThan(options.Threads, 1, nameof(options));
@@ -47,7 +52,7 @@ public static class ProofChecker
         string[] names = CopyNames(options.Names);
         options.CancellationToken.ThrowIfCancellationRequested();
 
-        var host = new LibraryHost(names);
+        var host = new LibraryHost(names, keep);
         int exit;
         using (options.CancellationToken.Register(static state => ((CheckCancellation)state!).Request(), host.Stop))
         {
@@ -79,17 +84,18 @@ public static class ProofChecker
         // The reader's own exception, with its stack: a missing file is the caller's to handle.
         if (host.InputFailure is { } failure) ExceptionDispatchInfo.Throw(failure);
 
+        kept = host.Kept;
         return exit switch
         {
             CheckExport.ExitAccepted when host.WasAccepted
-                => new CheckResult(CheckVerdict.Accepted, "Every declaration was checked.", null, host.Axioms, host.Declarations),
+                => new CheckResult(CheckVerdict.Accepted, "Every declaration was checked.", null, host.CheckedTwice, host.SecondOpinion, host.Axioms, host.Declarations),
             CheckExport.ExitRejected => Failed(CheckVerdict.Rejected, host),
             CheckExport.ExitDeclined => Failed(CheckVerdict.Declined, host),
             _ => throw new CheckerFaultException($"The checker ended without a verdict (status {exit})."),
         };
     }
 
-    private static string[] CopyNames(IReadOnlyCollection<string>? names)
+    internal static string[] CopyNames(IReadOnlyCollection<string>? names)
     {
         if (names is null) return [];
         string[] copy = [.. names];
@@ -101,9 +107,9 @@ public static class ProofChecker
     }
 
     private static CheckResult Failed(CheckVerdict verdict, LibraryHost host)
-        => new(verdict, host.Reason ?? "The check ended without a reason.", host.FailedDeclaration, [], EmptyDeclarations);
+        => new(verdict, host.Reason ?? "The check ended without a reason.", host.FailedDeclaration, host.CheckedTwice, host.SecondOpinion, [], EmptyDeclarations);
 
-    private static CheckResult Declined(string reason) => new(CheckVerdict.Declined, reason, null, [], EmptyDeclarations);
+    private static CheckResult Declined(string reason) => new(CheckVerdict.Declined, reason, null, false, "", [], EmptyDeclarations);
 
     private static readonly IReadOnlyDictionary<string, DeclarationInfo> EmptyDeclarations = new Dictionary<string, DeclarationInfo>().AsReadOnly();
 }

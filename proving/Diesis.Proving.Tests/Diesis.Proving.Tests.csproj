@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Diesis.Proving.Tests</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="..\fixtures\*.gz;..\fixtures\*.txt" Link="fixtures\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\Diesis.Proving\build\*.targets" Link="fixtures\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <!-- How the tool for all versions finds the version, as in src/Diesis.Tool. -->
+    <Compile Include="..\..\src\Diesis.Tool\LeanInUse.cs" Link="LeanInUse.cs" />
+    <Compile Include="..\..\src\Diesis.Cli\Project\LeanProject.cs" Link="LeanProject.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Diesis.Proving\Diesis.Proving.csproj" />
+    <ProjectReference Include="..\..\src\Diesis.Kernel\Diesis.Kernel.csproj" />
+    <!-- Only restored here. The target below compiles them, once in each way. -->
+    <ProjectReference Include="..\samples\Diesis.Samples\Diesis.Samples.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\samples\Diesis.Samples.OldTests\Diesis.Samples.OldTests.csproj" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+
+  <Target Name="BuildSamples" AfterTargets="Build">
+    <MSBuild Projects="..\samples\Diesis.Samples.OldTests\Diesis.Samples.OldTests.csproj" Properties="SamplesOptimize=true;OutDir=$([System.IO.Path]::GetFullPath('$(OutDir)'))samples/optimized/" />
+    <MSBuild Projects="..\samples\Diesis.Samples.OldTests\Diesis.Samples.OldTests.csproj" Properties="SamplesOptimize=false;OutDir=$([System.IO.Path]::GetFullPath('$(OutDir)'))samples/plain/" />
+  </Target>
+
+</Project>

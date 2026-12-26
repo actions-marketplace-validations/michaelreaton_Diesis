@@ -6,6 +6,7 @@ using System.IO;
 using System.Text;
 using Diesis.Load;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -235,20 +236,20 @@ public sealed class Round23OptimizationTests
         uint expected12 = (1u << 4) | (1u << 11) | (1u << 17);
         uint expected14 = (1u << 12) | (1u << 4) | ExprArena.SupportWideBit;
 
-        Assert.Equal(expected6, bulk.Exprs.SupportMask(new ExprId(6)));
-        Assert.Equal(expected7, bulk.Exprs.SupportMask(new ExprId(7)));
-        Assert.Equal(expected8, bulk.Exprs.SupportMask(new ExprId(8)));
-        Assert.Equal(expected9, bulk.Exprs.SupportMask(new ExprId(9)));
-        Assert.Equal(expected9, bulk.Exprs.SupportMask(new ExprId(10)));
-        Assert.Equal(expected11, bulk.Exprs.SupportMask(new ExprId(11)));
-        Assert.Equal(expected12, bulk.Exprs.SupportMask(new ExprId(12)));
-        Assert.Equal(expected12, bulk.Exprs.SupportMask(new ExprId(13)));
-        Assert.Equal(expected14, bulk.Exprs.SupportMask(new ExprId(14)));
+        Assert.Equal(expected6, bulk.Exprs.SupportMask(Nth(6)));
+        Assert.Equal(expected7, bulk.Exprs.SupportMask(Nth(7)));
+        Assert.Equal(expected8, bulk.Exprs.SupportMask(Nth(8)));
+        Assert.Equal(expected9, bulk.Exprs.SupportMask(Nth(9)));
+        Assert.Equal(expected9, bulk.Exprs.SupportMask(Nth(10)));
+        Assert.Equal(expected11, bulk.Exprs.SupportMask(Nth(11)));
+        Assert.Equal(expected12, bulk.Exprs.SupportMask(Nth(12)));
+        Assert.Equal(expected12, bulk.Exprs.SupportMask(Nth(13)));
+        Assert.Equal(expected14, bulk.Exprs.SupportMask(Nth(14)));
 
         // Every node's support mask and UsesBVar0 must agree identically between bulk fast path and interned path.
         for (uint id = 0; id <= 14; id++)
         {
-            var e = new ExprId(id);
+            var e = Nth(id);
             Assert.Equal(interned.Exprs.SupportMask(e), bulk.Exprs.SupportMask(e));
             Assert.Equal(interned.Exprs.UsesBVar0(e), bulk.Exprs.UsesBVar0(e));
             Assert.Equal(interned.Exprs.LooseBVars(e), bulk.Exprs.LooseBVars(e));

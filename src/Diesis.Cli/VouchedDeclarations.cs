@@ -14,6 +14,9 @@ internal abstract class DeclarationGate
     /// <summary>Declarations admitted on the word of an earlier run, without being checked.</summary>
     public int Admitted { get; protected set; }
 
+    /// <summary>The export for the reader, when the gate wants to see what the reader is given; otherwise null.</summary>
+    public virtual Stream? Open() => null;
+
     /// <summary>Called once the export is read and before anything is checked.</summary>
     public abstract void Attach(ExportFile file, Env env, TypeChecker tc);
 

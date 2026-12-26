@@ -9,6 +9,7 @@ using System.Text;
 using Diesis.Load;
 #endif
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -602,22 +603,22 @@ public sealed class LocalClearingTests
 
         var env = new Env();
         var tc = new TypeChecker(env, file.Exprs) { UseValueChecker = true };
-        ExprId eTId = new((uint)eT);
-        ExprId eType0Id = new((uint)eType0);
+        ExprId eTId = Nth(eT);
+        ExprId eType0Id = Nth(eType0);
         ExprId Arr(ExprId d, ExprId r) => file.Exprs.Forall(file.Names.FromParts("_"), d, r);
         tc.AddDeclaration(ConstantKind.Axiom, new NameId((int)file.Exprs[eTId].A), [], eType0Id, null);
-        tc.AddDeclaration(ConstantKind.Axiom, new NameId((int)file.Exprs[new ExprId((uint)ePair)].A), [], Arr(eTId, Arr(eTId, eTId)), null);
+        tc.AddDeclaration(ConstantKind.Axiom, new NameId((int)file.Exprs[Nth(ePair)].A), [], Arr(eTId, Arr(eTId, eTId)), null);
         NameId nA0 = file.Names.FromParts("a0"), nA1 = file.Names.FromParts("a1"), nA2 = file.Names.FromParts("a2"), nFnCopy = file.Names.FromParts("fnCopy");
         tc.AddDeclaration(ConstantKind.Axiom, nA0, [], eTId, null);
         tc.AddDeclaration(ConstantKind.Axiom, nA1, [], eTId, null);
         tc.AddDeclaration(ConstantKind.Axiom, nA2, [], eTId, null);
-        tc.AddDeclaration(ConstantKind.Definition, nFnCopy, [], Arr(eTId, Arr(eTId, Arr(eTId, Arr(eTId, eTId)))), new ExprId((uint)fnCopyBody));
+        tc.AddDeclaration(ConstantKind.Definition, nFnCopy, [], Arr(eTId, Arr(eTId, Arr(eTId, Arr(eTId, eTId)))), Nth(fnCopyBody));
 
         ValueChecker checker = new(tc, env, file.Exprs, file.Levels);
         checker.SetVisibilityForTesting(int.MaxValue);
         (typeof(ValueChecker).GetProperty("_fuel", Hidden) ?? throw new MissingMemberException("_fuel")).SetValue(checker, 1_000_000L);
         (typeof(ValueChecker).GetMethod("SyncShapeLoaded", Hidden) ?? throw new MissingMethodException("SyncShapeLoaded")).Invoke(checker, null);
-        var store = (ValueStore)(typeof(ValueChecker).GetField("_store", Hidden) ?? throw new MissingFieldException("_store")).GetValue(checker)!;
+        ValueStore store = checker;
 
         // Poison every word of _leafScratch with non-zero sentinels before exercising Representative,
         // TryRepresentativeFrame ([0..128) values / [128..256) frame), and FrameOfCopy (dense clear).
@@ -628,15 +629,15 @@ public sealed class LocalClearingTests
         // Seed innerRep in the on-demand shape table first, then pass a pushed (non-frame) env for
         // innerCopy so TryFrame returns EmptyEnv and TryRepresentativeFrame runs.
         uint repSeedEnv = store.EnvPush(store.EnvPush(ValueStore.EmptyEnv, a), b);
-        uint repSeedLam = store.MkLam(new ExprId((uint)innerRep), repSeedEnv, 0, false);
-        Assert.Equal((uint)innerRep, store.Nodes[repSeedLam].A);
+        uint repSeedLam = store.MkLam(Nth(innerRep), repSeedEnv, 0, false);
+        Assert.Equal(Nth(innerRep).Value, store.Nodes[repSeedLam].A);
 
         Array.Fill(scratch, 0x0000_0001u);
         uint denseEnv = store.EnvPush(store.EnvPush(store.EnvPush(ValueStore.EmptyEnv, a), b), c);
-        uint copyLam = store.MkLam(new ExprId((uint)innerCopy), denseEnv, 0, false);
+        uint copyLam = store.MkLam(Nth(innerCopy), denseEnv, 0, false);
         ValNode copyNode = store.Nodes[copyLam];
         Assert.Equal(ValKind.Lam, copyNode.Kind);
-        Assert.Equal((uint)innerRep, copyNode.A);
+        Assert.Equal(Nth(innerRep).Value, copyNode.A);
         Assert.True(store.TryEnvLookup(copyNode.B, 1, out uint capturedA));
         Assert.Equal(a, capturedA);
         // Unread index 0 must be DummyVal (0), NOT the poisoned sentinel 1.
@@ -645,7 +646,7 @@ public sealed class LocalClearingTests
 
         // Same dense copy built via direct dense frame must equal copyLam.
         Array.Fill(scratch, 0x0000_0001u);
-        uint directRepLam = store.MkLam(new ExprId((uint)innerRep), store.EnvFrame([ValueStore.DummyVal, a]), 0, false);
+        uint directRepLam = store.MkLam(Nth(innerRep), store.EnvFrame([ValueStore.DummyVal, a]), 0, false);
         Assert.Equal(directRepLam, copyLam);
 
         // Now innerCopy is numbered with rep == innerRep. Unfolding fnCopy a0 a1 a2 via Eval+Whnf
@@ -664,7 +665,7 @@ public sealed class LocalClearingTests
         uint frameCopyLam = (uint)whnfMethod.Invoke(checker, [evalCopy])!;
         ValNode frameCopyNode = store.Nodes[frameCopyLam];
         Assert.Equal(ValKind.Lam, frameCopyNode.Kind);
-        Assert.Equal((uint)innerRep, frameCopyNode.A);
+        Assert.Equal(Nth(innerRep).Value, frameCopyNode.A);
         Assert.True(store.TryEnvLookup(frameCopyNode.B, 0, out uint frameUnread0));
         Assert.Equal(ValueStore.DummyVal, frameUnread0);
 
@@ -676,14 +677,14 @@ public sealed class LocalClearingTests
         uint wideSeedEnv = ValueStore.EmptyEnv;
         for (int k = 45; k >= 0; k--)
             wideSeedEnv = store.EnvPush(wideSeedEnv, k == 0 ? a : k == 40 ? b : c);
-        uint wideRepLam = store.MkLam(new ExprId((uint)wideRep), wideSeedEnv, 0, false);
-        Assert.Equal((uint)wideRep, store.Nodes[wideRepLam].A);
+        uint wideRepLam = store.MkLam(Nth(wideRep), wideSeedEnv, 0, false);
+        Assert.Equal(Nth(wideRep).Value, store.Nodes[wideRepLam].A);
         Array.Fill(scratch, 0x0000_0001u);
-        uint wideLam = store.MkLam(new ExprId((uint)wideCopy), wideEnv, 0, false);
+        uint wideLam = store.MkLam(Nth(wideCopy), wideEnv, 0, false);
         ValNode wideNode = store.Nodes[wideLam];
         Assert.Equal(ValKind.Lam, wideNode.Kind);
-        Assert.Equal((uint)wideRep, wideNode.A);
-        uint directWideLam = store.MkLam(new ExprId((uint)wideRep), store.EnvFrameSparse([0u, a, 40u, b]), 0, false);
+        Assert.Equal(Nth(wideRep).Value, wideNode.A);
+        uint directWideLam = store.MkLam(Nth(wideRep), store.EnvFrameSparse([0u, a, 40u, b]), 0, false);
         Assert.Equal(directWideLam, wideLam);
         Assert.True(store.TryEnvLookup(wideNode.B, 0, out uint w0));
         Assert.True(store.TryEnvLookup(wideNode.B, 40, out uint w40));

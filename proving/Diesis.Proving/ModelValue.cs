@@ -1,0 +1,582 @@
+// Copyright 2026 The Diesis contributors, https://github.com/michaelreaton/Diesis
+// SPDX-License-Identifier: Apache-2.0
+
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+
+namespace Diesis.Proving;
+
+/// <summary>What a value is made by. No operation here can fail; what can is a step of <see cref="ModelStep"/>.</summary>
+internal enum ModelOperation
+{
+    Variable,
+    Literal,
+    True,
+    False,
+
+    Add,
+    Subtract,
+    Multiply,
+    SignedDivide,
+    UnsignedDivide,
+    SignedRemainder,
+    UnsignedRemainder,
+    And,
+    Or,
+    Xor,
+    Complement,
+    Negate,
+    ShiftLeft,
+    SignedShiftRight,
+    UnsignedShiftRight,
+
+    /// <summary>To more bits, with copies of the highest.</summary>
+    SignExtend,
+
+    /// <summary>To more bits, with zeros.</summary>
+    ZeroExtend,
+
+    /// <summary>The lowest bits.</summary>
+    Truncate,
+
+    Equal,
+    SignedLess,
+    UnsignedLess,
+    SignedAddOverflows,
+    UnsignedAddOverflows,
+    SignedSubtractOverflows,
+    UnsignedSubtractOverflows,
+    SignedMultiplyOverflows,
+    UnsignedMultiplyOverflows,
+    SignedDivideOverflows,
+
+    BoolNot,
+    BoolAnd,
+    BoolOr,
+
+    /// <summary>One of two values, by a bool.</summary>
+    Select,
+
+    /// <summary>One part of a value that has parts. Its number is the literal.</summary>
+    Part,
+
+    /// <summary>A value made of its parts.</summary>
+    Whole,
+
+    /// <summary>One element of an array. The last argument is the value that there would be outside of the array.</summary>
+    Element,
+
+    /// <summary>An array with another value at one place.</summary>
+    SetElement,
+
+    /// <summary>The length of an array.</summary>
+    Length,
+
+    /// <summary>Whether an array has an element of this number.</summary>
+    InRange,
+
+    /// <summary>An array of so many equal values.</summary>
+    NewArray,
+
+    /// <summary>An array without elements.</summary>
+    EmptyArray,
+
+    /// <summary>An array by its elements.</summary>
+    Elements,
+
+    /// <summary>The array of a static field, by the name that it has in Lean.</summary>
+    Constant,
+
+    /// <summary>An array with one more element at its end.</summary>
+    Push,
+
+    /// <summary>An array of the same length with one value everywhere.</summary>
+    Fill,
+
+    /// <summary>The elements of one array and then those of another.</summary>
+    Append,
+
+    /// <summary>An array into which a part of another was copied: that one, the number of the first element there, the array, the number of the first element here, and how many.</summary>
+    Copy,
+
+    /// <summary>A <c>double</c> or <c>decimal</c> that stands in the code: its bits, the highest 64 last.</summary>
+    Real,
+
+    /// <summary>A text that stands in the code. It is the name of the value. Its type is <see cref="ModelType.Opaque"/> until it is a key.</summary>
+    Text,
+
+    /// <summary>What a calculation with such numbers gives. Which one it is, the literal says: its place in <see cref="RealFunction.All"/>.</summary>
+    Calculate,
+
+    /// <summary>A place where a value is. No finished model has one.</summary>
+    Address,
+
+    /// <summary>A delegate, or the address of the code of a method. No finished model has one.</summary>
+    Function,
+}
+
+/// <summary>One value. Equal values are one object, so a repeated calculation is seen as such.</summary>
+internal sealed class ModelValue
+{
+    internal ModelValue(ModelOperation operation, ModelType type, ModelValue[] arguments, UInt128 literal, string? name, int id)
+    {
+        Operation = operation;
+        Type = type;
+        Arguments = arguments;
+        Literal = literal;
+        Name = name;
+        Id = id;
+    }
+
+    public ModelOperation Operation { get; }
+
+    public ModelType Type { get; }
+
+    public IReadOnlyList<ModelValue> Arguments { get; }
+
+    public UInt128 Literal { get; }
+
+    /// <summary>The name a variable has in the code, if it has one, and a text itself.</summary>
+    public string? Name { get; }
+
+    public int Id { get; }
+
+    /// <summary>For an address, the place.</summary>
+    public ModelPlace? Place { get; init; }
+
+    /// <summary>For a delegate, the method that it runs. The object that it runs it on is its argument.</summary>
+    public CilMethod? Function { get; init; }
+
+    /// <summary>For the array of a static field, its elements. They are values of <see cref="StaticFields"/>, and the part of the static constructor that made them is <see cref="Function"/>.</summary>
+    public ModelValue? Content { get; init; }
+
+    public bool IsLiteral => Operation == ModelOperation.Literal;
+}
+
+/// <summary>
+/// Makes values, and simplifies while doing so.
+/// </summary>
+/// <remarks>
+/// Every rule here is part of what has to be trusted. There are only rules that make the model of a method
+/// independent of how the compiler wrote it down: a comparison that went through a variable,
+/// a test turned round, a conversion there and back, a calculation with two literals of a conversion.
+/// Nothing is calculated beyond that. Each rule is a true equation about the operations, and
+/// <c>CompiledCodeRuleTests</c> has each of them proved by the kernel.
+/// </remarks>
+internal sealed class ModelValues
+{
+    private readonly Dictionary<Key, ModelValue> _known = [];
+    private readonly List<ModelValue> _variables = [];
+    private readonly Dictionary<(ModelRecord Record, string Parts), ModelValue> _wholes = [];
+    private readonly Dictionary<string, ModelValue> _addresses = [];
+    private readonly Dictionary<(ModelType Element, string Values), ModelValue> _lists = [];
+    private readonly Dictionary<CilMethod, ModelValue> _constants = [];
+    private readonly Dictionary<(ModelType Type, string Text), ModelValue> _texts = [];
+    private readonly Dictionary<(ModelType Type, CilMethod Method, ModelValue? On), ModelValue> _functions = [];
+
+    private readonly record struct Key(ModelOperation Operation, ModelType Type, UInt128 Literal, int A, int B, int C, int D, int E);
+
+    public ModelValues()
+    {
+        True = Make(ModelOperation.True, ModelType.Bool);
+        False = Make(ModelOperation.False, ModelType.Bool);
+    }
+
+    public ModelValue True { get; }
+
+    public ModelValue False { get; }
+
+    /// <summary>A new variable, different from every other.</summary>
+    public ModelValue Variable(ModelType type, string? name)
+    {
+        var variable = new ModelValue(ModelOperation.Variable, type, [], 0, name, NextId);
+        _variables.Add(variable);
+        return variable;
+    }
+
+    public ModelValue Literal(int width, UInt128 value)
+        => Make(ModelOperation.Literal, ModelType.Bits(width), Mask(width, value));
+
+    public ModelValue Binary(ModelOperation operation, ModelValue a, ModelValue b)
+    {
+        Require(a.Type.IsBits && a.Type == b.Type);
+        return Make(operation, a.Type, 0, a, b);
+    }
+
+    /// <summary>A shift by a value of 32 bits. The caller has made sure that it is less than the number of bits.</summary>
+    public ModelValue Shift(ModelOperation operation, ModelValue value, ModelValue by)
+    {
+        Require(value.Type.IsBits && by.Type == ModelType.Bits32);
+        return Make(operation, value.Type, 0, value, by);
+    }
+
+    public ModelValue Unary(ModelOperation operation, ModelValue a)
+    {
+        Require(a.Type.IsBits);
+        // A negative constant is written as a positive one and its negation only by a person.
+        if (a.IsLiteral && operation == ModelOperation.Negate) return Literal(a.Type.Width, 0 - a.Literal);
+        return Make(operation, a.Type, 0, a);
+    }
+
+    /// <summary>The same number of more or fewer bits.</summary>
+    public ModelValue Resize(ModelValue a, int width, bool signed)
+    {
+        Require(a.Type.IsBits);
+        int from = a.Type.Width;
+        if (width == from) return a;
+        if (width > from)
+        {
+            if (a.IsLiteral) return Literal(width, signed ? SignExtend(from, a.Literal) : a.Literal);
+            return Make(signed ? ModelOperation.SignExtend : ModelOperation.ZeroExtend, ModelType.Bits(width), 0, a);
+        }
+
+        if (a.IsLiteral) return Literal(width, a.Literal);
+        if (a.Operation is ModelOperation.SignExtend or ModelOperation.ZeroExtend)
+        {
+            ModelValue inner = a.Arguments[0];
+            // The low bits of a longer number are those it was made from.
+            if (inner.Type.Width == width) return inner;
+            if (inner.Type.Width > width) return Resize(inner, width, signed: false);
+        }
+        if (a.Operation == ModelOperation.Truncate) return Resize(a.Arguments[0], width, signed: false);
+        if (a.Operation == ModelOperation.Select)
+            return Select(a.Arguments[0], Resize(a.Arguments[1], width, signed: false), Resize(a.Arguments[2], width, signed: false));
+        return Make(ModelOperation.Truncate, ModelType.Bits(width), 0, a);
+    }
+
+    public ModelValue Equal(ModelValue a, ModelValue b)
+    {
+        Require(a.Type == b.Type && a.Type.Kind is ModelTypeKind.Bits or ModelTypeKind.Bool);
+        if (a == b) return True;
+        if (a.IsLiteral && b.IsLiteral) return False;
+        if (a == True || a == False) (a, b) = (b, a);
+        if (b == True) return a;
+        if (b == False) return Not(a);
+        // A comparison with a constant has the constant last.
+        return a.IsLiteral ? Make(ModelOperation.Equal, ModelType.Bool, 0, b, a) : Make(ModelOperation.Equal, ModelType.Bool, 0, a, b);
+    }
+
+    /// <summary>A question about two numbers: which is less, or whether an operation leaves the range.</summary>
+    public ModelValue Compare(ModelOperation operation, ModelValue a, ModelValue b)
+    {
+        Require(a.Type.IsBits && a.Type == b.Type);
+        return Make(operation, ModelType.Bool, 0, a, b);
+    }
+
+    public ModelValue Bool(bool value) => value ? True : False;
+
+    public ModelValue Not(ModelValue a)
+    {
+        Require(a.Type == ModelType.Bool);
+        if (a == True) return False;
+        if (a == False) return True;
+        return a.Operation == ModelOperation.BoolNot ? a.Arguments[0] : Make(ModelOperation.BoolNot, ModelType.Bool, 0, a);
+    }
+
+    public ModelValue And(ModelValue a, ModelValue b)
+    {
+        Require(a.Type == ModelType.Bool && b.Type == ModelType.Bool);
+        if (a == False || b == False) return False;
+        if (a == True) return b;
+        if (b == True) return a;
+        // One form for each condition, however its tests were written: nested to the right, and the first test never negated.
+        if (a.Operation == ModelOperation.BoolAnd) return And(a.Arguments[0], And(a.Arguments[1], b));
+        return a.Operation == ModelOperation.BoolNot ? Not(Or(a.Arguments[0], Not(b))) : Make(ModelOperation.BoolAnd, ModelType.Bool, 0, a, b);
+    }
+
+    public ModelValue Or(ModelValue a, ModelValue b)
+    {
+        Require(a.Type == ModelType.Bool && b.Type == ModelType.Bool);
+        if (a == True || b == True) return True;
+        if (a == False) return b;
+        if (b == False) return a;
+        if (a.Operation == ModelOperation.BoolOr) return Or(a.Arguments[0], Or(a.Arguments[1], b));
+        return a.Operation == ModelOperation.BoolNot ? Not(And(a.Arguments[0], Not(b))) : Make(ModelOperation.BoolOr, ModelType.Bool, 0, a, b);
+    }
+
+    public ModelValue Select(ModelValue condition, ModelValue a, ModelValue b)
+    {
+        Require(condition.Type == ModelType.Bool && a.Type == b.Type);
+        if (a == b || condition == True) return a;
+        if (condition == False) return b;
+        if (condition.Operation == ModelOperation.BoolNot) return Select(condition.Arguments[0], b, a);
+        // The choice is made for each part. So a part that is the same on both sides has none.
+        if (a.Type.HasParts) return Whole(a.Type, [.. a.Type.Parts.Select((_, i) => Select(condition, Part(a, i), Part(b, i)))]);
+        if (a.Type == ModelType.Bool)
+        {
+            if (b == False) return And(condition, a);
+            if (a == True) return Or(condition, b);
+            if (a == False) return And(Not(condition), b);
+            if (b == True) return Or(Not(condition), a);
+        }
+        return Make(ModelOperation.Select, a.Type, 0, condition, a, b);
+    }
+
+    /// <summary>A bool on the evaluation stack, where it is a number: 1 for true and 0 for false.</summary>
+    public ModelValue FromBool(ModelValue a) => Select(a, Literal(32, 1), Literal(32, 0));
+
+    /// <summary>
+    /// The bool of which a number on the evaluation stack is the 1 or 0, or null when it is not seen to be made of one.
+    /// </summary>
+    public ModelValue? AsBool(ModelValue a)
+    {
+        if (a.Type == ModelType.Bool) return a;
+        if (a.IsLiteral) return a.Literal == 0 ? False : a.Literal == 1 ? True : null;
+        if (a.Operation != ModelOperation.Select) return null;
+        return AsBool(a.Arguments[1]) is { } first && AsBool(a.Arguments[2]) is { } second ? Select(a.Arguments[0], first, second) : null;
+    }
+
+    // ---- parts ----------------------------------------------------------------------------
+
+    public ModelValue Part(ModelValue whole, int number)
+    {
+        Require(number < whole.Type.Parts.Count);
+        return whole.Operation == ModelOperation.Whole ? whole.Arguments[number]
+            : Make(ModelOperation.Part, whole.Type.Parts[number].Type, (ulong)number, whole);
+    }
+
+    public ModelValue Whole(ModelType type, ModelValue[] parts)
+    {
+        Require(type.HasParts && parts.Select(static p => p.Type).SequenceEqual(type.Parts.Select(static p => p.Type)));
+        // All parts of one value are this value.
+        if (parts.Length > 0 && parts[0].Operation == ModelOperation.Part && parts[0].Arguments[0] is var from && from.Type == type
+            && parts.Select((p, i) => p.Operation == ModelOperation.Part && p.Arguments[0] == from && p.Literal == (ulong)i).All(static same => same))
+            return from;
+        (ModelRecord, string) key = (type.Record!, string.Join(' ', parts.Select(static p => p.Id)));
+        if (_wholes.TryGetValue(key, out ModelValue? known)) return known;
+        var made = new ModelValue(ModelOperation.Whole, type, [.. parts], 0, null, NextId);
+        _wholes.Add(key, made);
+        return made;
+    }
+
+    /// <summary>Several values as one. One value is itself.</summary>
+    public ModelValue? Tuple(IReadOnlyList<ModelValue> parts)
+        => parts.Count switch { 0 => null, 1 => parts[0], _ => Whole(ModelType.TupleOf([.. parts.Select(static p => p.Type)]), [.. parts]) };
+
+    // ---- arrays ---------------------------------------------------------------------------
+
+    public ModelValue Element(ModelValue array, ModelValue index)
+    {
+        Require(array.Type.Kind == ModelTypeKind.Array && index.Type == ModelType.Bits32);
+        return Make(ModelOperation.Element, array.Type.Element!, 0, array, index, Zero(array.Type.Element!));
+    }
+
+    public ModelValue SetElement(ModelValue array, ModelValue index, ModelValue value)
+    {
+        Require(array.Type.Kind == ModelTypeKind.Array && index.Type == ModelType.Bits32 && value.Type == array.Type.Element);
+        return Make(ModelOperation.SetElement, array.Type, 0, array, index, value);
+    }
+
+    public ModelValue Length(ModelValue array)
+    {
+        Require(array.Type.Kind == ModelTypeKind.Array);
+        // An array keeps its length.
+        while (array.Operation == ModelOperation.SetElement) array = array.Arguments[0];
+        return Make(ModelOperation.Length, ModelType.Bits32, 0, array);
+    }
+
+    public ModelValue InRange(ModelValue index, ModelValue array)
+    {
+        Require(array.Type.Kind == ModelTypeKind.Array && index.Type == ModelType.Bits32);
+        while (array.Operation == ModelOperation.SetElement) array = array.Arguments[0];
+        return Make(ModelOperation.InRange, ModelType.Bool, 0, index, array);
+    }
+
+    public ModelValue NewArray(ModelType element, ModelValue length)
+    {
+        Require(length.Type == ModelType.Bits32);
+        return Make(ModelOperation.NewArray, ModelType.ArrayOf(element), 0, length, Zero(element));
+    }
+
+    /// <summary>The array with a value in every place.</summary>
+    public ModelValue Fill(ModelValue array, ModelValue value)
+    {
+        Require(array.Type.Element == value.Type);
+        // What was there before does not matter, only how long it is.
+        return array.Operation is ModelOperation.NewArray ? Make(ModelOperation.NewArray, array.Type, 0, array.Arguments[0], value)
+            : array.Operation is ModelOperation.Fill ? Fill(array.Arguments[0], value) : Make(ModelOperation.Fill, array.Type, 0, array, value);
+    }
+
+    public ModelValue Append(ModelValue array, ModelValue other)
+    {
+        Require(array.Type.Kind == ModelTypeKind.Array && array.Type == other.Type);
+        return other.Operation == ModelOperation.EmptyArray ? array : array.Operation == ModelOperation.EmptyArray ? other : Make(ModelOperation.Append, array.Type, 0, array, other);
+    }
+
+    /// <summary>An array after a part of another was copied into it. The caller has made sure that both have that many elements there.</summary>
+    public ModelValue Copy(ModelValue source, ModelValue start, ModelValue into, ModelValue place, ModelValue count)
+    {
+        Require(source.Type.Kind == ModelTypeKind.Array && source.Type == into.Type && start.Type == ModelType.Bits32 && place.Type == ModelType.Bits32 && count.Type == ModelType.Bits32);
+        return Make(ModelOperation.Copy, into.Type, 0, source, start, into, place, count);
+    }
+
+    /// <summary>A number by its bits. For a <c>double</c> that is no number there is one value, since no calculation tells one from another.</summary>
+    public ModelValue Real(ModelType type, UInt128 bits)
+    {
+        Require(type.Kind == ModelTypeKind.Real);
+        if (type == ModelType.Double && double.IsNaN(BitConverter.UInt64BitsToDouble((ulong)bits))) bits = BitConverter.DoubleToUInt64Bits(double.NaN);
+        return Make(ModelOperation.Real, type, 0, Literal(64, bits), Literal(64, bits >> 64));
+    }
+
+    public ModelValue Calculate(RealFunction function, params ModelValue[] arguments)
+    {
+        Require(!function.CanFail && arguments.Select(static a => a.Type).SequenceEqual(function.Arguments));
+        return Make(ModelOperation.Calculate, function.Result, (ulong)RealFunction.All.IndexOf(function), arguments);
+    }
+
+    public ModelValue EmptyArray(ModelType element) => Make(ModelOperation.EmptyArray, ModelType.ArrayOf(element));
+
+    /// <summary>An array by its elements.</summary>
+    public ModelValue Elements(ModelType element, ModelValue[] values)
+    {
+        Require(values.All(v => v.Type == element));
+        if (values.Length == 0) return EmptyArray(element);
+        (ModelType, string) key = (element, string.Join(' ', values.Select(static v => v.Id)));
+        if (!_lists.TryGetValue(key, out ModelValue? known)) _lists.Add(key, known = new ModelValue(ModelOperation.Elements, ModelType.ArrayOf(element), [.. values], 0, null, NextId));
+        return known;
+    }
+
+    /// <summary>The array of a static field.</summary>
+    /// <param name="initializer">The part of the static constructor that makes it.</param>
+    /// <param name="content">Its elements.</param>
+    public ModelValue Constant(CilMethod initializer, ModelValue content)
+    {
+        if (!_constants.TryGetValue(initializer, out ModelValue? known))
+            _constants.Add(initializer, known = new ModelValue(ModelOperation.Constant, content.Type, [], 0, null, NextId) { Function = initializer, Content = content });
+        return known;
+    }
+
+    public ModelValue Push(ModelValue array, ModelValue value)
+    {
+        Require(array.Type.Kind == ModelTypeKind.Array && value.Type == array.Type.Element);
+        return Make(ModelOperation.Push, array.Type, 0, array, value);
+    }
+
+    /// <summary>A text that stands in the code.</summary>
+    /// <param name="type"><see cref="ModelType.Text"/>, or <see cref="ModelType.Opaque"/> for one that no model shows.</param>
+    /// <param name="text">Its letters.</param>
+    public ModelValue Text(ModelType type, string text)
+    {
+        if (!_texts.TryGetValue((type, text), out ModelValue? known)) _texts.Add((type, text), known = new ModelValue(ModelOperation.Text, type, [], 0, text, NextId));
+        return known;
+    }
+
+    /// <summary>A delegate for a method, or the address of the code that one is made of, which has the type <see cref="ModelType.Opaque"/>.</summary>
+    /// <param name="type">Which of the two.</param>
+    /// <param name="method">The method.</param>
+    /// <param name="on">The object that it runs the method on, if any.</param>
+    public ModelValue Function(ModelType type, CilMethod method, ModelValue? on)
+    {
+        if (!_functions.TryGetValue((type, method, on), out ModelValue? known))
+            _functions.Add((type, method, on), known = new ModelValue(ModelOperation.Function, type, on is null ? [] : [on], 0, null, NextId) { Function = method });
+        return known;
+    }
+
+    /// <summary>A value that others have made, made here, with other values in place of some.</summary>
+    public ModelValue Copy(ModelValue value, Dictionary<ModelValue, ModelValue> known)
+    {
+        if (known.TryGetValue(value, out ModelValue? there)) return there;
+        ModelValue made = value.Operation switch
+        {
+            ModelOperation.Variable => Variable(value.Type, value.Name),
+            ModelOperation.Literal => Literal(value.Type.Width, value.Literal),
+            ModelOperation.True or ModelOperation.False => Bool(value.Operation == ModelOperation.True),
+            ModelOperation.Text => Text(value.Type, value.Name!),
+            ModelOperation.Constant => Constant(value.Function!, Copy(value.Content!, known)),
+            _ => Again(value, [.. value.Arguments.Select(a => Copy(a, known))]),
+        };
+        known.Add(value, made);
+        return made;
+    }
+
+    /// <summary>What a value is with other arguments, simplified as if it had been made with them.</summary>
+    public ModelValue Again(ModelValue value, ModelValue[] arguments)
+        => value.Operation switch
+        {
+            ModelOperation.Variable or ModelOperation.Address or ModelOperation.Text or ModelOperation.Constant => value,
+            ModelOperation.Function => Function(value.Type, value.Function!, arguments.Length == 0 ? null : arguments[0]),
+            ModelOperation.Elements => Elements(value.Type.Element!, arguments),
+            ModelOperation.Negate => Unary(value.Operation, arguments[0]),
+            ModelOperation.SignExtend or ModelOperation.ZeroExtend or ModelOperation.Truncate => Resize(arguments[0], value.Type.Width, value.Operation == ModelOperation.SignExtend),
+            ModelOperation.Equal => Equal(arguments[0], arguments[1]),
+            ModelOperation.BoolNot => Not(arguments[0]),
+            ModelOperation.BoolAnd => And(arguments[0], arguments[1]),
+            ModelOperation.BoolOr => Or(arguments[0], arguments[1]),
+            ModelOperation.Select => Select(arguments[0], arguments[1], arguments[2]),
+            ModelOperation.Part => Part(arguments[0], (int)value.Literal),
+            ModelOperation.Whole => Whole(value.Type, arguments),
+            ModelOperation.Length => Length(arguments[0]),
+            ModelOperation.InRange => InRange(arguments[0], arguments[1]),
+            _ => Make(value.Operation, value.Type, value.Literal, arguments),
+        };
+
+    // ---- places ---------------------------------------------------------------------------
+
+    /// <summary>The part at the end of a path.</summary>
+    public ModelValue At(ModelValue whole, ReadOnlySpan<int> path)
+    {
+        foreach (int number in path) whole = Part(whole, number);
+        return whole;
+    }
+
+    /// <summary>What is in a place, seen from the value of its variable.</summary>
+    public ModelValue At(ModelValue whole, ReadOnlySpan<PlaceStep> path)
+    {
+        foreach (PlaceStep step in path) whole = step.Index is { } index ? Element(whole, index) : Part(whole, step.Field);
+        return whole;
+    }
+
+    /// <summary>The same value with another one at the end of a path.</summary>
+    public ModelValue With(ModelValue whole, ReadOnlySpan<PlaceStep> path, ModelValue value)
+    {
+        if (path.Length == 0) return value;
+        if (path[0].Index is { } index) return SetElement(whole, index, With(Element(whole, index), path[1..], value));
+        var parts = new ModelValue[whole.Type.Parts.Count];
+        for (int i = 0; i < parts.Length; i++) parts[i] = Part(whole, i);
+        int field = path[0].Field;
+        parts[field] = With(parts[field], path[1..], value);
+        return Whole(whole.Type, parts);
+    }
+
+    /// <summary>
+    /// Some value of a type: zeros, and arrays without elements. For a number or a struct of numbers it is what a variable holds before it is written. An object never begins like this:
+    /// for one it only stands where a model needs a value that nobody reads.
+    /// </summary>
+    public ModelValue Zero(ModelType type)
+        => type.Kind == ModelTypeKind.Array ? EmptyArray(type.Element!)
+            : type.HasParts ? Whole(type, [.. type.Parts.Select(p => Zero(p.Type))]) : type == ModelType.Bool ? False : type == ModelType.Text ? Text(type, "") : type.Kind == ModelTypeKind.Real ? Real(type, 0) : Literal(type.Width, 0);
+
+    public ModelValue Address(ModelPlace place)
+    {
+        string key = $"{place.Variable}: {string.Join(' ', place.Path.Select(static s => s.Index is { } i ? $"[{i.Id}]" : s.Field.ToString(CultureInfo.InvariantCulture)))}";
+        if (!_addresses.TryGetValue(key, out ModelValue? address))
+            _addresses.Add(key, address = new ModelValue(ModelOperation.Address, ModelType.Address, [], 0, null, NextId) { Place = place });
+        return address;
+    }
+
+    private int NextId => _known.Count + _variables.Count + _wholes.Count + _addresses.Count + _texts.Count + _functions.Count + _lists.Count + _constants.Count;
+
+    private ModelValue Make(ModelOperation operation, ModelType type, UInt128 literal = default, params ModelValue[] arguments)
+    {
+        // The key has room for five.
+        Require(arguments.Length <= 5);
+        var key = new Key(operation, type, literal, IdAt(arguments, 0), IdAt(arguments, 1), IdAt(arguments, 2), IdAt(arguments, 3), IdAt(arguments, 4));
+        if (_known.TryGetValue(key, out ModelValue? known)) return known;
+        var made = new ModelValue(operation, type, [.. arguments], literal, null, NextId);
+        _known.Add(key, made);
+        return made;
+    }
+
+    private static int IdAt(ModelValue[] arguments, int place) => place < arguments.Length ? arguments[place].Id : -1;
+
+    private static UInt128 Mask(int width, UInt128 value) => width == 128 ? value : value & ((UInt128.One << width) - 1);
+
+    private static UInt128 SignExtend(int width, UInt128 value) => (UInt128)((Int128)(value << (128 - width)) >> (128 - width));
+
+    private static void Require(bool holds)
+    {
+        if (!holds) throw new InvalidOperationException("The translator combined values of types that do not fit.");
+    }
+}

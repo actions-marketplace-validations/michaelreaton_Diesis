@@ -390,14 +390,37 @@ public sealed partial class LevelArena
     /// <summary>Builds <c>imax a b</c>: zero when <paramref name="b"/> is zero, else <c>max a b</c>.</summary>
     public LevelId IMax(LevelId a, LevelId b)
     {
+#if DIESIS_V5
+        // Check, whose call for any other level would have both outlive it, stands at the end.
+        if ((uint)a.Value >= (uint)_lowCount || (uint)b.Value >= (uint)_lowCount) goto Other;
+#else
         Check(a);
         Check(b);
-        if (IsZero(b)) return Zero;                       // imax a 0 = 0
+#endif
+        if (b == Zero) return Zero;                       // imax a 0 = 0
         if (a == b) return a;                             // imax a a = a
-        if (IsZero(a)) return b;                          // imax 0 b = b  (b known non-zero here only if...)
-        if (Kind(b) == LevelKind.Succ) return Max(a, b);  // b definitely non-zero
-        return Mk(LevelKind.IMax, a.Value, b.Value);
+        if (a == Zero) return b;                          // imax 0 b = b
+        return IMaxOther(a, b);
+#if DIESIS_V5
+    Other:
+        return IMaxChecked(a, b);
     }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private LevelId IMaxChecked(LevelId a, LevelId b)
+    {
+        Check(a);
+        Check(b);
+        if (b == Zero) return Zero;
+        if (a == b) return a;
+        if (a == Zero) return b;
+        return IMaxOther(a, b);
+#endif
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private LevelId IMaxOther(LevelId a, LevelId b)
+        => Kind(b) == LevelKind.Succ ? Mk(LevelKind.Max, a.Value, b.Value) : Mk(LevelKind.IMax, a.Value, b.Value);
 
     /// <summary>
     /// <c>max a b</c> exactly as a file writes it, <c>max u u</c> included. Lean keeps such a level
@@ -579,6 +602,12 @@ public sealed partial class LevelArena
                 int cached = _normalOwn[v];
                 if (cached != 0) return new LevelId(unchecked(cached - 1));
             }
+        }
+        else
+        {
+            int[] known = _normalParent;
+            if ((uint)l.Value < (uint)known.Length && known[l.Value] is var found && found != 0)
+                return new LevelId(unchecked(found - 1));
         }
 #endif
         Action? outer = _step;
@@ -849,13 +878,9 @@ public sealed partial class LevelArena
 
     /// <summary>Replaces every occurrence of <paramref name="target"/> with <paramref name="replacement"/>.</summary>
     public LevelId Substitute(LevelId l, LevelId target, LevelId replacement)
-    {
-        int budget = 16;
-        Dictionary<int, LevelId>? memo = null;
-        return SubstituteCore(l, target, replacement, ref budget, ref memo);
-    }
+        => SubstituteCore(l, target, replacement, 4);
 
-    internal LevelId Substitute(LevelId l, LevelId target, LevelId replacement, Action? step)
+    internal LevelId SubstituteWithStep(LevelId l, LevelId target, LevelId replacement, Action? step)
     {
         Action? outer = _step;
         _step = outer ?? step;
@@ -863,9 +888,7 @@ public sealed partial class LevelArena
         finally { _step = outer; }
     }
 
-    private LevelId SubstituteCore(
-        LevelId l, LevelId target, LevelId replacement,
-        ref int budget, ref Dictionary<int, LevelId>? memo)
+    private LevelId SubstituteCore(LevelId l, LevelId target, LevelId replacement, int depth)
     {
         Check(l);
         Step();
@@ -878,25 +901,52 @@ public sealed partial class LevelArena
             case LevelKind.MVar:
                 return l;
             case LevelKind.Succ:
+                return Succ(SubstituteCore(ChildA(l), target, replacement, depth));
+            case LevelKind.Max:
+            case LevelKind.IMax:
             {
-                if (memo is not null && memo.TryGetValue(l.Value, out LevelId cachedSucc))
-                    return cachedSucc;
-                LevelId res = Succ(SubstituteCore(ChildA(l), target, replacement, ref budget, ref memo));
-                if (memo is not null) memo[l.Value] = res;
+                if (depth == 0)
+                    return SubstituteMemo(l, target, replacement, new Dictionary<int, LevelId>());
+                LevelId a = ChildA(l), b = ChildB(l);
+                int nextDepth = depth - 1;
+                LevelId na = SubstituteCore(a, target, replacement, nextDepth);
+                LevelId nb = b == a ? na : SubstituteCore(b, target, replacement, nextDepth);
+                return Kind(l) == LevelKind.Max ? Max(na, nb) : IMax(na, nb);
+            }
+            default:
+                throw new InvalidOperationException($"Unhandled level kind {Kind(l)}.");
+        }
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private LevelId SubstituteMemo(
+        LevelId l, LevelId target, LevelId replacement, Dictionary<int, LevelId> memo)
+    {
+        if (memo.TryGetValue(l.Value, out LevelId cached)) return cached;
+        Check(l);
+        Step();
+        if (l == target) return replacement;
+
+        switch (Kind(l))
+        {
+            case LevelKind.Zero:
+            case LevelKind.Param:
+            case LevelKind.MVar:
+                return l;
+            case LevelKind.Succ:
+            {
+                LevelId res = Succ(SubstituteMemo(ChildA(l), target, replacement, memo));
+                memo[l.Value] = res;
                 return res;
             }
             case LevelKind.Max:
             case LevelKind.IMax:
             {
-                if (memo is not null && memo.TryGetValue(l.Value, out LevelId cached))
-                    return cached;
-                if (memo is null && --budget <= 0)
-                    memo = new Dictionary<int, LevelId>();
                 LevelId a = ChildA(l), b = ChildB(l);
-                LevelId na = SubstituteCore(a, target, replacement, ref budget, ref memo);
-                LevelId nb = b == a ? na : SubstituteCore(b, target, replacement, ref budget, ref memo);
+                LevelId na = SubstituteMemo(a, target, replacement, memo);
+                LevelId nb = b == a ? na : SubstituteMemo(b, target, replacement, memo);
                 LevelId res = Kind(l) == LevelKind.Max ? Max(na, nb) : IMax(na, nb);
-                if (memo is not null) memo[l.Value] = res;
+                memo[l.Value] = res;
                 return res;
             }
             default:
@@ -904,7 +954,7 @@ public sealed partial class LevelArena
         }
     }
 
-    internal LevelId InstantiateParams(LevelId l, ReadOnlySpan<NameId> ps, ReadOnlySpan<LevelId> args, Action? step)
+    internal LevelId InstantiateParamsWithStep(LevelId l, ReadOnlySpan<NameId> ps, ReadOnlySpan<LevelId> args, Action? step)
     {
         Action? outer = _step;
         _step = outer ?? step;
@@ -919,19 +969,8 @@ public sealed partial class LevelArena
             throw new ArgumentException("Parameter and argument counts differ.", nameof(args));
 
 #if DIESIS_V5
-        if (_step is null)
-        {
-            ref readonly LNode node = ref CheckedNodeRef(l);
-            if ((node.Flags & LevelTraits.HasParam) == 0) return l;
-            if (node.Kind == LevelKind.Param)
-            {
-                for (int i = 0; i < ps.Length; i++)
-                    if (ps[i].Value == node.A) return args[i];
-                return l;
-            }
-        }
-        var by = new ParamArguments { Params = ps, Args = args, Budget = 16 };
-        return InstantiateCompound(l, ref by);
+        var by = new ParamArguments { Params = ps, Args = args };
+        return InstantiateNode(l, in by);
     }
 
     private ref struct ParamArguments
@@ -940,13 +979,23 @@ public sealed partial class LevelArena
 
         /// <summary>As many as <see cref="Params"/>.</summary>
         internal ReadOnlySpan<LevelId> Args;
+    }
 
-        internal int Budget;
-        internal Dictionary<int, LevelId>? Memo;
+    // Every level id is checked before its node is read. A parameter or a closed level, most of
+    // the calls, goes no deeper, so it is answered without a look at the stack. So is the
+    // outermost compound level: only the walk that goes on from there to another one looks.
+    // The step is counted for every node.
+    private LevelId InstantiateNode(LevelId l, scoped in ParamArguments by)
+    {
+        if (_step is not null) return InstantiateCompound(l, in by);
+        ref readonly LNode node = ref CheckedNodeRef(l);
+        if ((node.Flags & LevelTraits.HasParam) == 0) return l;
+        if (node.Kind != LevelKind.Param) return InstantiateCompound(l, in by);
+        return ArgumentOf(l, node.A, in by);
     }
 
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    private LevelId InstantiateChild(LevelId l, scoped ref ParamArguments by)
+    private LevelId InstantiateChildSucc(LevelId l, scoped in ParamArguments by)
     {
         if (_step is null)
         {
@@ -955,7 +1004,51 @@ public sealed partial class LevelArena
             if (node.Kind == LevelKind.Param) return ArgumentOf(l, node.A, in by);
         }
         RequireStack();
-        return InstantiateCompound(l, ref by);
+        return InstantiateCompound(l, in by);
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private LevelId InstantiateChild(LevelId l, scoped in ParamArguments by)
+    {
+        if (_step is null)
+        {
+            ref readonly LNode node = ref CheckedNodeRef(l);
+            if ((node.Flags & LevelTraits.HasParam) == 0) return l;
+            if (node.Kind == LevelKind.Param) return ArgumentOf(l, node.A, in by);
+        }
+        RequireStack();
+        return InstantiateNested(l, in by, 3);
+    }
+
+    // The levels below the outermost one. A level that shares its parts would be walked once for every
+    // path, so from the fourth compound level on, each part is worked out once. Nothing is kept in the
+    // arena between two calls: several threads may read one frozen arena.
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private LevelId InstantiateNested(LevelId l, scoped in ParamArguments by, int depth)
+    {
+        if (depth == 0) return InstantiateMemoNode(l, in by, new Dictionary<int, LevelId>());
+        LevelKind kind = Inspect(l, out LevelTraits flags, out int a, out int b);
+        _step?.Invoke();
+        if ((flags & LevelTraits.HasParam) == 0) return l;
+        if (kind == LevelKind.Param) return ArgumentOf(l, a, in by);
+        LevelId ca = new(a);
+        if (kind == LevelKind.Succ)
+        {
+            RequireStack();
+            LevelId next = InstantiateNested(ca, in by, depth);
+            return next == ca ? l : Succ(next);
+        }
+        if (kind is not (LevelKind.Max or LevelKind.IMax))
+        {
+            if (kind is LevelKind.Zero or LevelKind.MVar) return l;
+            throw new InvalidOperationException($"Unhandled level kind {kind}.");
+        }
+
+        LevelId cb = new(b);
+        LevelId na = InstantiateNested(ca, in by, depth - 1);
+        LevelId nb = cb == ca ? na : InstantiateNested(cb, in by, depth - 1);
+        if (na == ca && nb == cb) return l;
+        return kind == LevelKind.Max ? MaxInstantiated(na, nb) : IMaxInstantiated(na, nb);
     }
 
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
@@ -968,7 +1061,7 @@ public sealed partial class LevelArena
     }
 
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-    private LevelId InstantiateCompound(LevelId l, scoped ref ParamArguments by)
+    private LevelId InstantiateCompound(LevelId l, scoped in ParamArguments by)
     {
         LevelKind kind = Inspect(l, out LevelTraits flags, out int a, out int b);
         _step?.Invoke();
@@ -976,12 +1069,8 @@ public sealed partial class LevelArena
         LevelId ca = new(a);
         if (kind == LevelKind.Succ)
         {
-            if (by.Memo is not null && by.Memo.TryGetValue(l.Value, out LevelId cachedSucc))
-                return cachedSucc;
-            LevelId next = InstantiateChild(ca, ref by);
-            LevelId succRes = next == ca ? l : Succ(next);
-            if (by.Memo is not null) by.Memo[l.Value] = succRes;
-            return succRes;
+            LevelId next = InstantiateChildSucc(ca, in by);
+            return next == ca ? l : Succ(next);
         }
         if (kind == LevelKind.Param) return ArgumentOf(l, a, in by);
         if (kind is not (LevelKind.Max or LevelKind.IMax))
@@ -990,28 +1079,50 @@ public sealed partial class LevelArena
             throw new InvalidOperationException($"Unhandled level kind {kind}.");
         }
 
-        if (by.Memo is not null && by.Memo.TryGetValue(l.Value, out LevelId cached))
-            return cached;
-        if (by.Memo is null && --by.Budget <= 0)
-            by.Memo = new Dictionary<int, LevelId>();
-
         LevelId cb = new(b);
-        LevelId na = InstantiateChild(ca, ref by);
-        LevelId nb = cb == ca ? na : InstantiateChild(cb, ref by);
+        LevelId na = InstantiateChild(ca, in by);
+        LevelId nb = InstantiateChild(cb, in by);
+        if (na == ca && nb == cb) return l;
+        return kind == LevelKind.Max ? MaxInstantiated(na, nb) : IMaxInstantiated(na, nb);
+    }
+
+    private LevelId InstantiateMemoNode(LevelId l, scoped in ParamArguments by, Dictionary<int, LevelId> memo)
+    {
+        if (memo.TryGetValue(l.Value, out LevelId cached)) return cached;
+        LevelKind kind = Inspect(l, out LevelTraits flags, out int a, out int b);
+        _step?.Invoke();
+        if ((flags & LevelTraits.HasParam) == 0) return l;
+        if (kind == LevelKind.Param) return ArgumentOf(l, a, in by);
+        LevelId ca = new(a);
+        if (kind == LevelKind.Succ)
+        {
+            RequireStack();
+            LevelId next = InstantiateMemoNode(ca, in by, memo);
+            LevelId succRes = next == ca ? l : Succ(next);
+            memo[l.Value] = succRes;
+            return succRes;
+        }
+        if (kind is not (LevelKind.Max or LevelKind.IMax))
+        {
+            if (kind is LevelKind.Zero or LevelKind.MVar) return l;
+            throw new InvalidOperationException($"Unhandled level kind {kind}.");
+        }
+
+        RequireStack();
+        LevelId cb = new(b);
+        LevelId na = InstantiateMemoNode(ca, in by, memo);
+        LevelId nb = cb == ca ? na : InstantiateMemoNode(cb, in by, memo);
         LevelId result = na == ca && nb == cb
             ? l
             : kind == LevelKind.Max ? MaxInstantiated(na, nb) : IMaxInstantiated(na, nb);
-        if (by.Memo is not null) by.Memo[l.Value] = result;
+        memo[l.Value] = result;
         return result;
 #else
-        int budget = 16;
-        Dictionary<int, LevelId>? memo = null;
-        return InstantiateParamsCore(l, ps, args, ref budget, ref memo);
+        return InstantiateParamsCore(l, ps, args, 4);
     }
 
     private LevelId InstantiateParamsCore(
-        LevelId l, ReadOnlySpan<NameId> ps, ReadOnlySpan<LevelId> args,
-        ref int budget, ref Dictionary<int, LevelId>? memo)
+        LevelId l, ReadOnlySpan<NameId> ps, ReadOnlySpan<LevelId> args, int depth)
     {
         Check(l);
         Step();
@@ -1030,28 +1141,65 @@ public sealed partial class LevelArena
             }
             case LevelKind.Succ:
             {
-                if (memo is not null && memo.TryGetValue(l.Value, out LevelId cachedSucc))
-                    return cachedSucc;
                 LevelId ca = ChildA(l);
-                LevelId next = InstantiateParamsCore(ca, ps, args, ref budget, ref memo);
+                LevelId next = InstantiateParamsCore(ca, ps, args, depth);
+                return next == ca ? l : Succ(next);
+            }
+            case LevelKind.Max:
+            case LevelKind.IMax:
+            {
+                if (depth == 0)
+                    return InstantiateParamsMemo(l, ps, args, new Dictionary<int, LevelId>());
+                LevelId a = ChildA(l), b = ChildB(l);
+                int nextDepth = depth - 1;
+                LevelId na = InstantiateParamsCore(a, ps, args, nextDepth);
+                LevelId nb = b == a ? na : InstantiateParamsCore(b, ps, args, nextDepth);
+                if (na == a && nb == b) return l;
+                return Kind(l) == LevelKind.Max ? MaxInstantiated(na, nb) : IMaxInstantiated(na, nb);
+            }
+            default:
+                throw new InvalidOperationException($"Unhandled level kind {Kind(l)}.");
+        }
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private LevelId InstantiateParamsMemo(
+        LevelId l, ReadOnlySpan<NameId> ps, ReadOnlySpan<LevelId> args, Dictionary<int, LevelId> memo)
+    {
+        if (memo.TryGetValue(l.Value, out LevelId cached)) return cached;
+        Check(l);
+        Step();
+        if (!HasParam(l)) return l;
+        switch (Kind(l))
+        {
+            case LevelKind.Zero:
+            case LevelKind.MVar:
+                return l;
+            case LevelKind.Param:
+            {
+                NameId n = ParamName(l);
+                for (int i = 0; i < ps.Length; i++)
+                    if (ps[i] == n) return args[i];
+                return l;
+            }
+            case LevelKind.Succ:
+            {
+                LevelId ca = ChildA(l);
+                LevelId next = InstantiateParamsMemo(ca, ps, args, memo);
                 LevelId succRes = next == ca ? l : Succ(next);
-                if (memo is not null) memo[l.Value] = succRes;
+                memo[l.Value] = succRes;
                 return succRes;
             }
             case LevelKind.Max:
             case LevelKind.IMax:
             {
-                if (memo is not null && memo.TryGetValue(l.Value, out LevelId cached))
-                    return cached;
-                if (memo is null && --budget <= 0)
-                    memo = new Dictionary<int, LevelId>();
                 LevelId a = ChildA(l), b = ChildB(l);
-                LevelId na = InstantiateParamsCore(a, ps, args, ref budget, ref memo);
-                LevelId nb = b == a ? na : InstantiateParamsCore(b, ps, args, ref budget, ref memo);
+                LevelId na = InstantiateParamsMemo(a, ps, args, memo);
+                LevelId nb = b == a ? na : InstantiateParamsMemo(b, ps, args, memo);
                 LevelId res = na == a && nb == b
                     ? l
                     : Kind(l) == LevelKind.Max ? MaxInstantiated(na, nb) : IMaxInstantiated(na, nb);
-                if (memo is not null) memo[l.Value] = res;
+                memo[l.Value] = res;
                 return res;
             }
             default:

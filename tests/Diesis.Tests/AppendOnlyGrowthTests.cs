@@ -4,6 +4,7 @@
 #if DIESIS_V5
 using System;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -39,11 +40,11 @@ public sealed class AppendOnlyGrowthTests
         {
             values[i] = store.MkNatSmall((ulong)i + 1_000_000);
             ref ValMemo memo = ref store.Memos[values[i]];
-            Assert.Equal(0u, memo.WhnfPlus1);
-            Assert.Equal(0u, memo.WhnfCorePlus1);
-            Assert.Equal(0u, memo.TypePlus1);
+            Assert.Equal(0u, memo.Whnf);
+            Assert.Equal(0u, memo.WhnfCore);
+            Assert.Equal(0u, memo.Type);
             Assert.Equal(0u, memo.DeltaOrDomain);
-            memo.WhnfPlus1 = values[i] + 1;
+            memo.Whnf = values[i];
             env = store.EnvPush(env, values[i]);
             envs[i] = env;
             if (i % 7 == 0)
@@ -55,7 +56,7 @@ public sealed class AppendOnlyGrowthTests
         for (int i = 0; i < count; i++)
         {
             Assert.Equal(values[i], store.MkNatSmall((ulong)i + 1_000_000));
-            Assert.Equal(values[i] + 1, store.Memos[values[i]].WhnfPlus1);
+            Assert.Equal(values[i], store.Memos[values[i]].Whnf);
             Assert.Equal(envs[i], store.EnvPush(i == 0 ? ValueStore.EmptyEnv : envs[i - 1], values[i]));
             if (i % 1_000 == 0 && i + 40 < count)
                 Assert.Equal(values[i], store.EnvLookup(envs[i + 40], 40));
@@ -75,7 +76,7 @@ public sealed class AppendOnlyGrowthTests
                 uint v = store.MkNatSmall((ulong)(round * 1_000_000 + i));
                 ref ValMemo memo = ref store.Memos[v];
                 Assert.Equal(default(ValMemo), memo);
-                memo.TypePlus1 = 0xFFFF_FFFFu;
+                memo.Type = 0xFFFF_FFFFu;
                 memo.DeltaOrDomain = 1;
             }
             store.ResetSession(maxRetainedValues: 4_096);
@@ -91,19 +92,19 @@ public sealed class AppendOnlyGrowthTests
         int[] ids = new int[count];
         for (int i = 0; i < count; i++)
         {
-            var expr = new ExprId((uint)(i % 997));
+            var expr = Nth(i % 997);
             uint env = (uint)(i / 997 + 1);
             Assert.Equal(0, store.FindClosure(expr, env, 0, out uint bucket));
             ids[i] = store.AddClosure(expr, env, 0, bucket);
             ref readonly var node = ref store.Graph[ids[i]];
-            Assert.Equal(0u, node.ValuePlusOne);
+            Assert.Equal(0u, node.Value);
             Assert.Equal(0u, node.CheckedType);
         }
 
         Assert.True(store.Graph.Length > count);
         for (int i = 0; i < count; i++)
         {
-            var expr = new ExprId((uint)(i % 997));
+            var expr = Nth(i % 997);
             uint env = (uint)(i / 997 + 1);
             Assert.Equal(ids[i], store.FindClosure(expr, env, 0, out _));
         }
@@ -125,7 +126,7 @@ public sealed class AppendOnlyGrowthTests
     [Fact]
     public void Compacted_blocks_hold_every_loaded_node_over_a_dirty_pinned_heap()
     {
-        // Large enough for the pinned path: 300,000 nodes of 20 bytes.
+        // Large enough for the pinned path: 300,000 nodes of 24 bytes.
         DirtyHeap(32 << 20);
         var a = new ExprArena(new LevelArena(), blockShift: 12);
         a.BeginBulkLoad();
@@ -135,7 +136,7 @@ public sealed class AppendOnlyGrowthTests
         Assert.True(a.CompactLoadedBlocks());
         for (uint i = 0; i < count; i++)
         {
-            var id = new ExprId(i);
+            var id = Nth(i);
             Assert.Equal(ExprKind.BVar, a.Kind(id));
             Assert.Equal(i % 4_093, a.BVarIndex(id));
         }

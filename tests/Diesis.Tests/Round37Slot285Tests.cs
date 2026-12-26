@@ -9,6 +9,7 @@ using System.Linq;
 using System.Text.RegularExpressions;
 using Diesis.Cli;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -65,8 +66,8 @@ public sealed class Round37Slot285Tests
         {
             term += (uint)random.Next(12);
             // Now and then only old terms, and no value.
-            var type = new ExprId(random.Next(6) == 0 ? term / 2 : term);
-            var c = new ConstantInfo(ConstantKind.Theorem, name, [], type, random.Next(4) == 0 ? null : new ExprId(term), ReducibilityKind.Regular, 0);
+            var type = Nth(random.Next(6) == 0 ? term / 2 : term);
+            var c = new ConstantInfo(ConstantKind.Theorem, name, [], type, random.Next(4) == 0 ? null : Nth(term), ReducibilityKind.Regular, 0);
             env.Add(c);
             round.Add(c);
         }
@@ -101,7 +102,7 @@ public sealed class Round37Slot285Tests
             uint reached = 0;
             foreach (ConstantInfo c in file)
             {
-                uint to = Math.Max(reached, Math.Max(c.Type.Value, c.Value?.Value ?? 0));
+                uint to = Math.Max(reached, Place(Math.Max(c.Type.Value, c.Value?.Value ?? 0)));
                 own[c] = to - reached;
                 reached = to;
             }
@@ -143,7 +144,7 @@ public sealed class Round37Slot285Tests
     {
         var names = new NameTable();
         NameId a = names.FromParts("a"), b = names.FromParts("b");
-        ConstantInfo Info(NameId name, uint term) => new(ConstantKind.Axiom, name, [], new ExprId(term), null, ReducibilityKind.Regular, 0);
+        ConstantInfo Info(NameId name, uint term) => new(ConstantKind.Axiom, name, [], Nth(term), null, ReducibilityKind.Regular, 0);
         foreach (NameId second in new[] { a, new NameId(names.Count), new NameId(-1) })
         {
             List<ConstantInfo> round = [Info(a, 10), Info(b, 200), Info(second, 300)];
@@ -176,14 +177,14 @@ public sealed class Round37Slot285Tests
                 ConstantInfo c = known[random.Next(known.Length)];
                 // A term of another kind may hold any number there, also that of no name.
                 terms[i] = new Node(names ? (random.Next(2) == 0 ? ExprKind.Const : ExprKind.Proj) : others[random.Next(others.Length)],
-                    BinderInfo.Default, default, (uint)random.Next(), names ? (uint)c.Name.Value : (uint)random.Next(), 4, 10);
+                    BinderInfo.Default, default, (uint)random.Next(), 0, names ? (uint)c.Name.Value : (uint)random.Next(), 4, 10);
                 if (names) expected = Math.Max(expected, c.Order);
             }
             Assert.True(k.Tc.LatestNamed(terms, ref latest));
             Assert.Equal(expected, latest);
             if (terms.Length == 0) continue;
             int unknown = random.Next(terms.Length);
-            terms[unknown] = new Node(ExprKind.Proj, BinderInfo.Default, default, 0, (uint)k.Names.FromParts("undeclared").Value, 0, 0);
+            terms[unknown] = PlainNodes.Leaf(ExprKind.Proj, (uint)k.Names.FromParts("undeclared").Value);
             Assert.False(k.Tc.LatestNamed(terms, ref latest));
         }
     }

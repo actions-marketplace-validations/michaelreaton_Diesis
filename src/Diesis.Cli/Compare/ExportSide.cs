@@ -75,6 +75,9 @@ internal sealed class ExportSide
     /// <summary>The index in <see cref="Constants"/> of the constant with this structural name, or -1.</summary>
     public int Find(int name) => _constantByName.TryGetValue(name, out int at) ? at : -1;
 
+    /// <summary>The type of the constant with this name, or null when this export has none.</summary>
+    public ExprId? TypeOf(NameId name) => Find(NameNumber(name)) is >= 0 and int at ? Constants[at].Type : null;
+
     private void AddConstant(NameId name, int declaration, ConstantKind kind, NameId[] levelParams, ExprId type)
     {
         // Two declarations of one name would leave it open which of them the comparison means.
@@ -175,7 +178,7 @@ internal sealed class ExportSide
     {
         // A term without universe parameters has one number whatever the parameters are called.
         bool Shared(ExprId e) => own is null || (_a.Flags(e) & ExprTraits.HasLevelParam) == 0;
-        int Known(ExprId e) => Shared(e) ? _terms[e.Value] : own!.GetValueOrDefault(e.Value);
+        int Known(ExprId e) => Shared(e) ? _terms[ExprArena.IndexOf(e)] : own!.GetValueOrDefault(e.Value);
 
         if (Known(root) is not 0 and int done) return done;
         var stack = new Stack<ExprId>();
@@ -220,7 +223,8 @@ internal sealed class ExportSide
                 case ExprKind.App: number = _numbers.Of(Tag.App, a, b); break;
                 case ExprKind.Lam: number = _numbers.Of(Tag.Lam, a, b); break;
                 case ExprKind.ForallE: number = _numbers.Of(Tag.Forall, a, b); break;
-                case ExprKind.LetE: number = _numbers.Of(Tag.Let, a, b, c); break;
+                // Where terms are compared as written, Lean tells a byte array literal from the let that says the same.
+                case ExprKind.LetE: number = _a.IsByteArrayLit(e) ? _numbers.Of(Tag.ByteArrayLit, a, b) : _numbers.Of(Tag.Let, a, b, c); break;
                 case ExprKind.Proj: number = _numbers.Of(Tag.Proj, NameNumber(_a.ProjStruct(e)), (int)_a.ProjIndex(e), a); break;
                 case ExprKind.Lit:
                 {
@@ -232,7 +236,7 @@ internal sealed class ExportSide
                 }
                 default: throw new InvalidOperationException($"An export holds no term of kind {kind}.");
             }
-            if (Shared(e)) _terms[e.Value] = number;
+            if (Shared(e)) _terms[ExprArena.IndexOf(e)] = number;
             else own!.Add(e.Value, number);
         }
         return Known(root);
@@ -353,8 +357,8 @@ internal sealed class ExportSide
         foreach (ExprId root in roots) stack.Push(root);
         while (stack.TryPop(out ExprId e))
         {
-            if (_termSeen[e.Value] == _walk) continue;
-            _termSeen[e.Value] = _walk;
+            if (_termSeen[ExprArena.IndexOf(e)] == _walk) continue;
+            _termSeen[ExprArena.IndexOf(e)] = _walk;
             switch (_a.Kind(e))
             {
                 case ExprKind.Const: Name(_a.ConstName(e)); break;

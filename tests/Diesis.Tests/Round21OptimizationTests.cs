@@ -8,8 +8,8 @@ namespace Diesis.Tests;
 
 /// <summary>
 /// Targeted regression tests covering Round 21 optimizations:
-/// - Overflow 1- and 2-variable capture metadata in Node.Flags (PackInlineSupport / DemandNode / EvalRevMiss)
-/// - AVX2 PackSupportBlock parity with scalar packing across sparse and dense overflow blocks
+/// - terms with one or two variables, near and far (DemandNode / EvalRevMiss)
+/// - support masks of blocks with few and many open terms
 /// - Specialized SortConstDomain / SortParamDomain / SortSuccParamDomain and LevelArena.IsSuccOf
 /// - 64-bit UParamSetIsSubset bitmask fast path and >63-param wide fallback
 /// - AppConst5 / InternApp5 / InternApp6 / InternApp7 / InternApp8 and EvalNeutralSpine8 arities 5..9

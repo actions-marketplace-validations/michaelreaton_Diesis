@@ -6,6 +6,7 @@ using System.IO;
 using System.Text;
 using Diesis.Load;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -19,7 +20,7 @@ namespace Diesis.Tests;
 /// - DemandNode/ReuseRenamedApplication 2nd-arg alpha-invariant signature & SameApplication guard
 /// - ValueStore _valSlots 3-bit epoch tagging across >7 session resets (full wraparound)
 /// - MatchBinderApp single-universe-parameter head fast path & universe mismatch rejection
-/// - ExprArena.PackSupportBlock empty and sparse overflow blocks
+/// - support masks of blocks with no, few and many open terms
 /// </summary>
 public abstract class Round22ConversionTestsBase(ValueKernelClassGuard guard) : DualKernelTestBase(guard)
 {
@@ -393,7 +394,7 @@ public abstract class Round22ConversionTestsBase(ValueKernelClassGuard guard) : 
     }
 
     [Fact]
-    public void PackSupportBlock_empty_sparse_and_dense_blocks_preserve_exact_support_masks()
+    public void Support_masks_are_exact_in_empty_sparse_and_dense_blocks()
     {
         var levels = new LevelArena();
         var arena = new ExprArena(levels, blockShift: 8); // 256 nodes per block (8 AVX2 groups of 32)
@@ -420,14 +421,14 @@ public abstract class Round22ConversionTestsBase(ValueKernelClassGuard guard) : 
                 arena.App(s0, arena.Sort(levels.Literal(p + i * 32 + 1)));
         }
 
-        // Fill Block 1 completely with closed (zero-overflow) nodes, then start Block 2 to force packing of Blocks 0 and 1.
+        // Fill Block 1 completely with closed nodes, then start Block 2.
         int startBlock1 = arena.Count;
         while (arena.Count < 600)
             arena.App(s0, arena.Sort(levels.Literal(arena.Count + 1000)));
 
         foreach ((ExprId id, uint expected) in sparseNodes)
             Assert.Equal(expected, arena.SupportMask(id));
-        Assert.Equal(0u, arena.SupportMask(new ExprId((uint)startBlock1)));
+        Assert.Equal(0u, arena.SupportMask(Nth(startBlock1)));
     }
 }
 

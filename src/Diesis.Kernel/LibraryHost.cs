@@ -7,6 +7,7 @@ using System.Collections.ObjectModel;
 using System.IO;
 using Diesis.Cli;
 using Diesis.Cli.Compare;
+using Diesis.Cli.Session;
 using Diesis.Load;
 
 namespace Diesis.Kernel;
@@ -16,7 +17,7 @@ namespace Diesis.Kernel;
 /// Everything a caller gets is text copied out of the export, so a result keeps neither the
 /// file's terms nor the checker alive.
 /// </remarks>
-internal sealed class LibraryHost(string[] names) : CheckHost
+internal sealed class LibraryHost(string[] names, bool keepBase = false) : CheckHost
 {
     public override TextWriter Out => TextWriter.Null;
 
@@ -26,9 +27,17 @@ internal sealed class LibraryHost(string[] names) : CheckHost
 
     public override string? Setting(string variable) => null;
 
+    /// <summary>Whether a second kernel confirmed the verdict, and what it said or why it said nothing.</summary>
+    public bool CheckedTwice { get; private set; }
+
+    public string SecondOpinion { get; private set; } = "";
+
     public override CheckCancellation Stop { get; } = new();
 
     public bool WasAccepted { get; private set; }
+
+    /// <summary>What was checked, ready for more, if the caller asked to keep it.</summary>
+    public CheckedBase? Kept { get; private set; }
 
     public string? Reason { get; private set; }
 
@@ -48,6 +57,12 @@ internal sealed class LibraryHost(string[] names) : CheckHost
         FailedDeclaration = declaration;
         Reason = reason;
     }
+
+    public override void Second(bool confirmed, string said) => (CheckedTwice, SecondOpinion) = (confirmed, said);
+
+    // Whatever the first kernel found is part of the text.
+    public override void Disagreement(string? declaration, string reason)
+        => (FailedDeclaration, Reason, SecondOpinion) = (declaration, reason, reason);
 
     public override void Unreadable(ExportFormatException problem) => Reason = problem.Message;
 
@@ -89,16 +104,17 @@ internal sealed class LibraryHost(string[] names) : CheckHost
 
         Axioms = Sorted([.. axioms.Values]);
         Declarations = declarations.AsReadOnly();
+        if (keepBase) Kept = new CheckedBase(file, checker, ThrowIfStopped);
         WasAccepted = true;
     }
 
-    private static ReadOnlyCollection<AxiomInfo> Sorted(List<AxiomInfo> axioms)
+    internal static ReadOnlyCollection<AxiomInfo> Sorted(List<AxiomInfo> axioms)
     {
         axioms.Sort(static (x, y) => string.CompareOrdinal(x.Name, y.Name));
         return axioms.AsReadOnly();
     }
 
-    private static DeclarationKind KindOf(ConstantKind kind) => kind switch
+    internal static DeclarationKind KindOf(ConstantKind kind) => kind switch
     {
         ConstantKind.Axiom => DeclarationKind.Axiom,
         ConstantKind.Definition => DeclarationKind.Definition,

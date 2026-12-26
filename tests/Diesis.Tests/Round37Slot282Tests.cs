@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -203,12 +204,12 @@ public sealed class Round37Slot282Tests
     {
         var store = new ValueStore();
         uint value = store.MkNatSmall(1), other = store.MkNatSmall(2);
-        var key = new ExprId(77);
+        var key = Nth(77);
         int displaced = 0;
         for (uint i = 0; displaced < 3 && i < 8_000_000; i++)
         {
             // Another constant under the same levels, or the same constant under others.
-            (ExprId expr, uint sub) = i % 2 == 0 ? (new ExprId(100 + i), 5u) : (key, 100 + i);
+            (ExprId expr, uint sub) = i % 2 == 0 ? (Nth(100 + i), 5u) : (key, 100 + i);
             store.PutEvalConst(key, 5, value);
             Assert.False(store.TryGetEvalConst(expr, sub, out _));
             store.PutEvalConst(expr, sub, other);

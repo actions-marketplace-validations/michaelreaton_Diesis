@@ -1,0 +1,164 @@
+// Copyright 2026 The Diesis contributors, https://github.com/michaelreaton/Diesis
+// SPDX-License-Identifier: Apache-2.0
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using System.Threading.Tasks;
+
+namespace Diesis.Samples.OldTests;
+
+/// <summary>Old tests, one for each way in which a test reaches the code it is about.</summary>
+internal sealed class OldTests
+{
+    private readonly Counter _counter = new();
+
+    public static void Sign() => Require(Integers.Sign(-5) == -1);
+
+    public static void SignThroughHelpers()
+    {
+        foreach (int x in Inputs(4)) Check(x);
+
+        static void Check(int x) => Require(Integers.Sign(x) == Math.Sign(x));
+    }
+
+    /// <summary>The method of the project that an example was copied from has changed, and only this test would notice.</summary>
+    public static void SignAndMidpoint()
+    {
+        Sign();
+        Require(Integers.Midpoint(2, 4) == 3);
+    }
+
+    public static void SignAndFail()
+    {
+        Sign();
+        Require(false);
+    }
+
+    public static void Copied() => Require(Copy.Sign(-5) == -1);
+
+    public static void InLambda() => Require(Enumerable.Range(-3, 7).All(static x => Integers.Sign(x) == Math.Sign(x)));
+
+    public static void AsDelegate() => Require(Enumerable.Range(-3, 7).Select(Integers.Sign).Sum() == 0);
+
+    public static async Task Later()
+    {
+        await Task.Yield();
+        Require(Integers.Sign(7) == 1);
+    }
+
+    public static void Iterated() => Require(Signs().Sum() == 0);
+
+    private static IEnumerable<int> Signs()
+    {
+        for (int x = -3; x <= 3; x++) yield return Integers.Sign(x);
+    }
+
+    public static void InLocalType()
+    {
+        IComparer<int> by = new BySign();
+        Require(by.Compare(-4, 4) < 0);
+    }
+
+    public static void InStaticConstructor() => Require(Expected.Value == 1);
+
+    public static void InGenericType() => Require(new Box<int>(3).Sign(static x => x) == 1);
+
+    public static void ThroughInterface()
+    {
+        IShelf[] shelves = [new Shelf(5) { Label = 2 }];
+        foreach (IShelf shelf in shelves) Require(shelf.Put(3) && shelf.Free == 2 && !shelf.Put(9));
+    }
+
+    public static void ThroughUnknownObject(IShelf shelf) => Require(shelf.Put(3));
+
+    public static void ThroughBaseType()
+    {
+        object shelf = new Shelf(5);
+        Require(shelf.ToString() == "0 of 5");
+    }
+
+    /// <summary>Its own code names one method of the project. .NET calls the others for it.</summary>
+    public static void SignAndHidden()
+    {
+        Sign();
+        Type shelf = Type.GetType("Diesis.Samples.Shelf, Diesis.Samples", throwOnError: true)!, counter = Type.GetType("Diesis.Samples.Counter, Diesis.Samples", throwOnError: true)!;
+        Require(string.Concat(Activator.CreateInstance(shelf, 5)) == "0 of 5");
+        Require(counter.GetMethod("Next")!.Invoke(Activator.CreateInstance(counter), []) is 1);
+    }
+
+    /// <summary>At the same time the process does something else, which the one who asks has left there.</summary>
+    public static void SignWhileOthersRun()
+    {
+        Sign();
+        (AppContext.GetData("Diesis.Samples.Others") as Action)?.Invoke();
+    }
+
+    public static void Fields() => Require(new Counter { Count = 2 }.Count < Shelf.Largest);
+
+    public static void GenericCode()
+    {
+        var drawer = new Drawer<int>();
+        drawer.Add(3);
+        Require(drawer.Count == 1);
+    }
+
+    public static void OverloadsProved() => Require(Overloads.Of(3) == 4 && Overloads.Of(default(Whole.Range)) == 8);
+
+    /// <summary>C# takes the method for an int here.</summary>
+    public static void OverloadOfChar() => Require(Overloads.Of('a') == 98);
+
+    public static void OverloadOfUint() => Require(Overloads.Of(3u) == 5);
+
+    public static void OverloadOfLong() => Require(Overloads.Of(3L) == 6);
+
+    /// <summary>The two types have the same last name.</summary>
+    public static void OverloadOfOtherRange() => Require(Overloads.Of(default(Range)) == 9);
+
+    public static void EitherOfInt() => Require(Either.Of(true, 3, 4) == 3 && Either.Of(false, 3, 4) == 4);
+
+    public static void EitherOfLong() => Require(Either.Of(true, 3L, 4L) == 3L && Either.Of(false, 3, 4) == 4);
+
+    public static void EitherThroughHelper() => Require(One(3, 4) == 3);
+
+    private static T One<T>(T a, T b) => Either.Of(true, a, b);
+
+    public static void GivenDelegate(Func<int, int> sign) => Require(sign(-3) == -1);
+
+    public static void SignOfGiven(int x) => Require(Integers.Sign(x) == Math.Sign(x));
+
+    public static void Reflected() => Require(typeof(Integers).GetMethod("Sign", BindingFlags.Public | BindingFlags.Static)!.Invoke(null, [-3]) is -1);
+
+    public void WithObjectOfTheClass() => Require(_counter.Next() == 1);
+
+    public static void Nothing() => Require(Inputs(3).Count() == 3);
+
+    private static IEnumerable<int> Inputs(int count) => Enumerable.Range(-count / 2, count);
+
+    private static void Require(bool holds)
+    {
+        if (!holds) throw new InvalidOperationException("The old test failed.");
+    }
+
+    private sealed class BySign : IComparer<int>
+    {
+        public int Compare(int x, int y) => Integers.Sign(x).CompareTo(Integers.Sign(y));
+    }
+
+    private static class Expected
+    {
+        public static readonly int Value = Integers.Sign(12);
+    }
+
+    private sealed class Box<T>(T content)
+    {
+        public int Sign(Func<T, int> number) => Integers.Sign(number(content));
+    }
+}
+
+/// <summary>An example that somebody has copied from the project.</summary>
+internal static class Copy
+{
+    public static int Sign(int x) => x > 0 ? 1 : x < 0 ? -1 : 0;
+}

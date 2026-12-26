@@ -8,6 +8,7 @@ using System.Linq;
 using System.Text;
 using Diesis.Load;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -57,7 +58,7 @@ public sealed class Round31Slot236ReaderTests
         Assert.Equal(one.Exprs.Count, two.Exprs.Count);
         for (uint i = 0; i < (uint)one.Exprs.Count; i++)
         {
-            var id = new ExprId(i);
+            var id = Nth(i);
             if (!one.Exprs[id].Equals(two.Exprs[id]) || one.Exprs.SupportMask(id) != two.Exprs.SupportMask(id))
                 Assert.Fail($"Term {i}: {one.Exprs[id]} / {two.Exprs[id]}, "
                     + $"{one.Exprs.SupportMask(id):x8} / {two.Exprs.SupportMask(id):x8}");

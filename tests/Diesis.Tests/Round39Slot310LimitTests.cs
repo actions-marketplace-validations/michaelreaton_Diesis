@@ -15,9 +15,10 @@ namespace Diesis.Tests;
 /// compares types to see whether it can take a step, and stays as it is when they differ.
 /// </summary>
 /// <remarks>
-/// Under a limit a closed Boolean is first given to the kernel on terms. Its "yes" is a reduction
+/// A closed Boolean that has a name is first given to the kernel on terms. Its "yes" is a reduction
 /// and settles the question. Its "no" says only that this kernel got no further. The tests put
-/// such a "no" into its memory and expect the same answers as without it.
+/// such a "no" into its memory and expect the same answers as without it. A call is reduced by the
+/// values, under a limit too, and that kernel is not asked at all.
 /// </remarks>
 public sealed class Round39Slot310LimitTests
 {
@@ -25,6 +26,7 @@ public sealed class Round39Slot310LimitTests
 
     private sealed class World
     {
+        private readonly bool _named;
         internal NameTable Names { get; } = new();
         internal LevelArena Levels { get; } = new();
         internal ExprArena A { get; }
@@ -34,17 +36,20 @@ public sealed class Round39Slot310LimitTests
         internal ExprId True => A.Const(Names.Str(N("Bool"), "true"), []);
         internal ExprId False => A.Const(Names.Str(N("Bool"), "false"), []);
         /// <summary>A closed Boolean that is true, and one that is false.</summary>
-        internal ExprId Yes => App(C("isZero"), A.NatLit(0));
-        internal ExprId No => App(C("isZero"), A.NatLit(5));
+        internal ExprId Yes => _named ? C("zeroIsZero") : App(C("isZero"), A.NatLit(0));
+        internal ExprId No => _named ? C("fiveIsZero") : App(C("isZero"), A.NatLit(5));
 
-        internal World()
+        internal World(bool named)
         {
+            _named = named;
             A = new ExprArena(Levels);
             Tc = new TypeChecker(new Env(), A) { UseValueChecker = true, MotiveUniverse = N("u") };
             TestBuiltins.Reserve(Names, A, Tc).AddNat().AddBool().AddAdd();
             Add("a", Nat, null);
             Add("isZero", Pi(Nat, Bool), Lam(Nat, App(A.Const(Names.Str(N("Nat"), "rec"), [Levels.Literal(1)]),
                 Lam(Nat, Bool), True, Lam(Nat, Lam(Bool, False)), V(0))));
+            Add("zeroIsZero", Bool, App(C("isZero"), A.NatLit(0)));
+            Add("fiveIsZero", Bool, App(C("isZero"), A.NatLit(5)));
             Add("second", Pi(Nat, Pi(Bool, Bool)), Lam(Nat, Lam(Bool, V(0))));
             Add("seven", Nat, A.NatLit(7));
 
@@ -85,47 +90,55 @@ public sealed class Round39Slot310LimitTests
 
     // An operation on numbers is computed under a limit first, and stays as it is
     // if one of its operands does. That may not be the last word, nor be remembered.
-    [Fact]
-    public void A_sum_whose_operand_needs_a_type_comparison_is_computed()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_sum_whose_operand_needs_a_type_comparison_is_computed(bool named)
     {
-        var w = new World();
+        var w = new World(named);
         ExprId sum = w.Plus(w.Three(w.Yes, "yes"), 4);
         w.StopsAt(w.Yes);
         Assert.True(w.Tc.IsDefEq(sum, w.C("seven")));
-        Assert.True(w.WasAsked);
+        Assert.Equal(named, w.WasAsked);
         Assert.True(w.Tc.IsDefEq(w.C("seven"), sum));
         Assert.True(w.Tc.IsDefEq(w.Three(w.Yes, "yes"), w.A.NatLit(3)));
     }
 
     // The older trials, which compare the arguments of one definition before all else.
-    [Fact]
-    public void An_operand_reduced_in_an_early_trial_is_not_remembered_as_irreducible()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void An_operand_reduced_in_an_early_trial_is_not_remembered_as_irreducible(bool named)
     {
-        var w = new World();
+        var w = new World(named);
         w.Tc.AddDeclaration(ConstantKind.Definition, w.N("same"), [], w.Pi(w.Nat, w.Nat), w.Lam(w.Nat, w.V(0)));
         ExprId three = w.Three(w.Yes, "yes");
         w.StopsAt(w.Yes);
         Assert.True(w.Tc.IsDefEq(w.App(w.C("same"), three), w.App(w.C("same"), w.A.NatLit(3))));
-        Assert.True(w.WasAsked);
+        Assert.Equal(named, w.WasAsked);
         Assert.True(w.Tc.IsDefEq(three, w.A.NatLit(3)));
         Assert.True(w.Tc.IsDefEq(w.Plus(three, 4), w.C("seven")));
     }
 
     // The only pair of arguments that fails is the Boolean. The unfoldings are compared without a limit.
-    [Fact]
-    public void Arguments_that_differ_only_under_a_limit_do_not_decide()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Arguments_that_differ_only_under_a_limit_do_not_decide(bool named)
     {
-        var w = new World();
+        var w = new World(named);
         w.StopsAt(w.Yes);
         Assert.True(w.Tc.IsDefEq(w.App(w.C("second"), w.C("a"), w.Yes), w.App(w.C("second"), w.C("a"), w.True)));
-        Assert.True(w.WasAsked);
+        Assert.Equal(named, w.WasAsked);
         Assert.True(w.Tc.IsDefEq(w.Yes, w.True));
     }
 
-    [Fact]
-    public void What_is_unequal_stays_unequal()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void What_is_unequal_stays_unequal(bool named)
     {
-        var w = new World();
+        var w = new World(named);
         foreach (bool stopped in (bool[])[false, true])
         {
             void Prepare() { if (stopped) { w.StopsAt(w.No); w.StopsAt(w.Yes); } }

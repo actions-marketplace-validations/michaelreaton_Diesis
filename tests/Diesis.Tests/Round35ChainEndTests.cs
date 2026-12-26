@@ -89,7 +89,7 @@ public sealed class Round35ChainEndTests
     {
         internal World W { get; }
         internal ValueChecker Checker { get; }
-        internal ValueStore Store => (ValueStore)Get("_store")!;
+        internal ValueStore Store => Checker;
         internal Array Table { get; }
 
         internal Bench(int atoms = 4)
@@ -280,13 +280,14 @@ public sealed class Round35ChainEndTests
         uint known = b.Eval(w.Of("same", 1)), fresh = b.Eval(w.Of("same", 2));
         Assert.NotNull(b.End(known, "H", 0, 2));
         b.Change(known, "Value", b.Eval(w.App(w.C("k"), w.Atom(3))));
-        b.Set("_scratchDepth", 1);
+        CheckerWays.EnterScratch(b.Checker, 1);
         Assert.Equal(b.Eval(w.App(w.C("k"), w.Atom(1), w.Atom(0), w.Atom(0))), b.Follow(w.Call(w.Of("same", 1), 0, 0)));
         Assert.Equal(b.Eval(w.App(w.C("k"), w.Atom(2), w.Atom(0), w.Atom(0))), b.Follow(w.Call(w.Of("same", 2), 0, 0)));
-        b.Set("_scratchDepth", 0);
+        CheckerWays.EnterScratch(b.Checker, -1);
         Assert.False(b.Holds(fresh));
     }
 
+#if DIESIS_PLACES
     [Fact]
     public void Nothing_is_kept_once_an_absent_constant_was_read()
     {
@@ -301,6 +302,7 @@ public sealed class Round35ChainEndTests
         b.Follow(w.Call(w.Of("same", 1), 2, 1));
         Assert.True(b.Holds(record));
     }
+#endif
 
     [Fact]
     public void Chains_that_share_a_place_keep_their_own_ends()

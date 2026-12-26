@@ -136,7 +136,7 @@ internal static class RelatedOrder
         for (int i = 0; i < count; i++)
         {
             ConstantInfo c = round[i];
-            uint to = Math.Max(reached, Math.Max(c.Type.Value, c.Value.GetValueOrDefault().Value));
+            uint to = Math.Max(reached, (uint)ExprArena.IndexOf(new ExprId(Math.Max(c.Type.Value, c.Value.GetValueOrDefault().Value))));
             own[i] = to - reached;
             nameOf[i] = c.Name.Value;
             reached = to;
@@ -240,7 +240,16 @@ internal static class RelatedOrder
     internal static NamePlaces? Places(NameTable names, IReadOnlyList<ExportedDeclaration> declarations, int known)
     {
         var declared = new int[declarations.Count];
-        for (int i = 0; i < declared.Length; i++) declared[i] = declarations[i].Name.Value;
+        // The reader hands over a list, and nobody adds to it any more.
+        if (declarations is List<ExportedDeclaration> list)
+        {
+            ReadOnlySpan<ExportedDeclaration> all = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list);
+            for (int i = 0; i < declared.Length; i++) declared[i] = all[i].Name.Value;
+        }
+        else
+        {
+            for (int i = 0; i < declared.Length; i++) declared[i] = declarations[i].Name.Value;
+        }
         return Places(names, declared, known);
     }
 

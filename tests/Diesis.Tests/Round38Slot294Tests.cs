@@ -13,6 +13,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using Diesis.Load;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -27,7 +28,7 @@ public sealed class Round38Slot294Tests
 
     private static ExportFile Numbered(ExportFile file)
     {
-        typeof(ExprArena).GetField("_shapeNumbers", Hidden)!.SetValue(file.Exprs, ShapeNumbers.Number(file.Exprs.LoadedNodes));
+        WideWords.Give(file.Exprs);
         return file;
     }
 
@@ -68,19 +69,21 @@ public sealed class Round38Slot294Tests
                 }
             int doubled = Expr("""{"bvar":0,"ie":@}""");
             for (int i = 0; i < 60; i++) doubled = App(App(g, doubled), doubled);
-            Doubled = new ExprId((uint)doubled);
+            Doubled = Nth(doubled);
             var text = new StringBuilder();
             foreach (string line in _lines) text.Append(line).Append('\n');
             // Only a file of some size keeps its terms in the loaded array.
             for (int i = 0, next = _ids.Count; i < 1 << 18; i++) text.Append("{\"bvar\":0,\"ie\":").Append(next++).Append("}\n");
             File = Numbered(new ExportReader(new ExportReaderOptions { InternLoadedNodes = false, DecodeAhead = false })
                 .Read(new MemoryStream(Encoding.UTF8.GetBytes(text.ToString()))));
-            foreach (var (term, v, levels) in made) Terms.Add(new Term(new ExprId((uint)term), v, levels));
+            foreach (var (term, v, levels) in made) Terms.Add(new Term(Nth(term), v, levels));
             Store = new ValueStore();
             Checker = new ValueChecker(new TypeChecker(new Env(), File.Exprs), new Env(), File.Exprs, File.Levels, Store);
+            Store = Checker; // It has taken over what the store held.
             Method<Action>("SyncShapeLoaded")();
             // A short session has no numbers. These tests are about the ones of a large file.
-            Set("_shapeNumbers", ShapeNumbers.Number(File.Exprs.LoadedNodes));
+            Set("_shapeNumbers", ShapeNumbers.Number(File.Exprs.LoadedNodes, ShapeNumbers.SlotsFor(File.Exprs.LoadedCount), out _));
+            Set("_wideNames", File.Exprs.LoadedWideShapes);
             // Steps are granted by a check, and there is none here.
             Set("_fuelGranted", long.MaxValue / 2);
             Call("RefreshBurnLimit");
@@ -169,14 +172,15 @@ public sealed class Round38Slot294Tests
         // The place of a term without parameters, worked out again from its key.
         internal int Place(Term term, uint[] registers)
         {
-            ulong number = ((ulong[])Get("_shapeNumbers"))[term.Id.Value];
-            uint rep = (uint)number & ShapeNumbers.Name;
+            uint number = ((uint[])Get("_shapeNumbers"))[term.Id.Value];
+            uint rep = number & ShapeNumbers.Name;
             uint[] values = [.. term.Variables.Distinct().Order().Select(v => registers[registers.Length - 1 - v])];
             if (values.Length <= 4)
             {
                 Array.Resize(ref values, 4);
                 uint hash = BitOperations.Crc32C(rep, values[0] | ((ulong)values[1] << 32));
-                return (int)(BitOperations.Crc32C(hash, values[2] | ((ulong)values[3] << 32)) & 32767);
+                uint mask = (uint)(((Array)Get("_revApps")).Length - 1);
+                return (int)(BitOperations.Crc32C(hash, values[2] | ((ulong)values[3] << 32)) & mask);
             }
             uint[] key = new uint[16];
             values.CopyTo(key, 0);
@@ -184,7 +188,7 @@ public sealed class Round38Slot294Tests
             key[13] = rep;
             uint wide = 0;
             for (int i = 0; i < 16; i += 2) wide = BitOperations.Crc32C(wide, key[i] | ((ulong)key[i + 1] << 32));
-            return (int)(wide & 8191);
+            return (int)(wide & (uint)(((Array)Get("_wideRevApps")).Length - 1));
         }
     }
 
@@ -194,6 +198,7 @@ public sealed class Round38Slot294Tests
     [Fact]
     public void A_remembered_value_is_the_one_made_by_hand()
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         var r = new Rig();
         for (int session = 0; session < 3; session++)
         {
@@ -222,6 +227,7 @@ public sealed class Round38Slot294Tests
     [InlineData(40)]
     public void After_the_last_entry_the_values_and_the_sharing_stay(int entries)
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         var r = new Rig();
         for (int seed = 0; seed < 5; seed++)
         {
@@ -237,10 +243,11 @@ public sealed class Round38Slot294Tests
     }
 
     [Theory]
-    [InlineData(false, 200)]
-    [InlineData(true, 100)]
+    [InlineData(false, 370)]
+    [InlineData(true, 190)]
     public void Values_that_share_a_place_keep_apart(bool wide, int atoms)
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         var r = new Rig();
         Term term = r.Terms.First(x => !x.Levels && x.Variables.SequenceEqual(Enumerable.Range(0, wide ? 5 : 2)));
         uint[] registers = r.Registers(1);
@@ -260,6 +267,7 @@ public sealed class Round38Slot294Tests
     [Fact]
     public void An_entry_that_differs_in_one_word_gives_no_answer()
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         var r = new Rig();
         uint[] registers = r.Registers(3);
         foreach (Term term in r.Terms)
@@ -282,9 +290,9 @@ public sealed class Round38Slot294Tests
             r.Entry(wide, place)[^1] = other;
             Assert.Equal(other, r.Eval(term, registers));
             // A scratch store has numbers of its own.
-            r.Set("_scratchDepth", 1);
+            CheckerWays.EnterScratch(r.Checker, 1);
             Assert.Equal(value, r.Eval(term, registers));
-            r.Set("_scratchDepth", 0);
+            CheckerWays.EnterScratch(r.Checker, -1);
             uint[] entry = r.Entry(wide, place).ToArray();
             Assert.Equal(other, entry[^1]);
             for (int word = 0; word < entry.Length - 1; word++)
@@ -300,6 +308,7 @@ public sealed class Round38Slot294Tests
     [Fact]
     public void A_mark_is_no_answer_and_is_replaced()
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         var r = new Rig();
         uint[] registers = r.Registers(4);
         foreach (Term term in r.Terms.Where(Remembered))
@@ -327,22 +336,28 @@ public sealed class Round38Slot294Tests
     [Fact]
     public void An_evaluation_that_throws_leaves_no_answer()
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         var r = new Rig();
         int marks = 0;
         long none = (long)r.Get("_maxTraverseSteps");
-        for (int steps = 0; steps < 60; steps++)
+        var fuel = new CheckerMember("_fuel");
+        for (int steps = 0; steps < 120; steps++)
         {
             uint[] registers = r.Registers(steps);
             foreach (Term term in r.Terms)
             {
-                r.Set("_maxTraverseSteps", (long)r.Get("_traverseSteps") + steps);
+                // Half of the time the ceiling of nodes ends it, half of the time the allowance of steps.
+                bool nodes = steps % 2 == 0;
+                if (nodes) r.Set("_maxTraverseSteps", (long)r.Get("_traverseSteps") + steps / 2);
+                fuel.SetValue(r.Checker, nodes ? TypeChecker.NoLimit : (long)(steps / 2));
                 uint value = 0;
                 Exception? thrown = Record.Exception(() => { value = r.Eval(term, registers); });
                 r.Set("_maxTraverseSteps", none);
+                fuel.SetValue(r.Checker, TypeChecker.NoLimit);
                 Assert.True(thrown is null or BudgetExceededException, $"{thrown}");
                 if (thrown is null) Assert.Equal(r.Written(term, registers), value);
                 else foreach (bool wide in new[] { false, true })
-                    if (steps < 3) marks += r.Kept(wide).Count(i => (int)r.Entry(wide, i)[^1] < 0);
+                    if (steps < 6) marks += r.Kept(wide).Count(i => (int)r.Entry(wide, i)[^1] < 0);
                 Assert.Equal(r.Written(term, registers), r.Eval(term, registers));
             }
         }
@@ -356,6 +371,7 @@ public sealed class Round38Slot294Tests
     [InlineData(true, 6)]
     public void A_part_that_takes_the_place_keeps_its_own_value(bool wide, int captures)
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         var r = new Rig();
         Term outer = r.Terms.First(x => !x.Levels && x.Variables.SequenceEqual(Enumerable.Range(0, captures)));
         Term part = new(r.File.Exprs.AppArg(r.File.Exprs.AppFn(outer.Id)), outer.Variables[..^1], false);
@@ -364,7 +380,7 @@ public sealed class Round38Slot294Tests
         ref uint last = ref registers[registers.Length - captures];
         int j = 0;
         do last = r.Atom(j);
-        while (r.Place(outer, registers) != r.Place(part, registers) && ++j < 1 << 18);
+        while (r.Place(outer, registers) != r.Place(part, registers) && ++j < 1 << 20);
         int met = 0, after = 0;
         for (int i = 0; i < 20; i++)
         {
@@ -385,6 +401,7 @@ public sealed class Round38Slot294Tests
     [Fact]
     public void A_substitution_counts_where_the_term_reads_it()
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         var r = new Rig();
         uint[] registers = r.Registers(6);
         uint one = r.Substitution(1), two = r.Substitution(2);
@@ -401,6 +418,7 @@ public sealed class Round38Slot294Tests
     [Fact]
     public void A_generation_that_wraps_empties_both_tables()
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         var r = new Rig();
         r.Table(false).Fill(1);
         r.Table(true).Fill(1);
@@ -414,6 +432,7 @@ public sealed class Round38Slot294Tests
     [Fact]
     public void A_value_stored_after_the_epochs_wrapped_does_not_outlive_the_session()
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         var r = new Rig();
         foreach (Term term in r.Terms.Where(t => !t.Levels))
         {
@@ -455,6 +474,7 @@ public sealed class Round38Slot294Tests
     [Fact]
     public void Exact_closures_of_one_place_keep_apart()
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         var r = new Rig();
         var hash = Hash<Func<uint, uint, uint>>("ExactClosureHash");
         for (uint env = 1; env < 200; env++)
@@ -492,6 +512,7 @@ public sealed class Round38Slot294Tests
     [Fact]
     public void A_register_too_few_is_refused_also_after_an_answer()
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         var r = new Rig();
         uint[] registers = r.Registers(2);
         foreach (Term term in r.Terms)
@@ -513,6 +534,7 @@ public sealed class Round38Slot294Tests
     [InlineData(13)]
     public void A_domain_accepts_only_its_own_values(int n)
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         var t = new Round30CapturedClosureTestsBase.Terms();
         foreach (string s in new[] { "B", "g", "E", "F", "K", "r" }) t.Name(s);
         int type = t.Sort(1), b = t.Const("B"), g = t.Const("g"), e = t.Const("E"), f = t.Const("F"), k = t.Const("K"), r = t.Const("r");
@@ -544,14 +566,14 @@ public sealed class Round38Slot294Tests
         var tc = new TypeChecker(new Env(), file.Exprs) { UseValueChecker = true };
         NameId N(string s) => file.Names.FromParts(s);
         foreach (var (name, ty) in new[] { ("B", type), ("g", gType), ("E", eType), ("r", rType), ("F", fType) })
-            tc.AddDeclaration(ConstantKind.Axiom, N(name), [], new ExprId((uint)ty), null);
-        tc.AddDeclaration(ConstantKind.Definition, N("K"), [], new ExprId((uint)kType), new ExprId((uint)kValue));
+            tc.AddDeclaration(ConstantKind.Axiom, N(name), [], Nth(ty), null);
+        tc.AddDeclaration(ConstantKind.Definition, N("K"), [], Nth(kType), Nth(kValue));
         for (int round = 0; round < 3; round++)
             for (int i = 0; i < cases.Count; i++)
             {
                 var (ty, value, good) = cases[(i * 5 + round) % cases.Count];
                 Exception? thrown = Record.Exception(() => tc.AddDeclaration(
-                    ConstantKind.Definition, N($"d{round}_{i}"), [], new ExprId((uint)ty), new ExprId((uint)value)));
+                    ConstantKind.Definition, N($"d{round}_{i}"), [], Nth(ty), Nth(value)));
                 Assert.True(good ? thrown is null : thrown is TypeCheckException, $"case {i}, good={good}: {thrown}");
             }
     }

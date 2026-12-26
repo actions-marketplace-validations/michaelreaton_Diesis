@@ -1,0 +1,20 @@
+# The beginning of a difference, a tab, what must stand in the line that says how the file was made or nothing, a tab, and why it is no news.
+refuses what Lean accepts: REJECTED  the export is not well formed: InvalidEnumValue at line N: The export contains an unsafe declaration		on purpose: Lean's replay skips unsafe declarations without a check, we refuse the file
+refuses what Lean accepts: [other] RecursorMismatch: the record states no recursor named		on purpose: a family states its recursors, and Lean's replay does not miss them
+refuses what Lean accepts: [other] MalformedRecord: a type's member list is not the family it is declared in		on purpose: the types of a family stand in the order of their member list
+gives no answer: DECLINED  the export has annotations where this checker does not keep them		on purpose: an annotation inside an inductive type is not judged
+refuses what Lean accepts: [other] N is reserved for a built-in, and this is not the declaration Lean's		on purpose: a declaration under the name of a built-in must be the one of Lean's library
+refuses what Lean accepts: REJECTED  the export is not well formed	text, meta	on purpose: Lean up to 4.37 skips the first line without reading it
+gives no answer: DECLINED  the export is in a format this checker does not read		on purpose: the first line says which Lean and format the file is for
+gives no answer: DECLINED  the export has more distinct terms than this checker can hold		on purpose: a number of a record from 2^31 on is not read
+refuses what Lean accepts: [other] BadTelescope: declared N indices but the type has	numIndices	on purpose: Lean up to 4.37 does not compare this number
+refuses what Lean accepts: [other] MalformedRecord: the record states N nested occurrence(s)	numNested	on purpose: Lean up to 4.37 does not compare this number
+refuses what Lean accepts: [other] MalformedRecord: the members of a family disagree about the number of param	numParams	on purpose: Lean up to 4.37 does not compare this number
+refuses what Lean accepts: REJECTED  the export is not well formed: IndexOutOfRange	numIndices	on purpose: a count from 2^31 on is not read
+refuses what Lean accepts: REJECTED  the export is not well formed: IndexOutOfRange	numNested	on purpose: a count from 2^31 on is not read
+refuses what Lean accepts: REJECTED  the export is not well formed: IndexOutOfRange	numFields	on purpose: a count from 2^31 on is not read
+refuses what Lean accepts: REJECTED  the export is not well formed: IndexOutOfRange	numParams	on purpose: a count from 2^31 on is not read
+refuses what Lean accepts: REJECTED  the export is not well formed: MalformedJson at line N: Invalid UTF-N or unpaired surrogate	\ud83d	stricter than Lean up to 4.37: half a surrogate pair is no text
+gives no answer: first     REJECTED  the export is not well formed	text, meta	on purpose: only the first kernel reads all of the first line; Lean up to 4.37 and the second kernel do not
+refuses what Lean accepts: [other] MalformedRecord: the members of a family disagree about their universe param	levelParams	on purpose: Lean up to 4.37 does not compare these lists
+gives no answer: first     REJECTED  the export is not well formed: MalformedJson at line N: Invalid UTF-N or unpaired surrogat	\ud83d	stricter than Lean up to 4.37: half a surrogate pair is no text

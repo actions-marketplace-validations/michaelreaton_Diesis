@@ -46,8 +46,8 @@ public sealed class Round29Slot221EvalTests
             Field("_burnLimit").SetValue(Checker, long.MaxValue);
         }
 
-        internal static FieldInfo Field(string name)
-            => typeof(ValueChecker).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!;
+        internal static CheckerMember Field(string name)
+            => new(name);
 
         internal ExprId C(string name) => Arena.Const(Names.FromParts(name), ReadOnlySpan<LevelId>.Empty);
         internal ExprId V(uint index) => Arena.BVar(index);
@@ -98,7 +98,7 @@ public sealed class Round29Slot221EvalTests
         ExprId inner = f.App(f.C("h"), f.V(1));
         ExprId partial = f.App(head, inner);
         uint filler = 1000;
-        while (((uint)f.Arena.Count & 0xFFFF) != (first.Value & 0xFFFF)) f.V(filler++);
+        while (((uint)f.Arena.End & 0xFFFF) != (first.Value & 0xFFFF)) f.V(filler++);
         ExprId second = f.App(partial, f.V(0));
         Assert.Equal(first.Value & 0xFFFF, second.Value & 0xFFFF);
         f.Start();
@@ -151,8 +151,9 @@ public sealed class Round29Slot221EvalTests
         for (int i = 1; i < Hot; i++) { Allow(1_000); Run(i); }
         Allow(cold);
         Run(Hot);
+        CheckerWays.CompareTraverseCeiling(f.Checker);
         Allow(cold - 1);
-        Assert.Throws<BudgetExceededException>(() => Run(Hot + 1));
+        Assert.Throws<BudgetExceededException>(() => { Run(Hot + 1); CheckerWays.CompareTraverseCeiling(f.Checker); });
     }
 #endif
 }

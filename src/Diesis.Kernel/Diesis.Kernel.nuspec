@@ -11,9 +11,14 @@
     <tags>Lean Lean4 Mathlib lean4export proof-checker proof-verification theorem-proving formal-verification axioms AI-agents</tags>
     <repository type="git" url="https://github.com/michaelreaton/Diesis" commit="$commit$" />
     <dependencies>
+      <group targetFramework="net10.0" />
       <group targetFramework="$framework$" />
     </dependencies>
     <references>
+      <group targetFramework="net10.0">
+        <reference file="Diesis.Kernel.dll" />
+        <reference file="Diesis.Kernel.xml" />
+      </group>
       <group targetFramework="$framework$">
         <reference file="Diesis.Kernel.dll" />
         <reference file="Diesis.Kernel.xml" />
@@ -33,5 +38,17 @@
     <file src="$output$Diesis.Core.dll" target="runtimes/any/lib/$framework$/" />
     <file src="$output$Diesis.Load.dll" target="runtimes/any/lib/$framework$/" />
     <file src="$output$Diesis.Ref.dll" target="runtimes/any/lib/$framework$/" />
+    <file src="$output$Diesis.Second.dll" target="runtimes/any/lib/$framework$/" />
+    <!-- The same for .NET 10. -->
+    <file src="$interface10$" target="ref/net10.0/" />
+    <file src="$output10$Diesis.Kernel.xml" target="ref/net10.0/" />
+    <file src="$output10$Diesis.Kernel.dll" target="lib/net10.0/" />
+    <file src="$output10$Diesis.Kernel.xml" target="lib/net10.0/" />
+    <file src="$output10$Diesis.Kernel.dll" target="runtimes/any/lib/net10.0/" />
+    <file src="$output10$diesis.dll" target="runtimes/any/lib/net10.0/" />
+    <file src="$output10$Diesis.Core.dll" target="runtimes/any/lib/net10.0/" />
+    <file src="$output10$Diesis.Load.dll" target="runtimes/any/lib/net10.0/" />
+    <file src="$output10$Diesis.Ref.dll" target="runtimes/any/lib/net10.0/" />
+    <file src="$output10$Diesis.Second.dll" target="runtimes/any/lib/net10.0/" />
   </files>
 </package>

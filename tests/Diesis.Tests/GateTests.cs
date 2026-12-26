@@ -130,6 +130,46 @@ public abstract class GateTestsBase(ValueKernelClassGuard guard) : DualKernelTes
     }
 
     [Fact]
+    public void A_policy_is_judged_without_a_report_or_a_manifest()
+    {
+        (int exit, string output, _) = RunCli("--check-export", Fixture, "--target", "t_myax", "--allow-axioms", Standard);
+
+        Assert.Equal(3, exit);
+        Assert.StartsWith("VERDICT   refused", Cli.LastLine(output), StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A type and its constructor name each other, so what one rests on the other does too. The answer
+    /// must not depend on which of them is asked for first.
+    /// </summary>
+    [Theory]
+    [InlineData("Wrap", "Wrap.mk", "Wrap.rec")]
+    [InlineData("Wrap.mk", "Wrap", "Wrap.rec")]
+    [InlineData("Wrap.rec", "Wrap.mk", "Wrap")]
+    public void Constants_that_name_each_other_rest_on_the_same_axioms(params string[] targets)
+    {
+        (int exit, _, JsonElement report) = Gate(Fixture,
+            [.. targets.SelectMany(t => (string[])["--target", t, "--expect-kind", $"{t}=any"])]);
+
+        Assert.Equal(0, exit);
+        Assert.All(targets, t => Assert.Equal(["Classical.choice"], Cli.Strings(Cli.Target(report, t).GetProperty("axioms"))));
+    }
+
+    [Theory]
+    [InlineData("a..b")]
+    [InlineData("a.«b")]
+    public void A_name_that_is_not_well_formed_is_refused_as_a_target_and_as_an_axiom(string name)
+    {
+        (int exit, string output, JsonElement report) = Gate(Fixture, "--target", name);
+        AssertRefused(exit, output, report);
+        Assert.Contains("is not a well-formed name", output, StringComparison.Ordinal);
+
+        (exit, output, report) = Gate(Fixture, "--target", "t_none", "--allow-axioms", $"{name}={new string('0', 64)}");
+        AssertRefused(exit, output, report);
+        Assert.Contains($"the allowed axiom '{name}' is not a well-formed name", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_target_is_a_theorem_unless_another_kind_is_asked_for()
     {
         (int exit, string output, JsonElement report) = Gate(Fixture, "--target", "myAx");
@@ -419,7 +459,11 @@ public abstract class GateTestsBase(ValueKernelClassGuard guard) : DualKernelTes
     [InlineData("--target")]
     [InlineData("--expect-kind", "t_none=lemma")]
     [InlineData("--expect-statement", "t_none=abc")]
+    [InlineData("--expect-kind", "t_none")]
+    [InlineData("--expect-statement", "t_none")]
     [InlineData("--allow-axioms", "propext=xyz")]
+    [InlineData("--target", "t_none", "--allow-axioms", "propext=xyz")]
+    [InlineData("--manifest", "m.json", "--manifest-sha256", "abc")]
     [InlineData("--manifest", "m.json")]
     [InlineData("--manifest-sha256", "0000000000000000000000000000000000000000000000000000000000000000")]
     [InlineData("--manifest", "m.json", "--manifest-sha256", "0000000000000000000000000000000000000000000000000000000000000000", "--write-manifest", "n.json")]

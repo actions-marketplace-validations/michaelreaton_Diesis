@@ -73,10 +73,10 @@ public sealed class LevelDagMemoTests
                 throw new InvalidOperationException($"Exceeded {StepCeiling} level instantiation steps.");
         }
 
-        LevelId r1 = levels.InstantiateParams(maxDup, ps, toV, Tick);
-        LevelId r2 = levels.InstantiateParams(imaxDup, ps, toOne, Tick);
-        LevelId r3 = levels.InstantiateParams(maxSucc, ps, toV, Tick);
-        LevelId r4 = levels.InstantiateParams(imaxOfMaxDup, ps, toZero, Tick);
+        LevelId r1 = levels.InstantiateParamsWithStep(maxDup, ps, toV, Tick);
+        LevelId r2 = levels.InstantiateParamsWithStep(imaxDup, ps, toOne, Tick);
+        LevelId r3 = levels.InstantiateParamsWithStep(maxSucc, ps, toV, Tick);
+        LevelId r4 = levels.InstantiateParamsWithStep(imaxOfMaxDup, ps, toZero, Tick);
 
         Assert.True(levels.Equiv(r1, lv));
         Assert.True(levels.Equiv(r2, levels.Succ(LevelArena.Zero)));
@@ -105,9 +105,9 @@ public sealed class LevelDagMemoTests
                 throw new InvalidOperationException($"Exceeded {StepCeiling} level substitution steps.");
         }
 
-        LevelId r1 = levels.Substitute(maxDup, lu, lv, Tick);
-        LevelId r2 = levels.Substitute(imaxDup, lu, lv, Tick);
-        LevelId r3 = levels.Substitute(maxSucc, lu, lv, Tick);
+        LevelId r1 = levels.SubstituteWithStep(maxDup, lu, lv, Tick);
+        LevelId r2 = levels.SubstituteWithStep(imaxDup, lu, lv, Tick);
+        LevelId r3 = levels.SubstituteWithStep(maxSucc, lu, lv, Tick);
 
         Assert.True(levels.Equiv(r1, lv));
         Assert.True(levels.Equiv(r2, lv));

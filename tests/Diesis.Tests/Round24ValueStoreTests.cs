@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -182,7 +183,7 @@ public sealed class Round24ValueStoreTests
         Assert.False(store.AgreeOnCaptures(pushA, frameB, 0b1100UL)); // hits knownDiff fast leaf
 
         // FindOrAddClosureNoRecent / FindOrAddClosure deduplication + growth past initial Graph.Length (2048).
-        var expr = new ExprId(42);
+        var expr = Nth(42);
         int c1 = store.FindOrAddClosureNoRecent(expr, v0 | ValueStore.CaptureTag, v1);
         int c2 = store.FindOrAddClosureNoRecent(expr, v0 | ValueStore.CaptureTag, v1);
         int c3 = store.FindOrAddClosureNoRecent(expr, v0 | ValueStore.CaptureTag, v2);
@@ -203,7 +204,7 @@ public sealed class Round24ValueStoreTests
 
         // Force Graph growth in FindOrAddClosureNoRecent.
         for (int i = 0; i < 2_100; i++)
-            Assert.True(store.FindOrAddClosureNoRecent(new ExprId((uint)(100 + i)), v0 | ValueStore.CaptureTag, v1) > 0);
+            Assert.True(store.FindOrAddClosureNoRecent(Nth(100 + i), v0 | ValueStore.CaptureTag, v1) > 0);
         Assert.Equal(c1, store.FindOrAddClosureNoRecent(expr, v0 | ValueStore.CaptureTag, v1));
 
         store.ResetSession();

@@ -86,17 +86,17 @@ public sealed class SpineExtensionTests
     // the ids of a store holding enough values, then pick two pairs.
     private static (uint A, uint B, uint C, uint D) CollidingPairs(ValueStore store)
     {
-        uint limit = (uint)store.ValueCount;
-        for (uint d = 1; d < limit; d++)
+        uint limit = (uint)store.NextValue;
+        for (uint d = ValNodes.Step; d < limit; d += ValNodes.Step)
         {
             // A literal zero would select the one-byte overload.
             uint e = BitOperations.Crc32C(d, 0u);
-            if (e >= limit) continue;
-            for (uint a = 1; a < limit; a++)
+            if (e >= limit || e % ValNodes.Step != 0) continue;
+            for (uint a = ValNodes.Step; a < limit; a += ValNodes.Step)
             {
                 uint c = a ^ d;
                 if (c == 0 || c >= limit) continue;
-                for (uint b = 1; b < limit; b++)
+                for (uint b = ValNodes.Step; b < limit; b += ValNodes.Step)
                 {
                     uint f = b ^ e;
                     if (f != 0 && f < limit) return (a, b, c, f);

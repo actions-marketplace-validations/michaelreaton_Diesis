@@ -48,6 +48,12 @@ internal sealed class ProjectionCode(int arity, int source, NameId structure, ui
     internal readonly int Arity = arity, Source = source;
     internal readonly NameId Structure = structure;
     internal readonly uint Field = field;
+
+    // The first 64 parameters other than the structure. They leave no trace once the function
+    // is unfolded, so Lean, which unfolds two calls at once, never compares them. A call with
+    // fewer arguments than parameters does not unfold, and neither does one that is a proof.
+    // There they count.
+    internal readonly ulong Unread = (arity >= 64 ? ulong.MaxValue : (1UL << arity) - 1) & ~(source >= 64 ? 0 : 1UL << source);
 }
 #endif
 
@@ -68,6 +74,7 @@ public sealed class ConstantInfo
         LevelParams = levelParams;
         Type = type;
         Value = value;
+        IsDeltaCandidate = value.HasValue && kind is ConstantKind.Definition or ConstantKind.Theorem;
         Reducibility = reducibility;
         Height = height;
     }
@@ -118,13 +125,27 @@ public sealed class ConstantInfo
     // value alone and never changes, so threads that work it out at the same
     // time store equal objects. All its fields are written before it is stored.
     internal ProjectionCode? Projection;
+
+    // The constant that the value applies below all its binders, by number, and how many
+    // binders those are: 0 until someone asks, -1 if there is none. A function of
+    // the value alone, like the above. The number of binders, at most 65,535, is written first.
+    internal int AppliedBelowBinders;
+    internal ushort BindersAbove;
+
+    // An application to fewer arguments than this is no proof, by the type as written:
+    // 0 until someone asks, -1 if the type does not say so. Then the type may end in one of the
+    // arguments. If it does, that is the one at NotProofArgument, which is -1 otherwise, below
+    // NotProofBinders binders. Those two are written first.
+    internal int NotProofBelow;
+    internal short NotProofArgument, NotProofBinders;
+
+    // Which of the first 64 arguments are proofs, by the type as written. Counts
+    // only once ProofArgumentsKnown is set, which is written after it.
+    internal ulong ProofArguments;
+    internal bool ProofArgumentsKnown;
 #endif
 
-    public bool IsDeltaCandidate
-    {
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        get => Value.HasValue && Kind is ConstantKind.Definition or ConstantKind.Theorem;
-    }
+    public bool IsDeltaCandidate { get; }
 
     /// <summary>
     /// Whether this constant is an assumption rather than a construction: an axiom, or one of
@@ -140,9 +161,8 @@ public sealed class ConstantInfo
 /// Nothing is ever replaced. The only removal is a checker withdrawing what it admitted while
 /// an admission was open that was not kept: the constants of an inductive declaration that
 /// failed a check after some of them were admitted, and anything else declared inside that
-/// admission. One checker adds to an environment and withdraws from it, and only while no
-/// other thread reads it; two checkers made over one environment are not kept apart, and
-/// what one withdraws the other may already have used.
+/// admission. It happens only while no other thread reads the environment, and only if one
+/// checker was made over it: with several of them the environment does nothing but grow.
 /// </remarks>
 public sealed class Env
 {
@@ -161,6 +181,100 @@ public sealed class Env
     internal int NextOrder => _nextOrder;
     internal long Withdrawals { get; private set; }
     private bool _frozen;
+    // In a branch, the environment it lies over. A branch has no array: what it adds is in its
+    // dictionary, and every other name is looked up in that one.
+    private readonly Env? _below;
+    private bool _hasBranches;
+#if DIESIS_V5
+    // Whether Add has more to look at than its own array: frozen, or a branch.
+    private bool _addsWithCare;
+#endif
+    private volatile bool _looksIntoProofs;
+    private int _checkers, _openAdmissions;
+
+    public Env()
+    {
+    }
+
+    private Env(Env below)
+    {
+        _below = below;
+        _dense = [];
+#if DIESIS_V5
+        _addsWithCare = true;
+#endif
+        _count = below._count;
+        _nextOrder = below._nextOrder;
+        _looksIntoProofs = below._looksIntoProofs;
+    }
+
+    /// <summary>
+    /// An environment that begins with every constant of this one and goes on by itself. What
+    /// is admitted to it or withdrawn from it is unknown here and to every other branch.
+    /// </summary>
+    /// <remarks>
+    /// This one must be frozen, and from the first branch on it stays so: a branch reads its
+    /// tables for as long as it lives and never writes them. Several threads may each have
+    /// branches at the same time.
+    /// </remarks>
+    internal Env Branch()
+    {
+        if (!_frozen)
+            throw new InvalidOperationException("Only a frozen environment can be branched.");
+        if (_below is not null)
+            throw new InvalidOperationException("A branch of an environment cannot be branched again.");
+        _hasBranches = true;
+        return new Env(this);
+    }
+
+    /// <summary>
+    /// Notes a checker made for this environment. The forks of a checker do not count: they
+    /// read an environment that is frozen, and give up what they know when it was thawed.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">Another checker has an admission open.</exception>
+    /// <remarks>
+    /// What a checker keeps rests on the environment only growing, and one that withdraws a
+    /// constant empties its own tables and not those of another checker, which may also have
+    /// admitted a theorem that names the constant. So an environment with several checkers
+    /// does nothing but grow: no admission is open when the second one comes, and none is
+    /// opened after that.
+    /// </remarks>
+    internal void NoteChecker()
+    {
+        if (_openAdmissions != 0)
+            throw new InvalidOperationException(
+                "Another checker has an admission open on this environment, and could withdraw what this one uses.");
+        _checkers++;
+    }
+
+    internal void NoteOpenAdmission()
+    {
+        if (_checkers > 1)
+            throw new InvalidOperationException(
+                "This environment has several checkers. An admission could withdraw what another one uses, so none can be opened.");
+        _openAdmissions++;
+    }
+
+    internal void NoteClosedAdmission() => _openAdmissions--;
+
+    /// <summary>
+    /// Whether some constant can take data out of a proof, so that two equal proofs give data
+    /// that is not found equal. Set for good, before a declaration can name the constant.
+    /// </summary>
+    /// <remarks>
+    /// Lean compares two proofs at the same argument place by what they prove, and a comparison
+    /// here leaves them out (<see cref="TypeChecker.ProofArgumentMask"/>). The answers differ
+    /// only where equality does not chain: a proof of one statement, a proof of another, and
+    /// between the two a third to which both are equal. That takes such a constant: a recursor
+    /// into data that finds the constructor of a proof when it is written out, and finds none in
+    /// an equal proof that is a variable. The rules of Lean 4.38 grant none. A proposition with
+    /// constructors only has a recursor into data if it is K-like or has eta, and either gives
+    /// the same for equal proofs, and a quotient is never a proposition. But a declaration can
+    /// be stated here without the flags of 4.38, and then has the recursor of earlier versions.
+    /// </remarks>
+    internal bool LooksIntoProofs => _looksIntoProofs;
+
+    internal void NoteLookIntoProofs() => _looksIntoProofs = true;
 
     /// <summary>
     /// Forbids admitting or withdrawing a constant until <see cref="Thaw"/>, so that several
@@ -170,6 +284,9 @@ public sealed class Env
     {
         if (_frozen) return;
         _frozen = true;
+#if DIESIS_V5
+        _addsWithCare = true;
+#endif
         Freezes++;
     }
 
@@ -180,7 +297,16 @@ public sealed class Env
     public long Freezes { get; private set; }
 
     /// <summary>Allows changes again. The caller must have stopped every other reader.</summary>
-    public void Thaw() => _frozen = false;
+    /// <exception cref="InvalidOperationException">It has branches, which read it for good.</exception>
+    public void Thaw()
+    {
+        if (_hasBranches)
+            throw new InvalidOperationException("The environment has branches that read it, and stays frozen.");
+        _frozen = false;
+#if DIESIS_V5
+        _addsWithCare = _below is not null;
+#endif
+    }
 
     /// <summary>Whether <see cref="Freeze"/> is in force.</summary>
     public bool IsFrozen => _frozen;
@@ -203,12 +329,22 @@ public sealed class Env
         RequireWritable();
         // The names in the dictionary stay there, and are looked for there only when they are past
         // the end of the array: with one there already the array keeps its size.
-        if (_sparse is null && names > _dense.Length && names <= 1 << 29)
+        // A branch has none.
+        if (_below is null && _sparse is null && names > _dense.Length && names <= 1 << 29)
             Array.Resize(ref _dense, names);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool Contains(NameId name) => Find(name) is not null;
+
+    /// <summary>The constant if the array holds it, else null, also for one kept elsewhere.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal ConstantInfo? FindDense(NameId name)
+    {
+        uint id = (uint)name.Value;
+        ConstantInfo?[] dense = _dense;
+        return id < (uint)dense.Length ? dense[id] : null;
+    }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public ConstantInfo? Find(NameId name)
@@ -226,7 +362,7 @@ public sealed class Env
     private ConstantInfo? FindSparse(NameId name)
     {
 #endif
-        return _sparse is not null && _sparse.TryGetValue(name.Value, out ConstantInfo? c) ? c : null;
+        return _sparse is not null && _sparse.TryGetValue(name.Value, out ConstantInfo? c) ? c : _below?.Find(name);
     }
 
     public ConstantInfo Get(NameId name)
@@ -236,11 +372,14 @@ public sealed class Env
     {
         get
         {
-            ConstantInfo?[] dense = _dense;
-            for (int i = 0; i < dense.Length; i++)
-                if (dense[i] is { } c) yield return c;
-            if (_sparse is not null)
-                foreach (ConstantInfo c in _sparse.Values) yield return c;
+            for (Env? e = this; e is not null; e = e._below)
+            {
+                ConstantInfo?[] dense = e._dense;
+                for (int i = 0; i < dense.Length; i++)
+                    if (dense[i] is { } c) yield return c;
+                if (e._sparse is not null)
+                    foreach ((_, ConstantInfo c) in e._sparse) yield return c;
+            }
         }
     }
 
@@ -253,7 +392,7 @@ public sealed class Env
 #if DIESIS_V5
         // A new constant with a place in the array, and nothing to refuse.
         ConstantInfo?[] dense = _dense;
-        if (info is not null && !_frozen && info.Order < 0)
+        if (info is not null && !_addsWithCare && info.Order < 0)
         {
             uint at = (uint)info.Name.Value;
             if (at < (uint)dense.Length && dense[at] is null)
@@ -281,7 +420,11 @@ public sealed class Env
         int raw = info.Name.Value;
         if (raw >= 0)
         {
-            if (raw < _dense.Length)
+            if (_below is not null)
+            {
+                (_sparse ??= []).Add(raw, info);
+            }
+            else if (raw < _dense.Length)
             {
                 _dense[raw] = info;
             }
@@ -328,6 +471,8 @@ public sealed class Env
     internal void Withdraw(NameId name)
     {
         RequireWritable();
+        if (_below?.Find(name) is not null)
+            throw new InvalidOperationException($"Constant #{name.Value} belongs to the base of this environment and stays.");
         int raw = name.Value;
         bool removed = false;
         if ((uint)raw < (uint)_dense.Length)

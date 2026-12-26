@@ -42,7 +42,7 @@ Two such policy decisions exist, and both are written down where they take effec
 
 - **`AnalysisLevel` is `latest-recommended`, not `latest-all`.** `latest-all` enables CA1028, which
   asks that every enum be backed by `Int32`. `BinderInfo`, `ExprKind` and `ExprTraits` are
-  deliberately `byte` and `ushort` so that `Node` is exactly twenty bytes and pointer-free — the
+  deliberately `byte` and `ushort` so that `Node` is exactly twenty-four bytes and pointer-free — the
   property the arena design rests on, and one `ExprArenaTests` asserts. Obeying that rule would
   break the kernel; silencing it would be the suppression this rule forbids. So the set is chosen
   instead, in `Directory.Build.props`.
@@ -69,8 +69,9 @@ publishes nothing and uses no secret.
 | Manual run (*Actions → CI → Run workflow*, on any branch) | The same, with Windows and macOS unless `platforms` is `linux` |
 
 On each system every Lean profile has its own job, and one more job exchanges the manifests between
-the profiles. Linux has another job for the suppression and workflow checks and the packages. They all
-start together, so a failure on Linux does not stop Windows and macOS.
+the profiles. Linux has two more: one for the suppression and workflow checks and the packages, and one
+that builds the [proofs about the kernel](proofs/reuse/README.md) with Lean and checks them with a
+released Diesis. They all start together, so a failure on Linux does not stop Windows and macOS.
 
 Windows and macOS do not run on pull requests, because their runners cost more and start later; a
 problem on one of them is found after the merge instead. If your change depends on the system
@@ -105,6 +106,11 @@ not verdicts and need no fixture: a usage error (64) and a missing input file (6
 `run-tests.sh` fails unless every test the suite lists ran and passed. A plain `dotnet test` runs
 the same tests in one process.
 
+CI also builds each profile on Linux with `-p:DiesisPlaces=true` and runs the suite there. That kernel notes with every
+kept answer the latest constant it has read and compares it at each reuse, and a test fails if a
+check was given an answer it may not see. It writes over the ordinary build, so use another checkout. A
+test that reads the noted place itself stands under `#if DIESIS_PLACES` and runs only there.
+
 `check-lean-profiles.sh` builds and tests the other Lean profiles, runs the CLI smoke test on each
 and checks that each build refuses the other builds’ manifests. CI gives each profile its own job
 and runs only the `manifests` part of the script in another. Keep optimizations in the shared
@@ -131,6 +137,23 @@ asserts that last one about itself.
 
 New rules in the kernel arrive with calibration cases, and each case is validated by reintroducing
 the bug it exists for and confirming the set goes red.
+
+## Before a release: look for files on which we and Lean disagree
+
+`tools/Diesis.LeanAgreement` makes thousands of small odd files and asks both the shipped program and an installed Lean
+about each. Run it for every supported version of Lean, with the program that is about to be released:
+
+```bash
+dotnet run -c Release --project tools/Diesis.LeanAgreement -- --checker PATH/diesis --lean 4.37.1 --minutes 10
+```
+
+Its last line says what is new, and the exit status is 1 if anything is. A file that we accept and Lean refuses stops
+the release. A difference that is on purpose gets a line in `known-differences.tsv` with the reason. What it does, and
+where Lean's word does not count, is in [its README](tools/Diesis.LeanAgreement/README.md).
+
+After the last change of a `.cs` file run `scripts/arena-profile.sh EXPORT...` and commit both files that it writes.
+`scripts/arena-profile.sh --check` has to pass before the tag. An old compiler profile changes no answer, but it can cost
+more than it gains.
 
 ## Everything else
 

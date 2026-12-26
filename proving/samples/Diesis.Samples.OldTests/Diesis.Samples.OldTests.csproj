@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Tests such as a proof replaces, about the methods in Diesis.Samples. No runner starts them: the tests of Diesis read their compiled code. -->
+  <PropertyGroup>
+    <RootNamespace>Diesis.Samples.OldTests</RootNamespace>
+    <IsPackable>false</IsPackable>
+    <SamplesOptimize Condition="'$(SamplesOptimize)' == ''">true</SamplesOptimize>
+    <Optimize>$(SamplesOptimize)</Optimize>
+    <IntermediateOutputPath>$(BaseIntermediateOutputPath)samples-$(SamplesOptimize)/</IntermediateOutputPath>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Diesis.Samples\Diesis.Samples.csproj" />
+  </ItemGroup>
+
+</Project>

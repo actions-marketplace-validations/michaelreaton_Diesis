@@ -5,6 +5,7 @@
 using System;
 using System.Reflection;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -83,11 +84,9 @@ public sealed class Round28CheckerPathTests
 
     // Copy a prefix of the arena to the loaded array. Every node stays in its
     // block as well, so any cut is a valid arena.
-    private static void LoadPrefix(ExprArena arena, uint length)
+    private static void LoadPrefix(ExprArena arena, int length)
     {
-        var loaded = new Node[length];
-        for (uint i = 0; i < length; i++) loaded[i] = arena[new ExprId(i)];
-        typeof(ExprArena).GetField("_loaded", Hidden)!.SetValue(arena, loaded);
+        typeof(ExprArena).GetField("_loaded", Hidden)!.SetValue(arena, arena.FirstTerms(length));
     }
 
     [Theory]
@@ -108,13 +107,13 @@ public sealed class Round28CheckerPathTests
         ExprId closed = f.App(f.Use, f.App(f.G, f.App(f.F, f.A), f.App(f.F, f.B)), f.App(f.G, f.B, f.A), f.App(f.Mk, f.A, f.B, f.A));
         ExprId closedWrong = f.App(f.Use, f.App(f.G, f.App(f.F, f.B), f.App(f.F, f.B)), f.App(f.G, f.B, f.A), f.App(f.Mk, f.A, f.B, f.A));
         ExprId last = new(Math.Max(good.Value, Math.Max(wrongResult.Value, closedWrong.Value)));
-        uint cut = where switch
+        int cut = where switch
         {
             0 => 0,
-            1 => good.Value,          // the application is loaded, its binders are not
-            2 => good.Value - 1,      // the application is the first term past the edge
-            3 => good.Value - 2,
-            _ => last.Value + 1,
+            1 => ExprArena.IndexOf(good),          // the application is loaded, its binders are not
+            2 => ExprArena.IndexOf(good) - 1,      // the application is the first term past the edge
+            3 => ExprArena.IndexOf(good) - 2,
+            _ => ExprArena.IndexOf(last) + 1,
         };
         LoadPrefix(f.Arena, cut);
         for (int round = 0; round < 3; round++)

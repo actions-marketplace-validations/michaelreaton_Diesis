@@ -244,7 +244,7 @@ public sealed class Round34Slot257Tests
         }
 
         ExprArena first = ForkOf(arena), foreign = ForkOf(other), second = ForkOf(arena);
-        Assert.Equal((int)young.Value + 1, second.SharedWithEarlierFork(first));
+        Assert.Equal((int)young.Value + TermNodes.Step, second.SharedWithEarlierFork(first));
         Assert.Equal(0, second.SharedWithEarlierFork(foreign));
         Assert.Equal(0, foreign.SharedWithEarlierFork(first));
         Assert.Equal(0, arena.SharedWithEarlierFork(first));

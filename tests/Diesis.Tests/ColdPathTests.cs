@@ -4,6 +4,7 @@
 #if DIESIS_V5
 using System;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -41,15 +42,15 @@ public sealed class ColdPathTests
 
         // 512 ids sit in the loaded array; 512..599 in the partial block.
         for (uint i = 0; i < 600; i += 37)
-            Assert.Equal(i % 13, a.BVarIndex(new ExprId(i)));
-        Assert.Equal(599u % 13, a.BVarIndex(new ExprId(599)));
-        AssertNotInArena(() => a.Kind(new ExprId(600)), 600);
-        AssertNotInArena(() => a.Kind(new ExprId(767)), 767);
+            Assert.Equal(i % 13, a.BVarIndex(Nth(i)));
+        Assert.Equal(599u % 13, a.BVarIndex(Nth(599)));
+        AssertNotInArena(() => a.Kind(Nth(600)), Nth(600).Value);
+        AssertNotInArena(() => a.Kind(Nth(767)), Nth(767).Value);
         AssertNotInArena(() => a.Kind(new ExprId(uint.MaxValue)), uint.MaxValue);
 
         // Nodes created after loading, then rolled back, are unreadable again.
         var mark = a.Mark();
-        ExprId app = a.App(new ExprId(3), new ExprId(599));
+        ExprId app = a.App(Nth(3), Nth(599));
         Assert.Equal(ExprKind.App, a.Kind(app));
         a.RollbackTo(mark);
         AssertNotInArena(() => a.Kind(app), app.Value);
@@ -57,12 +58,12 @@ public sealed class ColdPathTests
         // A fork shares the loaded prefix and owns only what it appends.
         a.Freeze();
         var fork = a.Fork(levels.Fork());
-        Assert.Equal(5u, fork.BVarIndex(new ExprId(5)));
-        Assert.Equal(599u % 13, fork.BVarIndex(new ExprId(599)));
+        Assert.Equal(5u, fork.BVarIndex(Nth(5)));
+        Assert.Equal(599u % 13, fork.BVarIndex(Nth(599)));
         uint next = (uint)fork.Count;
-        AssertNotInArena(() => fork.Kind(new ExprId(next)), next);
-        ExprId own = fork.App(new ExprId(1), new ExprId(2));
-        Assert.Equal(new ExprId(1), fork.AppFn(own));
+        AssertNotInArena(() => fork.Kind(Nth(next)), Nth(next).Value);
+        ExprId own = fork.App(Nth(1), Nth(2));
+        Assert.Equal(Nth(1), fork.AppFn(own));
         AssertNotInArena(() => a.Kind(own), own.Value);
     }
 

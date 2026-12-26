@@ -8,6 +8,7 @@ using System.Linq;
 using System.Reflection;
 using Xunit;
 using World = Diesis.Tests.ApplicationFrameTests.World;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -377,12 +378,12 @@ public sealed class PlansInFrameTests
         var known = new Dictionary<uint, uint>();
         for (uint i = 1; i <= Math.Min(size / 3, 20_000); i++)
         {
-            store.PutEvalClosed(new ExprId(i * 7), ValueStore.EmptySub, i + 5);
+            store.PutEvalClosed(Nth(i * 7), ValueStore.EmptySub, i + 5);
             known[i * 7] = i + 5;
         }
         for (uint e = 1; e < 140_000; e++)
         {
-            bool found = store.TryGetEvalClosed(new ExprId(e), ValueStore.EmptySub, out uint value);
+            bool found = store.TryGetEvalClosed(Nth(e), ValueStore.EmptySub, out uint value);
             Assert.Equal(known.TryGetValue(e, out uint expected), found);
             Assert.Equal(expected, value);
         }
@@ -394,14 +395,14 @@ public sealed class PlansInFrameTests
         {
             var key = (Term: (uint)random.Next(1, 3), Sub: (uint)random.Next(1, 1 << 24));
             uint value = (uint)kept.Count + 5;
-            if (kept.TryAdd(key, value)) store.PutEvalClosed(new ExprId(key.Term), key.Sub, value);
+            if (kept.TryAdd(key, value)) store.PutEvalClosed(Nth(key.Term), key.Sub, value);
         }
         foreach (((uint term, uint sub), uint expected) in kept)
         {
-            Assert.True(store.TryGetEvalClosed(new ExprId(term), sub, out uint value));
+            Assert.True(store.TryGetEvalClosed(Nth(term), sub, out uint value));
             Assert.Equal(expected, value);
             bool other = kept.TryGetValue((term, sub ^ 1), out uint neighbour);
-            Assert.Equal(other, store.TryGetEvalClosed(new ExprId(term), sub ^ 1, out value));
+            Assert.Equal(other, store.TryGetEvalClosed(Nth(term), sub ^ 1, out value));
             Assert.Equal(neighbour, value);
         }
     }

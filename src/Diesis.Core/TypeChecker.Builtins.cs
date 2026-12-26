@@ -45,7 +45,7 @@ public sealed partial class TypeChecker
     private BuiltinNames? _builtinNames;
 
     /// <summary>Every reserved name, with the built-in it belongs to. Constructors map to their type.</summary>
-    private readonly Dictionary<int, Builtin> _reservedNames = [];
+    private readonly Dictionary<int, Builtin> _reservedNames;
 
     private readonly bool[] _validated = new bool[BuiltinCount];
 

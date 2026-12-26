@@ -144,7 +144,7 @@ public sealed class Round39Slot304Tests
 
     private static List<Array> ArraysOf(ValueStore s)
     {
-        var all = new List<Array> { s.Nodes, s.SpinePool, s.Envs, s.EnvPool, s.Graph };
+        var all = new List<Array> { s.NodeUnits, s.SpinePool, s.EnvUnits, s.EnvPool, s.ClosureUnits };
         foreach (string name in Tables)
             all.Add((Array)typeof(ValueStore).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(s)!);
         return all;
@@ -191,7 +191,7 @@ public sealed class Round39Slot304Tests
         Assert.InRange(roomy.ValueCount, 1 << 20, Room * 7 / 8);
         List<Array> after = ArraysOf(roomy);
         for (int i = 0; i < before.Count; i++) Assert.Same(before[i], after[i]);
-        Assert.NotSame(small[0], growing.Nodes);
+        Assert.NotSame(small[0], growing.NodeUnits);
 
         // Everything is found again, and nothing is made twice.
         int values = roomy.ValueCount;
@@ -281,8 +281,8 @@ public sealed class Round39Slot304Tests
         }
     }
 
-    private static ValueStore StoreOf(TypeChecker fork)
-        => (ValueStore)typeof(ValueChecker).GetField("_store", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(fork.ValueCheckerForTesting!)!;
+    private static ValueChecker StoreOf(TypeChecker fork)
+        => fork.ValueCheckerForTesting!;
 
     [Theory]
     [InlineData(false, 2_048)]

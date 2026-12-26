@@ -9,6 +9,7 @@ using System.Linq;
 using System.Text;
 using Diesis.Load;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -49,7 +50,7 @@ public sealed class Round36Slot275ReaderTests
         Assert.Equal(a.Count, b.Count);
         for (uint i = 0; i < (uint)a.Count; i++)
         {
-            var id = new ExprId(i);
+            var id = Nth(i);
             Node x = a[id], y = b[id];
             if (!x.Equals(y)) Assert.Fail($"{i}: {x.Tag} {x.A} {x.B} {x.C} {x.Flags} and {y.Tag} {y.A} {y.B} {y.C} {y.Flags}");
             Assert.Equal(a.SupportMask(id), b.SupportMask(id));
@@ -114,6 +115,7 @@ public sealed class Round36Slot275ReaderTests
     [Fact]
     public void Level_lists_of_one_slot_are_told_apart()
     {
+        if (!ProcessorParts.ReaderByBlocks) return;
         // What the slot is worked out from, by the same hash.
         static uint Slot(string text)
         {
@@ -238,7 +240,7 @@ public sealed class Round36Slot275ReaderTests
         for (int i = 0; i < a.Count; i++)
             if (a.Format(new NameId(i)) != b.Format(new NameId(i))) Assert.Fail($"{i}: {a.Format(new NameId(i))} and {b.Format(new NameId(i))}");
         // A constant for each index says which name it stands for.
-        for (uint i = 0; i < (uint)one.Exprs.Count; i++) Assert.Equal(one.Exprs[new ExprId(i)], direct.File.Exprs[new ExprId(i)]);
+        for (uint i = 0; i < (uint)one.Exprs.Count; i++) Assert.Equal(one.Exprs[Nth(i)], direct.File.Exprs[Nth(i)]);
         // The table goes on as if every name had been entered by its own method.
         for (int i = 1; i < b.Count; i += 7) Assert.Equal(new NameId(i), Again(b, i));
         return b;

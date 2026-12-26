@@ -1,0 +1,339 @@
+// Copyright 2026 The Diesis contributors, https://github.com/michaelreaton/Diesis
+// SPDX-License-Identifier: Apache-2.0
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection.Metadata;
+
+namespace Diesis.Proving;
+
+/// <summary>What a claim says about one method or two.</summary>
+internal enum ClaimKind
+{
+    /// <summary>The method returns true.</summary>
+    Holds,
+
+    /// <summary>Two methods end in the same way: the same result, or the same exception.</summary>
+    Same,
+
+    /// <summary>The second method makes of the first one's result what the first one was given.</summary>
+    Back,
+
+    /// <summary>The first part of the input gives the first part of the output.</summary>
+    FirstPart,
+
+    /// <summary>However many rounds of an old test come one after the other, none of them fails.</summary>
+    Rounds,
+}
+
+/// <summary>One thing that a claim speaks about "for every".</summary>
+/// <param name="Name">Its name in the statement and in the example.</param>
+/// <param name="Type">Its type in the model.</param>
+/// <param name="Code">Its type in the code.</param>
+internal sealed record ClaimInput(string Name, ModelType Type, CilType Code)
+{
+    public bool IsSigned => CodeTypes.Underlying(Code) is { Kind: CilTypeKind.Primitive } type
+        && type.Primitive is PrimitiveTypeCode.SByte or PrimitiveTypeCode.Int16 or PrimitiveTypeCode.Int32 or PrimitiveTypeCode.Int64 || Code.Text == "System.Int128";
+}
+
+/// <summary>
+/// A claim about compiled methods: what it says in Lean and in words, and whether it holds for given values. It is a proposal. Whether it is what an old test meant,
+/// a person decides.
+/// </summary>
+internal sealed class MethodClaim
+{
+    /// <summary>No loop of a search gets more steps than this.</summary>
+    private const long Steps = 50_000;
+
+    private MethodClaim(ClaimKind kind, CodeModels models, MethodModel first, MethodModel? second, IReadOnlyList<ClaimInput> inputs, IReadOnlyList<ClaimLimit> limits, OldTestClaim? test = null, int number = 1)
+    {
+        Test = test;
+        _number = number;
+        Kind = kind;
+        Models = models;
+        First = first;
+        Second = second;
+        Inputs = inputs;
+        Limits = limits;
+        _runner = new ModelRunner(models);
+    }
+
+    private readonly ModelRunner _runner;
+
+    /// <summary>For more than one claim of an old test, which one it is.</summary>
+    private readonly int _number;
+
+    /// <summary>For a claim that was read from an old test with questions to its framework, what was read.</summary>
+    public OldTestClaim? Test { get; }
+
+    /// <summary>Whether the claim is a condition of a test, and <see cref="First"/> no method that has a model of its own.</summary>
+    private bool IsCondition => Test is not null || First.Method.Name.StartsWith('<');
+
+    public ClaimKind Kind { get; }
+
+    public CodeModels Models { get; }
+
+    public MethodModel First { get; }
+
+    public MethodModel? Second { get; }
+
+    public IReadOnlyList<ClaimInput> Inputs { get; }
+
+    /// <summary>What a person has said the inputs keep to.</summary>
+    public IReadOnlyList<ClaimLimit> Limits { get; }
+
+    /// <summary>The inputs that a person is told about: all but an object that has nothing in it, as the one that the compiler makes for lambdas.</summary>
+    private IEnumerable<(ClaimInput Input, int Number)> Shown => Inputs.Select(static (x, i) => (x, i)).Where(static x => x.x.Type is not { HasParts: true, Parts.Count: 0 });
+
+    /// <summary>Whether the statement names no method. It is then about arithmetic alone, and a proof of it says nothing about the program.</summary>
+    public bool NamesNoMethod => !InLean().Says.Contains("Compiled.", StringComparison.Ordinal);
+
+    /// <summary>The methods that the claim is about, each once.</summary>
+    public IEnumerable<CilMethod> Methods => Test is not null ? CodeModels.CalledBy(First.Root).Concat(Test.Steps is { } steps ? CodeModels.CalledBy(steps.Round.Root) : []).Distinct() : Second is null || Second.Method.Equals(First.Method) ? [First.Method] : [First.Method, Second.Method];
+
+    /// <summary>The names by which a folder with proofs asks for the models that the claim needs.</summary>
+    public IEnumerable<string> Names => Methods.Select(m => CodeModels.Find(First.Method.Assembly, NameIn(m)).Contains(m) ? NameIn(m) : $"{NameIn(m)}, {m.Assembly.Name}");
+
+    private static string NameIn(CilMethod m) => m.Name.IndexOf(">b__", StringComparison.Ordinal) is > 0 and int end && m.TypeName.EndsWith(".<>c", StringComparison.Ordinal)
+        ? $"{m.TypeName[..^4]}.{m.Name[1..end]}{CodeModels.Lambda}" : CodeModels.Find(m.Assembly, $"{m.TypeName}.{m.Name}").Count == 1 ? $"{m.TypeName}.{m.Name}" : m.Display;
+
+    /// <exception cref="NotModeledException">The claim cannot be made about these methods, and why.</exception>
+    public static MethodClaim Of(ClaimKind kind, CilMethod first, CilMethod? second, string? given)
+    {
+        var models = new CodeModels();
+        MethodModel one = ModelOf(models, first);
+        MethodModel? two = second is null ? null : ModelOf(models, second);
+        IReadOnlyList<ClaimInput> inputs = InputsOf(models, one);
+        switch (kind)
+        {
+            case ClaimKind.Holds when one.Result != ModelType.Bool:
+                throw new NotModeledException("the question whether a result is true that is no bool", first.Display);
+            case ClaimKind.Same when !one.Parameters.Select(static p => p.Type).SequenceEqual(two!.Parameters.Select(static p => p.Type)) || one.Result != two.Result:
+                throw new NotModeledException($"a comparison with a method that has other parameters or another result than {first.Display}", second!.Display);
+            case ClaimKind.Back when one.Parameters.Count != 1 || two!.Parameters.Count != 1 || one.Result != two.Parameters[0].Type || two.Result != one.Parameters[0].Type:
+                throw new NotModeledException($"the way back from {first.Display}", second!.Display);
+            case ClaimKind.FirstPart when one.Result.Kind != ModelTypeKind.Array || !inputs.Any(static i => i.Type.Kind == ModelTypeKind.Array):
+                throw new NotModeledException("the first part of an input or output that is no array and no list", first.Display);
+        }
+        return new MethodClaim(kind, models, one, two, inputs, ClaimLimit.Read(given, inputs));
+    }
+
+    /// <summary>The claims in an old test that asks a test framework.</summary>
+    /// <exception cref="NotModeledException">The test does something that cannot be read as a claim, and what.</exception>
+    public static List<MethodClaim> InTest(CilMethod test, string? given)
+    {
+        var claims = new List<MethodClaim>();
+        foreach (OldTestClaim one in OldTest.Read(test, CodeModels.ModelOf))
+        {
+            var models = new CodeModels();
+            foreach (CilMethod called in CodeModels.CalledBy(one.Model.Root).Concat(one.Steps is { } round ? CodeModels.CalledBy(round.Round.Root) : [])) models.Add(called);
+            List<ClaimInput> inputs = [.. one.Model.Parameters.Select((p, i) => new ClaimInput(one.Definition.Parameters[i].Name, p.Type, one.Types[i]))];
+            if (one.Steps is { } steps) inputs.Add(new ClaimInput(LeanNames.Fresh("rounds", false, [.. inputs.Select(static i => i.Name)]), ModelType.ArrayOf(steps.Round.Parameters[1].Type), steps.Drawn is [var only] ? only : test.Signature.ReturnType));
+            claims.Add(new MethodClaim(one.Steps is null ? ClaimKind.Holds : ClaimKind.Rounds, models, one.Model, null, inputs, [.. ClaimLimit.Read(one.Limits, inputs), .. ClaimLimit.Read(given, inputs)], one, claims.Count + 1));
+        }
+        return claims;
+    }
+
+    private static MethodModel ModelOf(CodeModels models, CilMethod method)
+    {
+        models.Add(method);
+        return models.Methods.First(m => m.Model.Method.Equals(method)).Model;
+    }
+
+    private static List<ClaimInput> InputsOf(CodeModels models, MethodModel model)
+    {
+        // The names of the model, so that the statement and the model speak of the same.
+        LeanDefinition definition = DefinitionOf(models, model);
+        CilType[] types = [.. model.Method.Parameters.Where((_, i) => model.Inputs[i] is not null).Select(static p => p.Type)];
+        return [.. model.Parameters.Select((p, i) => new ClaimInput(definition.Parameters[i].Name, p.Type, types[i]))];
+    }
+
+    private static LeanDefinition DefinitionOf(CodeModels models, MethodModel model)
+    {
+        string name = LeanNames.Of(model.Method);
+        return models.Definitions.First(d => d.Name == name);
+    }
+
+    // ---- with values ----------------------------------------------------------------------
+
+    /// <summary>Whether the values keep to what the claim presupposes.</summary>
+    public bool IsMeant(object[] values) => Limits.All(l => l.Holds(values));
+
+    /// <summary>What is wrong with the claim for these values, in words, or null when it holds for them or nobody can say within the steps of a search.</summary>
+    public string? Breaks(object[] values)
+    {
+        ModelEnd one = _runner.Follow(First, Kind == ClaimKind.Rounds ? values[..^1] : values, Steps);
+        if (!one.Ended) return null;
+        switch (Kind)
+        {
+            case ClaimKind.Rounds:
+            {
+                object[] rounds = (object[])values[^1];
+                for (int i = 0; ; i++)
+                {
+                    string at = i == 0 ? "before the first round" : $"in round {i}";
+                    if (!one.Ended) return null;
+                    if (one.Exception == TestCode.Fails) return $"fails {at}";
+                    if (one.Exception is { } broken) return $"throws {broken} {at}";
+                    if (i == rounds.Length) return null;
+                    one = _runner.Follow(Test!.Steps!.Round, [one.Result!, rounds[i]], Steps);
+                }
+            }
+            case ClaimKind.Holds:
+                return one.Exception is { } thrown ? $"throws {thrown}" : one.Result is true ? null : "returns false";
+            case ClaimKind.Same:
+            {
+                ModelEnd two = _runner.Follow(Second!, values, Steps);
+                return !two.Ended || Same(one, two) ? null : $"{Ends(one, First)}, but {Second!.Method.Name} {Ends(two, Second)}";
+            }
+            case ClaimKind.Back:
+            {
+                if (one.Exception is not null) return Ends(one, First);
+                ModelEnd two = _runner.Follow(Second!, [one.Result!], Steps);
+                return !two.Ended || (two.Exception is null && ModelRunner.Text(two.Result) == ModelRunner.Text(values[0])) ? null
+                    : $"{Ends(one, First)}, and {Second!.Method.Name} of that {Ends(two, Second)}";
+            }
+            default:
+            {
+                if (one.Exception is not null) return null;
+                object[] all = (object[])one.Result!;
+                int longest = Inputs.Select((x, i) => x.Type.Kind == ModelTypeKind.Array ? ((object[])values[i]).Length : 0).Max();
+                foreach (int n in Beginnings(longest))
+                {
+                    object[] shorter = [.. values.Select((v, i) => Inputs[i].Type.Kind == ModelTypeKind.Array ? (object)((object[])v).Take(n).ToArray() : v)];
+                    ModelEnd part = _runner.Follow(First, shorter, Steps);
+                    if (part.Result is not object[] beginning) continue;
+                    if (beginning.Length > all.Length) return $"gives {beginning.Length} elements for the first {n} of the input, and {all.Length} for the whole";
+                    for (int i = 0; i < beginning.Length; i++)
+                        if (ModelRunner.Text(beginning[i]) != ModelRunner.Text(all[i]))
+                            return $"gives {CodeText.Of(beginning[i], ElementOfResult())} at [{i}] when only the first {n} of the input are there, and {CodeText.Of(all[i], ElementOfResult())} with the whole input";
+                }
+                return null;
+            }
+        }
+    }
+
+    /// <summary>The lengths at which the input is cut off: all of a short one, and some of a long one, as each means to run the method again.</summary>
+    private static IEnumerable<int> Beginnings(int longest)
+    {
+        const int All = 48, Some = 9;
+        return longest <= All ? Enumerable.Range(0, longest) : Enumerable.Range(0, Some).Select(i => i * longest / Some).Append(longest - 1);
+    }
+
+    private CilType ElementOfResult() => CodeText.ElementOf(First.Method.Signature.ReturnType) ?? First.Method.Signature.ReturnType;
+
+    private static bool Same(ModelEnd a, ModelEnd b) => a.Exception == b.Exception && (a.Exception is not null || ModelRunner.Text(a.Result) == ModelRunner.Text(b.Result));
+
+    private static string Ends(ModelEnd end, MethodModel model)
+        => end.Exception is { } thrown ? $"throws {thrown}" : end.Result is null ? "returns" : $"gives {CodeText.Of(end.Result, model.Written.Count == 0 ? model.Method.Signature.ReturnType : null)}";
+
+    // ---- in Lean --------------------------------------------------------------------------
+
+    /// <summary>The name of the theorem.</summary>
+    public string Theorem => Kind switch
+    {
+        ClaimKind.Holds or ClaimKind.Rounds => $"{NameOf(First)}_holds{(_number == 1 ? "" : _number)}",
+        ClaimKind.Same => $"{NameOf(First)}_same_as_{NameOf(Second!)}",
+        ClaimKind.Back => $"{NameOf(First)}_and_back",
+        _ => $"{NameOf(First)}_of_first_part",
+    };
+
+    private static string NameOf(MethodModel model)
+    {
+        string name = string.Concat(model.Method.Name.Where(static c => char.IsAsciiLetterOrDigit(c) || c is '_'));
+        // The compiler calls a lambda <Test>b__3_0.
+        int lambda = model.Method.Name.IndexOf(">b__", StringComparison.Ordinal);
+        return lambda < 0 ? name : model.Method.Name[1..lambda];
+    }
+
+    /// <summary>
+    /// Whether the claim is written out in the statement. A lambda has a name that the compiler gives it, and which another lambda has after the next change of the
+    /// file, so the statement has its content instead and names only what it calls.
+    /// </summary>
+    public bool IsWrittenOut => Test is not null || Kind == ClaimKind.Holds && First.Method.Name.StartsWith('<') && !Models.Definitions.Any(d => d.Name.StartsWith(LeanNames.Of(First.Method) + ".loop", StringComparison.Ordinal));
+
+    /// <summary>What the theorem says, without its name: the variables, what is presupposed, and the claim.</summary>
+    public (string Before, string Says) InLean()
+    {
+        string inputs = string.Concat((IsWrittenOut ? Shown.Select(static x => x.Input) : Inputs).Select(i => $" ({i.Name} : {(IsRounds(i) ? $"List {Bracketed(LeanSyntax.TypeOf(i.Type.Element!).Write())}" : LeanSyntax.TypeOf(i.Type).Write())})"));
+        if (Kind == ClaimKind.FirstPart) inputs += " (n : Nat)";
+        string[] presupposed =
+        [
+            // No array of .NET is longer.
+            .. Inputs.Where(i => i.Type.Kind == ModelTypeKind.Array && !IsRounds(i)).Select(static i => $"{i.Name}.size < 2147483648"),
+            // And no list, so there are not more rounds than that when one grows.
+            .. Kind == ClaimKind.Rounds && HasArray(First.Result) ? [$"{Inputs[^1].Name}.length < 2147483648"] : (string[])[],
+            .. Limits.Select(static l => l.InLean()),
+        ];
+        string before = inputs + string.Concat(presupposed.Select(static (p, i) => $" (given{i + 1} : {p})"));
+        string one = Call(First), all = string.Concat(Inputs.Select(static i => " " + i.Name));
+        string says = Kind switch
+        {
+            ClaimKind.Rounds => $"(({Test!.Definition.Body.Write(5)} : Outcome {Bracketed(LeanSyntax.TypeOf(First.Result).Write())}).bind fun start =>\n      afterCalls (fun{Test.Steps!.Definition.WriteParameters()} =>\n       ({Test.Steps.Definition.Body.Write(8)} : Outcome {Bracketed(LeanSyntax.TypeOf(First.Result).Write())})) start {Inputs[^1].Name}).returns fun _ => True",
+            ClaimKind.Holds when IsWrittenOut => $"({(Test?.Definition ?? DefinitionOf(Models, First)).Body.Write(5)} : Outcome Bool) = .value true",
+            ClaimKind.Holds => $"{one}{all} = .value true",
+            ClaimKind.Same => $"{one}{all} = {Call(Second!)}{all}",
+            ClaimKind.Back => $"({one}{all}).bind {Call(Second!)} = .value{all}",
+            _ => $"({one}{string.Concat(Inputs.Select(static i => i.Type.Kind == ModelTypeKind.Array ? $" ({i.Name}.extract 0 n)" : " " + i.Name))}).ifReturns fun r => ({one}{all}).ifReturns fun q => r.toList <+: q.toList",
+        };
+        return (before, says);
+    }
+
+    private static string Call(MethodModel model) => LeanNames.Of(model.Method);
+
+    private static bool HasArray(ModelType type) => type.Kind == ModelTypeKind.Array || type.Parts.Any(static p => HasArray(p.Type));
+
+    private bool IsRounds(ClaimInput input) => Kind == ClaimKind.Rounds && input == Inputs[^1];
+
+    private static string Bracketed(string type) => type.Contains(' ', StringComparison.Ordinal) ? $"({type})" : type;
+
+    // ---- in words -------------------------------------------------------------------------
+
+    /// <summary>The claim as a sentence about C#.</summary>
+    public string InWords()
+    {
+        string of = $"({string.Join(", ", Inputs.Select(static i => i.Name))})", one = Name(First) + of;
+        string says = Kind switch
+        {
+            ClaimKind.Rounds => $"{NameOf(First)} never fails, however many rounds it makes and whatever they draw{(RulesInWords() is { Length: > 0 } rules ? ". After each round: " + rules : "")}",
+            ClaimKind.Holds when IsCondition => ConditionText.Of(First) is { } condition ? $"{condition}  (the condition in {NameOf(First)})" : $"the condition in {NameOf(First)} is true",
+            ClaimKind.Holds => $"{one} returns true",
+            ClaimKind.Same => $"{one} gives the same as {Name(Second!)}{of}, or throws the same exception",
+            ClaimKind.Back => $"{Name(Second!)}({one}) gives {Inputs[0].Name} back",
+            _ => $"what {one} gives for the first n elements is how its result for the whole input begins, unless one of the two calls throws",
+        };
+        string every = string.Join(", ", Shown.Where(x => !IsRounds(x.Input)).Select(static x => $"{x.Input.Code.Text} {x.Input.Name}"));
+        return $"{(every.Length == 0 ? "" : $"For every {every}{(Limits.Count == 0 ? "" : " with " + string.Join(" and ", Limits.Select(static l => l.Text)))}: ")}{says}.";
+    }
+
+    /// <summary>What a round asks about what it leaves, as C#.</summary>
+    private string RulesInWords() => string.Join(" && ", Test!.Steps!.Rules.Select(static r => ConditionText.Of(r)).OfType<string>());
+
+    private static string Name(MethodModel model) => $"{model.Method.TypeName[(model.Method.TypeName.LastIndexOf('.') + 1)..]}.{model.Method.Name}";
+
+    /// <summary>The calls that a test makes for these values, before and in its rounds.</summary>
+    private List<string> CallsIn(object[] values)
+    {
+        var calls = new List<string>();
+        _runner.Called = (call, given) => calls.Add(ConditionText.Call(call, [.. given.Select((v, i) => call.Parameters[i].IsThis ? CodeTypes.OfThis(call) == Test!.Steps!.Round.Parameters[0].Type ? Test.Steps.Round.Parameters[0].Name ?? "" : "" : CodeText.Of(v, call.Parameters[i].Type))])!);
+        ModelEnd end = _runner.Follow(First, values[..^1], Steps);
+        foreach (object round in (object[])values[^1])
+            if (end is { Ended: true, Exception: null }) end = _runner.Follow(Test!.Steps!.Round, [end.Result!, round], Steps);
+        _runner.Called = null;
+        return calls;
+    }
+
+    /// <summary>The call that fails for these values, as a line of C#, and what it does.</summary>
+    public string Example(object[] values, string wrong)
+    {
+        if (Kind == ClaimKind.Rounds)
+        {
+            string before = string.Concat(Shown.Where(x => !IsRounds(x.Input)).Select(x => $"{x.Input.Name} = {CodeText.Of(values[x.Number], x.Input.Code)}, "));
+            return $"{before}{NameOf(First)} {wrong}, after these calls: {string.Join("; ", CallsIn(values))}";
+        }
+        return IsCondition
+            ? $"{string.Join(", ", Shown.Select(x => $"{x.Input.Name} = {CodeText.Of(values[x.Number], x.Input.Code)}"))}: the condition in {NameOf(First)} {wrong}"
+            : $"{Name(First)}({string.Join(", ", values.Select((v, i) => CodeText.Of(v, Inputs[i].Code)))}) {wrong}";
+    }
+}

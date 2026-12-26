@@ -348,12 +348,12 @@ public sealed class Round31PlanRunTests
     [Fact]
     public void A_running_plan_survives_a_move_of_the_operation_table()
     {
-        const int leaves = 2048, copies = 12;
+        const int depth = 14, leaves = 1 << depth, copies = 12;
         var w = new World(useValueChecker: true);
         ExprId Code(int i)
         {
             ExprId code = w.Atom(2);
-            for (int bit = 0; bit < 11; bit++) code = w.G(w.Atom(i >> bit & 1), code);
+            for (int bit = 0; bit < depth; bit++) code = w.G(w.Atom(i >> bit & 1), code);
             return code;
         }
         ExprId Tree(int from, int count) => count == 1
@@ -362,7 +362,7 @@ public sealed class Round31PlanRunTests
         ExprId tree = w.Lam(Tree(0, leaves));
 
         // f : (h : T -> T) -> (x0 ... x11 : T) -> P (g12 (h x0) ... (h x11)). The body of h is
-        // evaluated so often within one run that all of its parts get plans of their own.
+        // evaluated so often within one run that all parts of it that fit into a plan get one.
         ExprId Applied(ExprId h, Func<int, ExprId> read)
         {
             var args = new ExprId[copies];

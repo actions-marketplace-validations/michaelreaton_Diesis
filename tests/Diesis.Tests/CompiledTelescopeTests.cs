@@ -279,6 +279,70 @@ public abstract class CompiledTelescopeTestsBase(ValueKernelClassGuard guard) : 
     }
 
     [Fact]
+    public void A_domain_two_levels_deep_reads_the_argument_it_names()
+    {
+        var f = NewFixture();
+        ExprId family = f.Ax("family", f.Pi(f.D, f.Type));
+        ExprId pair = f.Ax("pair", f.Pi(f.Type, f.Pi(f.Type, f.Type)));
+        ExprId Wrapped(ExprId of) => f.App(pair, f.E, f.App(family, of));
+        ExprId h1 = f.Ax("h1", Wrapped(f.D1));
+        ExprId h2 = f.Ax("h2", Wrapped(f.D2));
+        ExprId f1 = f.Ax("f1", f.App(family, f.D1));
+        ExprId f2 = f.Ax("f2", f.App(family, f.D2));
+        ExprId d3 = f.Ax("d3", f.D);
+        ExprId f3 = f.Ax("f3", f.App(family, d3));
+        ExprId h3 = f.Ax("h3", Wrapped(d3));
+        // A later domain names the other argument, or that one would not be kept at all.
+        ExprId second = f.Ax("second", f.Pi(f.D, f.Pi(f.D, f.Pi(Wrapped(f.V(0)), f.Pi(f.App(family, f.V(2)), f.D)))));
+        ExprId first = f.Ax("first", f.Pi(f.D, f.Pi(f.D, f.Pi(Wrapped(f.V(1)), f.Pi(f.App(family, f.V(1)), f.D)))));
+
+        // A domain gets a pattern of its own when it is asked for a second time.
+        for (int i = 0; i < 2; i++)
+        {
+            f.Accepts(f.D, f.App(second, f.D1, f.D1, h1, f1));
+            f.Accepts(f.D, f.App(second, f.D2, f.D2, h2, f2));
+            f.Accepts(f.D, f.App(first, f.D1, f.D1, h1, f1));
+            f.Accepts(f.D, f.App(first, f.D2, f.D2, h2, f2));
+        }
+
+        // Other first arguments than above, whose telescope is not at hand with them written in.
+        f.Rejects(f.D, f.App(second, f.D1, f.D2, h1, f1));
+        f.Rejects(f.D, f.App(second, f.D2, d3, h2, f2));
+        f.Rejects(f.D, f.App(first, f.D1, d3, h3, f3));
+        f.Rejects(f.D, f.App(first, f.D2, f.D1, h1, f1));
+        f.Accepts(f.D, f.App(second, d3, f.D1, h1, f3));
+        f.Accepts(f.D, f.App(first, f.D1, f.D2, h1, f2));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void An_argument_of_three_variables_depends_on_each_of_them(int other)
+    {
+        var f = NewFixture();
+        ExprId three = f.Pi(f.D, f.Pi(f.D, f.Pi(f.D, f.D)));
+        ExprId g = f.Ax("g", three);
+        ExprId h = f.Ax("h", f.Pi(f.D, f.D));
+        ExprId family = f.Ax("family", f.Pi(f.D, f.Type));
+        ExprId body = f.App(h, f.App(g, f.V(2), f.V(1), f.V(0)));
+        ExprId wrapped = f.Def("wrapped", three, f.Lam(f.D, f.Lam(f.D, f.Lam(f.D, body))));
+        ExprId[] arguments = [f.D1, f.D1, f.D1];
+        ExprId here = f.App(family, f.App(wrapped, arguments));
+        ExprId proof = f.Ax("proof", here);
+        arguments[other] = f.D2;
+        ExprId there = f.App(family, f.App(wrapped, arguments));
+
+        f.Accepts(here, proof);
+        f.Rejects(there, proof);
+
+        // The same under binders, where the type of an application is compared with the domain.
+        ExprId takes = f.Ax("takes", f.Pi(f.D, f.Pi(f.D, f.Pi(f.D, f.Pi(f.App(family, body), f.D)))));
+        f.Accepts(f.D, f.App(takes, f.D1, f.D1, f.D1, proof));
+        f.Rejects(f.D, f.App(f.App(takes, arguments), proof));
+    }
+
+    [Fact]
     public void Domain_evaluation_fast_paths_reject_malformed_domains_and_accept_type_aliases()
     {
         var f = NewFixture();

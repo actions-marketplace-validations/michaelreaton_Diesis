@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.IO.Compression;
@@ -67,13 +68,19 @@ internal sealed class LeanCorePrelude
     }
 
     /// <summary>Reads the fixture and admits every declaration in it, built-ins reserved first.</summary>
-    public static LeanCorePrelude Load(bool useValueChecker = true)
+    public static LeanCorePrelude Load(bool useValueChecker = true) => Load(Text(), useValueChecker);
+
+    /// <summary>
+    /// The same for another export. With <paramref name="refused"/> a declaration that is refused is noted
+    /// there and left out, and the next one is checked.
+    /// </summary>
+    public static LeanCorePrelude Load(string text, bool useValueChecker, bool maskProofArguments = true, ICollection<string>? refused = null)
     {
         string path = Path.Combine(Path.GetTempPath(), $"diesis-prelude-{Guid.NewGuid():N}.ndjson");
         ExportFile file;
         try
         {
-            System.IO.File.WriteAllText(path, Text());
+            System.IO.File.WriteAllText(path, text);
             file = ExportReader.ReadFile(path, new ExportReaderOptions { RequireSequentialIndices = false });
         }
         finally
@@ -82,7 +89,7 @@ internal sealed class LeanCorePrelude
         }
 
         var env = new Env();
-        var tc = new TypeChecker(env, file.Exprs) { UseValueChecker = useValueChecker };
+        var tc = new TypeChecker(env, file.Exprs) { UseValueChecker = useValueChecker, MaskProofArguments = maskProofArguments };
         tc.ReserveBuiltins(CheckExport.BuiltinNamesOf(file.Names));
         tc.EagerReduce = file.Names.FromParts("eagerReduce");
         var quot = new QuotNames(
@@ -90,10 +97,24 @@ internal sealed class LeanCorePrelude
             Mk: file.Names.FromParts("Quot", "mk"),
             Lift: file.Names.FromParts("Quot", "lift"),
             Ind: file.Names.FromParts("Quot", "ind"),
-            Eq: file.Names.FromParts("Eq"),
-            EqRefl: file.Names.FromParts("Eq", "refl"));
+            Eq: file.Names.FromParts("Eq"));
 
         foreach (ExportedDeclaration decl in file.Declarations)
+        {
+            try { Admit(decl); }
+            catch (TypeCheckException) when (refused is not null && decl is not ExportedInductive and not ExportedQuot)
+            {
+                refused.Add(file.Names.Format(decl switch
+                {
+                    ExportedAxiom x => x.Name, ExportedTheorem x => x.Name, ExportedDefinition x => x.Name, ExportedOpaque x => x.Name,
+                    _ => throw new InvalidOperationException(),
+                }));
+            }
+        }
+
+        return new LeanCorePrelude(file, env, tc);
+
+        void Admit(ExportedDeclaration decl)
         {
             switch (decl)
             {
@@ -138,8 +159,6 @@ internal sealed class LeanCorePrelude
                     throw new InvalidOperationException($"Unexpected declaration {decl.GetType().Name}.");
             }
         }
-
-        return new LeanCorePrelude(file, env, tc);
     }
 
     public NameId N(params string[] parts) => Names.FromParts(parts);

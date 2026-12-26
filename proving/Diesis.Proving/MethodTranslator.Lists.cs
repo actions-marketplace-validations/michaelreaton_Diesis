@@ -1,0 +1,463 @@
+// Copyright 2026 The Diesis contributors, https://github.com/michaelreaton/Diesis
+// SPDX-License-Identifier: Apache-2.0
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection.Metadata;
+
+namespace Diesis.Proving;
+
+/// <remarks>
+/// A <c>List&lt;T&gt;</c>, and what an interface such as <c>IReadOnlyList&lt;T&gt;</c> gives to read from, is the array of its elements. The few methods that are modeled have
+/// their meaning here and not from their code, since that is about how a list grows. <c>CompiledCodeTests</c> runs each of them beside its model.
+/// </remarks>
+internal sealed partial class MethodTranslator
+{
+    /// <summary>The values that are known to be an object and not null: the parameters, by what a model speaks about, and what is made here.</summary>
+    private readonly HashSet<ModelValue> _there = [];
+
+    /// <summary>The variables with a part of an object that does not change. They are there so that a method can be called on it.</summary>
+    private readonly HashSet<int> _readOnly = [];
+
+    /// <summary>The parts of the code that a <c>finally</c> belongs to, and the variables with the enumerator that is given back there.</summary>
+    private readonly List<(int First, int End, int Local)> _regions = [];
+
+    // ---- try and finally ------------------------------------------------------------------
+
+    /// <summary>
+    /// Only a <c>finally</c> that gives an enumerator of a list back is accepted. That does nothing, so an exception goes on as if it were not there, and so does the
+    /// way that leaves the block.
+    /// </summary>
+    private void ReadRegions(MethodBodyBlock body, List<CilInstruction> code)
+    {
+        foreach (ExceptionRegion region in body.ExceptionRegions)
+        {
+            int local = region.Kind == ExceptionRegionKind.Finally ? EnumeratorIn(code.Where(i => i.Offset >= region.HandlerOffset && i.Offset < region.HandlerOffset + region.HandlerLength)) : -1;
+            if (local < 0) throw Refuse("a try block", code.Find(i => i.Offset == region.HandlerOffset));
+            _regions.Add((region.TryOffset, region.TryOffset + region.TryLength, local));
+        }
+    }
+
+    /// <summary>The variable whose enumerator a <c>finally</c> gives back, or -1 when it does anything else.</summary>
+    private int EnumeratorIn(IEnumerable<CilInstruction> handler)
+    {
+        int local = -1;
+        foreach (CilInstruction instruction in handler)
+        {
+            switch (instruction.Operation)
+            {
+                case ILOpCode.Nop or ILOpCode.Brfalse or ILOpCode.Brfalse_s or ILOpCode.Constrained or ILOpCode.Endfinally:
+                    break;
+                case >= ILOpCode.Ldloc_0 and <= ILOpCode.Ldloc_3:
+                    if (!IsOnly(instruction.Operation - ILOpCode.Ldloc_0)) return -1;
+                    break;
+                case ILOpCode.Ldloc or ILOpCode.Ldloc_s or ILOpCode.Ldloca or ILOpCode.Ldloca_s:
+                    if (!IsOnly((int)instruction.Operand)) return -1;
+                    break;
+                case ILOpCode.Callvirt:
+                    if (Resolve(instruction) is not { TypeName: "System.IDisposable", Name: "Dispose", Assembly.Name: "System.Private.CoreLib" }) return -1;
+                    break;
+                default:
+                    return -1;
+            }
+        }
+        return local;
+
+        bool IsOnly(int number)
+        {
+            if (local >= 0 && local != number) return false;
+            local = number;
+            return number < _localTypes.Length && CodeTypes.IsEnumerator(_localTypes[number]);
+        }
+    }
+
+    /// <summary>What a way out of blocks with a <c>finally</c> does there: the enumerators are not used any more.</summary>
+    private void LeaveRegions(CilInstruction leave, CodeState state)
+    {
+        foreach ((int first, int end, int local) in _regions)
+        {
+            if (leave.Offset < first || leave.Offset >= end || (leave.Operand >= first && leave.Operand < end)) continue;
+            if (state.Locals[local]?.Place is { } place && place.Variable >= FirstMade) state.Variable(place.Variable) = null;
+            state.Locals[local] = null;
+        }
+    }
+
+    // ---- enumerators ----------------------------------------------------------------------
+
+    private ModelValue EnumeratorAt(ModelValue list, ModelValue next, ModelValue isOpen) => _values.Whole(ModelType.Enumerator, [list, next, isOpen]);
+
+    private static IEnumerable<ModelValue> EnumeratorsOf(CodeState state)
+        => state.Arguments.Concat(state.Locals).Concat(state.Places).Concat(state.Stack).OfType<ModelValue>().Where(static v => v.Type == ModelType.Enumerator);
+
+    private static ModelPlace ListOf(ModelValue enumerator) => enumerator.Arguments[0].Place!;
+
+    /// <summary>Whether the last step of an enumerator found an element, or it has not made one.</summary>
+    private bool IsOpen(ModelValue enumerator, StepPlace place) => Known(_values.Part(enumerator, 2), place) == _values.True;
+
+    // ---- calls ----------------------------------------------------------------------------
+
+    /// <summary>The code reads a field of an object that is a value, or calls a method of it.</summary>
+    private void FollowValue(ModelValue value, CilInstruction instruction)
+    {
+        NotNull(value, instruction);
+        _followsFields |= value.Type.CanBeNull && value.Operation != ModelOperation.Variable;
+    }
+
+    private CilMethod Resolve(CilInstruction instruction)
+    {
+        try
+        {
+            return CilMethod.Resolve(_assembly, Token(instruction), _method.Context);
+        }
+        catch (NotModeledException problem)
+        {
+            throw Refuse(problem.Construct, instruction);
+        }
+    }
+
+    /// <summary>A new list, or a new dictionary: for that, there is no type of its elements.</summary>
+    private bool NewList(CilMethod constructor, CilType? listed, CilInstruction instruction, CodeState state, ref StepPlace? place)
+    {
+        ModelType element = TypeOf(constructor.Parameters[0].Type, instruction).Element!;
+        ModelValue content = _values.EmptyArray(element);
+        switch (constructor.Signature.ParameterTypes)
+        {
+            case []:
+                break;
+            case [var only] when only.Is(PrimitiveTypeCode.Int32):
+                ModelValue capacity = PopNumber(state, instruction);
+                if (!(capacity.IsLiteral && capacity.Literal <= int.MaxValue)
+                    && !Fails(_values.Compare(ModelOperation.SignedLess, capacity, _values.Literal(32, 0)), "System.ArgumentOutOfRangeException", ref place)) return false;
+                break;
+            case [var only] when listed is not null && CodeTypes.ElementOfList(only) is not null:
+                content = Read(state, Pop(state, instruction), instruction);
+                if (content.Type.Element != element) throw Refuse("a value of another type than its place", instruction);
+                break;
+            default:
+                throw Refuse($"the method {constructor.Display}", instruction);
+        }
+        Make(content, constructor.Parameters[0].Type, instruction, state);
+        return true;
+    }
+
+    /// <summary>A call of a method of a list or of an enumerator. Null when it is of something else.</summary>
+    private bool? CallOfList(CilMethod callee, CilInstruction instruction, CodeState state, ref StepPlace? place)
+    {
+        if (callee.TypeName == "System.Collections.IEnumerator" && callee.Name == "MoveNext" && callee.Assembly.Name == "System.Private.CoreLib") return MoveNext(instruction, state, place);
+        if (callee.IsStatic || callee.Context.OfType.Count == 0) return null;
+        CilType type = callee.Parameters[0].Type;
+        if (CodeTypes.IsEnumerator(type))
+        {
+            return callee.Name switch
+            {
+                "MoveNext" => MoveNext(instruction, state, place),
+                "get_Current" => Current(type.Arguments[0], instruction, state, place),
+                _ => throw Refuse($"the method {callee.Display}", instruction),
+            };
+        }
+        if (CodeTypes.ElementOfList(type) is not { } listed) return null;
+
+        int count = callee.Signature.ParameterTypes.Length;
+        if (state.Stack.Count < count + 1) throw Refuse("an empty stack", instruction);
+        ModelValue list = state.Stack[^(count + 1)];
+        ModelValue content = Read(state, list, instruction);
+        if (content.Type.Kind != ModelTypeKind.Array || content.Type != TypeOf(type, instruction)) throw Refuse("a value of another type than its place", instruction);
+        ModelType element = content.Type.Element!;
+        if (element.IsReference && callee.Name is "set_Item" or "Clear") throw Refuse("a change in a list of objects that can change", instruction);
+        const string outside = "System.ArgumentOutOfRangeException";
+        switch (callee.Name)
+        {
+            case "get_Count":
+                Pop(state, instruction);
+                Push(state, _values.Length(content));
+                return true;
+            case "get_Item":
+            {
+                ModelValue index = PopNumber(state, instruction);
+                Pop(state, instruction);
+                if (!Fails(_values.Not(_values.InRange(index, content)), outside, ref place)) return false;
+                if (element.CanBeNull) PushElement(state, _values.Address(list.Place!.Below(new PlaceStep(0, index))), instruction);
+                else Push(state, Widen(_values.Element(content, index), listed, instruction));
+                return true;
+            }
+            case "set_Item":
+            {
+                ModelValue value = NarrowTo(Pop(state, instruction));
+                ModelValue index = PopNumber(state, instruction);
+                Pop(state, instruction);
+                if (!Fails(_values.Not(_values.InRange(index, content)), outside, ref place)) return false;
+                Write(state, list, _values.SetElement(content, index, value), instruction);
+                return true;
+            }
+            case "Add":
+            {
+                ModelValue value = Pop(state, instruction);
+                value = element.IsReference ? GiveAway(value, element, instruction, state) : NarrowTo(value);
+                Pop(state, instruction);
+                Write(state, list, _values.Push(content, value), instruction);
+                return true;
+            }
+            case "AddRange" when callee.Signature.ParameterTypes is [var only] && CodeTypes.ElementOfList(only) is not null:
+            {
+                // Also when it is the list itself: what it has now is added.
+                ModelValue others = Read(state, Pop(state, instruction), instruction);
+                if (others.Type != content.Type) throw Refuse("a value of another type than its place", instruction);
+                if (element.IsReference || element.HasReferences) throw Refuse("an array or object that others have in a list or dictionary", instruction);
+                Pop(state, instruction);
+                Write(state, list, _values.Append(content, others), instruction);
+                return true;
+            }
+            case "Sort" when count == 0 && element == ModelType.Double:
+                Pop(state, instruction);
+                Write(state, list, _values.Calculate(RealFunction.Of(ModelType.Double, "sort"), content), instruction);
+                return true;
+            case "Clear":
+                Pop(state, instruction);
+                Write(state, list, _values.EmptyArray(element), instruction);
+                return true;
+            case "ToArray":
+                Pop(state, instruction);
+                Make(content, callee.Signature.ReturnType, instruction, state);
+                return true;
+            case "GetEnumerator":
+            {
+                Pop(state, instruction);
+                ModelValue enumerator = EnumeratorAt(list, _values.Literal(32, 0), _values.True);
+                // That of a list is a struct. Through an interface it is an object.
+                if (callee.Signature.ReturnType.IsReference) Make(enumerator, callee.Signature.ReturnType, instruction, state);
+                else Push(state, enumerator);
+                return true;
+            }
+            default:
+                throw Refuse($"the method {callee.Display}", instruction);
+        }
+
+        ModelValue NarrowTo(ModelValue value) => Narrow(state, value, listed, instruction) is var narrow && narrow.Type == element ? narrow : throw Refuse("a value of another type than its place", instruction);
+    }
+
+    /// <summary>A call of one of the methods of <c>System.Array</c> that have a model. They are loops with a known meaning. Null when it is of anything else.</summary>
+    private bool? CallOfArray(CilMethod callee, CilInstruction instruction, CodeState state, ref StepPlace? place)
+    {
+        if (callee.TypeName != "System.Array" || callee.Assembly.Name != "System.Private.CoreLib") return null;
+        CilType[] types = [.. callee.Signature.ParameterTypes];
+        int count = types.Length + (callee.IsStatic ? 0 : 1);
+        if (state.Stack.Count < count) throw Refuse("an empty stack", instruction);
+        ModelValue first = count > 0 ? state.Stack[^count] : _null;
+        const string outside = "System.ArgumentOutOfRangeException";
+        switch (callee.Name, types.Length)
+        {
+            case ("Fill", 2 or 4) when callee.TypeArguments is [var element]:
+            {
+                (ModelValue? start, ModelValue? many) = types.Length == 4 ? PopPair() : default;
+                ModelValue value = Pop(state, instruction);
+                ModelValue content = Elements(first);
+                value = Narrow(state, value, element, instruction);
+                if (value.Type != content.Type.Element) throw Refuse("a value of another type than its place", instruction);
+                Pop(state, instruction);
+                if (start is null || many is null)
+                {
+                    Write(state, first, _values.Fill(content, value), instruction);
+                    return true;
+                }
+                ModelValue length = _values.Length(content);
+                if (!Fails(_values.Compare(ModelOperation.UnsignedLess, length, start), outside, ref place)) return false;
+                if (place is null) return true;
+                if (!Fails(_values.Compare(ModelOperation.UnsignedLess, _values.Binary(ModelOperation.Subtract, length, start), many), outside, ref place)) return false;
+                if (place is not null) Write(state, first, _values.Copy(_values.Fill(_values.NewArray(value.Type, many), value), _values.Literal(32, 0), content, start, many), instruction);
+                return true;
+            }
+            case ("Clear", 1):
+                Pop(state, instruction);
+                Write(state, first, _values.Fill(Elements(first), _values.Zero(Elements(first).Type.Element!)), instruction);
+                return true;
+            case ("Copy", 3) when types[2].Is(PrimitiveTypeCode.Int32):
+            {
+                ModelValue many = PopNumber(state, instruction);
+                ModelValue into = Pop(state, instruction);
+                Pop(state, instruction);
+                return CopyElements(first, _values.Literal(32, 0), into, _values.Literal(32, 0), many, ref place);
+            }
+            case ("Copy", 5) when types[1].Is(PrimitiveTypeCode.Int32) && types[3].Is(PrimitiveTypeCode.Int32) && types[4].Is(PrimitiveTypeCode.Int32):
+            {
+                ModelValue many = PopNumber(state, instruction);
+                ModelValue at = PopNumber(state, instruction);
+                ModelValue into = Pop(state, instruction);
+                ModelValue start = PopNumber(state, instruction);
+                Pop(state, instruction);
+                return CopyElements(first, start, into, at, many, ref place);
+            }
+            case ("CopyTo", 2) when !callee.IsStatic && types[1].Is(PrimitiveTypeCode.Int32):
+            {
+                ModelValue at = PopNumber(state, instruction);
+                ModelValue into = Pop(state, instruction);
+                Pop(state, instruction);
+                return CopyElements(first, _values.Literal(32, 0), into, at, _values.Length(Elements(first)), ref place);
+            }
+            case ("Sort", 1) when callee.TypeArguments is [var element] && element.Is(PrimitiveTypeCode.Double):
+                Pop(state, instruction);
+                Write(state, first, _values.Calculate(RealFunction.Of(ModelType.Double, "sort"), Elements(first)), instruction);
+                return true;
+            case ("Fill" or "Clear" or "Copy" or "CopyTo" or "Sort", _):
+                throw Refuse($"the method {callee.Display}", instruction);
+            default:
+                return null;
+        }
+
+        (ModelValue, ModelValue) PopPair()
+        {
+            ModelValue many = PopNumber(state, instruction);
+            return (PopNumber(state, instruction), many);
+        }
+
+        ModelValue Elements(ModelValue array)
+        {
+            ModelValue content = Read(state, array, instruction);
+            if (content.Type.Kind != ModelTypeKind.Array || TypeAt(array, instruction).Kind != CilTypeKind.Array) throw Refuse("an element of something else than an array", instruction);
+            if (content.Type.Element!.IsReference || content.Type.HasReferences) throw Refuse("a new array of objects", instruction);
+            return content;
+        }
+
+        bool CopyElements(ModelValue from, ModelValue start, ModelValue into, ModelValue at, ModelValue many, ref StepPlace? place)
+        {
+            ModelValue source = Elements(from), content = Elements(into);
+            // An int[] can be copied into a long[], and .NET makes longer numbers of them then.
+            if (source.Type != content.Type || !TypeAt(from, instruction).Element!.SameAs(TypeAt(into, instruction).Element!)) throw Refuse("a copy into an array of another type", instruction);
+            // .NET is done with the first array before it looks at the place in the second one. Two numbers that are not negative have a sum below 2 to the 32nd.
+            if (!Fails(_values.Or(IsNegative(many), IsNegative(start)), outside, ref place)) return false;
+            ModelValue tooLong = IsShorter(source, start), negative = IsNegative(at);
+            if (negative != _values.False)
+            {
+                if (place is null) return true;
+                if (!Fails(tooLong, "System.ArgumentException", ref place)) return false;
+                if (place is null) return true;
+                if (!Fails(negative, outside, ref place)) return false;
+                tooLong = _values.False;
+            }
+            if (place is null) return true;
+            if (!Fails(_values.Or(tooLong, IsShorter(content, at)), "System.ArgumentException", ref place)) return false;
+            // Where both are one array, .NET copies as if it had put the elements aside first.
+            if (place is not null) Write(state, into, _values.Copy(source, start, content, at, many), instruction);
+            return true;
+
+            ModelValue IsNegative(ModelValue number)
+            {
+                if (number.Type != ModelType.Bits32) throw Refuse("an index of another size", instruction);
+                return (number.IsLiteral && number.Literal <= int.MaxValue) || number.Operation == ModelOperation.Length ? _values.False : _values.Compare(ModelOperation.SignedLess, number, _values.Literal(32, 0));
+            }
+
+            ModelValue IsShorter(ModelValue array, ModelValue from)
+            {
+                ModelValue end = from.IsLiteral && from.Literal == 0 ? many : _values.Binary(ModelOperation.Add, from, many);
+                return end == _values.Length(array) ? _values.False : _values.Compare(ModelOperation.UnsignedLess, _values.Length(array), end);
+            }
+        }
+    }
+
+    private bool IsDictionary(CilMethod method, CilInstruction instruction)
+    {
+        if (method.IsStatic || method.Context.OfType.Count != 2) return false;
+        try
+        {
+            return CodeTypes.PairOfDictionary(method.Parameters[0].Type) is not null;
+        }
+        catch (NotModeledException problem)
+        {
+            throw Refuse(problem.Construct, instruction);
+        }
+    }
+
+    /// <summary>
+    /// A call of a method of a dictionary. A model has the pairs that were written, in their order. That is exact whatever compares the keys, since a dictionary is what these writes
+    /// have made of an empty one. Null when it is a call of something else.
+    /// </summary>
+    private bool? CallOfDictionary(CilMethod callee, CilInstruction instruction, CodeState state)
+    {
+        if (!IsDictionary(callee, instruction)) return null;
+        if (callee.Name != "set_Item") throw Refuse($"the method {callee.Display}", instruction);
+        CilType type = callee.Parameters[0].Type;
+        (CilType keys, CilType values) = CodeTypes.PairOfDictionary(type)!.Value;
+        ModelValue value = Pop(state, instruction);
+        ModelValue key = Pop(state, instruction);
+        ModelValue dictionary = Peek(state, instruction);
+        ModelType pair = TypeOf(type, instruction).Element!;
+        ModelType kept = pair.Parts[1].Type;
+        if (pair.Parts[0].Type == ModelType.Text) key = Key(key);
+        else key = Narrow(state, key, keys, instruction);
+        value = kept.IsReference ? GiveAway(value, kept, instruction, state) : Narrow(state, value, values, instruction);
+        Pop(state, instruction);
+        ModelValue content = Read(state, dictionary, instruction);
+        if (content.Type != ModelType.ArrayOf(pair) || value.Type != kept) throw Refuse("a value of another type than its place", instruction);
+        Write(state, dictionary, _values.Push(content, _values.Tuple([key, value])!), instruction);
+        return true;
+
+        // Lean has no text with half of a letter.
+        ModelValue Key(ModelValue text) => text.Operation != ModelOperation.Text ? throw Refuse("a key that is no text written in the code", instruction)
+            : IsWellFormed(text.Name!) ? _values.Text(ModelType.Text, text.Name!) : throw Refuse("a key with half of a letter", instruction);
+    }
+
+    private static bool IsWellFormed(string text)
+    {
+        for (int i = 0; i < text.Length; i++)
+        {
+            if (!char.IsSurrogate(text[i])) continue;
+            if (i + 1 == text.Length || !char.IsSurrogatePair(text[i], text[i + 1])) return false;
+            i++;
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// The comparison that .NET has for every type, for a number or a <c>bool</c>: the compiler uses it in <c>Equals</c> of a record, and generic code does. It is that of the type itself.
+    /// </summary>
+    private bool? CallOfComparer(CilMethod callee, CilInstruction instruction, CodeState state)
+    {
+        if (callee.Assembly.Name != "System.Private.CoreLib" || callee.Context.OfType is not [var type] || callee.Assembly.NameOf(callee.DeclaringType) != "System.Collections.Generic.EqualityComparer`1") return null;
+        ModelType compared = TypeOf(type, instruction);
+        if (!compared.IsBits && compared != ModelType.Bool && compared != ModelType.Decimal) throw Refuse($"the method {callee.Display}", instruction);
+        if (callee.Name == "get_Default")
+        {
+            Push(state, _comparer);
+            return true;
+        }
+        if (callee.Name != "Equals" || callee.Signature.ParameterTypes.Length != 2) throw Refuse($"the method {callee.Display}", instruction);
+        ModelValue b = Narrow(state, Pop(state, instruction), type, instruction);
+        ModelValue a = Narrow(state, Pop(state, instruction), type, instruction);
+        if (Pop(state, instruction) != _comparer) throw Refuse("a comparer that is not that of .NET", instruction);
+        Push(state, _values.FromBool(compared == ModelType.Decimal ? Calculate(compared, "eq", instruction, a, b) : _values.Equal(a, b)));
+        return true;
+    }
+
+    private bool MoveNext(CilInstruction instruction, CodeState state, StepPlace? place)
+    {
+        ModelValue at = Pop(state, instruction);
+        ModelValue enumerator = EnumeratorIn(at, instruction, state);
+        if (place is null) return false;
+        if (!IsOpen(enumerator, place)) throw Refuse("a step of an enumerator after its end", instruction);
+        ModelValue next = _values.Part(enumerator, 1);
+        ModelValue isThere = _values.InRange(next, Read(state, enumerator.Arguments[0], instruction));
+        state.Variable(at.Place!.Variable) = EnumeratorAt(enumerator.Arguments[0], _values.Binary(ModelOperation.Add, next, _values.Literal(32, 1)), isThere);
+        Push(state, _values.FromBool(isThere));
+        return true;
+    }
+
+    private bool Current(CilType type, CilInstruction instruction, CodeState state, StepPlace? place)
+    {
+        ModelValue enumerator = EnumeratorIn(Pop(state, instruction), instruction, state);
+        if (place is null) return false;
+        // The number of the element is the one that the last step looked at.
+        if (_values.Part(enumerator, 1) is not { Operation: ModelOperation.Add } next || !IsOpen(enumerator, place)) throw Refuse("the element of an enumerator that may have none", instruction);
+        ModelValue element = _values.Element(Read(state, enumerator.Arguments[0], instruction), next.Arguments[0]);
+        if (element.Type != TypeOf(type, instruction)) throw Refuse("a value of another type than its place", instruction);
+        if (element.Type.CanBeNull) PushElement(state, _values.Address(ListOf(enumerator).Below(new PlaceStep(0, next.Arguments[0]))), instruction);
+        else Push(state, Widen(element, type, instruction));
+        return true;
+    }
+
+    private ModelValue EnumeratorIn(ModelValue at, CilInstruction instruction, CodeState state)
+    {
+        ModelPlace place = PlaceOf(at, instruction);
+        ModelValue? enumerator = place.Path.IsEmpty ? state.Variable(place.Variable) : null;
+        return enumerator?.Type == ModelType.Enumerator ? enumerator : throw Refuse("an enumerator that is not known", instruction);
+    }
+}

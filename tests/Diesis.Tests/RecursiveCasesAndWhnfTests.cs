@@ -384,7 +384,7 @@ public sealed class RecursiveCasesAndWhnfTests
 
         // Force a _projections slot collision with addProjVal while TryProjectPeeledApp reduces the inner target.
         ExprId addT = f.Apps(f.C("MyAdd"), t);
-        for (uint fresh = 200; ((uint)a.Count & 4095) != (addProjVal.Value & 4095); fresh++)
+        for (uint fresh = 200; ((uint)a.End & 4095) != (addProjVal.Value & 4095); fresh++)
             a.BVar(fresh);
         ExprId collideId = f.Lam(addT, a.BVar(0));
         Assert.Equal(addProjVal.Value & 4095, collideId.Value & 4095);

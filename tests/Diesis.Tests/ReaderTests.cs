@@ -6,6 +6,7 @@ using System.IO;
 using System.Text;
 using Diesis.Load;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -13,6 +14,10 @@ public sealed class ReaderTests
 {
     internal const string Header =
         """{"meta":{"exporter":{"name":"lean4export","version":"3.1.0"},"format":{"version":"3.1.0"},"lean":{"githash":"abc","version":"4.33.0-rc1"}}}""";
+
+    /// <summary>The header of the format in which an inductive type states what it allows.</summary>
+    internal const string Header32 =
+        """{"meta":{"exporter":{"name":"lean4export","version":"3.2.0"},"format":{"version":"3.2.0"},"lean":{"githash":"abc","version":"4.38.0-rc1"}}}""";
 
     internal static ExportFile Read(params string[] lines)
     {
@@ -88,18 +93,18 @@ public sealed class ReaderTests
             """{"ie":9,"strVal":"hi"}""");
 
         ExprArena a = f.Exprs;
-        Assert.Equal(ExprKind.Sort, a.Kind(new ExprId(0)));
-        Assert.Equal(ExprKind.Const, a.Kind(new ExprId(1)));
-        Assert.Equal(ExprKind.BVar, a.Kind(new ExprId(2)));
-        Assert.Equal(ExprKind.App, a.Kind(new ExprId(3)));
-        Assert.Equal(ExprKind.Lam, a.Kind(new ExprId(4)));
-        Assert.Equal(ExprKind.ForallE, a.Kind(new ExprId(5)));
-        Assert.Equal(BinderInfo.Implicit, a.Binder(new ExprId(5)));
-        Assert.Equal(ExprKind.LetE, a.Kind(new ExprId(6)));
-        Assert.Equal(ExprKind.Proj, a.Kind(new ExprId(7)));
-        Assert.Equal(ExprKind.Lit, a.Kind(new ExprId(8)));
-        Assert.Equal(123ul, a.Literal(new ExprId(8)).Small);
-        Assert.Equal("hi", a.Literal(new ExprId(9)).Str);
+        Assert.Equal(ExprKind.Sort, a.Kind(Nth(0)));
+        Assert.Equal(ExprKind.Const, a.Kind(Nth(1)));
+        Assert.Equal(ExprKind.BVar, a.Kind(Nth(2)));
+        Assert.Equal(ExprKind.App, a.Kind(Nth(3)));
+        Assert.Equal(ExprKind.Lam, a.Kind(Nth(4)));
+        Assert.Equal(ExprKind.ForallE, a.Kind(Nth(5)));
+        Assert.Equal(BinderInfo.Implicit, a.Binder(Nth(5)));
+        Assert.Equal(ExprKind.LetE, a.Kind(Nth(6)));
+        Assert.Equal(ExprKind.Proj, a.Kind(Nth(7)));
+        Assert.Equal(ExprKind.Lit, a.Kind(Nth(8)));
+        Assert.Equal(123ul, a.Literal(Nth(8)).Small);
+        Assert.Equal("hi", a.Literal(Nth(9)).Str);
     }
 
     [Fact]
@@ -114,11 +119,11 @@ public sealed class ReaderTests
             """{"app":{"arg":3,"fn":2},"ie":4}""");
 
         ExprArena a = f.Exprs;
-        ExprId expected = new(2);
-        Assert.Equal(new ExprId(0), a.AppFn(expected));
-        Assert.Equal(new ExprId(1), a.AppArg(expected));
-        Assert.Equal(expected, a.AppFn(new ExprId(3)));
-        Assert.Equal(expected, a.AppArg(new ExprId(3)));
+        ExprId expected = Nth(2);
+        Assert.Equal(Nth(0), a.AppFn(expected));
+        Assert.Equal(Nth(1), a.AppArg(expected));
+        Assert.Equal(expected, a.AppFn(Nth(3)));
+        Assert.Equal(expected, a.AppArg(Nth(3)));
     }
 
     [Theory]
@@ -170,8 +175,8 @@ public sealed class ReaderTests
     public void White_space_after_a_complete_record_is_accepted()
     {
         ExportFile f = Read(Header + " ", """{"ie":0,"sort":0}  """, "{\"ie\":1,\"bvar\":0}\t\r");
-        Assert.Equal(ExprKind.Sort, f.Exprs.Kind(new ExprId(0)));
-        Assert.Equal(ExprKind.BVar, f.Exprs.Kind(new ExprId(1)));
+        Assert.Equal(ExprKind.Sort, f.Exprs.Kind(Nth(0)));
+        Assert.Equal(ExprKind.BVar, f.Exprs.Kind(Nth(1)));
     }
 
     [Fact]
@@ -181,7 +186,7 @@ public sealed class ReaderTests
         string huge = System.Numerics.BigInteger.Pow(2, 300).ToString();
         ExportFile f = Read(Header, $$"""{"ie":0,"natVal":"{{huge}}"}""");
 
-        LiteralValue lit = f.Exprs.Literal(new ExprId(0));
+        LiteralValue lit = f.Exprs.Literal(Nth(0));
         Assert.True(lit.IsBig);
         Assert.Equal(System.Numerics.BigInteger.Parse(huge), lit.AsBigInteger());
     }
@@ -196,8 +201,8 @@ public sealed class ReaderTests
             """{"ie":0,"const":{"name":1,"us":[]}}""",
             """{"ie":1,"mdata":{"data":{"foo":"bar"},"expr":0}}""");
 
-        Assert.Equal(new ExprId(0), f.Exprs.Const(new NameId(1), ReadOnlySpan<LevelId>.Empty));
-        Assert.Equal(ExprKind.Const, f.Exprs.Kind(new ExprId(0)));
+        Assert.Equal(Nth(0), f.Exprs.Const(new NameId(1), ReadOnlySpan<LevelId>.Empty));
+        Assert.Equal(ExprKind.Const, f.Exprs.Kind(Nth(0)));
     }
 
     /// <summary>
@@ -219,9 +224,9 @@ public sealed class ReaderTests
             """{"ie":3,"app":{"fn":1,"arg":2}}""");
 
         ExprArena a = f.Exprs;
-        Assert.Equal("Nat.succ", f.Names.Format(a.ConstName(new ExprId(1))));
-        Assert.Equal(a.App(new ExprId(1), new ExprId(0)), new ExprId(2));
-        Assert.Equal(a.App(new ExprId(1), new ExprId(2)), new ExprId(3));
+        Assert.Equal("Nat.succ", f.Names.Format(a.ConstName(Nth(1))));
+        Assert.Equal(a.App(Nth(1), Nth(0)), Nth(2));
+        Assert.Equal(a.App(Nth(1), Nth(2)), Nth(3));
     }
 
     [Fact]

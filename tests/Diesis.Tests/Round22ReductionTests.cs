@@ -6,6 +6,7 @@ using System.IO;
 using System.Text;
 using Diesis.Load;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -439,9 +440,9 @@ public sealed class Round22ReductionTests
         // Spot-check support masks and node fields across the entire run (including carries & overflow).
         for (uint e = 0; e < (uint)id; e++)
         {
-            var eid = new ExprId(e);
+            var eid = Nth(e);
             ExprKind kind = seqFast.Exprs.Kind(eid);
-            Assert.Equal(seqFast.Exprs.UsesBVar0(eid), (seqFast.Exprs.SupportMask(eid) & (1u | ExprArena.SupportWideBit)) != 0);
+            Assert.Equal(seqFast.Exprs.UsesBVar0(eid), (seqFast.Exprs[eid].Reads & (1 | Node.Far)) != 0);
             if (kind == ExprKind.App)
             {
                 ExprId fn = seqFast.Exprs.AppFn(eid);

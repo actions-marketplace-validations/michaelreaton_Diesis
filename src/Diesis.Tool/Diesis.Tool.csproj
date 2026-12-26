@@ -1,0 +1,51 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    One command for all supported versions of Lean. It holds no kernel. The kernels are the builds of
+    src/Diesis.Cli for each version, unchanged, in kernels/VERSION beside this program, and it starts
+    the one that a file or project asks for. scripts/pack-nuget.sh builds them and makes the package.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>Diesis.Tool</RootNamespace>
+    <AssemblyName>Diesis.Tool</AssemblyName>
+    <IsPackable>true</IsPackable>
+    <PackAsTool>true</PackAsTool>
+    <Version>2.0.0</Version>
+    <PackageId>Diesis</PackageId>
+    <ToolCommandName>diesis</ToolCommandName>
+    <Authors>Diesis contributors</Authors>
+    <Description>Check a Lean project, or an export of one, with an independent proof kernel written in C#. Run diesis in the project's folder. One tool for Lean 4.35.0 to 4.38.0-rc1. A .NET 11 command-line tool.</Description>
+    <PackageTags>Lean;Lean4;Mathlib;lean4export;proof-checker;proof-verification;theorem-proving;formal-verification;axioms;dotnet-tool;CI;AI-agents</PackageTags>
+    <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <RepositoryType>git</RepositoryType>
+    <RepositoryUrl>https://github.com/michaelreaton/Diesis</RepositoryUrl>
+    <PackageProjectUrl>$(RepositoryUrl)</PackageProjectUrl>
+    <!-- The settings of the runtime come from the program that is started, so they are those of src/Diesis.Cli. -->
+    <ServerGarbageCollection>true</ServerGarbageCollection>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <GarbageCollectionAdaptationMode>0</GarbageCollectionAdaptationMode>
+    <TieredPGO>false</TieredPGO>
+    <KernelProgram Condition="'$(KernelProgram)' == ''">diesis</KernelProgram>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <AssemblyMetadata Include="KernelProgram" Value="$(KernelProgram)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <RuntimeHostConfigurationOption Include="System.GC.Gen0MaxBudget" Value="67108864" />
+    <RuntimeHostConfigurationOption Include="System.GC.HeapCount" Value="8" />
+    <RuntimeHostConfigurationOption Include="System.Runtime.TieredCompilation.CallCountingDelayMs" Value="0" />
+    <RuntimeHostConfigurationOption Include="System.Runtime.TieredCompilation.CallCountThreshold" Value="4096" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="../Diesis.Cli/Project/LeanProject.cs" Link="LeanProject.cs" />
+    <None Include="../../docs/nuget.md" Pack="true" PackagePath="README.md" />
+    <None Include="../../NOTICE" Pack="true" PackagePath="/" />
+    <None Condition="'$(KernelsFolder)' != ''" Include="$(KernelsFolder)/**" Pack="true" PackagePath="tools/$(TargetFramework)/any/kernels/%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+
+</Project>

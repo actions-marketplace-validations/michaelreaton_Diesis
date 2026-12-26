@@ -9,8 +9,8 @@ namespace Diesis;
 
 public sealed partial class TypeChecker
 {
-    private readonly Dictionary<int, ConstructorMeta> _ctorMeta = [];
-    private readonly Dictionary<int, RecursorMeta> _recMeta = [];
+    private readonly RecordsByName<ConstructorMeta> _ctorMeta;
+    private readonly RecordsByName<RecursorMeta> _recMeta;
     private const int MetaPageShift = 6;
     private const int MetaPageSize = 1 << MetaPageShift;
     private const uint MetaPageMask = MetaPageSize - 1u;
@@ -34,6 +34,12 @@ public sealed partial class TypeChecker
     {
         int raw = name.Value;
         _ctorMeta[raw] = meta;
+        if (_branchOf is not null)
+        {
+            if (raw >> MetaPageShift is var own && (uint)own < (uint)_ctorPages.Length)
+                OwnPage(ref _ctorPages, _branchOf._ctorPages, own)[raw & (int)MetaPageMask] = meta;
+            return;
+        }
         int curCapacity = _ctorPages.Length << MetaPageShift;
         if (DenseTableTakes(raw, curCapacity))
         {
@@ -45,7 +51,7 @@ public sealed partial class TypeChecker
                 while (nextPages <= page) nextPages <<= 1;
                 Array.Resize(ref _ctorPages, nextPages);
                 int after = nextPages << MetaPageShift;
-                foreach (KeyValuePair<int, ConstructorMeta> entry in _ctorMeta)
+                foreach (KeyValuePair<int, ConstructorMeta> entry in _ctorMeta.Own)
                 {
                     if (entry.Key >= before && entry.Key < after)
                     {
@@ -62,6 +68,12 @@ public sealed partial class TypeChecker
     {
         int raw = name.Value;
         _recMeta[raw] = meta;
+        if (_branchOf is not null)
+        {
+            if (raw >> MetaPageShift is var own && (uint)own < (uint)_recPages.Length)
+                OwnPage(ref _recPages, _branchOf._recPages, own)[raw & (int)MetaPageMask] = meta;
+            return;
+        }
         int curCapacity = _recPages.Length << MetaPageShift;
         if (DenseTableTakes(raw, curCapacity))
         {
@@ -73,7 +85,7 @@ public sealed partial class TypeChecker
                 while (nextPages <= page) nextPages <<= 1;
                 Array.Resize(ref _recPages, nextPages);
                 int after = nextPages << MetaPageShift;
-                foreach (KeyValuePair<int, RecursorMeta> entry in _recMeta)
+                foreach (KeyValuePair<int, RecursorMeta> entry in _recMeta.Own)
                 {
                     if (entry.Key >= before && entry.Key < after)
                     {
@@ -84,6 +96,16 @@ public sealed partial class TypeChecker
             }
             (_recPages[page] ??= new RecursorMeta?[MetaPageSize])[raw & (int)MetaPageMask] = meta;
         }
+    }
+
+    // The constructor where two reads find it, else null, also for one kept elsewhere.
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal ConstructorMeta? FindConstructorAtOnce(NameId n)
+    {
+        uint u = (uint)n.Value;
+        uint page = u >> MetaPageShift;
+        ConstructorMeta?[]?[] pages = _ctorPages;
+        return page < (uint)pages.Length && pages[page] is { } bucket ? bucket[u & MetaPageMask] : null;
     }
 
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
@@ -1060,6 +1082,7 @@ public sealed partial class TypeChecker
     public InductiveAdmission OpenAdmission()
     {
         if (_runIdle) EndRun();
+        _env.NoteOpenAdmission();
         _openAdmissions++;
         return new InductiveAdmission(this, _admitted.Count);
     }
@@ -1067,6 +1090,7 @@ public sealed partial class TypeChecker
     internal void CloseAdmission(int mark, bool committed)
     {
         _openAdmissions--;
+        _env.NoteClosedAdmission();
         if (!committed) Withdraw(mark);
         if (_openAdmissions == 0) _admitted.Clear();
     }
@@ -1100,6 +1124,18 @@ public sealed partial class TypeChecker
         InvalidateEnvironmentCaches();
     }
 
+    /// <summary>
+    /// Notes a recursor into data for a proposition with constructors, unless it is one that
+    /// gives the same for equal proofs. With the flags of Lean 4.38 there is no other. Earlier
+    /// versions grant them, and there each comparison follows the switch alone.
+    /// </summary>
+    private void NoteElimination(InductiveDecl decl, bool largeElim, LevelId level, bool withoutFields)
+    {
+        if (!LeanProfile.Renovated || decl.Features is not null || !largeElim || decl.Ctors.Length == 0 || IsNeverZero(level)) return;
+        bool kLike = withoutFields && _lv.IsZero(_lv.Normalize(level, _levelStep));
+        if (!kLike) _env.NoteLookIntoProofs();
+    }
+
     /// <summary>Withdraws every constant admitted since <paramref name="mark"/>, with what is kept about it.</summary>
     private void Withdraw(int mark)
     {
@@ -1111,12 +1147,13 @@ public sealed partial class TypeChecker
             int slot = (int)(u & MetaPageMask);
             _env.Withdraw(name);
             _ctorMeta.Remove(name.Value);
-            if (page < (uint)_ctorPages.Length && _ctorPages[page] is { } cp) cp[slot] = null;
+            // Nothing is written where nothing is: on a branch that page is the base's.
+            if (page < (uint)_ctorPages.Length && _ctorPages[page] is { } cp && cp[slot] is not null) cp[slot] = null;
             _recMeta.Remove(name.Value);
-            if (page < (uint)_recPages.Length && _recPages[page] is { } rp) rp[slot] = null;
+            if (page < (uint)_recPages.Length && _recPages[page] is { } rp && rp[slot] is not null) rp[slot] = null;
             _inductives.Remove(name.Value);
             _structures.Remove(name.Value);
-            if (page < (uint)_structPages.Length && _structPages[page] is { } sp) sp[slot] = default;
+            if (page < (uint)_structPages.Length && _structPages[page] is { } sp && sp[slot].Flags != 0) sp[slot] = default;
             ForgetBuiltin(name);
         }
 
@@ -1126,6 +1163,7 @@ public sealed partial class TypeChecker
         // that every registered constant under it was scheduled then. A name withdrawn here
         // can be registered again, under a term walked while it was something else.
         if (_coneWalked is not null) Array.Clear(_coneWalked);
+        _coneWalkedInBranch?.Clear();
 
         // Every memo may hold an answer that relied on a withdrawn constant, the ones kept from
         // one declaration to the next included: they rest on the environment only growing, and
@@ -1666,7 +1704,7 @@ public sealed partial class TypeChecker
     }
 
     /// <summary>What the kernel keeps about an inductive type it has admitted.</summary>
-    private readonly Dictionary<int, InductiveMeta> _inductives = [];
+    private readonly RecordsByName<InductiveMeta> _inductives;
 
     public InductiveMeta? FindInductive(NameId n)
         => _inductives.TryGetValue(n.Value, out InductiveMeta? m) ? m : null;
@@ -3332,6 +3370,7 @@ public sealed partial class TypeChecker
                 if (!isAnIndex) { largeElim = false; break; }
             }
         }
+        NoteElimination(decl, largeElim, indLevel, nCtors == 1 && rawCtorFields[0].Count == 0);
 
         NameId motiveUniverse = largeElim ? MotiveUniverseName() : NameId.None;
         LevelId motiveLevel = largeElim ? _lv.Param(motiveUniverse) : LevelArena.Zero;
@@ -3826,6 +3865,7 @@ public sealed partial class TypeChecker
         ValidateFeatures(decl, indLevel, isRec, false, ctorFieldBinders.Count == 1 && ctorFieldBinders[0].Count == 0);
         bool largeElim = decl.Features?.LargeElim
             ?? (IsNeverZero(indLevel) || IsSubsingleton(decl, ctorFieldBinders, ctorIndexArgs));
+        NoteElimination(decl, largeElim, indLevel, ctorFieldBinders.Count == 1 && ctorFieldBinders[0].Count == 0);
         NameId motiveUniverse = largeElim ? MotiveUniverseName() : NameId.None;
         LevelId motiveLevel = largeElim ? _lv.Param(motiveUniverse) : LevelArena.Zero;
 

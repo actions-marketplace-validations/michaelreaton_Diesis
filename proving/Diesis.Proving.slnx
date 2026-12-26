@@ -1,0 +1,7 @@
+<Solution>
+  <Project Path="Diesis.Proving/Diesis.Proving.csproj" />
+  <Project Path="Diesis.Proving.Tests/Diesis.Proving.Tests.csproj" />
+  <Project Path="example/Shop/Shop.csproj" />
+  <Project Path="example/Shop.Tests/Shop.Tests.csproj" />
+  <Project Path="kernel/Kernel.Tests.csproj" />
+</Solution>

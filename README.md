@@ -2,6 +2,15 @@
 
 *QED, PDQ.*
 
+**Prove your C# code right for every input.** A test tries some inputs. A proof is about all of them, and
+`dotnet test` checks it against the compiled method it has loaded. This one rounds to five cents, and its old test tried two
+billion amounts and passed. Diesis finds an amount for which it is wrong, and proves it right for every amount from -2,147,483,645 on:
+
+![A C# method that rounds to five cents. Its test tries two billion amounts and passes. Diesis answers that it is wrong for int.MinValue, and proves it right for every amount from -2147483645 on.](docs/demo-csharp.svg)
+
+This is the output of a real run ([script](proving/scripts/record-demo.py)).
+[See how, and what such a proof does not say](#is-your-c-method-right-for-every-input).
+
 **Your AI wrote a proof. Is it real?** Lean built it without an error, but that is the word of one
 program, and a build does not mention an axiom that slipped in three files away. Diesis is a second,
 independent proof checker for [Lean 4](https://lean-lang.org/). It checks every step again and names
@@ -19,26 +28,87 @@ the same type of machine, from runs on different days:
 This is the output of a real run on an example made for this page
 ([script](scripts/record-demo.py)). Lean shows the axiom too, if you ask it with `#print axioms`.
 
+## Is your C# method right for every input?
+
+A test looks at some inputs. Diesis can now answer for all of them. It reads your *compiled* C#, looks for a value that breaks what your test claims, and if there is none, tries to prove the claim in Lean. This
+test had tried two billion amounts, and was green. Nobody had thought of `int.MinValue`:
+
+```console
+$ diesis --propose Cash.Tests.dll Cash.Tests.RoundingTests.IsNearest --out Cash.Tests/Proofs
+For every int cents: RoundingTests.IsNearest(cents) returns true.
+  NO: RoundingTests.IsNearest(int.MinValue) returns false
+$ diesis --propose Cash.Tests.dll Cash.Tests.RoundingTests.IsNearest --given "-2147483645 <= cents" --out Cash.Tests/Proofs
+  PROVED after 3.9 s: IsNearest_holds in Cash.Tests/Proofs/IsNearest_holds.lean
+```
+
+`diesis --prove Cash.Tests/Proofs` then prints a test to paste. In every `dotnet test` it checks the proof, and compares it with the method that is loaded. When somebody changes the method, the proof no longer counts:
+the old test runs, with a warning, and on a build server the test fails until the new code is proved. Whoever runs the tests needs no Lean.
+**[Your first proof](proving/docs/first-proof.md)** is this example, step by step.
+
+**Diesis uses this on itself.** Four of the kernel's own calculations, such as the keys under which it remembers answers, are [proved for every input](proving/kernel/README.md), and every test run compares
+these proofs with the compiled kernel. Lean's own kernel checks them too, so Diesis is not its own judge. This is about four small calculations, and not Diesis as a whole.
+
+**What such a proof says, and what not.**
+
+- It covers the claim as it is written, about the compiled code of this method and what it calls. Whether the claim is what you mean, only you can say.
+- The translation from compiled code to Lean is ours. It is [tested and not proved](proving/docs/compiled-code.md#what-you-trust).
+- It does not look at the lines around the call. Keep [a cheap test](proving/docs/compiled-code.md#how-it-works) of these. In a trial on a real program the first proofs missed planted faults there, and with such a test they missed none that the old tests had found.
+- It is for calculations: whole numbers, arrays, lists, loops, and objects of your own. Most methods of a large program have no model: nothing with texts, files, dates that are made or threads, and of `double`
+  only which calculations are made, not how near the result is. Diesis then says so by name, and the test stays a test.
+- By itself Diesis proves claims about arithmetic and bits, and [some about loops](proving/docs/compiled-code.md#from-an-old-test-to-a-proof-with-one-command), such as that a calculation never looks ahead in its input. For other loops,
+  you or an AI agent have to write the proof. A short test runs faster than any proof.
+
 ## Try it
 
 You need the [.NET 11 SDK](https://dotnet.microsoft.com/download) and a Lean project that is built. For
 Lean 4.37.1:
 
 ```sh
-dotnet tool install --global Diesis.Lean.4.37.1
-lake env leanexport MyProject -- my_theorem > proof.ndjson
-diesis-4.37.1 --check-export proof.ndjson --target my_theorem --allow-axioms propext,Quot.sound,Classical.choice
+dotnet tool install --global Diesis
+cd MyProject
+diesis
 ```
 
-Those three axioms are Lean's standard ones. The last line of the output is the verdict. `leanexport` comes
-with Lean. The [other tools](#install-the-command-line-tool) are for Lean 4.35.0, 4.36.0, 4.37.0 and 4.38.0-rc1.
+```text
+PASS  4 theorems in Demo, Demo.Basic and Demo.Thms: two kernels checked them and all they rest on, 2,296 declarations. Only Lean's own axioms: Classical.choice, Quot.sound, propext.
+```
+
+That is all. Diesis reads what Lean compiled, checks every theorem of the project with everything it rests on, and refuses
+to say PASS when a file was edited after the build or a proof is unfinished
+([more](#check-the-project-you-are-in)). It has a kernel for each of Lean 4.35.0, 4.36.0, 4.37.0, 4.37.1 and
+4.38.0-rc1 and takes the one your project uses.
+
+You can also give it an export, which `leanexport` writes and any other checker can read too:
+
+```sh
+lake env leanexport MyProject -- my_theorem > proof.ndjson
+diesis --check-export proof.ndjson --target my_theorem --allow-axioms propext,Quot.sound,Classical.choice
+```
+
+Those three axioms are Lean's standard ones. The last line of the output is the verdict.
+
+## Give it to an AI agent
+
+`diesis mcp` is a small server through which an agent such as Claude Code can ask for a second check of its proofs:
+
+```sh
+claude mcp add diesis -- diesis mcp /path/to/MyProject
+```
+
+It has three tools. `check` checks the project, as above. `try` checks one file beside the project. What the project takes from its packages and
+from Lean is checked once and kept while the server runs. `check` asks one kernel, and the second one too if the call says `second=10s`.
+`about` says what a theorem states, which axioms it rests on and, if it is not proved, which open proofs below it are missing.
+It reads compiled modules in that folder, starts no program and uses no network.
+
+Once, when a proof is done, is enough: while the agent works, `lake build` answers sooner. We have not found that agents
+solve more with it. In a small trial of ours they solved the same tasks with and without it, and took longer with it.
 
 ## Check every pull request
 
 ```yaml
     steps:
       - uses: actions/checkout@v7
-      - uses: michaelreaton/Diesis@v1.7.4
+      - uses: michaelreaton/Diesis@v2.0.0
 ```
 
 This builds your project on GitHub and checks all of its proofs. A wrong proof, a `sorry` or a new axiom fails
@@ -58,16 +128,22 @@ It tells you:
 It does not tell you:
 
 - whether the statement says what you meant. A person has to read it
-- whether the export is what the source says. Lean writes the export, and Diesis reads no `.lean` or `.olean` files
+- whether what Lean compiled is what the source says. In a project folder Diesis compares the files with Lake's record of the
+  build, which finds a build that is out of date and not one that somebody forged. An export has no such record
 - anything about `unsafe` or `partial` code, which no proof can use
 
 Most of the code was [written by AI assistants](#how-this-was-written), and nobody who had written a proof
 kernel before has audited it. The [known gaps](#known-gaps) are listed. Use it beside Lean's kernel, not in its place.
 
+One of its shortcuts is [proved safe in Lean](proofs/reuse/README.md), in a model of Lean's rules. That covers the
+rule, not the code, and Diesis as a whole is not proved correct.
+
 ## What else it can do
 
 | Question | Command |
 |---|---|
+| Is my C# method right for every input? | [`--propose`](#is-your-c-method-right-for-every-input) |
+| Does everything in this project hold? | [`diesis`](#check-the-project-you-are-in) |
 | Do my theorems still mean the same after a change? | [`--compare`](#compare-two-versions-of-a-library) |
 | What has to be checked again after an edit? | [`--changed`](#check-again-after-an-edit) |
 | Which unfinished proof should I finish first? | [`--why`](#find-out-which-proof-to-finish-first) |
@@ -78,18 +154,15 @@ kernel before has audited it. The [known gaps](#known-gaps) are listed. Use it b
 
 ## Install the command-line tool
 
-With the .NET 11 SDK, install the tool matching your Lean version from NuGet.
+With the .NET 11 SDK, one tool from NuGet has the kernels for Lean 4.35.0, 4.36.0, 4.37.0, 4.37.1 and 4.38.0-rc1.
 
 ```sh
-dotnet tool install --global Diesis             # Lean 4.36.0 and 4.35.0
-dotnet tool install --global Diesis.Lean.4.37.0 # Lean 4.37.0
-dotnet tool install --global Diesis.Lean.4.37.1 # Lean 4.37.1
-dotnet tool install --global Diesis.Lean.4.38.0-rc1 # Lean 4.38.0-rc1
+dotnet tool install --global Diesis
 ```
 
-The commands are `diesis`, `diesis-4.37.0`, `diesis-4.37.1` and
-`diesis-4.38.0-rc1` respectively. They can coexist. See the
-[tool guide](docs/nuget.md) for updates and a first check.
+`diesis` takes the kernel that the project or the export asks for. `--lean 4.37.1` says which one to take, whatever the file
+says. Use it for exports from others, so that a file does not choose the rules it is checked by. The tools with one kernel, `Diesis.Lean.4.37.0` and
+so on, are still there. See the [tool guide](docs/nuget.md) for updates and a first check.
 
 ## Use it from a .NET program
 
@@ -99,6 +172,9 @@ and returns accepted, rejected or declined, the reason, and the axioms each theo
 ```csharp
 CheckResult result = ProofChecker.Check("proof.ndjson", new CheckOptions { Names = ["my_theorem"] });
 ```
+
+A `ProofSession` checks a library once and then answers question after question on top of it, in
+milliseconds each, for programs that try many proofs.
 
 There is one package per Lean version, as with the tools. The [library guide](docs/library.md)
 shows what to check besides the verdict. It also covers memory: a large proof can end the
@@ -157,12 +233,14 @@ same kernel rules. For **Lean 4.37.1**, use
 `dotnet build src/Diesis.Cli -c Release -p:LeanVersion=4.37.1` and run
 `dotnet artifacts/lean-4.37.1/bin/Diesis.Cli/release/diesis.dll --check-export <file.ndjson>`.
 Use `4.37.0` or `4.38.0-rc1` in both places for the other profiles.
-Add `-p:DiesisV5=true` to the build and test commands to match the
-kernel used in the 1.2.x NuGet tools and the Arena build.
+These builds have the kernel of the NuGet tools and of the Arena.
 Each build has fixed kernel rules.
 Use the matching toolchain's bundled `leanexport`. Unknown or mismatched toolchains
 are declined, with explicit exceptions for historical Arena inputs in the default build.
 See [Lean versions and releases](docs/lean-versions.md) for exact pins and checks.
+
+A file that a [second kernel](docs/second.md) can finish in 10 seconds is checked twice: by the fast kernel, and by this one, which shares no code with it. Only what both
+say is a verdict. A line `SECOND` in the output says whether that happened. `--second 60s` gives it more time and `--second all` as much as it needs.
 
 Lean 4.38.0-rc1 uses `lean4export` format 3.2.0. Earlier profiles use 3.1.0. When the check runs to its end, the last line of
 output is `VERDICT accepted`, `rejected` or `declined` (or, for the additional checks below, `refused`), and the
@@ -173,7 +251,7 @@ exit code follows the Lean Kernel Arena's convention. Every other outcome has a 
 |---|---|
 | 0 | Accepted: every declaration was checked. |
 | 1 | Rejected: the kernel found a declaration ill-typed, or the file is not a well-formed export (bad JSON, a record cut short). |
-| 2 | Declined: no verdict. A declaration ran into a limit the caller set or the stack (see below), or the file is not in a format this checker reads (unknown format version, no header), or it has more distinct terms than the term table holds (2^30 − 1). |
+| 2 | Declined: no verdict. The two kernels of Diesis contradict each other ([the second kernel](docs/second.md)), or a declaration ran into a limit the caller set or the stack (see below), or the file is not in a format this checker reads (unknown format version, no header), or it has more distinct terms than the term table holds (2^30 − 1). |
 | 3 | Refused: only with gate options, `--compare`, `--why` or `--seal` (below). The kernel accepted every declaration. A target broke the policy or is missing, a theorem lost its meaning, the manifest or old export cannot be used, or an opacity trial failed or could not finish. |
 | 64 | The command line was not understood. |
 | 66 | The input file could not be opened or read. |
@@ -184,6 +262,22 @@ Use `--memory-limit BYTES` after the export path to request a positive process m
 ceiling. If `DIESIS_MEMORY_LIMIT_BYTES` is also set, the tighter limit applies. Checking
 then uses one worker. Sampling can overshoot the requested value. Use an external
 memory and time limit where strict containment is required.
+
+### Check the project you are in
+
+`diesis` without a file name checks the Lean project of the current folder. Build it first. There is nothing to export.
+
+```sh
+diesis                      # all theorems of the project
+diesis MyProject.Sorting    # one module and those below it, or a .lean file
+diesis --json -             # the same facts for a program
+```
+
+One line says PASS. Otherwise the finding comes first, with file and line, and the next step last. A `sorry` two lemmas down, an axiom,
+a source file edited after the build, a theorem Lean had left out because of an error: each is named, and none of them passes. A theorem that means something else
+than at the last PASS is named, and so is one that says nothing because its hypotheses contradict each other. The exit status
+is 0 for PASS, 1 for a proof the kernel rejects, 2 for no verdict and 3 for a project that is not proved or not built.
+[Section 16 of the design](docs/design.md#16-a-project-folder-without-an-export) lists what is compared and what is not.
 
 ### Gate options
 
@@ -543,8 +637,8 @@ checking their types. It reported zero failures and zero budget declines.
 The [experiment log](docs/experiment-log.md#round-23-on-the-arena) compares
 the 1.2.0 run with the estimate from the first 100,000 declarations.
 
-For 1.7.4, the default Release build passed 6,570 tests. The V5 build for
-Lean 4.38.0-rc1 passed 8,450 tests. Both runs used .NET SDK 11.0.100 on Linux.
+For 2.0.0, the builds for Lean 4.36.0, 4.37.0 and 4.37.1 passed 10,453 tests each, and the build for
+4.38.0-rc1 passed 10,493, with .NET SDK 11.0.100 on Linux.
 
 The [earlier results](docs/results.md) on Lean 4.36.0 cover eight libraries, with times and memory on
 one thread and on eight, and how they moved from build to build.
@@ -677,7 +771,7 @@ has not had an independent review.
   records in file order.
 - Windows and macOS: the code is portable and CI is configured for all three systems, but the
   results above are from Linux only.
-- `.olean` files are not read. In the library package only the types of the
+- `.olean` files are read for a project folder only, and only those of the supported Lean versions. In the library package only the types of the
   `Diesis.Kernel` namespace are an interface. The other assemblies change without notice.
 
 ## Relation to other checkers
@@ -690,7 +784,7 @@ has not had an independent review.
   4.36 toolchain. See the [historical results](docs/results.md#historical-results-on-lean-4360).
 - **[Tenet](https://github.com/keithadler/tenet)** is another independent C# kernel
   in the [Lean 4.36 comparison](docs/results.md#historical-results-on-lean-4360). It can also check compiled
-  `.olean` files directly. Diesis requires an export. The kernels share no code.
+  `.olean` files directly. The kernels share no code.
 
 ### Other C# projects for Lean
 
@@ -737,6 +831,7 @@ accordingly: the measurements above are the evidence there is.
 | [docs/changes.md](docs/changes.md) | What changed in each release |
 | [docs/dotnet-gate.md](docs/dotnet-gate.md) | Checking a .NET method's Lean certificate with the gate: what is shown, what is trusted |
 | [examples/dotnet-gate](examples/dotnet-gate) | The re-runnable demonstration behind it |
+| [proofs/reuse](proofs/reuse/README.md) | A proof in Lean that one shortcut of the kernel is safe in a model, and what that leaves out |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Build rules and conventions |
 
 ## Licence

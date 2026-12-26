@@ -9,6 +9,7 @@ using System.Linq;
 using System.Text;
 using Diesis.Load;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -23,8 +24,7 @@ public sealed class ReaderDirectRecordTests
 {
     private const string Header = ReaderTests.Header;
 
-    private const string Header32 =
-        """{"meta":{"exporter":{"name":"lean4export","version":"3.2.0"},"format":{"version":"3.2.0"},"lean":{"githash":"abc","version":"4.38.0-rc1"}}}""";
+    private const string Header32 = ReaderTests.Header32;
 
     // ---- the reading paths -------------------------------------------------
 
@@ -116,24 +116,24 @@ public sealed class ReaderDirectRecordTests
         ExprArena x = f.Exprs;
         for (uint i = 0; i < (uint)x.Count; i++)
         {
-            var e = new ExprId(i);
+            var e = Nth(i);
             b.Append($"expr {i} {x.Kind(e)} ");
             switch (x.Kind(e))
             {
-                case ExprKind.App: b.Append($"{x.AppFn(e).Value} {x.AppArg(e).Value}"); break;
+                case ExprKind.App: b.Append($"{ExprArena.IndexOf(x.AppFn(e))} {ExprArena.IndexOf(x.AppArg(e))}"); break;
                 case ExprKind.Lam:
                 case ExprKind.ForallE:
-                    b.Append($"{x.Binder(e)} {x.BinderName(e).Value} {x.BindingDomain(e).Value} {x.BindingBody(e).Value}");
+                    b.Append($"{x.Binder(e)} {x.BinderName(e).Value} {ExprArena.IndexOf(x.BindingDomain(e))} {ExprArena.IndexOf(x.BindingBody(e))}");
                     break;
                 case ExprKind.LetE:
-                    b.Append($"{x.BinderName(e).Value} {x.LetType(e).Value} {x.LetValue(e).Value} {x.LetBody(e).Value}");
+                    b.Append($"{x.BinderName(e).Value} {ExprArena.IndexOf(x.LetType(e))} {ExprArena.IndexOf(x.LetValue(e))} {ExprArena.IndexOf(x.LetBody(e))}");
                     break;
                 case ExprKind.Const:
                     b.Append($"{x.ConstName(e).Value} [{string.Join(",", x.ConstLevels(e).ToArray().Select(l => l.Value))}]");
                     break;
                 case ExprKind.Sort: b.Append(x.SortLevel(e).Value); break;
                 case ExprKind.BVar: b.Append(x.BVarIndex(e)); break;
-                case ExprKind.Proj: b.Append($"{x.ProjStruct(e).Value} {x.ProjIndex(e)} {x.ProjExpr(e).Value}"); break;
+                case ExprKind.Proj: b.Append($"{x.ProjStruct(e).Value} {x.ProjIndex(e)} {ExprArena.IndexOf(x.ProjExpr(e))}"); break;
                 case ExprKind.Lit:
                 {
                     LiteralValue v = x.Literal(e);
@@ -151,25 +151,25 @@ public sealed class ReaderDirectRecordTests
             switch (d)
             {
                 case ExportedDefinition def:
-                    b.Append($"{def.Type.Value} {def.Value.Value} {def.Hints} {def.Safety} {N(def.All)}");
+                    b.Append($"{ExprArena.IndexOf(def.Type)} {ExprArena.IndexOf(def.Value)} {def.Hints} {def.Safety} {N(def.All)}");
                     break;
                 case ExportedTheorem thm:
-                    b.Append($"{thm.Type.Value} {thm.Value.Value} {N(thm.All)}");
+                    b.Append($"{ExprArena.IndexOf(thm.Type)} {ExprArena.IndexOf(thm.Value)} {N(thm.All)}");
                     break;
                 case ExportedAxiom ax:
-                    b.Append($"{ax.Type.Value} {ax.IsUnsafe}");
+                    b.Append($"{ExprArena.IndexOf(ax.Type)} {ax.IsUnsafe}");
                     break;
                 case ExportedInductive ind:
                     foreach (InductiveType t in ind.Types)
-                        b.Append($"\n  type {t.Name.Value} {N(t.LevelParams)} {t.Type.Value} p{t.NumParams} i{t.NumIndices} "
+                        b.Append($"\n  type {t.Name.Value} {N(t.LevelParams)} {ExprArena.IndexOf(t.Type)} p{t.NumParams} i{t.NumIndices} "
                             + $"{N(t.All)} {N(t.Ctors)} n{t.NumNested} rec{t.IsRec} uns{t.IsUnsafe} refl{t.IsReflexive} {t.Features}");
                     foreach (ConstructorInfo c in ind.Ctors)
-                        b.Append($"\n  ctor {c.Name.Value} {N(c.LevelParams)} {c.Type.Value} {c.Induct.Value} "
+                        b.Append($"\n  ctor {c.Name.Value} {N(c.LevelParams)} {ExprArena.IndexOf(c.Type)} {c.Induct.Value} "
                             + $"c{c.Cidx} p{c.NumParams} f{c.NumFields} uns{c.IsUnsafe}");
                     foreach (RecursorInfo r in ind.Recs)
-                        b.Append($"\n  rec {r.Name.Value} {N(r.LevelParams)} {r.Type.Value} {N(r.All)} p{r.NumParams} "
+                        b.Append($"\n  rec {r.Name.Value} {N(r.LevelParams)} {ExprArena.IndexOf(r.Type)} {N(r.All)} p{r.NumParams} "
                             + $"i{r.NumIndices} mo{r.NumMotives} mi{r.NumMinors} k{r.K} uns{r.IsUnsafe} "
-                            + string.Join(";", r.Rules.Select(rule => $"{rule.Ctor.Value}/{rule.NFields}/{rule.Rhs.Value}")));
+                            + string.Join(";", r.Rules.Select(rule => $"{rule.Ctor.Value}/{rule.NFields}/{ExprArena.IndexOf(rule.Rhs)}")));
                     break;
             }
             b.AppendLine();

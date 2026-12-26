@@ -5,6 +5,7 @@
 using System;
 using System.Numerics;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -149,7 +150,7 @@ public sealed class ValueStoreAndEvalShortcutTests
     public void Lazy_non_graph_open_caches_miss_cleanly_before_first_put_and_reset_properly()
     {
         var store = new ValueStore();
-        var expr = new ExprId(77);
+        var expr = Nth(77);
 
         // Before any Put, lookups return false cleanly without allocating.
         Assert.False(store.TryGetEvalOpenCandidate(expr, 1, 0, out _, out _));
@@ -202,7 +203,7 @@ public sealed class ValueStoreAndEvalShortcutTests
         Assert.Equal(new[] { a, b, open, c }, store.SpinePool.AsSpan((int)store.Nodes[r2].B, 4).ToArray());
     }
 
-    // ---- 2. Multi-branch MatchesValRev & recursive rigid-family conversion ----
+    // ---- 2. Domains with several branches & recursive rigid-family conversion ----
 
     [Fact]
     public void Multi_branch_binder_matching_and_nested_rigid_family_conversion_accept_convertible_and_reject_mismatches()

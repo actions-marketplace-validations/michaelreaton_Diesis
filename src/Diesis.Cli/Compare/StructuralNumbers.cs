@@ -65,7 +65,7 @@ internal static class Tag
     public const int NameText = 1, NameNumber = 2, NameLargeNumber = 3;
     public const int LevelZero = 10, LevelSucc = 11, LevelMax = 12, LevelIMax = 13, LevelParam = 14, LevelPosition = 15;
     public const int BVar = 20, Sort = 21, Const = 22, App = 23, Lam = 24, Forall = 25, Let = 26, NatLit = 27, StrLit = 28, Proj = 29;
-    public const int List = 30, Empty = 31;
+    public const int List = 30, Empty = 31, ByteArrayLit = 32;
     public const int Axiom = 40, Definition = 41, Theorem = 42, Opaque = 43, Quot = 44, Inductive = 45;
     public const int Type = 46, Constructor = 47, Recursor = 48, Rule = 49;
 }

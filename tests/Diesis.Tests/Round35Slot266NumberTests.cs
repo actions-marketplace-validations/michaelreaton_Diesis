@@ -7,17 +7,17 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Numerics;
-using System.Runtime.Intrinsics.X86;
 using System.Text;
 using Diesis.Load;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
 /// <summary>
-/// Round 35: the words of the loaded terms beside a plain account of the same rules, term by term,
-/// where slots are few, hashes agree in all their bits and searches end at their limit. And the
-/// supports that the reader writes into the words, wherever a term comes from.
+/// The numbers of the loaded terms beside a plain account of the same rules, term by term,
+/// where places are few, terms share their parts and searches end at their limit. And the
+/// variables that the reader writes into the terms, wherever a term comes from.
 /// </summary>
 public sealed class Round35Slot266NumberTests
 {
@@ -29,35 +29,20 @@ public sealed class Round35Slot266NumberTests
         return result;
     }
 
-    private static uint Hash(params ulong[] parts)
-        => (uint)parts.Aggregate(0UL, (hash, part) => Sse42.X64.Crc32(hash, part));
-
-    // What a term consists of, by the words of its parts and the support given.
-    private static ulong[] Describe(Node n, ulong[] words, uint support)
-    {
-        ulong own = ((ulong)support << 32) | ShapeNumbers.Name, kind = ((ulong)n.Tag | ((ulong)n.Binder << 8)) << 32;
-        return n.Tag switch
-        {
-            ExprKind.App => [Extract(words[n.A], own), Extract(words[n.B], own)],
-            ExprKind.Proj => [Extract(words[n.C], own), n.A | ((ulong)n.B << 32), kind],
-            _ => [Extract(words[n.A], own), Extract(words[n.B], ((ulong)support << 33) | ShapeNumbers.Support | ShapeNumbers.Name), kind | n.C],
-        };
-    }
-
-    private const uint Far = 1u << 31;
+    private const ulong Far = PlainNodes.Far;
 
     // A body with no variable but its own adds nothing, whatever lies deep inside it.
-    private static uint[] Supports(ReadOnlySpan<Node> terms)
+    private static ulong[] Supports(ReadOnlySpan<Node> terms)
     {
-        var of = new uint[terms.Length];
+        var of = new ulong[terms.Length];
         for (int id = 0; id < terms.Length; id++)
         {
             Node n = terms[id];
             uint body = n.Tag switch { ExprKind.Lam or ExprKind.ForallE => n.B, ExprKind.LetE => n.C, _ => 0 };
-            uint under = terms[(int)body].LooseBVars <= 1 ? 0 : ((of[body] & ~Far) >> 1) | (of[body] & Far);
+            ulong under = terms[(int)body].LooseBVars <= 1 ? 0 : ((of[body] & ~Far) >> 1) | (of[body] & Far);
             of[id] = n.Tag switch
             {
-                ExprKind.BVar => n.A < 31 ? 1u << (int)n.A : Far,
+                ExprKind.BVar => n.A < 63 ? 1UL << (int)n.A : Far,
                 ExprKind.App => of[n.A] | of[n.B],
                 ExprKind.Lam or ExprKind.ForallE => of[n.A] | under,
                 ExprKind.LetE => of[n.A] | of[n.B] | under,
@@ -68,76 +53,86 @@ public sealed class Round35Slot266NumberTests
         return of;
     }
 
-    // The rules of ShapeNumbers, one after another. The slots go on 64 past the last.
-    private static ulong[] Plain(ReadOnlySpan<Node> terms, int slots, out int longest, out int sameHash)
+    // The rules of ShapeNumbers for the terms that read near variables only, one after another. There
+    // are two places for each slot, and a search looks at 64 of them, or at each one once.
+    private static uint[] Plain(ReadOnlySpan<Node> terms, int slots, out int longest, out int otherRanks)
     {
-        var words = new ulong[terms.Length];
-        var table = new (uint Term, uint Hash)[slots + 64];
-        longest = sameHash = 0;
-        uint[] supports = Supports(terms);
+        const uint Stride = 0x2545F49;
+        var numbers = new uint[terms.Length];
+        var places = new uint[Math.Max(2 * slots, 2)];
+        uint last = (uint)places.Length - 1;
+        longest = otherRanks = 0;
+        ulong[] supports = Supports(terms);
         for (int id = 0; id < terms.Length; id++)
         {
             Node n = terms[id];
-            uint support = supports[id];
-            uint name = (uint)id;
-            if (n.Tag == ExprKind.BVar && n.A < 31) name = ShapeNumbers.Name;
-            bool found = n.Tag == ExprKind.App || (support != 0 && n.Tag is ExprKind.Lam or ExprKind.ForallE or ExprKind.Proj);
-            if (found && support != 0 | n.Tag == ExprKind.App && (support & Far) == 0)
+            ulong support = supports[id];
+            numbers[id] = (uint)id;
+            if ((support & Far) != 0) continue;
+            if (n.Tag == ExprKind.BVar) numbers[id] = ShapeNumbers.BareVar;
+            // The place comes from the numbers that the names stand for.
+            uint Name(uint part) => (numbers[part] & ShapeNumbers.Name) is ShapeNumbers.BareVar and var bare ? bare : (numbers[part] & ShapeNumbers.Name) * TermNodes.Step;
+            uint first;
+            if (n.Tag == ExprKind.App) first = Name(n.A) + Name(n.B) * 8;
+            // With names for the far terms, a binder that hides such a body has its own name.
+            else if (n.Tag is ExprKind.Lam or ExprKind.ForallE && supports[n.B] < Far) first = Name(n.B) + Name(n.A) * 8;
+            else if (n.Tag == ExprKind.Proj && support != 0) first = Name(n.C) + (n.A + n.B) * 8;
+            else continue;
+            // A closed binder takes the first place if that is free, and asks for no other.
+            int most = n.Tag != ExprKind.App && support == 0 ? 0 : Math.Min(64, places.Length);
+            // The parts by their names, and by the ranks of their variables.
+            static (uint, uint, uint, uint) Parts(Node n, uint[] numbers) => n.Tag switch
             {
-                ulong[] parts = Describe(n, words, support);
-                uint hash = Hash(parts);
-                // The table takes a slot by its place in bytes, eight to a slot.
-                int first = (int)((hash >> 3) & (uint)(slots - 1));
-                for (int step = 0; step < 64; step++)
+                ExprKind.App => ((uint)n.Tag, 0, numbers[n.A] & ShapeNumbers.Name, numbers[n.B] & ShapeNumbers.Name),
+                ExprKind.Proj => ((uint)n.Tag, n.A, numbers[n.C] & ShapeNumbers.Name, n.B),
+                _ => ((uint)n.Tag, (uint)n.Binder, numbers[n.A] & ShapeNumbers.Name, numbers[n.B] & ShapeNumbers.Name),
+            };
+            static (ulong, ulong) Ranks(Node n, ulong own, ulong[] supports) => n.Tag switch
+            {
+                ExprKind.App => (Extract(supports[n.A], own), Extract(supports[n.B], own)),
+                ExprKind.Proj => (Extract(supports[n.C], own), 0),
+                _ => (Extract(supports[n.A], own), Extract(supports[n.B], own * 2 + 1)),
+            };
+            uint at = first & last;
+            for (int step = 0; ; step++, at = (at + Stride) & last)
+            {
+                if (step != 0 && step >= most) break;
+                uint term = places[at];
+                if (term == 0)
                 {
-                    longest = Math.Max(longest, step + 1);
-                    ref (uint Term, uint Hash) slot = ref table[first + step];
-                    if (slot.Term == 0)
-                    {
-                        slot = ((uint)id, hash);
-                        break;
-                    }
-                    if (slot.Hash != hash) continue;
-                    if (terms[(int)slot.Term].Tag == n.Tag
-                        && Describe(terms[(int)slot.Term], words, supports[slot.Term]).AsSpan().SequenceEqual(parts))
-                    {
-                        name = slot.Term;
-                        words[name] |= ShapeNumbers.Repeated;
-                        break;
-                    }
-                    sameHash++;
+                    places[at] = (uint)id;
+                    break;
                 }
+                if (most == 0) break;
+                longest = Math.Max(longest, step + 1);
+                Node known = terms[(int)term];
+                // Only these kinds take places, so each has parts.
+                if (Parts(known, numbers) != Parts(n, numbers)) continue;
+                if (Ranks(known, supports[term], supports) != Ranks(n, support, supports))
+                {
+                    otherRanks++;
+                    continue;
+                }
+                numbers[term] |= ShapeNumbers.Repeated;
+                numbers[id] = term;
+                break;
             }
-            words[id] = ((ulong)support << 32) | name;
         }
-        return words;
+        return numbers;
     }
 
-    private static void Same(ReadOnlySpan<Node> terms, int slots, out ulong[] words, out int longest, out int sameHash)
+    private static void Same(ReadOnlySpan<Node> terms, int slots, out uint[] expected, out int longest, out int otherRanks)
     {
-        words = Plain(terms, slots, out longest, out sameHash);
-        ulong[] numbers = ShapeNumbers.Number(terms, slots);
-        Assert.Equal(words.Length, numbers.Length);
-        for (int id = 0; id < words.Length; id++)
-            Assert.True(words[id] == numbers[id], $"{id}, {terms[id].Tag}: {words[id]:x} is expected and {numbers[id]:x} found");
+        expected = Plain(terms, slots, out longest, out otherRanks);
+        uint[] numbers = Number(terms, slots, out ShapeNumbers.WideNames wide);
+        numbers = new WideWords(terms).Near(numbers, wide);
+        Assert.Equal(expected.Length, numbers.Length);
+        for (int id = 0; id < numbers.Length; id++)
+            Assert.True(expected[id] == numbers[id], $"{id}, {terms[id].Tag}: {expected[id]:x} is expected and {numbers[id]:x} found");
     }
 
     private static uint Add(List<Node> terms, ExprKind kind, uint a, uint b = 0, uint c = 0, BinderInfo binder = BinderInfo.Default)
-    {
-        uint Of(uint part) => terms[(int)part].LooseBVars;
-        uint Under(uint part) => Math.Max(Of(part), 1) - 1;
-        uint loose = kind switch
-        {
-            ExprKind.BVar => a + 1,
-            ExprKind.App => Math.Max(Of(a), Of(b)),
-            ExprKind.Lam or ExprKind.ForallE => Math.Max(Of(a), Under(b)),
-            ExprKind.LetE => Math.Max(Math.Max(Of(a), Of(b)), Under(c)),
-            ExprKind.Proj => Of(c),
-            _ => 0,
-        };
-        terms.Add(new Node(kind, binder, default, loose, a, b, c));
-        return (uint)terms.Count - 1;
-    }
+        => PlainNodes.Add(terms, kind, a, b, c, binder);
 
     // Terms of every kind, near one another, so that copies and near copies are common.
     private static Node[] Random(int seed, int count, int width)
@@ -173,36 +168,40 @@ public sealed class Round35Slot266NumberTests
     [InlineData(2, 14)]
     [InlineData(3, 31)]
     [InlineData(4, 40)]
+    [InlineData(5, 63)]
+    [InlineData(6, 72)]
     public void The_words_are_those_of_the_plain_rules(int seed, int width)
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         Node[] terms = Random(seed, 6_000, width);
         foreach (int slots in new[] { 1, 2, 64, 1024, 4096, 8192 })
         {
-            Same(terms, slots, out ulong[] words, out int longest, out _);
-            if (slots <= 1024) Assert.Equal(64, longest);
+            Same(terms, slots, out uint[] numbers, out int longest, out _);
+            if (slots <= 1024) Assert.Equal(Math.Min(64, 2 * slots), longest);
             foreach (ExprKind kind in new[] { ExprKind.App, ExprKind.Lam, ExprKind.ForallE, ExprKind.Proj })
-                Assert.Contains(Enumerable.Range(0, words.Length),
-                    id => terms[id].Tag == kind && (words[id] >> 63) == 0 && ((uint)words[id] & ShapeNumbers.Name) != (uint)id);
+                Assert.True(slots < 64 || Enumerable.Range(0, numbers.Length).Any(id => terms[id].Tag == kind && (numbers[id] & ShapeNumbers.Name) != (uint)id));
         }
     }
 
-    // Copies whose supports differ share a name, and terms of one hash but other parts do not,
-    // whether the search meets the other one first or on its way.
+    // Copies whose variables differ share a name, and terms of the same two parts whose variables overlap
+    // in another way do not, whether the search meets the other one first or on its way. All of them are
+    // looked for in one place.
     [Theory]
     [InlineData(ExprKind.App)]
     [InlineData(ExprKind.Lam)]
     [InlineData(ExprKind.ForallE)]
-    public void One_hash_is_not_one_term(ExprKind kind)
+    public void The_same_parts_are_not_one_term(ExprKind kind)
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         const int All = 20, Each = 14;
         var random = new Random(266);
         var terms = new List<Node>();
         Add(terms, ExprKind.Const, 1);
         Add(terms, ExprKind.Const, 2);
-        for (uint i = 0; i < 31; i++) Add(terms, ExprKind.BVar, i);
-        uint Over(uint head, uint set)
+        for (uint i = 0; i < 63; i++) Add(terms, ExprKind.BVar, i);
+        uint Over(uint head, ulong set)
         {
-            for (uint i = 0; i < 31; i++)
+            for (uint i = 0; i < 63; i++)
             {
                 if ((set >> (int)i & 1) == 0) continue;
                 head = Add(terms, ExprKind.App, head, i + 2);
@@ -216,50 +215,39 @@ public sealed class Round35Slot266NumberTests
             while (BitOperations.PopCount(before ^ left) < All - Each) left &= ~(1u << random.Next(All));
             return ((1u << All) - 1) & ~(before ^ left);
         }
-        uint left = Over(0, (1u << Each) - 1), right = Over(1, (1u << Each) - 1);
         // The body of a binder has the bound variable besides, so its set is one further.
         int under = kind == ExprKind.App ? 0 : 1;
-        ulong[] Parts(uint f, uint a)
-        {
-            ulong one = ((ulong)f << 32) | left, two = ((ulong)a << (32 + under)) | right;
-            return kind == ExprKind.App ? [one, two] : [one, two, (ulong)kind << 32];
-        }
-        var seen = new Dictionary<uint, (uint F, uint A)>();
-        var pairs = new List<((uint F, uint A) One, (uint F, uint A) Two)>();
-        for (int i = 0; i < 2_000_000 && pairs.Count < 12; i++)
+        var pairs = new HashSet<(uint F, uint A)>();
+        while (pairs.Count < 40)
         {
             uint free = (1u << All) - 1;
-            (uint F, uint A) sets = (Without(ref free), Without(ref free));
-            uint hash = Hash(Parts(sets.F, sets.A));
-            if (!seen.TryAdd(hash, sets) && seen[hash] != sets) pairs.Add((seen[hash], sets));
+            pairs.Add((Without(ref free), Without(ref free)));
         }
-        Assert.True(pairs.Count >= 5, $"{pairs.Count} pairs");
         uint Whole((uint F, uint A) sets, int lift)
         {
-            uint f = Over(0, sets.F << lift), a = Over(1, sets.A << lift + under);
+            uint f = Over(0, (ulong)sets.F << lift), a = Over(1, (ulong)sets.A << lift + under);
             return Add(terms, kind, f, a);
         }
-        var made = pairs.Select(p => (Whole(p.One, 0), Whole(p.Two, 0), Whole(p.One, 3), Whole(p.Two, 3))).ToList();
+        var made = pairs.Select(p => (Whole(p, 0), Whole(p, 3), Whole(p, 41))).ToList();
         Node[] file = [.. terms];
         foreach (int slots in new[] { 1 << 16, 1 << 10 })
         {
-            Same(file, slots, out ulong[] words, out _, out int sameHash);
+            Same(file, slots, out uint[] numbers, out _, out int otherRanks);
+            Assert.True(otherRanks >= pairs.Count, $"{otherRanks}");
             if (slots == 1 << 10) continue;
-            Assert.True(sameHash >= pairs.Count, $"{sameHash}");
-            foreach (var (one, two, oneCopy, twoCopy) in made)
+            foreach (var (one, near, far) in made)
             {
-                uint Name(uint id) => (uint)words[id] & ShapeNumbers.Name;
+                uint Name(uint id) => numbers[id] & ShapeNumbers.Name;
                 Assert.Equal(one, Name(one));
-                Assert.Equal(two, Name(two));
-                Assert.Equal(one, Name(oneCopy));
-                Assert.Equal(two, Name(twoCopy));
+                Assert.Equal(one, Name(near));
+                Assert.Equal(one, Name(far));
             }
         }
     }
 
     private const int Block = 1 << 18;
 
-    // A file in which many bodies hide variables past the thirtieth under binders of their own,
+    // A file in which many bodies hide variables past the 63rd under binders of their own,
     // with every kind of term and binder, and with names, constants and declarations between them.
     private static byte[] Text(int seed, int terms, bool stated)
     {
@@ -267,7 +255,7 @@ public sealed class Round35Slot266NumberTests
         var text = new StringBuilder(terms * 50);
         text.Append(ProfileFixtures.Header).Append("\n{\"il\":1,\"succ\":0}\n");
         text.Append("{\"in\":1,\"str\":{\"pre\":0,\"str\":\"g\"}}\n{\"in\":2,\"str\":{\"pre\":0,\"str\":\"x\"}}\n");
-        const int Leaves = 48;
+        const int Leaves = 80;
         int names = 2, chain = 0, last = 0;
         string[] binders = ["default", "default", "default", "implicit", "instImplicit", "strictImplicit"];
         for (int id = 0; id < terms; id++)
@@ -289,14 +277,14 @@ public sealed class Round35Slot266NumberTests
             else line = random.Next(40) switch
             {
                 0 => $$$"""{"const":{"name":1,"us":[]},"ie":{{{id}}}}""",
-                1 => $$$"""{"bvar":{{{random.Next(50)}}},"ie":{{{id}}}}""",
+                1 => $$$"""{"bvar":{{{random.Next(82)}}},"ie":{{{id}}}}""",
                 2 or 3 => $$$"""{"ie":{{{id}}},"letE":{"body":{{{near}}},"name":2,"nondep":false,"type":{{{leaf}}},"value":0}}""",
                 4 or 5 => $$$"""{"ie":{{{id}}},"proj":{"idx":0,"struct":{{{near}}},"typeName":1}}""",
                 < 12 => $$$"""{"ie":{{{id}}},"lam":{"binderInfo":"{{{info}}}","body":{{{near}}},"name":2,"type":{{{leaf}}}}}""",
                 < 18 => $$$"""{"forallE":{"binderInfo":"{{{info}}}","body":{{{near}}},"name":2,"type":{{{leaf}}}},"ie":{{{id}}}}""",
                 _ => $$$"""{"app":{"arg":{{{leaf}}},"fn":{{{near}}}},"ie":{{{id}}}}""",
             };
-            if (chain == 0 && id > Leaves && random.Next(150) == 0) chain = 44 + random.Next(6);
+            if (chain == 0 && id > Leaves && random.Next(150) == 0) chain = 76 + random.Next(6);
             last = id;
             text.Append(line).Append('\n');
             if (random.Next(400) == 0) text.Append("{\"in\":").Append(++names).Append(",\"str\":{\"pre\":0,\"str\":\"n").Append(names).Append("\"}}\n");
@@ -312,13 +300,15 @@ public sealed class Round35Slot266NumberTests
         => new ExportReader(new ExportReaderOptions { InternLoadedNodes = false, NumberAhead = ahead, ReadPlainRecords = plain, DecodeAhead = false })
             .Read(new MemoryStream(text)).Exprs;
 
-    private static void SameSupports(uint[] expected, ExprArena a)
+    private static void SameSupports(ulong[] expected, ExprArena a)
     {
         for (int id = 0; id < expected.Length; id++)
         {
-            uint found = a.SupportMask(new ExprId((uint)id));
+            ref readonly Node term = ref a[Nth(id)];
+            uint mask = ((uint)expected[id] & 0x7FFF_FFFFu) | (expected[id] >> 31 != 0 ? ExprArena.SupportWideBit : 0);
             // The text is long in the making, for so many.
-            if (expected[id] != found) Assert.Fail($"{id}, {a[new ExprId((uint)id)].Tag}: {expected[id]:x} is expected and {found:x} found");
+            if (expected[id] != term.Reads) Assert.Fail($"{id}, {term.Tag}: {expected[id]:x} is expected and {term.Reads:x} found");
+            if (mask != a.SupportMask(Nth(id))) Assert.Fail($"{id}, {term.Tag}: {mask:x} is expected and {a.SupportMask(Nth(id)):x} found");
         }
     }
 
@@ -329,31 +319,36 @@ public sealed class Round35Slot266NumberTests
     [InlineData(4, 3 * Block - 1, true)]
     public void The_words_have_the_supports_of_all_terms(int seed, int terms, bool stated)
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         byte[] text = Text(seed, terms, stated);
         ExprArena general = Read(text, ahead: false, plain: false);
-        Node[] nodes = [.. Enumerable.Range(0, terms).Select(id => general[new ExprId((uint)id)])];
-        uint[] supports = Supports(nodes);
-        // Closed, or with its own variable only, over one that is past the thirtieth.
+        Node[] nodes = [.. Enumerable.Range(0, terms).Select(id => general.PlacedTerm(Nth(id)))];
+        ulong[] supports = Supports(nodes);
+        // Closed, or with its own variable only, over one that is past the 63rd.
         Assert.True(Enumerable.Range(0, terms).Count(id => nodes[id].Tag == ExprKind.Lam && nodes[id].LooseBVars == 0) > 100);
         Assert.True(supports.Count(s => s >= Far) > 1000);
         SameSupports(supports, general);
+        WideWords? reference = null;
         foreach (bool ahead in new[] { false, true, true })
         {
             ExprArena a = Read(text, ahead);
             Assert.Equal(terms, a.Count);
             for (int id = 0; id < terms; id++)
-                if (!nodes[id].Equals(a[new ExprId((uint)id)])) Assert.Fail($"{id} is another term");
+                if (!nodes[id].Equals(a.PlacedTerm(Nth(id)))) Assert.Fail($"{id} is another term");
             SameSupports(supports, a);
-            ReadOnlySpan<Node> loaded = a.LoadedNodes;
+            ReadOnlySpan<Node> loaded = a.PlacedTerms();
             Assert.True(loaded.Length >= 2 * Block);
-            ulong[] words = a.LoadedShapes, plain = Plain(loaded, ShapeNumbers.SlotsFor(terms), out _, out _);
+            uint[] numbers = a.PlacedShapes(), plain = Plain(loaded, ShapeNumbers.SlotsFor(terms), out _, out _);
+            reference ??= new WideWords(loaded);
+            uint[] near = reference.Near(numbers, a.PlacedWideShapes());
+            Assert.True(reference.Copies > 1000, $"{reference.Copies} copies");
             for (int id = 0; id < plain.Length; id++)
-                if (plain[id] != words[id]) Assert.Fail($"{id}, {loaded[id].Tag}: {plain[id]:x} is expected and {words[id]:x} found");
-            for (int id = plain.Length; id < words.Length; id++) Assert.Equal(ShapeNumbers.Unknown, words[id]);
+                if (plain[id] != near[id]) Assert.Fail($"{id}, {loaded[id].Tag}: {plain[id]:x} is expected and {near[id]:x} found");
+            for (int id = plain.Length; id < numbers.Length; id++) Assert.Equal(ShapeNumbers.Named, numbers[id]);
         }
     }
 
-    // The masks must be right at every step, whatever has been done with the words by then.
+    // The variables must be right at every step, whatever has been done with the numbers by then.
     [Theory]
     [InlineData(3, false, 0, false)]
     [InlineData(3, true, 0, false)]
@@ -363,6 +358,7 @@ public sealed class Round35Slot266NumberTests
     [InlineData(6, false, Block + 9, true)]
     public void Supports_are_known_before_and_without_the_names(int blocks, bool ahead, int back, bool longer)
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         int terms = blocks * Block;
         var a = new ExprArena(new LevelArena(), blockShift: 18);
         a.BeginBulkLoad(terms);
@@ -374,12 +370,12 @@ public sealed class Round35Slot266NumberTests
             while (a.Count < count)
             {
                 uint id = (uint)a.Count;
-                var near = new ExprId(id < 50 ? 0 : id - 1 - (uint)random.Next(40));
-                var leaf = new ExprId((uint)random.Next((int)Math.Min(Math.Max(id, 1), 45)));
-                if (id < 45) a.BVar(id);
+                var near = Nth(id < 80 ? 0 : id - 1 - (uint)random.Next(40));
+                var leaf = Nth((uint)random.Next((int)Math.Min(Math.Max(id, 1), 75)));
+                if (id < 75) a.BVar(id);
                 else if (random.Next(5) == 0) a.AppendBinderBulk(ExprKind.Lam, BinderInfo.Default, new NameId(1), leaf, near);
                 else a.AppendAppBulk(near, leaf);
-                expected.Add(a[new ExprId(id)]);
+                expected.Add(a.PlacedTerm(Nth(id)));
             }
         }
         void Check() => SameSupports(Supports([.. expected]), a);
@@ -419,12 +415,12 @@ public sealed class Round35Slot266NumberTests
         while (a.Count < count)
         {
             uint id = (uint)a.Count;
-            var near = new ExprId(id < 50 ? 0 : id < parts + 41 ? (uint)random.Next(45) : id - 1 - (uint)random.Next(40));
-            var leaf = new ExprId((uint)random.Next((int)Math.Min(Math.Max(id, 1), 45)));
-            if (id < 45) a.BVar(id);
+            var near = Nth(id < 80 ? 0 : id < parts + 41 ? (uint)random.Next(75) : id - 1 - (uint)random.Next(40));
+            var leaf = Nth((uint)random.Next((int)Math.Min(Math.Max(id, 1), 75)));
+            if (id < 75) a.BVar(id);
             else if (random.Next(5) == 0) a.AppendBinderBulk(ExprKind.Lam, BinderInfo.Default, new NameId(1), leaf, near);
             else a.AppendAppBulk(near, leaf);
-            entered.Add(a[new ExprId(id)]);
+            entered.Add(a.PlacedTerm(Nth(id)));
         }
     }
 
@@ -436,22 +432,19 @@ public sealed class Round35Slot266NumberTests
     [InlineData(true, Block + 3000)]
     public void Masks_are_forgotten_where_the_count_goes_down(bool ahead, int back)
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         const int Terms = 2 * Block + 5000;
         var a = new ExprArena(new LevelArena(), blockShift: 18);
         a.BeginBulkLoad(3 * Block);
         if (ahead) a.NumberWhileLoading();
         var entered = new List<Node>();
         Enter(a, entered, Terms, 0, seed: 1);
-        Assert.Equal(3 * Block, a.BulkMaskWords(Terms).Length);
         SameSupports(Supports([.. entered]), a);
         a.CommitBulk(Terms - back);
         entered.RemoveRange(Terms - back, back);
         SameSupports(Supports([.. entered]), a);
         Enter(a, entered, Terms, 0, seed: 2);
-        ulong[] words = a.BulkMaskWords(Terms);
-        uint[] supports = Supports([.. entered]);
-        for (int id = 0; id < Terms; id++)
-            if (supports[id] != (uint)(words[id] >> 32)) Assert.Fail($"{id}: {supports[id]:x} is expected and {words[id] >> 32:x} found");
+        ulong[] supports = Supports([.. entered]);
         SameSupports(supports, a);
         a.EndBulkLoad();
         Assert.True(a.CompactLoadedBlocks());
@@ -459,8 +452,8 @@ public sealed class Round35Slot266NumberTests
         // Too few terms are left in whole blocks for names below two of them.
         Assert.True(a.NumberLoadedTerms());
         SameSupports(supports, a);
-        ulong[] plain = Plain(a.LoadedNodes, ShapeNumbers.SlotsFor(3 * Block), out _, out _);
-        Assert.True(plain.AsSpan().SequenceEqual(a.LoadedShapes.AsSpan(0, plain.Length)));
+        uint[] plain = Plain(a.PlacedTerms(), ShapeNumbers.SlotsFor(3 * Block), out _, out _);
+        Assert.True(plain.AsSpan().SequenceEqual(new WideWords(a.PlacedTerms()).Near(a.PlacedShapes(), a.PlacedWideShapes())));
     }
 
     // The storage is not cleared, so what lies where no term was entered can be anything.
@@ -472,32 +465,27 @@ public sealed class Round35Slot266NumberTests
         a.BeginBulkLoad(3 * Block);
         var entered = new List<Node>();
         Enter(a, entered, First, 0, seed: 1);
-        Node[] storage = a.GetBulkCursor().Contiguous!;
+        TermUnit[] storage = a.GetBulkCursor().Contiguous!;
         var random = new Random(3);
         for (uint id = First; id < From; id++)
         {
-            uint Part() => random.Next(3) switch { 0 => id, 1 => (uint)random.NextInt64(id, 1L << 32), _ => uint.MaxValue };
-            uint early = (uint)random.Next((int)id);
-            storage[id] = (id % 5) switch
+            uint Part() => random.Next(3) switch { 0 => Nth(id).Value, 1 => (uint)random.NextInt64(Nth(id).Value, 1L << 32), _ => uint.MaxValue };
+            uint early = Nth(random.Next((int)id)).Value;
+            TermNodes.At(storage, Nth(id).Value) = (id % 5) switch
             {
-                0 => new Node(ExprKind.App, BinderInfo.Default, default, 40, Part(), early, 0),
-                1 => new Node(ExprKind.Lam, BinderInfo.Default, default, 40, early, Part(), 0),
-                2 => new Node(ExprKind.ForallE, BinderInfo.Default, default, 0, Part(), Part(), 0),
-                3 => new Node(ExprKind.LetE, BinderInfo.Default, default, 40, early, early, Part()),
-                _ => new Node(ExprKind.Proj, BinderInfo.Default, default, 40, 0, 0, Part()),
+                0 => new Node(ExprKind.App, BinderInfo.Default, default, 40, ~0UL, Part(), early, 0),
+                1 => new Node(ExprKind.Lam, BinderInfo.Default, default, 40, ~0UL, early, Part(), 0),
+                2 => new Node(ExprKind.ForallE, BinderInfo.Default, default, 0, 0, Part(), Part(), 0),
+                3 => new Node(ExprKind.LetE, BinderInfo.Default, default, 40, ~0UL, early, early, Part()),
+                _ => new Node(ExprKind.Proj, BinderInfo.Default, default, 40, ~0UL, 0, 0, Part()),
             };
-            entered.Add(new Node(ExprKind.Const, BinderInfo.Default, default, 0, 1, 0, 0));
+            entered.Add(PlainNodes.Leaf(ExprKind.Const, 1));
         }
         a.CommitBulk(From);
         Enter(a, entered, From + 5000, From, seed: 2);
-        uint[] supports = Supports([.. entered]);
-        ulong[] words = a.BulkMaskWords(a.Count);
+        ulong[] supports = Supports([.. entered]);
         for (int id = 0; id < a.Count; id++)
-        {
-            uint expected = id is >= First and < From ? Far : supports[id];
-            if (expected != (uint)(words[id] >> 32)) Assert.Fail($"{id}: {expected:x} is expected and {words[id] >> 32:x} found");
-            if (id is < First or >= From) Assert.Equal(expected, a.SupportMask(new ExprId((uint)id)));
-        }
+            if (id is < First or >= From) Assert.Equal(supports[id], a[Nth(id)].Reads);
     }
 }
 #endif

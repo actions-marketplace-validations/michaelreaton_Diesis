@@ -173,10 +173,11 @@ migration once its corpus and runner have moved.
 
 ## NuGet tools
 
-The [NuGet packages](nuget.md) install separate commands for each Lean profile.
-The tool version is the Diesis release version in the CLI project. Keep the package
-ID and command for each supported toolchain stable. Use a fresh directory to
-build and install all four locally, or name one profile as the second argument.
+The [NuGet package](nuget.md) `Diesis` has the kernels of all profiles and picks one
+([how](design.md#17-one-tool-for-all-lean-versions)). `Diesis.Lean.VERSION` has one of them and a command of its own.
+The release version stands in the CLI project and in `src/Diesis.Tool`, and the script refuses to pack when they differ.
+Keep the package ID and command for each supported toolchain stable. Use a fresh directory to
+build and install all of them locally, or name one profile as the second argument. 4.36.0 has no tool of its own, and stands for `Diesis`.
 The packaging script enables V5 for each profile, matching the checker
 configuration used by the [Arena launcher](arena-438/README.md) for all four versions.
 

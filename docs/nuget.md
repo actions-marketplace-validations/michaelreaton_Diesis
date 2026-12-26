@@ -4,46 +4,68 @@
 you allow?** Diesis gives you a second check in a separate C# kernel. It
 checks every declaration in a Lean export, derives inductive recursors and
 reports the axioms behind each theorem you select. Run it locally, in CI or
-as the verification step for an AI proof agent.
+as a second check after an AI agent says that a proof is done.
 
 ## Install and check a file
 
-Install the .NET 11 SDK. Choose the tool for the Lean version that produced
-your export. Lean 4.38.0-rc1 uses `lean4export` format 3.2.0. The earlier
-profiles use 3.1.0. The commands can be installed side by side.
+Install the .NET 11 SDK, then the tool:
 
-| Lean | Install | Check a file |
-|---|---|---|
-| 4.35.0, 4.36.0 | `dotnet tool install --global Diesis` | `diesis --check-export proof.ndjson` |
-| 4.37.0 | `dotnet tool install --global Diesis.Lean.4.37.0` | `diesis-4.37.0 --check-export proof.ndjson` |
-| 4.37.1 | `dotnet tool install --global Diesis.Lean.4.37.1` | `diesis-4.37.1 --check-export proof.ndjson` |
-| 4.38.0-rc1 | `dotnet tool install --global Diesis.Lean.4.38.0-rc1` | `diesis-4.38.0-rc1 --check-export proof.ndjson` |
+```sh
+dotnet tool install --global Diesis
+diesis                                # in the folder of a built Lean project
+diesis --check-export proof.ndjson    # a file that leanexport wrote
+```
 
-**Version 1.7.4 repairs wrong verdicts. Please update.** Every earlier version accepts some invalid files
-that were made by hand. For those that 1.7.1 to 1.7.3 accept no proof of `False` is known; versions before 1.7.1
-accept even [proofs of `False`](https://github.com/michaelreaton/Diesis/blob/main/docs/changes.md#changes-in-171).
-See [what was wrong](https://github.com/michaelreaton/Diesis/blob/main/docs/changes.md#changes-in-174).
+It has the kernels for Lean 4.35.0, 4.36.0, 4.37.0, 4.37.1 and 4.38.0-rc1, and takes the one that the project or the file
+asks for. With `--lean 4.37.1` you say which one, whatever the file says. Do this for files from others, so
+that a file does not choose the rules it is checked by. A file of another version is then declined.
 
-Version 1.7 checks faster and answers new questions:
-[`--why`](#find-out-which-proof-to-finish-first) shows which unfinished proof to finish first,
-[`--changed`](#check-again-after-an-edit) checks only what an edit can have broken, and
-[`--seal`](#see-which-proofs-need-a-definition-to-unfold) finds the proofs that need a definition to unfold.
-Against 1.6.0, these tools take 6% less time on Mathlib and 10% less on `Init` with eight threads. Mathlib now
-needs 9.5 GB of memory in place of 6.8.
-Each tool still requires its matching Lean profile.
+`Diesis.Lean.4.37.0`, `Diesis.Lean.4.37.1` and `Diesis.Lean.4.38.0-rc1` are the same kernels as tools of their own,
+with commands such as `diesis-4.37.1`. All of them can be installed side by side. Lean 4.38.0-rc1 uses `lean4export` format 3.2.0, the
+earlier versions 3.1.0.
+
+**New in 2.0:**
+
+- `diesis --propose` looks at the compiled condition of a C# test, finds an input that breaks it, or proves it for every input. The package
+  `Diesis.Proving` then checks the proof against the loaded method in every `dotnet test`.
+  See [your first proof](https://github.com/michaelreaton/Diesis/blob/main/proving/docs/first-proof.md).
+- `diesis` without arguments checks the project in the current folder, without an export.
+- A second kernel, which shares no code with the first, checks every file it can finish in ten seconds. Only what both say is a verdict.
+- `diesis mcp` answers an AI agent's questions about a project and checks one new file at a time.
+- 19% fewer instructions than 1.7.4 on Mathlib with eight threads, in the native program that enters the Lean Kernel Arena.
+
+**Please update from any version before 1.7.4.** They accept some invalid files that were made by hand, those before 1.7.1
+even [proofs of `False`](https://github.com/michaelreaton/Diesis/blob/main/docs/changes.md#changes-in-171).
+Up to 1.7.4 the kernels for Lean 4.35 and 4.36 also accept some equations that Lean refuses. No false statement is known to follow from them.
+[All changes](https://github.com/michaelreaton/Diesis/blob/main/docs/changes.md) are listed.
 
 .NET programs can call the checker directly with the package
 [`Diesis.Kernel`](https://github.com/michaelreaton/Diesis/blob/main/docs/library.md).
 
-To upgrade an existing installation, replace `install` with `update` in
-the matching command. Regenerate any manifests pinned to the previous build.
+To upgrade an existing installation, replace `install` with `update`. Regenerate any manifests pinned to the previous build.
+
+## Check a Lean project
+
+In the folder of a built Lean project, call the tool without arguments. There is nothing to export.
+
+```sh
+diesis
+```
+
+It checks every theorem of the project with all it rests on and answers with one line, or with the finding, its file and line and
+the next step. It does not pass a `sorry`, an axiom of the project, a file that was edited after the build, or a theorem
+that Lean left out because of an error. `--json -` writes the same facts for a program. See
+[the design](https://github.com/michaelreaton/Diesis/blob/main/docs/design.md#16-a-project-folder-without-an-export)
+for what is compared.
+
+## Check an export
 
 Try the Lean standard library in a Lean 4.37.1 project with
 [lean4export](https://github.com/leanprover/lean4export) installed.
 
 ```sh
 lake env leanexport Init > init.ndjson
-diesis-4.37.1 --check-export init.ndjson --jobs 8
+diesis --check-export init.ndjson --jobs 8
 ```
 
 ## Verify a specific theorem
@@ -54,7 +76,7 @@ with all that it rests on. The check requires that theorem and restricts its axi
 
 ```sh
 lake env leanexport ExampleProof -- ExampleProof.correctness > proof.ndjson
-diesis-4.37.1 --check-export proof.ndjson \
+diesis --check-export proof.ndjson \
   --target ExampleProof.correctness \
   --allow-axioms propext,Quot.sound,Classical.choice \
   --json report.json
@@ -65,7 +87,7 @@ To also pin the statement, set `EXPECTED_SHA256` to the 64-digit hexadecimal
 statement. Keep it independent of the proof being evaluated.
 
 ```sh
-diesis-4.37.1 --check-export proof.ndjson \
+diesis --check-export proof.ndjson \
   --expect-statement "ExampleProof.correctness=${EXPECTED_SHA256}" \
   --allow-axioms propext,Quot.sound,Classical.choice \
   --json report.json
@@ -88,7 +110,7 @@ changes. After an edit, an upgrade or an AI agent's rewrite, compare the new
 export with one you trust.
 
 ```sh
-diesis-4.37.1 --compare before.ndjson after.ndjson
+diesis --compare before.ndjson after.ndjson
 ```
 
 Diesis checks every declaration of the new export. It then lists the theorems
@@ -104,7 +126,7 @@ Most of an export is the same after an edit. This command checks what changed
 and everything that rests on it:
 
 ```sh
-diesis-4.37.1 --changed project.ndjson
+diesis --changed project.ndjson
 ```
 
 The first run checks everything and writes a record next to the export. Later
@@ -121,7 +143,7 @@ In an unfinished project many theorems rest on `sorryAx`. Ask which unfinished
 proof holds up the most of them.
 
 ```sh
-diesis-4.37.1 --why sorryAx project.ndjson --target Project.main
+diesis --why sorryAx project.ndjson --target Project.main
 ```
 
 Diesis checks the export and lists the declarations that use `sorry`, each with
@@ -136,7 +158,7 @@ the report was made. It does not mean that nothing rests on the axiom.
 Before you seal a definition or change its body, ask which proofs look inside it.
 
 ```sh
-diesis-4.37.1 --seal Project.helper project.ndjson
+diesis --seal Project.helper project.ndjson
 ```
 
 Diesis checks the export, then checks what rests on the definition again with its body

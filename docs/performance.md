@@ -55,6 +55,269 @@ All 505 tests of the current Arena run give the expected outcome with the native
 the .NET build with every round handed out from its start. The default test suite has 4,141 tests and the V5
 suite for Lean 4.38.0-rc1 has 5,557. All pass.
 
+## Changes for 2.0.0
+
+Counts of whole runs of the native programs over Mathlib (Lean 4.38.0-rc1) in user mode, as they are published, with the compiler
+profile of each version.
+
+| Run | 1.7.4 | 2.0.0 | Reduction |
+| --- | ---: | ---: | ---: |
+| Mathlib, one worker | 111.68 billion | 90.76 billion | 18.7% |
+| Mathlib, eight workers, mean of three | 107.04 billion | 86.44 billion | 19.2% |
+| First 100,000 declarations, one worker | 11.64 billion | 9.58 billion | 17.7% |
+| `Init`, one worker | 6.51 billion | 5.38 billion | 17.4% |
+
+In time, with eight workers, medians. The programs took turns on Mathlib and `Init`, and ran at the same moment on the 100,000 declarations, each on eight threads of one processor:
+
+| Run | Pairs | Time | CPU time | Peak memory |
+| --- | ---: | ---: | ---: | ---: |
+| Mathlib | 4 | 22.8 to 17.0 s | 82.6 to 83.0 s | 8.54 to 9.52 GiB |
+| First 100,000 declarations | 6 | 2.70 to 2.11 s | 12.6 to 10.0 s | 2.13 to 2.50 GiB |
+| `Init` | 6 | 1.52 to 1.20 s | 6.8 to 5.6 s | 1.63 to 2.13 GiB |
+
+2.0.0 was faster in all of these pairs. The machine had other work, so the times say more about the order than about the size of the gain. **Where it was slower:** in four earlier pairs on Mathlib,
+when other programs filled the machine, 2.0.0 took 24% longer in the median. The likely reason is that the system then has few free blocks of 2 MB and spends time making them.
+With 2.0.0 the system part of the CPU time rose from 9 to 25 s on Mathlib even in the pairs above, and the program's own part fell from 73 to 57 s.
+
+The run with one worker gives the same count each time. With eight the three counts lie within 2.1% of each other for 1.7.4 and within 0.1% for 2.0.0.
+The paragraphs below give what each change saved when it was made, most of them with one worker. They were measured against different versions, so
+they do not add up to the table. "In turns" means that the workers take turns in a fixed order, so that a repeat with eight gives the same count.
+
+**Names of bound variables, 1.8%.** The kernel gives the copies of a term one number, so that work on one
+serves the others. Terms read from a file were copies only if the names written at their binders agreed too.
+No rule reads such a name, and terms the kernel builds itself never had it as part of their identity. It is
+no longer compared, and everything else still is. In 57 pairs of whole runs with eight workers, both builds at the same
+moment, this took 1.5% less time, with a 95% interval of 0.5 to 2.5%, and the peak memory was 0.14% lower.
+
+**Names for terms with far variables, 0.69%.** The reader gives the copies of a term one name, so that work on one serves the
+others. Terms that read a variable past the 30th had none and were described anew whenever they were met. They now get their name
+while the file is read, by the same rule, after comparing every part exactly. In 46 pairs of runs the processor time was 1.2% lower,
+with a 95% interval of 0.1 to 2.4%. The wall time was 1.1% lower, but its interval, from 1.2% higher to 3.3% lower, includes no change.
+The peak memory was 0.25% lower. Small files gain nothing: the 480 test inputs together take 0.3% more instructions.
+
+**Places that need no note, 1.1%.** With every answer it kept, the kernel noted the latest constant that was read for it, and
+compared that at each reuse with what the declaration at hand may see. In file order the comparison never fails, and when a
+session goes back it has been found before that every declaration names earlier constants only. Both are proved for a model
+([`proofs/reuse`](../proofs/reuse)). So the note is gone, and one condition at the start of a check takes its place. The kernel with the
+notes is still built for the tests, where it compares them at each reuse. In 72 pairs of runs with eight workers the processor time was 0.9%
+lower, with a 95% interval of 0.0 to 1.7%. No change of the wall time could be shown, and the peak memory was the same.
+
+**Variables of a term in its own node, 1.4%.** Which loose variables a term reads was kept in two places: the first eleven in the
+flags of its node, the first 31 in a list beside the nodes, and any later ones as one bit. A node now has a word for the first 63 and one
+bit for the rest, so the reader writes a term in two steps where it took five, and the kernel reads one place. Few terms reach
+past the 63rd variable: those that need the longer way when copies get their name are far fewer. The name takes four bytes where
+name and list took eight, and a node has 24 where it had 20, so a term takes as much memory as before. One thread names the terms where there were two.
+Time was not measured.
+
+**Questions before a comparison, 0.46%.** Before two values are compared in full, cheap questions can settle the answer:
+whether the pair failed before, whether two chains of projections meet, whether the arguments are of different families.
+Each question was left out in turn and the run counted. Nearly all of them save far more than they cost: without the memory of failed
+pairs a run is 9.6% dearer, without the chains 4.0%. So they stay, and are asked more cheaply. The largest part, 0.22%, is that the
+constant a definition applies below its binders is now kept with the definition, not looked up at each question. Small
+literals are read in place. None of this adds a way to answer "equal". In 61 pairs of runs on a busy machine
+no difference in time could be shown: the mean was 0.7% slower, with a 95% interval from 2.2% slower to 0.7% faster.
+The peak memory was the same.
+
+**Types that nobody reads, 0.45%.** When the constant part of an application, `f a` in `fun x => f a x`, is checked once
+for all its uses, only the values of its arguments are wanted afterwards. Its type was built all the same and is now left out.
+A closed function that stands as an argument is checked straight against its domain when it is met first, as open ones
+were already. Every argument is still compared with its domain. In 100 pairs of runs on a loaded machine the time was the same within
+an error of 0.75%, and the peak memory rose from 8.94 to 8.96 GB. A count of all values says that little of this kind is left: 10.2% of
+them are never used on Mathlib, but only 1.1% of the instructions run for those alone.
+
+**Facts kept with constants, 0.32%.** Whether an application of a constant can be a proof, and which of its arguments are proofs, follow
+from its type alone. Both were kept in tables of each worker, where another constant could push them out, and are now kept with the
+constant. The values for level parameters are found by the names of the parameters, so constants with the same names share them, and
+the check that every level is declared takes two shorter ways. Every answer is the one given before. In 16 pairs of runs on a busy
+machine neither time nor memory changed measurably.
+
+**Parameters nobody reads, 0.30%.** `a ≤ b` is `LE.le α inst a b`, and `LE.le` only reads `inst`. The type `α`, often one full of
+instances, is no longer compared when both calls can be unfolded.
+
+**Different types seen sooner, 0.04%.** When two calls of one function have different inductive types at the same place, as
+`Nat` and `Fin n`, their arguments cannot all agree. This was seen for types with arguments and is now seen for those without too.
+Unfolding still decides whether the calls are equal.
+
+**Larger tables and shorter ways, 0.27%.** Seven tables that keep values for later were nearly full on long files and are two to four
+times as large. That takes about 12 MB more for each worker. A copied function that reads up to 64 variables now shares the value of the
+first one, as those with up to 31 did. A pattern made for the type of one argument serves every other argument of that type from its
+first use, and a motive applied to several arguments is reduced at once, as one with a single argument was. The comparison that decides
+stays the same in each case. With eight workers in turns it is 0.18%, the mean over five lengths of turn.
+
+**Wrappers and small steps, 0.09%.** A domain such as `optParam α v` is compared as `α` at once where Lean unfolds the wrapper first,
+which holds when the wrapper is an abbreviation and the other type is not. The rest is shorter code for the same steps.
+
+**A repair, +0.004%.** If a declaration given in code brings a recursor that takes data out of a proof, every argument is
+compared from then on, as Lean does ([design.md](design.md)). No export of Lean 4.38 has one, so there it costs one test for each declaration.
+
+**Questions in their cheapest order, 1.07%.** A shortcut asks several questions before it applies. How often each combination of answers
+occurs was recorded over all of Mathlib, and the cheapest order was calculated from that. Eleven places now
+ask in that order. Prices do not know how a processor's registers are used: four
+orders that should have been cheaper were dearer when counted, and were left out. The larger part comes from fewer questions for the
+same answers: one field now says at once whether a kept link may be used, and one bound says whether a constant may be read. Values are
+kept without the 1 that marked them as known. The number of levels of a constant is no longer counted during a check, because the check
+of the term has counted it; questions from outside, whose terms nobody checked, still count it. With eight workers in turns it is 0.98%.
+The repair below now costs 0.005%. Time was not measured.
+
+**Shorter table reads, 0.38%.** The machine code of the busiest functions was compared with the shortest code found for the same
+work, and the source written so that the compiler gets there. An index is complete before the address of an entry is formed
+(`Table.At`), places in tables of sixteen-byte entries are kept doubled (`Table.AtDoubled`), and some loops count down to zero. No
+bounds test was removed. With eight workers in turns it is 0.37%. Time was not measured.
+
+**Rare cases apart and larger tables, 0.46%.** Twenty busy functions kept registers for cases that hardly ever occur. Those cases are now
+functions of their own, and an application whose value is asked for is made without a search for level parameters it cannot have. Fifteen
+tables of a long session are four times as large, which takes about 21 MB more for each worker (computed from the sizes of the
+entries). Six more tables would have saved another 0.03%, or 0.07% with eight workers, for 53 MB each, and stay as they were. With eight
+workers in turns the whole is 0.48%. Time was not measured.
+
+**Fewer values kept over rare calls, 0.39%.** A function that calls another has to save what it needs afterwards. The entry for an
+application under binders is now found from one word, which holds the name of the term and its variables, and only the name is kept.
+Compiling a plan and comparing two values keep less in the same way. The entries found and the answers are the same.
+
+**Less memory work, 0.11%.** Short lists are copied by whole blocks, and a substitution of levels holds the number of its parameters
+in place of a reference to them. With eight workers in turns it is 0.17%, and the peak memory with one worker fell from 4.95 to 4.84 GB.
+In 35 pairs of runs with eight workers no difference in time could be shown. The collector itself has nothing left to give: with eight
+workers and eight heaps it runs once in all of Mathlib and takes 0.02% of the instructions. This and the change before it
+together save 0.54% with eight workers in turns.
+
+**A second repair, +0.07%.** Five short ways could call two proofs equal because both come to one value. Lean compares the types of
+two proofs first and leaves it at that, so with the rules up to 4.37 the types are now compared there too ([design.md](design.md)).
+With the rules of 4.38 the answers for a file stay as they were, and the cost is the test that decides whether to ask.
+
+**A third repair, +0.003%.** The variable of a `let` now has the type that is written, as in Lean, and not the type of its value
+([design.md](design.md)). This too is only asked where types need not chain, so a file of Lean 4.38 costs one test at each such place. With
+eight workers in turns it is 0.005%.
+
+**Results that read no argument, 0.06%.** When the type of a function ends in a sort or a constant, the result of applying it is the
+same whatever the arguments are. It is now kept for the function as it is written, with its levels, and looked up there. The table
+takes 256 KB for each checker.
+
+**The common case first, 0.58%.** Methods that are called millions of times saved their registers and then found the answer in a
+table. A short method now looks at the first place, compares the whole key, and hands every other case to the full method. The value
+of a level parameter past the third is read from the substitution's own list instead of being worked out again.
+
+**Reading and naming, 0.28%.** The variables of a term past the 128th, and the places its parts have among them, come from one pass in
+place of three. Stretches of the file without such terms are passed over 32 terms at a time. Looking at several lines at once was
+built in two forms and costs more, as four of five applications need the line just before them.
+
+**Functions as arguments, 0.31%.** The pattern of a type is now found by its term, as the types of many constants have the same parts.
+A plan made for a term under new bindings runs at once, not only at the next visit. A motive applied to one argument is reduced
+without first asking whether it matches as it stands. No judgment is reused that was not reused before.
+
+**Four changes to the generated code, 0.75%.** Sixteen pairs of runs show no difference in time: the means are
+within 0.4% of each other, with an error of 3 to 6% on a busy machine. The peak memory is the same.
+Each part was counted alone, with one worker, against 1.7.0:
+
+- **Terms and plans, 0.24%.** A value computed for the first time has methods of its own, and so have the
+  rare long applications. Loops over the arguments of a wide application do less for each one.
+- **Comparison of two values, 0.21%.** Pairs that are not two applications have a branch of their own, and the
+  first differing argument is looked up again, not carried along.
+- **Captured values, 0.17%.** The search for a closure compares the first candidate in place. The rest of a
+  chain, a full table and a new view of an environment have methods of their own.
+- **Environments, 0.13%.** A plan of at most 32 words runs in a frame of that size, not of 64, which has to be
+  cleared at every entry. Terms without variables have a method of their own.
+
+These four ask the same questions in the same order as before, and keep no result that was not kept before.
+
+**Nothing fetched before the test that makes it needless, 0.25%.** A count of every instruction and of how often its result is read
+showed values that were worked out and then not used: the place of a binder whose domain does not read it, the levels of a head
+that has none, the register of an argument before its kind is known. They are now worked out where they are read. No comparison
+is added, left out or moved.
+
+**Variables that nothing names, 0.12%.** To check the body of a binder the kernel makes a variable of the binder's type. If neither the
+body nor the type expected of it names that variable, as in `fun _ : A => b`, it is no longer made, and the body is checked once for all
+types such a binder can have. The binder's own type is checked and compared as before. The gain is 0.30% on `Init` and
+0.08% on the first 100,000 declarations of Mathlib. Time was not measured. The idea it came from, to make every value only when somebody
+looks at it, has little to give: work done only for values that nobody uses is 0.6 to 0.7% of a run.
+
+**Written out, not matched first, 0.29%.** The type of an argument, and the domains and the result of a function in such a place, are
+compared with the type that is written there. Where that type had no prepared pattern, or the argument was a function, the kernel used
+to walk through the text beside the value to see whether they fit, and wrote the text out only if they did not. The walk reads what
+writing out reads, and values already seen are found again by their number, so the walk cost more than it saved. The type is now
+written out at once and compared by number, then by the ordinary comparison. None is left out. The gain is 0.26% on `Init` and 0.29% on the first
+100,000 declarations of Mathlib. Time was not measured.
+
+The last three places that matched such a text in place followed: the arguments of a call without a plan, a wrapper around a type
+without a pattern, and a function whose type is already known. This changes Mathlib by less than 0.01%. It removes 160 lines
+of the kernel.
+
+**A pattern later, 0.11%.** An application in the type of an argument gets a pattern of its own when it has been met often enough.
+Now that a type without one costs less, it is made at the 14th use and not at the fourth. The gain is 0.06% on `Init` and
+0.13% on the first 100,000 declarations of Mathlib. From about the 18th use on, all three files cost more again. Time was not measured.
+
+**The checker is its own store, 1.72%.** Each worker had two objects that live as long as it does: the checker and the store of its values.
+Nearly every step loaded the address of the second one from the first, and a method that needed both kept both in registers. Now the checker
+is a store itself, so there is one address. It also reads a loaded term through a reference of its own and no longer through the object that
+holds all terms. A long reduction of a closed term runs in a small store of its own. For that the checker exchanges all its contents with the
+small store and exchanges them back at the end, after an error too. No step of the check changes. On Mathlib with one worker the count fell
+from 102.15 to 100.39 billion. The idea to give the checker's state a fixed place comes from [lojok](https://github.com/pmatos/lojok) (MIT), which reads it
+without an address in a register. Static fields would do the same in .NET, but reading one costs more there than the address (computed from branch records, not built).
+
+**Numbers that need no shift, 0.8%.** The number of a value was its place in the table. A value has 32 bytes, and an address on
+x86-64 can scale a number by eight at most, so nearly every access began with a shift. The number now counts the words of eight bytes
+before the value, so it goes into the address as it is. One number still names one value, and no answer changes. A session can hold 15
+values fewer than before, of 536 million. Time was not measured.
+
+**Arrays without a null test, 1.21%.** .NET tests an array for null before it takes the place of its first element, unless it knows
+that the array is there. It never knows that of a field. The kernel's tables are fields that a constructor sets and that are never
+null. In the native programs that are published, one helper (`Table.First`) now reads such a field as a reference to a place and adds
+the sixteen bytes to the first element. Before it reads a file, the program compares that distance for every type of element, and
+stops if it is wrong. A test finds these fields in the compiled kernel and goes through them after every way in which they change.
+The managed build and the library keep the plain form.
+
+**A full table is left by a jump, 0.28%.** The methods that add a value, a local, a constant, a frame or a binding kept what they
+needed over the one call that makes a full table larger. That call is rare, but .NET saves the registers for it at every entry. They
+now ask first whether something is full, and leave by a jump to a cold method that makes room and starts them again. All entries get
+the numbers they had.
+
+**Arguments in one block, 0.27%.** An application of a constant takes its arguments from the frame of the method that checks it,
+where eight words can always be read. So up to eight arguments are hashed in pairs, and compared and stored as one block. What stands
+behind them never counts.
+
+**The frequent way calls nothing, 0.35%.** For the same reason as with full tables, more methods now settle the frequent case first,
+without a call, and leave by a jump for anything rare: a closed prefix resolved under the same parameters, a sort at a parameter or its
+successor, an argument appended to a short application, the inner maximum of two early levels, and a constant that one read finds.
+
+The four together are 2.09% on Mathlib (102,157 to 100,020 million instructions, one worker) and 2.11% on its first 100,000
+declarations. No comparison is left out and no answer changes. Memory stays the same. Time was not measured.
+
+**Numbers of terms without a multiplication, 1.36%.** A term takes 24 bytes, and an address can scale an index by eight at most, so each look at a term by its number
+took a multiplication by three. The number of a term now counts the words of eight bytes before it. No step of the check changes. On Mathlib with one worker the count fell
+from 94.70 to 93.41 billion. Peak memory with one worker rose by 19%, from 4.68 to 5.58 million KB, because the names of the loaded terms are an array with one entry for each number.
+In 28 pairs of runs on a busy machine no difference in time could be shown.
+
+**Tables that bring their mask along, 0.66%.** A look into a table of the store took the length of its array, one off, and then the place. The mask now lies beside the
+array in a field of its own, and one method sets all masks from the arrays that are there, after every line that puts another array in place. The places of evaluated constants
+and of conversions are kept doubled, because an address can scale an index by eight at most and an entry takes 16 bytes. No table grows and no step of the check changes. On
+Mathlib with one worker the count fell from 93.41 to 92.79 billion. No difference in time could be shown.
+
+**Large pages for all tables of a checker.** The tables of a worker were meant to lie on pages of 2 MB, but were asked for only after all of them had been made. The system gives a large page only
+where no small one is yet, and each new array begins with a header that is written at once, so many of the places were taken. Tables under 4 MB were left out. Now each table asks as it is made, for the whole pages it
+begins and ends in. The instructions stay the same, and the time falls. With eight workers, in turns with the version before, medians: `Init` 1.48 to 1.27 seconds in six pairs,
+the first 100,000 declarations 2.39 to 2.11 in four, and Mathlib in 16 GB of memory 14.97 to 13.82 in only two. Page faults fall by a third to a half. The peak rises by at most 0.1 GB.
+
+### A new compiler profile
+
+The native build for the Arena reads counts of a training run. Those of 1.7.0 no longer fitted the
+code and made it dearer than none at all. Counted exactly on one worker, native build, before the
+last changes of this version:
+
+| Compiler profile | Mathlib | First 100,000 declarations |
+| --- | ---: | ---: |
+| None | 95.20 billion | 10.02 billion |
+| Of 1.7.0 | 95.82 billion | 10.08 billion |
+| Recorded again | 94.11 billion | 9.89 billion |
+| Recorded again, other methods left out | 93.35 billion | 9.82 billion |
+
+The way of the last row is used: 2.6% fewer instructions than with the old counts. Recorded once more from the finished kernel it saves 2.45% there on Mathlib. No gain in time could be
+shown. In nine runs in turns on Mathlib with eight workers the first three rows were level, and a
+difference of 1 to 2% would not have been seen. The last row was not timed.
+
+**Tried and dropped.** A build for processors with AVX-512, whose lookup of terms with their
+captured values takes up to sixteen values at a time (idea from lojok, github.com/pmatos/lojok,
+MIT), needed 0.9% fewer instructions on Mathlib and more time. On a Xeon Gold 6130 it ran at 2.4 in
+place of 2.65 GHz and took 6 to 8% more processor time in two runs of each on one worker.
+
 ## Diesis 1.7.0
 
 Two rounds of changes on the source of 1.6.0. Counts are whole native runs over

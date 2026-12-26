@@ -1,0 +1,228 @@
+// Copyright 2026 The Diesis contributors, https://github.com/michaelreaton/Diesis
+// SPDX-License-Identifier: Apache-2.0
+
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Reflection.Metadata;
+using System.Runtime.CompilerServices;
+using System.Text;
+
+namespace Diesis.Proving;
+
+/// <summary>The models of some methods and of every method they call, each after those it needs.</summary>
+internal sealed class CodeModels
+{
+    /// <summary>The Lean file that every model rests on.</summary>
+    public const string LibraryModule = "Dotnet";
+
+    private readonly HashSet<CilMethod> _added = [];
+    private readonly Dictionary<ModelRecord, LeanStructure> _structures = [];
+    private readonly HashSet<string> _structureNames = [];
+    private readonly Dictionary<string, CilMethod> _names = [];
+    private readonly List<LeanDefinition> _definitions = [];
+    private readonly List<(MethodModel Model, string Name)> _methods = [];
+
+    public IReadOnlyList<LeanDefinition> Definitions => _definitions;
+
+    /// <summary>The structures that the definitions need, each after those it needs.</summary>
+    public IReadOnlyCollection<LeanStructure> Structures => _structures.Values;
+
+    /// <summary>The methods in the order of their definitions, each with the name of its model.</summary>
+    public IReadOnlyList<(MethodModel Model, string Name)> Methods => _methods;
+
+    /// <summary>Adds the model of a method, and of what it calls.</summary>
+    /// <exception cref="NotModeledException">There is something in the method, or in one that it calls, that has no exact model.</exception>
+    public string Add(CilMethod method)
+    {
+        // A person may think of any call. In a method that is only called by others here, the calls are known.
+        if (ModelOf(method).Apart.Count > 0) throw new NotModeledException(MethodTranslator.OnePlace, method.Display);
+        return AddWithCallees(method);
+    }
+
+    /// <summary>Adds the model of a method that the added ones may call, with what it calls. It may be right for these calls only, so nothing may be said about it alone.</summary>
+    internal string AddWithCallees(CilMethod method)
+    {
+        string name = LeanNames.Of(method);
+        MethodModel model = ModelOf(method);
+        if (!_added.Add(method)) return name;
+        foreach (CilMethod callee in Callees(model.Root)) AddWithCallees(callee);
+        if (!_names.TryAdd(name, method)) throw new NotModeledException("two methods with one name in Lean", method.Display);
+        foreach (ModelValue parameter in model.Parameters) Add(parameter.Type);
+        Add(model.Result);
+        foreach (ModelValue constant in ConstantsIn(model.Root)) Add(constant);
+        _definitions.AddRange(ModelWriter.Write(model));
+        _methods.Add((model, name));
+        return name;
+    }
+
+    /// <summary>Adds the array of a static field.</summary>
+    private void Add(ModelValue constant)
+    {
+        CilMethod initializer = constant.Function!;
+        if (!_added.Add(initializer)) return;
+        string name = LeanNames.Of(initializer);
+        if (!_names.TryAdd(name, initializer)) throw new NotModeledException("two methods with one name in Lean", initializer.Display);
+        Add(constant.Type);
+        _definitions.Add(new LeanDefinition(name, $"`static readonly {initializer.Signature.ReturnType.Text} {initializer.Display}`", [], LeanSyntax.TypeOf(constant.Type), LeanSyntax.OfKnown(constant.Content!)));
+    }
+
+    /// <summary>The arrays of static fields that some steps use.</summary>
+    private static List<ModelValue> ConstantsIn(StepPlace root)
+    {
+        var found = new List<ModelValue>();
+        var seen = new HashSet<ModelValue>();
+        var places = new Stack<StepPlace>([root]);
+        while (places.TryPop(out StepPlace? place))
+        {
+            var open = new Stack<ModelValue>(place.Step.Values.Reverse());
+            while (open.TryPop(out ModelValue? value))
+            {
+                if (!seen.Add(value)) continue;
+                if (value.Operation == ModelOperation.Constant) found.Add(value);
+                foreach (ModelValue argument in value.Arguments) open.Push(argument);
+            }
+            if (place.Step is LoopStep loop) places.Push(loop.Round);
+            foreach (StepPlace next in place.Step.Places.Reverse()) places.Push(next);
+        }
+        return found;
+    }
+
+    /// <summary>Adds the structure for the fields of a type, and for the types of these fields.</summary>
+    public void Add(ModelRecord record)
+    {
+        if (_structures.ContainsKey(record)) return;
+        if (!_structureNames.Add(record.Name)) throw new NotModeledException("two types with one name in Lean", record.About);
+        foreach (ModelField field in record.Fields) Add(field.Type);
+        _structures.Add(record, new LeanStructure(record));
+    }
+
+    private void Add(ModelType type)
+    {
+        if (type.Kind == ModelTypeKind.Record) Add(type.Record!);
+        else if (type.Element is { } element) Add(element);
+        else foreach (ModelField part in type.Parts) Add(part.Type);
+    }
+
+    /// <summary>The model of a method, without a place for it in a file.</summary>
+    public static MethodModel ModelOf(CilMethod method)
+    {
+        Dictionary<CilMethod, MethodModel?> models = method.Assembly.Library.Models;
+        if (models.TryGetValue(method, out MethodModel? known)) return known ?? throw new NotModeledException(
+            // The code of these is a call of itself, for which the runtime puts in the answer.
+            method is { Name: "get_IsSupported", Assembly.Name: "System.Private.CoreLib" } ? "a question about the processor" : "a method that calls itself", method.Display);
+        if (!RuntimeHelpers.TryEnsureSufficientExecutionStack()) throw new NotModeledException("calls that are nested too deep", method.Display);
+        models.Add(method, null);
+        try
+        {
+            MethodModel model = MethodTranslator.Translate(method, ModelOf);
+            models[method] = model;
+            return model;
+        }
+        catch (BadImageFormatException)
+        {
+            throw new NotModeledException("code that cannot be read", method.Display);
+        }
+        finally
+        {
+            // Another method may ask again, and is told the same.
+            if (models[method] is null) models.Remove(method);
+        }
+    }
+
+    /// <summary>The names of the models that a model rests on, each after those that it calls itself.</summary>
+    public IReadOnlyList<string> CalledBy(MethodModel model)
+    {
+        var called = new HashSet<CilMethod>();
+        var open = new Stack<MethodModel>([model]);
+        while (open.TryPop(out MethodModel? caller))
+            foreach (CilMethod callee in Callees(caller.Root))
+                if (called.Add(callee)) open.Push(ModelOf(callee));
+        return [.. _methods.Where(m => called.Contains(m.Model.Method)).Select(static m => m.Name)];
+    }
+
+    /// <summary>The methods that some steps call, each once.</summary>
+    public static IReadOnlyList<CilMethod> CalledBy(StepPlace root) => [.. Callees(root).Distinct()];
+
+    private static IEnumerable<CilMethod> Callees(StepPlace root)
+    {
+        var open = new Stack<StepPlace>([root]);
+        while (open.TryPop(out StepPlace? place))
+        {
+            if (place.Step is CallStep { Method: { } method }) yield return method;
+            if (place.Step is LoopStep loop) open.Push(loop.Round);
+            foreach (StepPlace next in place.Step.Places.Reverse()) open.Push(next);
+        }
+    }
+
+    /// <summary>The Lean file with these models.</summary>
+    public string Write()
+    {
+        var text = new StringBuilder();
+        text.Append("-- Written by diesis from compiled code. Changes by hand do not last: a test compares this file with the code.\n");
+        text.Append("import ").Append(LibraryModule).Append('\n');
+        foreach (LeanStructure structure in Structures) text.Append('\n').Append(structure.Write());
+        foreach (LeanDefinition definition in _definitions) text.Append('\n').Append(definition.Write());
+        return text.ToString();
+    }
+
+    /// <summary>What a proof about compiled code needs beside the models: the words they are written with, tactics, and proofs that come back again and again.</summary>
+    public static IReadOnlyList<string> LibraryFiles { get; } = [LibraryModule + ".lean", LibraryModule + "Proofs.lean", LibraryModule + "Patterns.lean", LibraryModule + "Bits.lean"];
+
+    /// <summary>The text of a file of the library, for a project that has no copy yet.</summary>
+    public static string LibraryFile(string name)
+    {
+        using Stream stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(name)
+            ?? throw new InvalidOperationException("The Lean library is missing from this build.");
+        using var reader = new StreamReader(stream, Encoding.UTF8);
+        return reader.ReadToEnd();
+    }
+
+    /// <summary>
+    /// The methods of a type or the one method that a name as in <c>Shop.Pricing.Clamp</c> stands for. A constructor is called <c>new</c>, and
+    /// a property goes by its own name. What the compiler has added is not among the methods of a type. <c>Shop.Tests.Roundtrip.&lt;lambda&gt;</c> stands for the conditions
+    /// in a method: its lambdas that return a <c>bool</c>.
+    /// </summary>
+    /// <remarks>
+    /// What the assembly itself does not have is looked for in those beside it that it refers to. So the assembly of the tests is enough for conditions in a test and for methods of the product.
+    /// For one of .NET, its assembly stands behind a comma: <c>System.Math.Abs(int), System.Private.CoreLib</c>.
+    /// </remarks>
+    public static IReadOnlyList<CilMethod> Find(CodeAssembly assembly, string name)
+    {
+        if (name.IndexOf(", ", name.LastIndexOf(')') + 1, StringComparison.Ordinal) is > 0 and int comma) return FindIn(assembly.Library.Load(name[(comma + 2)..].Trim()), name[..comma]);
+        var seen = new HashSet<CodeAssembly> { assembly };
+        for (List<CodeAssembly> level = [assembly]; level.Count > 0; level = [.. level.SelectMany(static a => a.ReferencesBeside()).Where(seen.Add)])
+            if (level.SelectMany(a => FindIn(a, name)).ToList() is { Count: > 0 } found) return found;
+        return [];
+    }
+
+    private static IReadOnlyList<CilMethod> FindIn(CodeAssembly assembly, string name)
+    {
+        if (name.EndsWith(Lambda, StringComparison.Ordinal)) return [.. FindIn(assembly, name[..^Lambda.Length]).SelectMany(ConditionsIn)];
+        if (assembly.TryFindType(name, out TypeDefinitionHandle whole))
+            return [.. CilMethod.OfType(assembly, whole).Where(static m => m.Name != ".cctor" && !m.IsMadeByCompiler)];
+        int list = name.IndexOf('(', StringComparison.Ordinal);
+        string path = list < 0 ? name : name[..list];
+        int dot = path.LastIndexOf('.');
+        if (dot <= 0 || !assembly.TryFindType(path[..dot], out TypeDefinitionHandle type)) return [];
+        string wanted = name.Replace(" ", "", StringComparison.Ordinal);
+        string own = path[(dot + 1)..];
+        CilMethod[] all = [.. CilMethod.OfType(assembly, type)];
+        CilMethod[] named = [.. all.Where(m => m.IsConstructor ? own == "new" : m.Name == own)];
+        if (named.Length == 0) named = [.. all.Where(m => m.Name == "get_" + own || m.Name == "set_" + own)];
+        return [.. named.Where(m => list < 0 || m.Display.Replace(" ", "", StringComparison.Ordinal) == wanted)];
+    }
+
+    /// <summary>What stands behind the name of a method for the conditions in it.</summary>
+    public const string Lambda = ".<lambda>";
+
+    /// <summary>The lambdas of a method that capture nothing and return a <c>bool</c>, as a test hands them to a library that tries many values.</summary>
+    public static IEnumerable<CilMethod> ConditionsIn(CilMethod method)
+    {
+        string begins = $"<{method.Name}>b__";
+        return method.Assembly.Metadata.GetTypeDefinition(method.DeclaringType).GetNestedTypes().Where(t => method.Assembly.NameOf(t).EndsWith(".<>c", StringComparison.Ordinal))
+            .SelectMany(t => CilMethod.OfType(method.Assembly, t)).Where(m => m.Name.StartsWith(begins, StringComparison.Ordinal) && m.Signature.ReturnType.Is(PrimitiveTypeCode.Boolean));
+    }
+}

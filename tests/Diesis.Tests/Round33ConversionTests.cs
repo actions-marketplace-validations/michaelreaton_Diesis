@@ -230,7 +230,7 @@ public sealed class Round33ConversionTests
         ExprId outer = f.Lam(one, f.Proj("P", 0, f.V(0)));
         // The projection and then the lambda get the next two numbers.
         ExprId last = f.A.NatLit(1_000_000);
-        for (int i = 1; (last.Value + 2) % slots != outer.Value % slots; i++) last = f.A.NatLit(1_000_000 + i);
+        for (int i = 1; (last.Value + 2 * TermNodes.Step) % slots != outer.Value % slots; i++) last = f.A.NatLit(1_000_000 + i);
         ExprId inner = f.Lam(two, f.Proj("P", 1, f.V(0)));
         Assert.NotEqual(outer, inner);
         Assert.Equal(outer.Value % slots, inner.Value % slots);

@@ -28,12 +28,14 @@ public enum CheckVerdict
 public sealed class CheckResult
 {
     internal CheckResult(
-        CheckVerdict verdict, string reason, string? failedDeclaration,
+        CheckVerdict verdict, string reason, string? failedDeclaration, bool checkedTwice, string secondOpinion,
         IReadOnlyList<AxiomInfo> axioms, IReadOnlyDictionary<string, DeclarationInfo> declarations)
     {
         Verdict = verdict;
         Reason = reason;
         FailedDeclaration = failedDeclaration;
+        CheckedTwice = checkedTwice;
+        SecondOpinion = secondOpinion;
         Axioms = axioms;
         Declarations = declarations;
     }
@@ -54,14 +56,27 @@ public sealed class CheckResult
     public string? FailedDeclaration { get; }
 
     /// <summary>
-    /// The axioms the file declares, in ordinal order of their names. Empty unless the file was accepted. A
+    /// Whether a second kernel, which shares no code with the first, checked the whole file and came to
+    /// the same verdict. It is not asked about large files. If the two contradict each other, the verdict
+    /// is <see cref="CheckVerdict.Declined"/>. It is not asked about a question to a <see cref="ProofSession"/>,
+    /// so this is false there.
+    /// </summary>
+    public bool CheckedTwice { get; }
+
+    /// <summary>What the second kernel said, or why it said nothing, for a person to read. Can be empty.</summary>
+    public string SecondOpinion { get; }
+
+    /// <summary>
+    /// For a question to a <see cref="ProofSession"/>: every axiom that anything it declares
+    /// rests on, those of the base included. For a whole file: the axioms the file declares, in ordinal order of their names. Empty unless the file was accepted. A
     /// theorem of the file need not rest on all of them.
     /// </summary>
     public IReadOnlyList<AxiomInfo> Axioms { get; }
 
     /// <summary>
     /// What <see cref="CheckOptions.Names"/> asked for, under the text it was asked by. A name
-    /// the file does not declare is not in it. Empty unless the file was accepted.
+    /// the file does not declare is not in it. For a question to a <see cref="ProofSession"/>
+    /// also everything it declares, under its name. Empty unless the file was accepted.
     /// </summary>
     public IReadOnlyDictionary<string, DeclarationInfo> Declarations { get; }
 }
@@ -113,6 +128,25 @@ public sealed class DeclarationInfo
     /// a theorem states what it should. It is the <c>statement</c> of the command-line report.
     /// </summary>
     public string Statement { get; }
+
+    /// <summary>
+    /// Whether it is a theorem that rests on no axiom but Lean's three standard ones. A theorem
+    /// whose proof is unfinished, anywhere below it, is not proved, and neither is a definition.
+    /// </summary>
+    /// <remarks>
+    /// This speaks about the proof, not about what is proved. Read the statement, or compare
+    /// <see cref="Statement"/>.
+    /// </remarks>
+    public bool IsProved
+    {
+        get
+        {
+            if (Kind != DeclarationKind.Theorem) return false;
+            foreach (AxiomInfo axiom in Axioms)
+                if (!axiom.IsStandard) return false;
+            return true;
+        }
+    }
 
     /// <summary>
     /// The axioms it rests on, directly or through anything it uses, in ordinal order of their

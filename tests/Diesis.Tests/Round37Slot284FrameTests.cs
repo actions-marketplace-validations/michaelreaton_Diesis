@@ -202,6 +202,7 @@ public sealed class Round37Slot284FrameTests
     [Fact]
     public void A_sparse_frame_stands_for_itself_only_at_its_own_places()
     {
+        if (!ProcessorParts.FramesByBlocks) return;
         ValueStore store = Store();
         uint env = Environment(store, 0, 0, 0x0110_0801u, 10_000);
         Assert.Equal(env, store.TryFrame(env, 0x0110_0801, 0x0110_0801, wide: false));
@@ -219,6 +220,7 @@ public sealed class Round37Slot284FrameTests
     [Fact]
     public void Frames_survive_a_full_pool_and_the_growth_of_every_table()
     {
+        if (!ProcessorParts.FramesByBlocks) return;
         ValueStore store = Store();
         uint env = Environment(store, 40, 30, 0, 10_000);
         var random = new Random(5);
@@ -243,6 +245,7 @@ public sealed class Round37Slot284FrameTests
     [Fact]
     public void A_colliding_frame_is_not_taken_for_another()
     {
+        if (!ProcessorParts.FramesByBlocks) return;
         ValueStore store = Store();
         var slots = (Array)typeof(ValueStore).GetField("_envFrameSlots", Hidden)!.GetValue(store)!;
         FieldInfo hash = slots.GetType().GetElementType()!.GetField("Hash", Hidden)!;

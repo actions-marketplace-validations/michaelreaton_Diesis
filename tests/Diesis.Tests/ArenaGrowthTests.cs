@@ -3,6 +3,7 @@
 
 using System;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -88,18 +89,18 @@ public sealed class ArenaGrowthTests
     {
         var arena = new ExprArena(new LevelArena());
         const int Count = 6_000;
-        for (uint i = 0; i < Count; i++) Assert.Equal(new ExprId(i), arena.BVar(i));
+        for (uint i = 0; i < Count; i++) Assert.Equal(Nth(i), arena.BVar(i));
         arena.ExpectTerms(4 * Count);
         ExprArena.ArenaMark start = arena.Mark();
-        for (uint i = Count; i < 2 * Count; i++) Assert.Equal(new ExprId(i), arena.BVar(i));
-        for (uint i = 0; i < 2 * Count; i++) Assert.Equal(new ExprId(i), arena.BVar(i));
+        for (uint i = Count; i < 2 * Count; i++) Assert.Equal(Nth(i), arena.BVar(i));
+        for (uint i = 0; i < 2 * Count; i++) Assert.Equal(Nth(i), arena.BVar(i));
 
         arena.Mark();
-        for (uint i = 0; i < 2 * Count; i++) Assert.Equal(new ExprId(i), arena.BVar(i));
+        for (uint i = 0; i < 2 * Count; i++) Assert.Equal(Nth(i), arena.BVar(i));
         arena.RollbackTo(start);
-        for (uint i = 0; i < Count; i++) Assert.Equal(new ExprId(i), arena.BVar(i));
-        for (uint i = Count; i < 2 * Count; i++) Assert.Equal(new ExprId(i), arena.FVar(i));
-        for (uint i = Count; i < 2 * Count; i++) Assert.NotEqual(new ExprId(i), arena.BVar(i));
+        for (uint i = 0; i < Count; i++) Assert.Equal(Nth(i), arena.BVar(i));
+        for (uint i = Count; i < 2 * Count; i++) Assert.Equal(Nth(i), arena.FVar(i));
+        for (uint i = Count; i < 2 * Count; i++) Assert.NotEqual(Nth(i), arena.BVar(i));
     }
 
     [Fact]

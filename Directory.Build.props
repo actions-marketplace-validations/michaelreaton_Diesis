@@ -4,21 +4,30 @@
        compiler intermediates, binaries and publish directory, even in a single checkout. -->
   <PropertyGroup>
     <LeanVersion Condition="'$(LeanVersion)' == ''">4.36.0</LeanVersion>
+    <!-- The command and the native builds are for .NET 11. The packages for test projects have a build for .NET 10 too, and NetVersion=10.0 makes it. -->
+    <NetVersion Condition="'$(NetVersion)' == ''">11.0</NetVersion>
     <ArtifactsPath Condition="'$(LeanVersion)' == '4.37.0' or '$(LeanVersion)' == '4.37.1' or '$(LeanVersion)' == '4.38.0-rc1'">$(MSBuildThisFileDirectory)artifacts/lean-$(LeanVersion)</ArtifactsPath>
+    <ArtifactsPath Condition="'$(NetVersion)' == '10.0'">$(MSBuildThisFileDirectory)artifacts/net10.0/lean-$(LeanVersion)</ArtifactsPath>
   </PropertyGroup>
 
   <Target Name="ValidateLeanVersion" BeforeTargets="PrepareForBuild;Restore">
     <Error Condition="'$(LeanVersion)' != '4.36.0' and '$(LeanVersion)' != '4.37.0' and '$(LeanVersion)' != '4.37.1' and '$(LeanVersion)' != '4.38.0-rc1'"
            Text="Unsupported LeanVersion '$(LeanVersion)'. Choose 4.36.0, 4.37.0, 4.37.1 or 4.38.0-rc1." />
+    <Error Condition="'$(NetVersion)' != '10.0' and '$(NetVersion)' != '11.0'" Text="Unsupported NetVersion '$(NetVersion)'. Choose 10.0 or 11.0." />
   </Target>
 
   <PropertyGroup>
+    <!-- V5 is the kernel of the packages and of the Arena. -p:DiesisV5=false builds the first one, and the
+         other switches the steps between them. -->
+    <DiesisV5 Condition="'$(DiesisV5)$(DiesisV4)$(DiesisV3)$(DiesisV2)$(DiesisGraph)' == ''">true</DiesisV5>
     <DefineConstants Condition="'$(DiesisGraph)' == 'true'">$(DefineConstants);DIESIS_GRAPH</DefineConstants>
     <DefineConstants Condition="'$(DiesisV2)' == 'true'">$(DefineConstants);DIESIS_GRAPH;DIESIS_V2</DefineConstants>
     <DefineConstants Condition="'$(DiesisV3)' == 'true'">$(DefineConstants);DIESIS_GRAPH;DIESIS_V2;DIESIS_V3</DefineConstants>
     <DefineConstants Condition="'$(DiesisV4)' == 'true'">$(DefineConstants);DIESIS_GRAPH;DIESIS_V2;DIESIS_V3;DIESIS_V4</DefineConstants>
     <DefineConstants Condition="'$(DiesisV5)' == 'true'">$(DefineConstants);DIESIS_GRAPH;DIESIS_V2;DIESIS_V3;DIESIS_V4;DIESIS_V5</DefineConstants>
-    <TargetFramework>net11.0</TargetFramework>
+    <!-- Notes the latest constant each kept answer has read, and counts reuses that may not see it (Places.cs). -->
+    <DefineConstants Condition="'$(DiesisPlaces)' == 'true'">$(DefineConstants);DIESIS_PLACES</DefineConstants>
+    <TargetFramework>net$(NetVersion)</TargetFramework>
     <!-- Manifests pin the DLL bytes. Map checkout paths out of Release debug records. -->
     <ContinuousIntegrationBuild Condition="'$(Configuration)' == 'Release'">true</ContinuousIntegrationBuild>
     <LangVersion>latest</LangVersion>

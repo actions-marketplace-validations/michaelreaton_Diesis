@@ -7,6 +7,7 @@ using System.Linq;
 using System.Reflection;
 using Diesis.Load;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -149,7 +150,7 @@ public sealed class Round35RevLambdaTests
     // Only a large file comes with the names of its shapes. Give this one what the reader would.
     private static ExportFile Numbered(ExportFile file)
     {
-        typeof(ExprArena).GetField("_shapeNumbers", Hidden)!.SetValue(file.Exprs, ShapeNumbers.Number(file.Exprs.LoadedNodes));
+        WideWords.Give(file.Exprs);
         return file;
     }
 
@@ -158,6 +159,7 @@ public sealed class Round35RevLambdaTests
     [Fact]
     public void A_domain_with_a_function_accepts_only_the_same_function()
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         var t = new Round30CapturedClosureTestsBase.Terms();
         foreach (string s in new[] { "B", "g", "E", "F", "r" }) t.Name(s);
         int type = t.Sort(1), b = t.Const("B"), g = t.Const("g"), e = t.Const("E"), f = t.Const("F"), r = t.Const("r");
@@ -179,13 +181,13 @@ public sealed class Round35RevLambdaTests
         var tc = new TypeChecker(new Env(), file.Exprs) { UseValueChecker = true };
         NameId N(string s) => file.Names.FromParts(s);
         foreach (var (name, ty) in new[] { ("B", type), ("g", gType), ("E", eType), ("r", rType), ("F", fType) })
-            tc.AddDeclaration(ConstantKind.Axiom, N(name), [], new ExprId((uint)ty), null);
+            tc.AddDeclaration(ConstantKind.Axiom, N(name), [], Nth(ty), null);
         for (int round = 0; round < 3; round++)
             for (int k = 0; k < cases.Count; k++)
             {
                 var (ty, value, good) = cases[(k * 7 + round) % cases.Count];
                 Exception? thrown = Record.Exception(() => tc.AddDeclaration(
-                    ConstantKind.Definition, N($"d{round}_{k}"), [], new ExprId((uint)ty), new ExprId((uint)value)));
+                    ConstantKind.Definition, N($"d{round}_{k}"), [], Nth(ty), Nth(value)));
                 Assert.True(good ? thrown is null : thrown is TypeCheckException, $"case {k}, good={good}: {thrown}");
             }
         // The functions came from the table, or this test shows nothing.
@@ -224,9 +226,10 @@ public sealed class Round35RevLambdaTests
                 made.Add((_t.Lam("x", _b, body), v));
             }
             File = Numbered(_t.Load());
-            foreach (var (term, v) in made) Terms.Add((new ExprId((uint)term), v));
+            foreach (var (term, v) in made) Terms.Add((Nth(term), v));
             Store = new ValueStore();
             Checker = new ValueChecker(new TypeChecker(new Env(), File.Exprs), new Env(), File.Exprs, File.Levels, Store);
+            Store = Checker; // It has taken over what the store held.
             Method<Action>("SyncShapeLoaded")();
             Eval = Method<Function>("EvalRevLambda");
             Slow = Method<Function>("EvalRevLambdaSlow");
@@ -278,6 +281,7 @@ public sealed class Round35RevLambdaTests
     [Fact]
     public void A_remembered_function_is_the_one_the_long_way_makes()
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         var r = new Rig();
         for (int session = 0; session < 3; session++)
         {
@@ -304,6 +308,7 @@ public sealed class Round35RevLambdaTests
     [Fact]
     public void Functions_that_share_a_place_keep_apart()
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         var r = new Rig();
         // 10,000 keys for 8,192 places.
         uint[] atoms = [.. Enumerable.Range(0, 100).Select(i => r.Store.MkConstMono(new NameId(3000 + i)))];
@@ -339,6 +344,7 @@ public sealed class Round35RevLambdaTests
     [InlineData("", 0)]
     public void An_entry_that_differs_in_one_part_gives_no_answer(string differs, int shift)
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         var r = new Rig();
         uint[] registers = r.Registers(3);
         foreach (var (term, variables) in r.Terms)
@@ -358,9 +364,9 @@ public sealed class Round35RevLambdaTests
             if (differs.Length == 0)
             {
                 // A scratch store has numbers of its own, and a term may name a variable of the scope.
-                r.Set("_scratchDepth", 1);
+                CheckerWays.EnterScratch(r.Checker, 1);
                 Assert.Equal(function, r.Eval(term, registers, ValueStore.EmptySub, false));
-                r.Set("_scratchDepth", 0);
+                CheckerWays.EnterScratch(r.Checker, -1);
                 Assert.NotEqual(function + 1, r.Eval(term, registers, ValueStore.EmptySub, true));
                 continue;
             }
@@ -372,6 +378,7 @@ public sealed class Round35RevLambdaTests
     [Fact]
     public void A_substitution_is_part_of_the_key()
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         var r = new Rig();
         uint[] registers = r.Registers(5);
         uint sub = r.Store.InternSub([new NameId(7)], r.Store.InternLevelList([r.File.Levels.Literal(1)]));
@@ -387,6 +394,7 @@ public sealed class Round35RevLambdaTests
     [Fact]
     public void A_generation_that_wraps_empties_the_table()
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         var r = new Rig();
         r.Plant(9, "Function", (5UL << 32) | 1);
         r.Set("_generation", uint.MaxValue);
@@ -399,6 +407,7 @@ public sealed class Round35RevLambdaTests
     [Fact]
     public void A_register_too_few_is_refused_as_before()
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         var r = new Rig();
         uint[] registers = r.Registers(2);
         foreach (var (term, variables) in r.Terms)

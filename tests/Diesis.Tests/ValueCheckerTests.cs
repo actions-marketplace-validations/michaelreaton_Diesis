@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -182,6 +183,7 @@ public sealed class ValueCheckerTests
         var f = new Fixture();
         var store = new ValueStore();
         var checker = new ValueChecker(f.Tc, f.Env, f.Arena, f.Levels, store);
+        store = checker; // It has taken over what the store held.
         ExprId app = f.Arena.App(f.C("F"), f.Arena.BVar(0));
         // Drive the real evaluator on both sides of the counter boundary
         // without executing four billion calls. Resume the suspended caller
@@ -365,7 +367,7 @@ public sealed class ValueCheckerTests
                     0 => store.MkApp1(head, value),
                     1 => store.MkApp2(head, value, head),
                     2 => store.MkApp(head, [head, value, head]),
-                    3 => store.MkLam(new ExprId(value), 0, 0, false),
+                    3 => store.MkLam(Nth(value), 0, 0, false),
                     _ => store.GetOrCreateCanonicalLocal(value, head),
                 };
             }
@@ -374,15 +376,15 @@ public sealed class ValueCheckerTests
             for (int i = 0; i < ids.Length; i++)
             {
                 uint id = ids[i] = Make(i);
-                Assert.Equal(0u, store.Memos[id].WhnfPlus1);
-                store.Memos[id].WhnfPlus1 = id + 1;
+                Assert.Equal(0u, store.Memos[id].Whnf);
+                store.Memos[id].Whnf = id;
             }
             Assert.Equal(2 + ids.Length * 2, store.ValueCount);
             for (int i = ids.Length - 1; i >= 0; i--)
             {
                 uint id = Make(i);
                 Assert.Equal(ids[i], id);
-                Assert.Equal(id + 1, store.Memos[id].WhnfPlus1);
+                Assert.Equal(id, store.Memos[id].Whnf);
             }
             if (compact) store.ResetForCompaction();
             else store.ResetSession(maxRetainedValues: 4096, compactNow: false);
@@ -397,11 +399,11 @@ public sealed class ValueCheckerTests
     {
         var store = new ValueStore(maxValues: limit);
         for (uint id = 1; id < limit; id++)
-            Assert.Equal(id, store.MkNatSmall(id));
+            Assert.Equal(id * ValNodes.Step, store.MkNatSmall(id));
         Assert.Throws<BudgetExceededException>(() => store.MkNatSmall((uint)limit));
         Assert.Equal(limit, store.ValueCount);
         for (uint id = 1; id < limit; id++)
-            Assert.Equal(id, store.MkNatSmall(id));
+            Assert.Equal(id * ValNodes.Step, store.MkNatSmall(id));
     }
 #endif
 
@@ -624,7 +626,7 @@ public sealed class ValueCheckerTests
     public void Recent_lambdas_require_exact_syntax_substitution_and_store_lifetime(bool compact)
     {
         var store = new ValueStore(cacheShift: 5);
-        var lambda = new ExprId(23);
+        var lambda = Nth(23);
         uint a = store.MkSort(LevelArena.Zero);
         uint b = store.MkSort(new LevelId(1));
         uint frame = store.EnvFrame([a, ValueStore.DummyVal, b]);
@@ -1270,8 +1272,8 @@ public sealed class ValueCheckerTests
         var store = new ValueStore();
         // Rotating the expression id by 16 and XORing the substitution
         // gives the same CRC input for both pairs.
-        var a = new ExprId(1);
-        var b = new ExprId(2);
+        var a = Nth(1);
+        var b = Nth(2);
         const uint sub = 3u << 16;
         uint x = store.MkConst(new NameId(1), ValueStore.EmptyLevelList);
         uint y = store.MkConst(new NameId(2), ValueStore.EmptyLevelList);
@@ -1284,7 +1286,7 @@ public sealed class ValueCheckerTests
         store.PutEvalClosed(a, 0, x);
         store.PutEvalClosed(b, sub, y);
         for (uint i = 3; i < 8192; i++)
-            store.PutEvalClosed(new ExprId(i), 0, x);
+            store.PutEvalClosed(Nth(i), 0, x);
         Assert.True(store.TryGetEvalClosed(a, 0, out uint first));
         Assert.Equal(x, first);
         Assert.True(store.TryGetEvalClosed(b, sub, out uint second));
@@ -1387,11 +1389,12 @@ public sealed class ValueCheckerTests
         Assert.Equal(b, far);
         Assert.Equal(a, store.EnvLookup(first, 1024));
 
-        // (first, 1023) and (first + 1, 992) select the same slot.
-        Assert.Equal(first + 1, next);
+        // (first, 1023) and (next, collides) select the same slot.
+        const uint collides = 1023 - 31 * EnvNodes.Step;
+        Assert.Equal(first + EnvNodes.Step, next);
         Assert.Equal(b, store.EnvLookup(first, 1023));
-        Assert.False(store.TryEnvLookup(next, 992, out _));
-        Assert.Throws<TypeCheckException>(() => store.EnvLookup(next, 992));
+        Assert.False(store.TryEnvLookup(next, collides, out _));
+        Assert.Throws<TypeCheckException>(() => store.EnvLookup(next, collides));
         Assert.True(store.TryEnvLookup(first, 1023, out uint near));
         Assert.Equal(b, near);
     }
@@ -1410,18 +1413,18 @@ public sealed class ValueCheckerTests
         env = store.EnvPush(env, ValueStore.DummyVal);
         env = store.EnvPush(env, ValueStore.DummyVal);
         // The two indices are one cache capacity apart. An adjacent
-        // environment whose index differs by 31 also uses this slot.
+        // environment whose index differs by 31 times its step also uses this slot.
         Assert.Equal(older, store.EnvLookup(env, 1027));
         Assert.Equal(ValueStore.DummyVal, store.EnvLookup(env, 3));
         Assert.Equal(newer, store.EnvLookup(env, 2));
         uint next = store.EnvPush(env, older);
         Assert.Equal(older, store.EnvLookup(env, 1027));
-        Assert.Equal(ValueStore.DummyVal, store.EnvLookup(next, 996));
+        Assert.Equal(ValueStore.DummyVal, store.EnvLookup(next, 1027 - 31 * EnvNodes.Step));
         Assert.Equal(older, store.EnvLookup(env, 1027));
 
         // Reuse the same index after advancing by a full table of pushes.
         for (int i = 1; i < 1024; i++) next = store.EnvPush(next, ValueStore.DummyVal);
-        Assert.Equal(env + 1024, next);
+        Assert.Equal(env + 1024 * EnvNodes.Step, next);
         Assert.Equal(ValueStore.DummyVal, store.EnvLookup(next, 1027));
         Assert.Equal(older, store.EnvLookup(env, 1027));
     }
@@ -1510,8 +1513,8 @@ public sealed class ValueCheckerTests
     public void Open_prefix_filter_collisions_still_require_an_actual_cache_hit(bool compact)
     {
         var store = new ValueStore();
-        var first = new ExprId(63);
-        var collision = new ExprId(63 + (1u << 19));
+        var first = Nth(63);
+        var collision = Nth(63 + (1u << 19));
         uint type = store.MkSort(LevelArena.Zero);
         uint env = store.EnvPush(ValueStore.EmptyEnv, type);
         Assert.False(store.MayHaveCheckedOpen(first));
@@ -1579,7 +1582,7 @@ public sealed class ValueCheckerTests
         Assert.NotEqual(external, unknown);
         Assert.NotEqual(external, store.GetOrCreateExternalFVar(0x8000_0007u, type));
         Assert.Equal(type, store.Nodes[external].B);
-        Assert.Equal(type + 1, store.Memos[external].TypePlus1);
+        Assert.Equal(type, store.Memos[external].Type);
 
         for (uint i = 0; i < 4096; i++)
             store.GetOrCreateCanonicalLocal(i, type);
@@ -1646,7 +1649,7 @@ public sealed class ValueCheckerTests
     public void Dense_buckets_require_the_full_id_and_epoch(bool compact, int shift, int bit)
     {
         var store = new ValueStore(cacheShift: shift);
-        var a = new ExprId(1);
+        var a = Nth(1);
         // The full session uses 18 low bits. Scratch stores still collide at bit 17.
         var b = new ExprId(a.Value + (1u << bit));
         uint type = store.MkConstMono(new NameId(1));
@@ -1655,7 +1658,9 @@ public sealed class ValueCheckerTests
         store.PutIdentLevelList(a.Value, 7);
         Assert.True(store.TryGetCheckedExpr(a, out _));
         Assert.True(store.TryGetInferOnly(a, 11, out _));
+#if DIESIS_PLACES
         Assert.False(store.TryGetInferOnly(a, 10, out _));
+#endif
         Assert.True(store.TryGetIdentLevelList(a.Value, out _));
         Assert.False(store.TryGetCheckedExpr(b, out _));
         Assert.False(store.TryGetInferOnly(b, 11, out _));
@@ -1680,9 +1685,9 @@ public sealed class ValueCheckerTests
     public void Conversion_collisions_preserve_pair_and_declaration_scope(int shift)
     {
         var store = new ValueStore(cacheShift: shift);
-        // Changing bit 20 of the high word leaves the low 20 bucket
-        // bits of the multiply-high hash unchanged. Keep both pairs sorted.
-        const uint a = 1, b = a + (1u << 20), c = b + 1;
+        // Changing bit 21 of the high word leaves the low 21 bits of the multiply-high hash
+        // unchanged, and the place is chosen by all of these but the lowest. Keep both pairs sorted.
+        const uint a = 1, b = a + (1u << 21), c = b + 1;
         store.PutDefEqPos(a, c);
         store.NextDeclaration();
         Assert.True(store.HasDefEqPos(c, a));
@@ -1702,31 +1707,31 @@ public sealed class ValueCheckerTests
 
 #if DIESIS_V5
     [Theory]
-    [InlineData(0, 1048577u, 131073u)]
-    [InlineData(1, 32769u, 4097u)]
+    [InlineData(0, 2097153u, 262145u)]
+    [InlineData(1, 65537u, 8193u)]
     public void Constant_evaluation_cache_checks_both_keys_and_session_on_a_collision(
         int shift, uint otherId, uint differentSub)
     {
         var store = new ValueStore(cacheShift: shift);
         // A place is the term plus eight times the substitution. Both triples share place 9, the
-        // first in its 20 low bits and the second in its 15.
-        var other = new ExprId(otherId);
+        // first in its 21 low bits and the second in its 16, of which the lowest does not count.
+        var other = Nth(otherId);
 #else
     [Fact]
     public void Constant_evaluation_cache_checks_both_keys_and_session_on_a_collision()
     {
         var store = new ValueStore();
 #if DIESIS_V3
-        // All three keys use bucket 1486 with the multiply-high index.
-        var other = new ExprId(4097);
-        const uint differentSub = 7038;
+        // All three keys use place 2791 with the multiply-high index, whose lowest bit does not count.
+        var other = Nth(4926);
+        const uint differentSub = 2107;
 #else
-        // All three keys use bucket 2913 with the original index.
-        var other = new ExprId(1105);
-        const uint differentSub = 3316;
+        // All three keys use place 3504 with the original index, whose lowest bit does not count.
+        var other = Nth(624);
+        const uint differentSub = 8262;
 #endif
 #endif
-        var expr = new ExprId(1);
+        var expr = Nth(1);
         const uint sub = 1;
         uint value = store.MkConstMono(new NameId(1));
 
@@ -1981,7 +1986,7 @@ public sealed class ValueCheckerTests
         for (uint sub = 0; sub < 3; sub++)
         for (uint i = 0; i < 8192; i++)
         {
-            var expr = new ExprId(i + 1);
+            var expr = Nth(i + 1);
             ref int recent = ref store.RecentClosure(expr, sub);
             Assert.Equal(0, store.FindClosure(expr, first, sub, out uint bucket));
             int a = store.AddClosure(expr, first, sub, bucket, ref recent);
@@ -2001,7 +2006,7 @@ public sealed class ValueCheckerTests
             Assert.Equal(id, store.FindClosure(expr, env, sub, out _));
             ref readonly ValueStore.Closure node = ref store.Graph[id];
             Assert.Equal(env == first ? type : 0u, node.CheckedType);
-            Assert.Equal(env == second ? type + 1 : 0u, node.ValuePlusOne);
+            Assert.Equal(env == second ? type : 0u, node.Value);
         }
 
         if (compact) store.ResetForCompaction();
@@ -2098,7 +2103,7 @@ public sealed class ValueCheckerTests
         var store = new ValueStore();
         uint type = store.MkSort(LevelArena.Zero);
         uint env = store.EnvPush(ValueStore.EmptyEnv, type);
-        var expr = new ExprId(42);
+        var expr = Nth(42);
         int Add(uint capture, uint sub)
         {
             Assert.Equal(0, store.FindClosure(expr, capture, sub, out uint bucket));
@@ -2106,7 +2111,7 @@ public sealed class ValueCheckerTests
         }
 
         int root = Add(env, 1);
-        store.ForceClosure(root, ValueStore.DummyVal);
+        store.ForceClosure(root, env + 40);
         Assert.Equal(0u, store.Graph[root].CheckedType);
         Assert.False(store.MayHaveCheckedOpen(expr));
         uint nested = env;
@@ -2128,12 +2133,12 @@ public sealed class ValueCheckerTests
         int other = Add(env, 2);
         store.CheckClosure(root, type, 12, 7);
         Assert.True(store.MayHaveCheckedOpen(expr));
-        Assert.Equal(1u, store.Graph[root].ValuePlusOne);
+        Assert.Equal(env + 40, store.Graph[root].Value);
         Assert.Equal(type, store.Graph[root].CheckedType);
         Assert.Equal(12, store.Graph[root].MaxOrder);
         Assert.Equal(7u, store.Graph[root].Parameters);
         Assert.Equal(0u, store.Graph[other].CheckedType);
-        Assert.Equal(0u, store.Graph[other].ValuePlusOne);
+        Assert.Equal(0u, store.Graph[other].Value);
 
         if (compact) store.ResetForCompaction();
         else store.ResetSession();
@@ -2141,7 +2146,7 @@ public sealed class ValueCheckerTests
         Assert.False(store.MayHaveCheckedOpen(expr));
         int fresh = Add(env, 1);
         Assert.Equal(0u, store.Graph[fresh].CheckedType);
-        Assert.Equal(0u, store.Graph[fresh].ValuePlusOne);
+        Assert.Equal(0u, store.Graph[fresh].Value);
     }
 #endif
 
@@ -2241,7 +2246,9 @@ public sealed class ValueCheckerTests
         // A different argument guarantees a miss on the whole application.
         Assert.Throws<TypeCheckException>(() =>
             Check("y", hideHead ? u : v, 4, hideHead ? h.Order : int.MaxValue));
+#if DIESIS_PLACES
         Assert.Equal(1, vc.DeclarationsContinuingARun);
+#endif
     }
 
     [Fact]
@@ -2786,7 +2793,7 @@ public sealed class ValueCheckerTests
         ConstantInfo early = f.Tc.Register(ConstantKind.Definition, f.N("early"), [], f.Type0,
             f.C("Quot", f.Levels.Literal(1)));
 
-        var qNames = new QuotNames(f.N("Quot"), f.N("Quot.mk"), f.N("Quot.lift"), f.N("Quot.ind"), f.N("Eq"), f.N("Eq.refl"));
+        var qNames = new QuotNames(f.N("Quot"), f.N("Quot.mk"), f.N("Quot.lift"), f.N("Quot.ind"), f.N("Eq"));
         ExprId quotType = f.Arena.Forall(f.N("a"), sortU,
             f.Arena.Forall(f.N("r"), f.Arrow(f.Arena.BVar(0), f.Arrow(f.Arena.BVar(1), f.Prop)),
                 LeanProfile.Renovated ? f.Arena.Sort(f.Levels.Max(f.Levels.Literal(1), f.Levels.Param(u))) : sortU));
@@ -3030,7 +3037,7 @@ public sealed class ValueCheckerTests
     public void Binder_domains_survive_growth_and_are_replaced_on_id_reuse(bool compact)
     {
         var store = new ValueStore();
-        var body = new ExprId(9);
+        var body = Nth(9);
         uint a = store.MkNatSmall(10);
         uint b = store.MkNatSmall(11);
         uint pi = store.MkForall(a, body, 0, 0, false);
@@ -3594,7 +3601,7 @@ public sealed class ValueCheckerTests
         ExprId Collide(ExprId left, ExprId right)
         {
             ExprId fn = a.App(b, left);
-            while ((a.Count & mask) != (x.Value & mask)) a.BVar((uint)a.Count + 100);
+            while ((a.End & mask) != (x.Value & mask)) a.BVar((uint)a.Count + 100);
             ExprId result = a.App(fn, right);
             Assert.Equal(x.Value & mask, result.Value & mask);
             return result;

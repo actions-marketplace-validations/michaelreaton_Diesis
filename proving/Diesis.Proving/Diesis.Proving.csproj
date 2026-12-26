@@ -1,0 +1,60 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Proofs about compiled C#, for every input: the library for test projects (CodeProofs), and
+    diesis with the commands model, claims and proved. It stands on Diesis as any program could: it uses
+    public types only, and nothing in Diesis knows it. The folder proving/ can be removed as a whole.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>Diesis.Proving</RootNamespace>
+    <AssemblyName>Diesis.Proving</AssemblyName>
+    <IsPackable>true</IsPackable>
+    <Version>2.0.0</Version>
+    <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
+    <PackageId>Diesis.Proving.Lean.$(LeanVersion)</PackageId>
+    <PackageId Condition="'$(LeanVersion)' == '4.36.0'">Diesis.Proving</PackageId>
+    <KernelPackage>Diesis.Kernel.Lean.$(LeanVersion)</KernelPackage>
+    <KernelPackage Condition="'$(LeanVersion)' == '4.36.0'">Diesis.Kernel</KernelPackage>
+    <NuspecFile>Diesis.Proving.nuspec</NuspecFile>
+    <GenerateNuspecDependsOn>SetNuspecProperties;$(GenerateNuspecDependsOn)</GenerateNuspecDependsOn>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <IsAotCompatible>true</IsAotCompatible>
+    <!-- The settings of the runtime come from the program that is started, so they are those of src/Diesis.Cli. -->
+    <ServerGarbageCollection>true</ServerGarbageCollection>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <GarbageCollectionAdaptationMode>0</GarbageCollectionAdaptationMode>
+    <TieredPGO>false</TieredPGO>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <RuntimeHostConfigurationOption Include="System.GC.Gen0MaxBudget" Value="67108864" />
+    <RuntimeHostConfigurationOption Include="System.Runtime.TieredCompilation.CallCountingDelayMs" Value="0" />
+    <RuntimeHostConfigurationOption Include="System.Runtime.TieredCompilation.CallCountThreshold" Value="4096" />
+  </ItemGroup>
+
+  <!-- What the models of compiled code are written with, and what it is in each version of Lean. -->
+  <ItemGroup>
+    <EmbeddedResource Include="*.lean;*.txt;*.gz" LogicalName="%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Diesis.Cli\Diesis.Cli.csproj" />
+    <ProjectReference Include="..\..\src\Diesis.Core\Diesis.Core.csproj" />
+    <ProjectReference Include="..\..\src\Diesis.Load\Diesis.Load.csproj" />
+  </ItemGroup>
+
+  <!-- The package has a build for .NET 10 too. It is made here, so that one command packs both, also with no-build. -->
+  <Target Name="BuildForNet10" BeforeTargets="GenerateNuspec" Condition="'$(NetVersion)' == '11.0'">
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="Restore" Properties="NetVersion=10.0;NoBuild=false;MSBuildRestoreSessionId=$([System.Guid]::NewGuid())" />
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="Build" Properties="NetVersion=10.0;NoBuild=false" />
+  </Target>
+
+  <Target Name="SetNuspecProperties" DependsOnTargets="InitializeSourceControlInformation">
+    <PropertyGroup>
+      <OlderBuild>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../../artifacts/net10.0/lean-$(LeanVersion)'))</OlderBuild>
+      <NuspecProperties>id=$(PackageId);version=$(PackageVersion);kernel=$(KernelPackage);lean=$(LeanVersion);commit=$(SourceRevisionId);framework=$(TargetFramework);output=$(TargetDir);output10=$(OlderBuild)/bin/Diesis.Proving/$(Configuration.ToLowerInvariant())/</NuspecProperties>
+    </PropertyGroup>
+  </Target>
+
+</Project>

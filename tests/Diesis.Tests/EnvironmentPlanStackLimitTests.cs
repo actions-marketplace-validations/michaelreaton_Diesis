@@ -41,7 +41,7 @@ public sealed class EnvironmentPlanStackLimitTests
         ValueStore store = checker.StoreForTesting;
         var eval = typeof(ValueChecker).GetMethod("Eval", Hidden, [typeof(ExprId), typeof(uint), typeof(uint)])!
             .CreateDelegate<Evaluate>(checker);
-        typeof(ValueChecker).GetField("_burnLimit", Hidden)!.SetValue(checker, long.MaxValue);
+        new CheckerMember("_burnLimit").SetValue(checker, long.MaxValue);
         FieldInfo floor = typeof(ValueChecker).GetField("_stackFloor", Hidden)!;
         var plans = (Array)typeof(ValueChecker).GetField("_envPlans", Hidden)!.GetValue(checker)!;
         FieldInfo state = plans.GetType().GetElementType()!.GetField("State", Hidden)!;

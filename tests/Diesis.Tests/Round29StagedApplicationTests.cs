@@ -4,6 +4,7 @@
 #if DIESIS_V5
 using System;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -49,10 +50,10 @@ public sealed class Round29StagedApplicationTests
         {
             if (!_loaded) return;
             int used = Arena.Count;
-            while (Arena.Count % 256 != 0) Arena.BVar(0);
+            while (!Arena.FillsBlocks()) Arena.BVar(0);
             Arena.EndBulkLoad();
             Assert.True(Arena.CompactLoadedBlocks());
-            Assert.True(Arena.LoadedNodes.Length >= used);
+            Assert.True(Arena.LoadedCount >= used);
         }
 
         public void Axiom(string name, ExprId type)

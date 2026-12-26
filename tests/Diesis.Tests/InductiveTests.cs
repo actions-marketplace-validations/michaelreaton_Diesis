@@ -809,7 +809,7 @@ public abstract class InductiveTestsBase(ValueKernelClassGuard guard) : DualKern
 
     private static QuotNames QuotNamesOf(Fixture f) => new(
         f.N("Quot"), f.Sub("Quot", "mk"), f.Sub("Quot", "lift"), f.Sub("Quot", "ind"),
-        f.N("Eq"), f.Sub("Eq", "refl"));
+        f.N("Eq"));
 
     /// <summary>{α : Sort u} → (α → α → Prop) → Sort u</summary>
     private static ExprId QuotType(Fixture f, NameId u)

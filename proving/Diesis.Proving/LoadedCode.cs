@@ -1,0 +1,203 @@
+// Copyright 2026 The Diesis contributors, https://github.com/michaelreaton/Diesis
+// SPDX-License-Identifier: Apache-2.0
+
+using System;
+using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Reflection.Metadata;
+using System.Reflection.Metadata.Ecma335;
+using System.Runtime.Loader;
+
+namespace Diesis.Proving;
+
+/// <summary>The code of a loaded assembly could not be read from its file.</summary>
+internal sealed class CodeNotReadException : Exception
+{
+    public CodeNotReadException()
+    {
+    }
+
+    public CodeNotReadException(string message) : base(message)
+    {
+    }
+
+    public CodeNotReadException(string message, Exception innerException) : base(message, innerException)
+    {
+    }
+}
+
+/// <summary>
+/// Reads the code of assemblies that are loaded in this process, each from its file. The file has to be the one that was loaded: the
+/// number that the compiler gives each build is compared.
+/// </summary>
+internal sealed class LoadedCode : IDisposable
+{
+    private readonly CodeLibrary _library;
+    private AssemblyLoadContext? _context;
+
+    [RequiresAssemblyFiles("The code of a method is read from the file of its assembly.")]
+    public LoadedCode() => _library = new CodeLibrary(name =>
+    {
+        Assembly found = (_context ?? AssemblyLoadContext.Default).LoadFromAssemblyName(new AssemblyName(name));
+        return found.Location.Length == 0 ? null : found.Location;
+    }, Compare);
+
+    [RequiresAssemblyFiles("The code of a method is read from the file of its assembly.")]
+    public CilMethod MethodOf(MethodInfo method)
+    {
+        if (method.DeclaringType is not { } type) throw new NotModeledException("a method without a type", method.Name);
+        CodeAssembly assembly = Read(type.Assembly);
+        return new CilMethod(assembly, (MethodDefinitionHandle)MetadataTokens.EntityHandle(method.MetadataToken), new CilContext(TypesOf(type.GetGenericArguments()), TypesOf(method.GetGenericArguments())));
+    }
+
+    /// <summary>The method that a text names, as in <c>Shop.Pricing.Clamp</c>, <c>Shop.Pricing.Clamp(int, int)</c> or <c>Shop.Pricing.Clamp, Shop</c>.</summary>
+    /// <param name="text">The name with its namespace and class. <c>new</c> is a constructor.</param>
+    /// <param name="claimed">Assemblies to look into before all others that the program can load.</param>
+    /// <param name="problem">Why there is not exactly one, or empty.</param>
+    /// <exception cref="IOException">An assembly of the program could not be read.</exception>
+    [RequiresAssemblyFiles("The code of a method is read from the file of its assembly.")]
+    public CilMethod? Named(string text, IReadOnlyCollection<Assembly> claimed, out string problem)
+    {
+        int comma = text.IndexOf(',', text.LastIndexOf(')') + 1);
+        string wanted = Plain(comma < 0 ? text : text[..comma]), path = wanted.Split('(')[0];
+        string? only = comma < 0 ? null : text[(comma + 1)..].Trim();
+        int dot = path.LastIndexOf('.');
+        CilMethod[] found = [];
+        if (dot > 0 && dot < path.Length - 1 && only != "")
+        {
+            string type = path[..dot], method = path[(dot + 1)..] is "new" ? ".ctor" : path[(dot + 1)..];
+            IEnumerable<Assembly> where = only is null ? claimed.Concat(AssemblyNames.With(type, method).Select(Load))
+                : claimed.FirstOrDefault(a => a.GetName().Name == only) is { } known ? [known]
+                : TryLoad(only) is { } loaded ? [loaded] : [];
+            found = [.. where.DistinctBy(static a => a.ManifestModule.ModuleVersionId).Select(Read).SelectMany(a => a.Metadata.TypeDefinitions
+                .Where(t => AssemblyNames.IsNamed(a.Metadata, t, type)).SelectMany(t => CilMethod.OfType(a, t)))
+                .Where(m => m.Name == method && (wanted.Length == path.Length || Plain(m.Display) == wanted))];
+        }
+        problem = found switch
+        {
+            [] => $"There is no method {text}{(only is null ? " in the assemblies that this program can load" : "")}. The text has to have the namespace, the class and the method. "
+                + "After it can come the types of the parameters as in C#, and the assembly behind a comma.",
+            [{ IsOpen: true }] => $"{text} has type parameters. Name it in About or AboutTypes, with the types that stand for them.",
+            [_] => "",
+            _ => $"{text} can be any of these. The test has to say which one:\n  " + string.Join("\n  ", found.Select(static m => $"\"{m.Display}, {m.Assembly.Name}\"")),
+        };
+        return problem.Length == 0 ? found[0] : null;
+
+        static string Plain(string name) => string.Concat(name.Where(static c => !char.IsWhiteSpace(c))).Replace('+', '.');
+        static Assembly Load(string name) => AssemblyLoadContext.Default.LoadFromAssemblyName(new AssemblyName(name));
+        static Assembly? TryLoad(string name)
+        {
+            try
+            {
+                return Load(name);
+            }
+            catch (Exception missing) when (missing is FileNotFoundException or FileLoadException)
+            {
+                return null;
+            }
+        }
+    }
+
+    /// <summary>The name of the structure for a type.</summary>
+    [RequiresAssemblyFiles("The code of a method is read from the file of its assembly.")]
+    public string NameOf(Type type) => LeanNames.OfType(NameInCode(type), TypesOf(type.GetGenericArguments()));
+
+    [RequiresAssemblyFiles("The code of a method is read from the file of its assembly.")]
+    private CilType[] TypesOf(Type[] types) => [.. types.Select(TypeOf)];
+
+    /// <summary>The name of a type as an assembly has it. For a generic type it is that of the declaration.</summary>
+    public static string NameInCode(Type type) => ((type.IsGenericType ? type.GetGenericTypeDefinition() : type).FullName ?? type.Name).Replace('+', '.');
+
+    /// <summary>A type of this process as a signature names it.</summary>
+    [RequiresAssemblyFiles("The code of a method is read from the file of its assembly.")]
+    private CilType TypeOf(Type type)
+    {
+        if (type.IsGenericParameter || type.IsPointer || type.IsByRef || type.IsFunctionPointer || type.IsVariableBoundArray) throw new NotModeledException("a generic method or type without its type arguments", type.Name);
+        CodeAssembly assembly = Read(type.Assembly);
+        if (type.IsSZArray) return assembly.Types.GetSZArrayType(TypeOf(type.GetElementType()!));
+        if (type.IsPrimitive || type == typeof(string) || type == typeof(object))
+            return assembly.Types.GetPrimitiveType(type == typeof(nint) ? PrimitiveTypeCode.IntPtr : type == typeof(nuint) ? PrimitiveTypeCode.UIntPtr : type == typeof(object) ? PrimitiveTypeCode.Object : Enum.Parse<PrimitiveTypeCode>(type.Name));
+        CilType named = assembly.Types.GetTypeFromDefinition(assembly.Metadata, (TypeDefinitionHandle)MetadataTokens.EntityHandle(type.MetadataToken), (byte)(type.IsValueType ? SignatureTypeKind.ValueType : SignatureTypeKind.Class));
+        return type.IsGenericType ? assembly.Types.GetGenericInstantiation(named, [.. TypesOf(type.GetGenericArguments())]) : named;
+    }
+
+    /// <summary>What an old test uses of the project it belongs to.</summary>
+    /// <param name="test">The test, or what calls it.</param>
+    /// <param name="project">Which assemblies belong to the project.</param>
+    /// <param name="claimed">The methods the claim is about.</param>
+    [RequiresAssemblyFiles("The code of a method is read from the file of its assembly.")]
+    public IReadOnlyCollection<CodeUse> UsedBy(Delegate test, ProjectAssemblies project, IReadOnlyCollection<CilMethod> claimed)
+    {
+        var uses = new List<CodeUse>();
+        foreach (IGrouping<Assembly, MethodInfo> part in test.GetInvocationList().Select(static t => t.Method).GroupBy(static m => m.Module.Assembly))
+        {
+            // The method can also be one of the project itself.
+            if (project.Contains(part.Key)) uses.AddRange(part.Select(m => ReplacedTest.UseOf(MethodOf(m))));
+            else uses.AddRange(ReplacedTest.Read(Read(part.Key), part.Select(static m => (MethodDefinitionHandle)MetadataTokens.EntityHandle(m.MetadataToken)), project.Contains, claimed));
+        }
+        return uses;
+    }
+
+    /// <summary>The same for a method that ran. Null when the compiler has written it.</summary>
+    [RequiresAssemblyFiles("The code of a method is read from the file of its assembly.")]
+    public CodeUse? UseOf(MethodBase method)
+    {
+        var read = new CilMethod(Read(method.Module.Assembly), (MethodDefinitionHandle)MetadataTokens.EntityHandle(method.MetadataToken));
+        return read.IsMadeByCompiler || read.Assembly.IsMadeByCompiler(read.DeclaringType) ? null : ReplacedTest.UseOf(read) with { IsOpen = read.IsOpen };
+    }
+
+    /// <summary>The method that a model is named after, in one of some assemblies or in one that was read for them.</summary>
+    [RequiresAssemblyFiles("The code of a method is read from the file of its assembly.")]
+    public CilMethod? Find(string model, IEnumerable<Assembly> assemblies)
+    {
+        foreach (Assembly assembly in assemblies) Read(assembly);
+        foreach (CodeAssembly assembly in _library.All.ToArray())
+        {
+            CilMethod[] named = [.. LeanNames.MethodsOf(assembly, model)];
+            if (named.Length > 1) throw new NotModeledException("two methods with one name in Lean", model);
+            if (named.Length == 1) return named[0];
+        }
+        return null;
+    }
+
+    /// <summary>The fields that a structure is named after, or null when there is no such type.</summary>
+    [RequiresAssemblyFiles("The code of a method is read from the file of its assembly.")]
+    public ModelRecord? FindRecord(string structure, IEnumerable<Assembly> assemblies)
+    {
+        foreach (Assembly assembly in assemblies) Read(assembly);
+        return _library.All.ToArray().Select(a => LeanNames.RecordOf(a, structure)).FirstOrDefault(static r => r is not null);
+    }
+
+    [RequiresAssemblyFiles("The code of a method is read from the file of its assembly.")]
+    private CodeAssembly Read(Assembly assembly)
+    {
+        string name = assembly.GetName().Name ?? "";
+        _context = AssemblyLoadContext.GetLoadContext(assembly);
+        if (_library.All.FirstOrDefault(a => a.Name == name) is { } known)
+        {
+            return known.ModuleId == assembly.ManifestModule.ModuleVersionId ? known
+                : throw new CodeNotReadException($"Two builds of {name} are loaded. A claim can be about one of them only.");
+        }
+        if (assembly.Location.Length == 0) throw new CodeNotReadException($"{name} was not loaded from a file, so its code cannot be read.");
+        try
+        {
+            return _library.Open(assembly.Location);
+        }
+        catch (Exception problem) when (problem is IOException or UnauthorizedAccessException or BadImageFormatException)
+        {
+            throw new CodeNotReadException($"The code of {name} could not be read: {problem.Message}", problem);
+        }
+    }
+
+    private void Compare(CodeAssembly read)
+    {
+        Assembly loaded = (_context ?? AssemblyLoadContext.Default).LoadFromAssemblyName(new AssemblyName(read.Name));
+        if (loaded.ManifestModule.ModuleVersionId != read.ModuleId)
+            throw new CodeNotReadException($"The file {read.Path} is not the build of {read.Name} that is loaded.");
+    }
+
+    public void Dispose() => _library.Dispose();
+}

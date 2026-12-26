@@ -53,6 +53,63 @@ public sealed class LevelV5Tests
         Assert.False(lv.IsAlwaysPositive(x));
         Assert.True(lv.IsAlwaysPositive(lv.Max(x, lv.Succ(y))));
     }
+
+    // Names and levels are small numbers of one range here, so an operand of any other level
+    // would pass for the name of a parameter.
+    [Fact]
+    public void The_short_way_to_a_parameter_finds_what_the_ordinary_one_finds()
+    {
+        var parent = new LevelArena();
+        LevelId last = LevelArena.Zero;
+        for (int i = 1; i <= 8; i++)
+        {
+            LevelId p = parent.Param(new NameId(i));
+            LevelId next = parent.Succ(p);
+            last = parent.Max(parent.IMax(next, last), parent.Succ(parent.Succ(p)));
+            parent.Succ(parent.Max(p, last));
+            parent.Succ(parent.IMax(last, p));
+        }
+        parent.Freeze();
+        LevelArena fork = parent.Fork();
+        for (int i = 5; i <= 12; i++) last = fork.Max(fork.Succ(fork.Param(new NameId(i))), last);
+        int found = 0;
+        foreach (LevelArena levels in (LevelArena[])[parent, fork])
+            for (int i = 0; i < levels.Count; i++)
+            {
+                var level = new LevelId(i);
+                bool early = levels.TryGetEarlyParam(level, out int name, out bool isSucc);
+                bool ordinary = levels.TryGetParamOrSuccParam(level, out int expected, out bool expectedSucc);
+                if (i < parent.Count) Assert.Equal(ordinary, early);
+                if (!early) continue;
+                Assert.Equal((expected, expectedSucc), (name, isSucc));
+                found++;
+            }
+        Assert.Equal(32, found);
+        parent.Thaw();
+    }
+
+    // The short ways of an inner maximum answer without looking at a level, so the level has to be tested first.
+    [Fact]
+    public void An_inner_maximum_refuses_a_level_of_another_arena()
+    {
+        var parent = new LevelArena();
+        LevelId u = parent.Param(new NameId(1));
+        parent.Freeze();
+        LevelArena fork = parent.ForkReusable();
+        LevelId own = fork.Param(new NameId(2)), foreign = new(500);
+        Assert.Equal(LevelArena.Zero, fork.IMax(own, LevelArena.Zero));
+        Assert.Equal(own, fork.IMax(own, own));
+        Assert.Equal(own, fork.IMax(LevelArena.Zero, own));
+        Assert.Equal(fork.IMax(u, own), fork.IMax(u, own));
+        foreach (LevelArena levels in (LevelArena[])[parent, fork])
+        {
+            Assert.Throws<ArgumentOutOfRangeException>(() => levels.IMax(foreign, LevelArena.Zero));
+            Assert.Throws<ArgumentOutOfRangeException>(() => levels.IMax(LevelArena.Zero, foreign));
+            Assert.Throws<ArgumentOutOfRangeException>(() => levels.IMax(foreign, foreign));
+            Assert.Throws<ArgumentOutOfRangeException>(() => levels.IMax(u, foreign));
+        }
+        parent.Thaw();
+    }
 #endif
 
     [Theory]

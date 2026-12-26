@@ -23,14 +23,14 @@ internal static class QuotientRows
     private static Place At(string text, int nth = 1) => new(Ours, text, nth);
 
     /// <summary>The equality, or one that a row has changed.</summary>
-    internal static Family Equality(string[]? levels = null, T? end = null, bool second = false, bool swapped = false, bool redex = false, Lv? sort = null)
+    internal static Family Equality(string[]? levels = null, T? end = null, bool second = false, bool swapped = false, bool redex = false, Lv? sort = null, string refl = "Eq.refl")
     {
         Lv[] us = [.. System.Linq.Enumerable.Select(levels ?? ["u"], Lv.P)];
         TLocal alpha = Local("α", Sort(sort ?? (us.Length == 0 ? Lv.One : us[0]))), a = Local("a", alpha), b = Local("b", alpha);
         T eq = C("Eq", us);
         T conclusion = eq[alpha, a, a];
         if (redex) b = Local("b", Redex(alpha));
-        var ctors = new List<Ctor> { new("Eq.refl", Pi([alpha, a], conclusion)) };
+        var ctors = new List<Ctor> { new(refl, Pi([alpha, a], conclusion)) };
         if (second) ctors.Add(new Ctor("Eq.other", Pi([alpha, a], conclusion)));
         T written = Pi(swapped ? [alpha, a] : [alpha, a, b], swapped ? Arrow(alpha, end ?? Prop) : end ?? Prop);
         return new Family
@@ -118,9 +118,22 @@ internal static class QuotientRows
             b => { b.Inductive(Equality(redex: true)); Quotients(b); }, Good) { Says = NoEquality[..40] };
         yield return new("quot-eq-refl", "`Eq.refl` has its own type", [new(Lean, "unexpected type for 'Eq' type constructor")], equality,
             b => { b.Axiom("P", Prop); b.Inductive(EqualityWithField()); Quotients(b); }, b => { b.Axiom("P", Prop); Good(b); }) { Says = NoEquality[..40] };
+        yield return new("quot-eq-refl-name", "the constructor of `Eq` may have any name", [], null,
+            b => { b.Inductive(Equality(refl: "Eq.same")); Quotients(b); }, Good) { Lenient = Accepts.Always };
         yield return new("quot-name", "none of the four names is taken", [new(LeanEnv, "throw already_declared_exception")], At("the name of a quotient constant belongs to another declaration"),
             b => { b.Inductive(Equality()); b.Axiom("Quot.mk", Prop); Quotients(b, new Constants { Leave = ["ctor", "ind"] }); }, b => { b.Inductive(Equality()); b.Axiom("Quot.make", Prop); Quotients(b); })
         { Says = "belongs to another", Note = "The file gives `Quot.mk` to an axiom and states only two of the four." };
+
+        Place names = At("the name of a quotient constant belongs to another declaration"), postCheck = new("LeanChecker.lean", "Quotient post-check rejects the solution");
+        foreach (string name in new[] { "Quot.mk", "Quot.lift", "Quot.ind" })
+        {
+            yield return new("quot-own-" + name[5..], $"`{name}` is a quotient constant, also in a file without quotients", [postCheck], names,
+                b => { b.Axiom("P", Prop); b.Axiom(name, Prop); b.Axiom("Q", Prop); }, b => { b.Axiom("P", Prop); b.Axiom("Quot", Prop); b.Axiom(name + "'", Prop); })
+            { Says = "belongs to another", Lenient = Accepts.From438 };
+        }
+        yield return new("quot-own-constructor", "`Quot.mk` is no constructor of a type of the file", [postCheck], names,
+            b => b.Inductive(Unit("Quot", "Quot.mk")), b => b.Inductive(Unit("Quot", "Quot.make")))
+        { Says = "belongs to another", Lenient = Accepts.From438, Note = "The program takes `Quot.mk` out of the file and does not find it as the constructor." };
 
         // ---- what a file states against what Lean adds --------------------------
         Place type = At("a quotient constant is declared at a type other than its own");
@@ -149,6 +162,8 @@ internal static class QuotientRows
         yield return new("quot-order", "the four may stand in any order", [], At("RequireQuotConstant(names.Quot)"),
             With(static c => c.Order = ["type", "lift", "ctor", "ind"]), Good) { Lenient = Accepts.Always };
     }
+
+    private static Family Unit(string name, string constructor) => new() { Types = [new Member(name, Type0, new Ctor(constructor, C(name)))] };
 
     /// <summary><c>refl (a : α) (p : P) : Eq a a</c></summary>
     private static Family EqualityWithField()

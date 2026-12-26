@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #if DIESIS_V5
+using System;
 using System.Numerics;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 
 namespace Diesis;
 
@@ -14,12 +14,15 @@ namespace Diesis;
 // keeps every type turns a judgment into a judgment. The closures of one shape differ only in
 // their captured values. The code below finds the permutation from these values, and refuses
 // unless it leaves alone every type and every value it does not itself replace.
+//
+// The term itself and the types and values of constants must name no free variable. That is
+// not looked at here: every way for a declaration into the kernel refuses one, and
+// DeclaredFreeVariableTests holds them to it. proofs/reuse proves the rule in a model.
 internal sealed partial class ValueChecker
 {
     // A small check costs no more than the comparison, so only those that made this many
     // closures are worth remembering.
     private const int RememberedClosures = 3;
-    private const int ShapeChecks = 1 << 14;
     private const int RenamedVisits = 24;
     private const int RenamedPending = 256;
     private const int RenamedArguments = 48;
@@ -32,21 +35,21 @@ internal sealed partial class ValueChecker
 
     // The last closure of a shape that passed. All that counts is read from the graph again,
     // so an entry of an earlier session is only a candidate that is refused or a sound one.
-    private readonly ShapeCheck[] _shapeChecks = LargePages.NewArray<ShapeCheck>(ShapeChecks);
+    private readonly ShapeCheck[] _shapeChecks;
     private readonly uint[] _renamedPending = new uint[RenamedPending];
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private ref ShapeCheck ShapeCheckSlot(uint shape)
-        => ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_shapeChecks), (nint)(shape & (ShapeChecks - 1)));
+        => ref Unsafe.Add(ref Table.First(in _shapeChecks), (nint)(shape & SmallTableMask));
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private void RememberShapeCheck(int closure)
-        => RememberShapeCheck(closure, in Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_store.Graph), closure));
+        => RememberShapeCheck(closure, in Closures.At(ref Table.First(in base.ClosureUnits), closure));
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private void RememberShapeCheck(int closure, ref readonly ValueStore.Closure entry)
     {
-        if (_store.GraphCount - closure < RememberedClosures) return;
+        if (base.LastClosure - closure < RememberedClosures * Closures.Step) return;
         if ((entry.Env & ValueStore.CaptureTag) == 0) return;
         uint shape = entry.Expr;
         ShapeCheckSlot(shape) = new ShapeCheck { Shape = shape, Closure = closure };
@@ -75,12 +78,12 @@ internal sealed partial class ValueChecker
     [MethodImpl(MethodImplOptions.NoInlining)]
     private uint CheckedUnderOthers(ExprId expr, in Node node, uint envId, int closure, bool demand, int candidate)
     {
-        if (!CanStageCheck || (uint)(candidate - 1) >= (uint)_store.GraphCount) return ValueStore.DummyVal;
-        ref ValueStore.Closure graph = ref MemoryMarshal.GetArrayDataReference(_store.Graph);
-        ref ValueStore.Closure entry = ref Unsafe.Add(ref graph, closure);
-        ref ValueStore.Closure known = ref Unsafe.Add(ref graph, candidate);
+        if (!CanStageCheck || (uint)(candidate - 1) >= (uint)base.LastClosure) return ValueStore.DummyVal;
+        ref ClosureUnit graph = ref Table.First(in base.ClosureUnits);
+        ref ValueStore.Closure entry = ref Closures.At(ref graph, closure);
+        ref ValueStore.Closure known = ref Closures.At(ref graph, candidate);
         // The highest constant is that of the term, which both closures share.
-        if (known.CheckedType == 0 || known.Expr != entry.Expr || known.MaxOrder >= _visibleBelow
+        if (known.CheckedType == 0 || known.Expr != entry.Expr || !Sees(known.MaxOrder)
             || (known.Env & entry.Env & ValueStore.CaptureTag) == 0
             || (known.Sub == ValueStore.CaptureTag) != (entry.Sub == ValueStore.CaptureTag))
             return ValueStore.DummyVal;
@@ -88,7 +91,7 @@ internal sealed partial class ValueChecker
         uint oldest;
         if (entry.Sub == ValueStore.CaptureTag)
         {
-            oldest = OldestRenamed(ref _store.CapturedValues(entry.Env), ref _store.CapturedValues(known.Env), CapturedCount(expr));
+            oldest = OldestRenamed(ref base.CapturedValues(entry.Env), ref base.CapturedValues(known.Env), CapturedCount(expr));
         }
         else
         {
@@ -102,21 +105,27 @@ internal sealed partial class ValueChecker
         if (oldest == 0 || !(UParamSetIsSubset(known.Parameters, _currentUParamSetId) || LevelsDeclared(expr)))
             return ValueStore.DummyVal;
 
-        if (known.MaxOrder > _subtreeMaxOrder) _subtreeMaxOrder = known.MaxOrder;
+        NoteRead(known.MaxOrder);
         // A type that is older than every renamed variable names none of them.
         uint type = known.CheckedType;
-        if (type < oldest || !_store.Nodes[type].IsOpen) return type;
-        return InferAppFrom<TypeOnlyMode>(expr, in node, envId, ValueStore.EmptySub, demand && entry.ValuePlusOne == 0 ? closure : 0);
+        if (type < oldest || !base.Nodes[type].IsOpen) return type;
+        return InferAppFrom<TypeOnlyMode>(expr, in node, envId, ValueStore.EmptySub, demand && entry.Value == 0 ? closure : 0);
     }
 
     // How many values the key of a closure of the term holds, or 0 when that is not known.
     private int CapturedCount(ExprId expr)
     {
-        ulong number = ShapeNumber(expr.Value);
-        if ((long)number >= 0) return BitOperations.PopCount(number >> 32);
+        uint number = ShapeNumber(expr.Value);
+        if ((number & ShapeNumbers.Named) == 0) return BitOperations.PopCount(TermAt(expr).Reads);
+        if (HasWideName(number))
+        {
+            ReadWide(number, out _, out ulong wide);
+            if (wide != 0) return BitOperations.PopCount(wide);
+            return TryFarSupport(expr.Value, out ReadOnlySpan<ulong> far) ? CountPlaces(far) : 0;
+        }
         ref readonly ShapeMemo memo = ref ShapeMemoSlot(expr.Value);
         if (memo.Expr == expr.Value && memo.Support != 0) return BitOperations.PopCount(memo.Support);
-        return _a[expr].LooseBVars > 64 ? CountPlaces(GetWideSupport(expr)) : 0;
+        return TermAt(expr).Loose > 64 ? CountPlaces(GetWideSupport(expr)) : 0;
     }
 
     [InlineArray(2)]
@@ -128,16 +137,16 @@ internal sealed partial class ValueChecker
     /// </summary>
     private uint OldestRenamed(ref uint now, ref uint then, int count)
     {
-        ref ValNode nodes = ref MemoryMarshal.GetArrayDataReference(_store.Nodes);
+        ref NodeUnit nodes = ref Table.First(in base.NodeUnits);
         uint oldest = uint.MaxValue, newest = 0;
         for (int i = 0; i < count; i++)
         {
             uint a = Unsafe.Add(ref now, i), b = Unsafe.Add(ref then, i);
-            ref readonly ValNode x = ref Unsafe.Add(ref nodes, (nint)a);
+            ref readonly ValNode x = ref ValNodes.At(ref nodes, (nint)a);
             uint kept = a;
             if (a != b)
             {
-                ref readonly ValNode y = ref Unsafe.Add(ref nodes, (nint)b);
+                ref readonly ValNode y = ref ValNodes.At(ref nodes, (nint)b);
                 if (x.B != y.B || x.Kind != ValKind.NeuLocal || y.Kind != ValKind.NeuLocal) return 0;
                 uint older = a < b ? a : b;
                 if (older < oldest) oldest = older;
@@ -154,7 +163,7 @@ internal sealed partial class ValueChecker
                         if ((Unsafe.Add(ref now, j) == a) != (Unsafe.Add(ref then, j) == b)) return 0;
                 }
             }
-            if (kept > newest && Unsafe.Add(ref nodes, (nint)kept).IsOpen) newest = kept;
+            if (kept > newest && ValNodes.At(ref nodes, (nint)kept).IsOpen) newest = kept;
         }
         if (oldest == uint.MaxValue) return 0;
         // Values are only ever added, so a value is newer than all that it is made of.
@@ -166,20 +175,20 @@ internal sealed partial class ValueChecker
     /// type of a variable in it. Also true when that takes too long to find out.
     /// </summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private bool MayNameRenamed(ref ValNode nodes, ref uint now, ref uint then, int count, uint oldest)
+    private bool MayNameRenamed(ref NodeUnit nodes, ref uint now, ref uint then, int count, uint oldest)
     {
         uint[] pending = _renamedPending;
         int visits = RenamedVisits;
         for (int i = 0; i < count; i++)
         {
             uint value = Unsafe.Add(ref now, i);
-            ref readonly ValNode captured = ref Unsafe.Add(ref nodes, (nint)value);
+            ref readonly ValNode captured = ref ValNodes.At(ref nodes, (nint)value);
             pending[0] = captured.Kind == ValKind.NeuLocal ? captured.B : value;
             for (int top = 1; top > 0;)
             {
                 value = pending[--top];
                 if (value < oldest) continue;
-                ref readonly ValNode n = ref Unsafe.Add(ref nodes, (nint)value);
+                ref readonly ValNode n = ref ValNodes.At(ref nodes, (nint)value);
                 if (!n.IsOpen) continue;
                 if (--visits < 0 || top + RenamedArguments + 2 > RenamedPending) return true;
                 uint env;
@@ -197,7 +206,7 @@ internal sealed partial class ValueChecker
                     case ValKind.NeuApp:
                         if (n.C > RenamedArguments) return true;
                         pending[top++] = n.A;
-                        for (uint j = 0; j < n.C; j++) pending[top++] = _store.SpinePool[n.B + j];
+                        for (uint j = 0; j < n.C; j++) pending[top++] = base.SpinePool[n.B + j];
                         continue;
                     case ValKind.NeuProj:
                         pending[top++] = n.C;
@@ -210,7 +219,7 @@ internal sealed partial class ValueChecker
                         env = n.B;
                         break;
                     case ValKind.Forall or ValKind.ForallLam:
-                        pending[top++] = _store.BinderWord(value);
+                        pending[top++] = base.BinderWord(value);
                         env = n.B;
                         break;
                     default:
@@ -218,7 +227,7 @@ internal sealed partial class ValueChecker
                 }
                 for (; ; )
                 {
-                    ref readonly EnvNode e = ref _store.Envs[env];
+                    ref readonly EnvNode e = ref base.Envs[env];
                     if (!e.IsOpen) break;
                     if (--visits < 0 || top + RenamedArguments + 1 > RenamedPending) return true;
                     if (!e.IsFrame)
@@ -228,7 +237,7 @@ internal sealed partial class ValueChecker
                         continue;
                     }
                     if (e.B > RenamedArguments) return true;
-                    for (uint j = 0; j < e.B; j++) pending[top++] = _store.EnvPool[e.IsSparse ? e.A + 2 * j + 1 : e.A + j];
+                    for (uint j = 0; j < e.B; j++) pending[top++] = base.EnvPool[e.IsSparse ? e.A + 2 * j + 1 : e.A + j];
                     break;
                 }
             }

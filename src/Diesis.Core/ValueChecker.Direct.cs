@@ -11,13 +11,22 @@ namespace Diesis;
 internal sealed partial class ValueChecker
 {
     private bool _checkDeclaredLevels = true;
+
+    private bool CheckDeclaredLevels
+    {
+        set
+        {
+            _checkDeclaredLevels = value;
+#if DIESIS_V5
+            RefreshOrdinary();
+            RefreshPlainBelow();
+#endif
+        }
+    }
     private bool _lastWasDirect;
     private int _lastEnvCount = -1;
     private int _lastLocalCount = -1;
     private long _lastLocalGeneration = -1;
-
-    // Every constant that this session of questions can have found has an earlier place than this.
-    private int _seenBelow;
 
     // Session-scoped maps from ValueStore NeuLocal.A (unique monotonic localId) back to
     // external FVar ids and loose input BVar indices, plus the active readback binder map.
@@ -48,7 +57,7 @@ internal sealed partial class ValueChecker
         ClaimStack();
         SyncShapeLoaded();
         _lastRevAppMark = _revAppMark + RevAppsOfDeclaration;
-        _store.ReleaseRetired();
+        base.ReleaseRetired();
         _retired.Release();
 #endif
         long withdrawals = _env.Withdrawals;
@@ -69,15 +78,14 @@ internal sealed partial class ValueChecker
             // failed for one before, since what followed from that may be stored.
             && !_comparisonFailed
             && _a.Epoch == _lastArenaEpoch
-            // An answer does not say what it has read, so a question that sees less starts from nothing.
-            && visibleBelow >= _seenBelow
+            && SeesWhatWasSeen(visibleBelow)
             && envCount == _lastEnvCount
             && localCount == _lastLocalCount
             && localGeneration == _lastLocalGeneration
             && builtinsMask == _lastBuiltinsMask
-            && _store.ValueCount < SessionValueBudget
-            && _store.EvalOpenExactCount < SessionValueBudget
-            && _store.InferCheckOpenExactCount < SessionValueBudget;
+            && base.ValueCount < SessionValueBudget
+            && base.EvalOpenExactCount < SessionValueBudget
+            && base.InferCheckOpenExactCount < SessionValueBudget;
 
         if (!canContinue)
         {
@@ -95,14 +103,14 @@ internal sealed partial class ValueChecker
         }
         else
         {
-            _store.NextDeclaration();
+            base.NextDeclaration();
         }
 
-        // The end of the environment and not the bound itself, which is no place when all is visible.
-        _seenBelow = Math.Max(_seenBelow, Math.Min(visibleBelow, _env.NextOrder));
+        NoteView(visibleBelow);
         _visibleBelow = visibleBelow;
-        _lookupsFrom++;
+        LookAgain();
         _checkState = checkState;
+        RefreshPlainBelow();
         _readableState = readableState;
         _cancellation = cancellation;
         _resourceBudget = resourceBudget;
@@ -125,7 +133,7 @@ internal sealed partial class ValueChecker
         _subtreeMaxOrder = -1;
         _currentLevelParams = [];
         _currentUParamSetId = 0;
-        _checkDeclaredLevels = false;
+        CheckDeclaredLevels = false;
 
         _nat = nat;
         _str = str;
@@ -144,11 +152,11 @@ internal sealed partial class ValueChecker
         {
             for (int i = 0; i < n; i++)
             {
-                uint loc = _store.GetOrCreateLooseBVar((uint)i);
-                _looseBVarByLocalId[_store.Nodes[loc].A] = (uint)i;
+                uint loc = base.GetOrCreateLooseBVar((uint)i);
+                _looseBVarByLocalId[base.Nodes[loc].A] = (uint)i;
                 slots[i] = loc;
             }
-            return _store.EnvFrame(slots);
+            return base.EnvFrame(slots);
         }
         finally
         {
@@ -174,8 +182,8 @@ internal sealed partial class ValueChecker
         uint tyVal = _owner.TryLocalType(fvarId, out ExprId tyExpr)
             ? Eval(tyExpr, ValueStore.EmptyEnv, ValueStore.EmptySub)
             : ValueStore.DummyVal;
-        uint loc = _store.GetOrCreateExternalFVar(fvarId, tyVal);
-        _externalFVarByLocalId[_store.Nodes[loc].A] = fvarId;
+        uint loc = base.GetOrCreateExternalFVar(fvarId, tyVal);
+        _externalFVarByLocalId[base.Nodes[loc].A] = fvarId;
         return loc;
     }
 
@@ -223,7 +231,7 @@ internal sealed partial class ValueChecker
             fuel = _fuel;
             _owner.EarlyStepsSpent = _earlyStepsSpent;
             _proofArgumentsMasked = outerMask;
-            _checkDeclaredLevels = true;
+            CheckDeclaredLevels = true;
             _eagerReduce = false;
             _earlyDeadline = long.MaxValue;
             _depth = 0;
@@ -269,7 +277,7 @@ internal sealed partial class ValueChecker
             fuel = _fuel;
             _owner.EarlyStepsSpent = _earlyStepsSpent;
             _proofArgumentsMasked = outerMask;
-            _checkDeclaredLevels = true;
+            CheckDeclaredLevels = true;
             _eagerReduce = false;
             _earlyDeadline = long.MaxValue;
             _depth = 0;
@@ -318,7 +326,7 @@ internal sealed partial class ValueChecker
             fuel = _fuel;
             _owner.EarlyStepsSpent = _earlyStepsSpent;
             _proofArgumentsMasked = outerMask;
-            _checkDeclaredLevels = true;
+            CheckDeclaredLevels = true;
             _eagerReduce = false;
             _earlyDeadline = long.MaxValue;
             _depth = 0;
@@ -328,13 +336,13 @@ internal sealed partial class ValueChecker
 
     private void FinalizeDirectSession(bool ok)
     {
-        bool overBudget = _store.ValueCount >= SessionValueBudget
-            || _store.EvalOpenExactCount >= SessionValueBudget
-            || _store.InferCheckOpenExactCount >= SessionValueBudget;
-        if (!ok || _absentRead || overBudget)
+        bool overBudget = base.ValueCount >= SessionValueBudget
+            || base.EvalOpenExactCount >= SessionValueBudget
+            || base.InferCheckOpenExactCount >= SessionValueBudget;
+        if (!ok || _absentMet || overBudget)
         {
             _sessionDirty = true;
-            if (overBudget || _store.ExceedsRetention(SessionValueBudget))
+            if (overBudget || base.ExceedsRetention(SessionValueBudget))
                 ResetSessionStore();
         }
         else
@@ -354,7 +362,7 @@ internal sealed partial class ValueChecker
             throw new BudgetExceededException(
                 "The type checker ran out of stack space: the recursion is too deep for this thread.");
 
-        ValNode n = _store.Nodes[valId];
+        ValNode n = base.Nodes[valId];
         switch (n.Kind)
         {
             case ValKind.Sort:
@@ -365,7 +373,7 @@ internal sealed partial class ValueChecker
 
             case ValKind.LitRef:
             {
-                LiteralValue lit = _store.RefLiterals[(int)n.A];
+                LiteralValue lit = base.RefLiterals[(int)n.A];
                 return lit.Kind == LiteralKind.Str
                     ? _a.StrLit(lit.Str!)
                     : _a.NatLit(lit.AsBigInteger());
@@ -395,7 +403,7 @@ internal sealed partial class ValueChecker
             case ValKind.NeuConst:
                 return _a.Const(
                     new NameId((int)n.A),
-                    _store.LevelPool.AsSpan(_store.LevelListStart[n.B], _store.LevelListLen[n.B]));
+                    base.LevelPool.AsSpan(base.LevelListStart[n.B], base.LevelListLen[n.B]));
 
             case ValKind.NeuProj:
                 return _a.Proj(new NameId((int)n.A), n.B, ReadbackVal(n.C, readbackDepth));
@@ -406,7 +414,7 @@ internal sealed partial class ValueChecker
                 int start = (int)n.B;
                 int len = (int)n.C;
                 for (int i = 0; i < len; i++)
-                    acc = _a.App(acc, ReadbackVal(_store.SpinePool[start + i], readbackDepth));
+                    acc = _a.App(acc, ReadbackVal(base.SpinePool[start + i], readbackDepth));
                 return acc;
             }
 
@@ -420,7 +428,7 @@ internal sealed partial class ValueChecker
                 try
                 {
                     ExprId bodySyntax = _a.BindingBody(lamExpr);
-                    bodyOut = ReadbackExpr(bodySyntax, _store.EnvPush(n.B, loc), n.C, readbackDepth + 1);
+                    bodyOut = ReadbackExpr(bodySyntax, base.EnvPush(n.B, loc), n.C, readbackDepth + 1);
                 }
                 finally
                 {
@@ -432,13 +440,13 @@ internal sealed partial class ValueChecker
             case ValKind.Forall:
             {
                 ExprId bodySyntax = new ExprId(n.A);
-                uint domVal = _store.BinderWord(valId);
+                uint domVal = base.BinderWord(valId);
                 ExprId domExpr = ReadbackVal(domVal, readbackDepth);
                 uint loc = PushReadbackLocal(readbackDepth, domVal, out uint localId, out bool hadPrev, out uint prevDepth);
                 ExprId bodyOut;
                 try
                 {
-                    bodyOut = ReadbackExpr(bodySyntax, _store.EnvPush(n.B, loc), n.C, readbackDepth + 1);
+                    bodyOut = ReadbackExpr(bodySyntax, base.EnvPush(n.B, loc), n.C, readbackDepth + 1);
                 }
                 finally
                 {
@@ -456,7 +464,7 @@ internal sealed partial class ValueChecker
 
             case ValKind.ForallLam:
             {
-                uint domVal = _store.BinderWord(valId);
+                uint domVal = base.BinderWord(valId);
                 ExprId domExpr = ReadbackVal(domVal, readbackDepth);
                 uint loc = PushReadbackLocal(readbackDepth, domVal, out uint localId, out bool hadPrev, out uint prevDepth);
                 uint savedDepth = _depth;
@@ -464,7 +472,7 @@ internal sealed partial class ValueChecker
                 ExprId codExpr;
                 try
                 {
-                    uint bodyTyVal = Infer(new ExprId(n.A), _store.EnvPush(n.B, loc), n.C, checkMode: false);
+                    uint bodyTyVal = Infer(new ExprId(n.A), base.EnvPush(n.B, loc), n.C, checkMode: false);
                     codExpr = ReadbackVal(bodyTyVal, readbackDepth + 1);
                 }
                 finally
@@ -491,14 +499,14 @@ internal sealed partial class ValueChecker
             throw new BudgetExceededException(
                 "The type checker ran out of stack space: the recursion is too deep for this thread.");
 
-        Node node = _a[expr];
-        if (node.LooseBVars == 0 && (subId == ValueStore.EmptySub || (node.Flags & ExprTraits.HasLevelParam) == 0))
+        Node node = TermAt(expr);
+        if (node.Loose == 0 && (subId == ValueStore.EmptySub || (node.Flags & ExprTraits.HasLevelParam) == 0))
             return expr;
 
         switch (node.Tag)
         {
             case ExprKind.BVar:
-                return ReadbackVal(_store.EnvLookup(envId, node.A), readbackDepth);
+                return ReadbackVal(base.EnvLookup(envId, node.A), readbackDepth);
 
             case ExprKind.FVar:
             case ExprKind.MVar:
@@ -514,7 +522,7 @@ internal sealed partial class ValueChecker
                 uint listId = EvalConstLevelList(expr, subId);
                 return _a.Const(
                     new NameId((int)node.A),
-                    _store.LevelPool.AsSpan(_store.LevelListStart[listId], _store.LevelListLen[listId]));
+                    base.LevelPool.AsSpan(base.LevelListStart[listId], base.LevelListLen[listId]));
             }
 
             case ExprKind.App:
@@ -533,7 +541,7 @@ internal sealed partial class ValueChecker
                 ExprId dom = ReadbackExpr(new ExprId(node.A), envId, subId, readbackDepth);
                 uint loc = PushReadbackLocal(readbackDepth, ValueStore.DummyVal, out uint localId, out bool hadPrev, out uint prevDepth);
                 ExprId body;
-                try { body = ReadbackExpr(new ExprId(node.B), _store.EnvPush(envId, loc), subId, readbackDepth + 1); }
+                try { body = ReadbackExpr(new ExprId(node.B), base.EnvPush(envId, loc), subId, readbackDepth + 1); }
                 finally { PopReadbackLocal(localId, hadPrev, prevDepth); }
                 return _a.Lam(_a.BinderName(expr), dom, body, _a.Binder(expr));
             }
@@ -543,7 +551,7 @@ internal sealed partial class ValueChecker
                 ExprId dom = ReadbackExpr(new ExprId(node.A), envId, subId, readbackDepth);
                 uint loc = PushReadbackLocal(readbackDepth, ValueStore.DummyVal, out uint localId, out bool hadPrev, out uint prevDepth);
                 ExprId body;
-                try { body = ReadbackExpr(new ExprId(node.B), _store.EnvPush(envId, loc), subId, readbackDepth + 1); }
+                try { body = ReadbackExpr(new ExprId(node.B), base.EnvPush(envId, loc), subId, readbackDepth + 1); }
                 finally { PopReadbackLocal(localId, hadPrev, prevDepth); }
                 return _a.Forall(_a.BinderName(expr), dom, body, _a.Binder(expr));
             }
@@ -554,7 +562,7 @@ internal sealed partial class ValueChecker
                 ExprId val = ReadbackExpr(new ExprId(node.B), envId, subId, readbackDepth);
                 uint loc = PushReadbackLocal(readbackDepth, ValueStore.DummyVal, out uint localId, out bool hadPrev, out uint prevDepth);
                 ExprId body;
-                try { body = ReadbackExpr(new ExprId(node.C), _store.EnvPush(envId, loc), subId, readbackDepth + 1); }
+                try { body = ReadbackExpr(new ExprId(node.C), base.EnvPush(envId, loc), subId, readbackDepth + 1); }
                 finally { PopReadbackLocal(localId, hadPrev, prevDepth); }
                 return _a.Let(_a.BinderName(expr), ty, val, body);
             }
@@ -571,8 +579,8 @@ internal sealed partial class ValueChecker
 
     private uint PushReadbackLocal(uint readbackDepth, uint typeVal, out uint localId, out bool hadPrev, out uint prevDepth)
     {
-        uint loc = _store.GetOrCreateCanonicalLocal(readbackDepth, typeVal);
-        localId = _store.Nodes[loc].A;
+        uint loc = base.GetOrCreateCanonicalLocal(readbackDepth, typeVal);
+        localId = base.Nodes[loc].A;
         hadPrev = _readbackLocalDepth.TryGetValue(localId, out prevDepth);
         _readbackLocalDepth[localId] = readbackDepth;
         return loc;

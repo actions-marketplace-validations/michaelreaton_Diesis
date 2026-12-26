@@ -10,6 +10,7 @@ using System.Reflection;
 using System.Text;
 using Diesis.Load;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -80,8 +81,8 @@ public sealed class Round30Slot230ReaderTests
         Assert.Equal(one.Exprs.Count, two.Exprs.Count);
         for (uint i = 0; i < (uint)one.Exprs.Count; i++)
         {
-            Assert.Equal(one.Exprs[new ExprId(i)], two.Exprs[new ExprId(i)]);
-            Assert.Equal(one.Exprs.SupportMask(new ExprId(i)), two.Exprs.SupportMask(new ExprId(i)));
+            Assert.Equal(one.Exprs[Nth(i)], two.Exprs[Nth(i)]);
+            Assert.Equal(one.Exprs.SupportMask(Nth(i)), two.Exprs.SupportMask(Nth(i)));
         }
         Assert.Equal(one.Declarations.Select(Show), two.Declarations.Select(Show));
         return two;
@@ -444,7 +445,7 @@ public sealed class Round30Slot230ReaderTests
         ExportFile file = Accepted(lines);
         for (uint i = 46; i < (uint)file.Exprs.Count; i++)
         {
-            var id = new ExprId(i);
+            var id = Nth(i);
             Assert.Equal(
                 file.Exprs.SupportMask(file.Exprs.AppFn(id)) | file.Exprs.SupportMask(file.Exprs.AppArg(id)),
                 file.Exprs.SupportMask(id));

@@ -6,7 +6,7 @@ declaration in it, and which axioms your theorems rest on. It runs the same chec
 
 ## Install
 
-You need .NET 11. Choose the package for the Lean version that wrote the export.
+You need .NET 10 or 11. Both builds are in each package, and each release runs a program with both. Choose the package for the Lean version that wrote the export.
 
 | Lean | Package |
 |---|---|
@@ -67,14 +67,64 @@ everything provable. So check these four things, as the example does:
   `Classical.choice`, and only when they state what Lean's own do. An unfinished proof rests on
   `sorryAx`.
 
+## Ask many questions about one library
+
+A `ProofSession` checks a library once and keeps it. After that it checks new declarations on top of
+it, in milliseconds each, without checking the library again. It is meant for programs that try many
+proofs, such as a proof search.
+
+```csharp
+ProofSession session = ProofSession.Open("library.ndjson");
+if (session.Base.Verdict != CheckVerdict.Accepted) throw new InvalidOperationException(session.Base.Reason);
+
+foreach (string attempt in Directory.EnumerateFiles("attempts", "*.ndjson"))
+{
+    CheckResult answer = session.Check(attempt);
+    bool proved = answer.Declarations.TryGetValue("attempt", out DeclarationInfo? theorem) && theorem.IsProved;
+    Console.WriteLine($"{attempt}: {(proved ? "proved" : answer.Reason)}");
+}
+```
+
+- **A question is an ordinary export.** `lake env leanexport Attempt -- attempt` writes one. What it
+  repeats of the library is compared with the library in every part and passed over. Everything else in
+  it is checked by the same rules as a whole file. It may also leave out what the library has and
+  just name it. A name of the library with another declaration is rejected.
+- **A declaration of the library may be stated once more,** if it is the same in every part, the names and
+  annotations of binders aside. It declares nothing new then, and the library's own stands for it. A single file with the library and the question in it gets another answer
+  here: a file that declares a name twice is rejected, even if both declarations are the same.
+- **A question can be built in C#,** without Lean. Bound variables are C# variables, and every argument is
+  written, the implicit ones too:
+
+  ```csharp
+  Term nat = Term.Constant("Nat");
+  var question = new Question();
+  question.Theorem("attempt",
+      Term.Pi("n", nat, n => Term.Constant("Eq", 1)[nat, n, n]),
+      Term.Lambda("n", nat, n => Term.Constant("Eq.refl", 1)[nat, n]));
+  CheckResult answer = session.Check(question);
+  ```
+- **`IsProved`** says that it is a theorem and rests on nothing but Lean's three axioms. What a library
+  assumed or left with a `sorry` counts too. It does not say that the theorem states what
+  you meant: compare `Statement`, as above.
+- **A question leaves nothing behind,** whatever its verdict and also if it was cancelled. The next one
+  cannot use what an earlier one declared. Put both into one export for that.
+- **Any number of threads may ask at the same time.** Each question runs on one thread.
+- **Bound a question** with `QuestionOptions.StepLimit`, which gives the same answer on every machine, or
+  with a `CancellationToken`.
+- **One kernel answers a question.** The [second kernel](second.md) is asked about the library, never about
+  a question, so `CheckedTwice` is false in every answer. Before you rely on a proof, check a whole export of
+  it once more with `ProofChecker.Check` and look at `CheckedTwice` there.
+- **The library stays in memory** as long as the session is referred to.
+
 ## Verdicts and exceptions
 
 | Result | Meaning |
 |---|---|
 | `Accepted` | Every declaration was checked. |
 | `Rejected` | A declaration is not valid, or the file is not a well-formed export. |
-| `Declined` | No verdict: the file is for another Lean version, or the check ran out of stack or memory. Treat it as not verified. |
+| `Declined` | No verdict: the file is for another Lean version, the two kernels of Diesis contradict each other, or the check ran out of stack or memory. Treat it as not verified. |
 
+`CheckedTwice` says whether a [second kernel](second.md) came to the same verdict.
 `Reason` explains a rejected or declined file in words, and `FailedDeclaration` names the declaration
 if there is one. A file that cannot be opened throws the usual .NET exception.
 `CheckerFaultException` means that the checker itself failed, which is a bug to report and no verdict.

@@ -6,6 +6,7 @@ using System;
 using System.Collections.Generic;
 using System.Reflection;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -31,6 +32,7 @@ public sealed class Round37Slot284WideFunctionTests
         {
             A = new ExprArena(Levels);
             Checker = new ValueChecker(new TypeChecker(new Env(), A), new Env(), A, Levels, Store);
+            Store = Checker; // It has taken over what the store held.
             Type type = typeof(ValueChecker);
             Eval = type.GetMethod("Eval", Hidden)!.CreateDelegate<Func<ExprId, uint, uint, uint>>(Checker);
             type.GetProperty("_fuel", Hidden)!.SetValue(Checker, 1_000_000_000L);
@@ -132,12 +134,12 @@ public sealed class Round37Slot284WideFunctionTests
     {
         ValueStore store = new();
         int length = ((Array)typeof(ValueStore).GetField("_lambdaSlots", Hidden)!.GetValue(store)!).Length;
-        var expr = new ExprId(100);
+        var expr = Nth(100);
         store.RememberLambda(expr, 7, 9, 1234);
         Assert.Equal(1234u, store.RecentLambda(expr, 7, 9));
-        Assert.Equal(0u, store.RecentLambda(new ExprId(100 + (uint)length), 7, 9));
+        Assert.Equal(0u, store.RecentLambda(Nth(100 + (uint)length), 7, 9));
         Assert.Equal(0u, store.RecentLambda(expr, 7 + (uint)length, 9));
-        Assert.Equal(0u, store.RecentLambda(new ExprId(101), 6, 9));
+        Assert.Equal(0u, store.RecentLambda(Nth(101), 6, 9));
         Assert.Equal(0u, store.RecentLambda(expr, 7, 10));
         store.ResetSession();
         Assert.Equal(0u, store.RecentLambda(expr, 7, 9));

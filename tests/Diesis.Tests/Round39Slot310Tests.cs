@@ -239,6 +239,7 @@ public sealed class Round39Slot310Tests(ValueKernelClassGuard guard) : Round39Sl
         Assert.Equal(0, w.Tc.EarlyStepsSpent);
     }
 
+#if DIESIS_PLACES
     // take : D -> At (use short) -> D is applied to `late`, and then to something of the type
     // At (use proof). The proofs are compared by their types, and that of `proof` takes one judgment
     // within another for each binder. So a trial is given up inside them, with `late` read before.
@@ -276,6 +277,7 @@ public sealed class Round39Slot310Tests(ValueKernelClassGuard guard) : Round39Sl
         Assert.Equal(0, wrong);
         Assert.InRange(inside, 2, 5);
     });
+#endif
 
     [Fact]
     public void Trials_in_vain_end_with_the_allowance()

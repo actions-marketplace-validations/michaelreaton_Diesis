@@ -22,11 +22,19 @@ namespace Diesis.Cli.Compare;
 /// is held to the width as well; a very large width still cannot overrun the stack, because the
 /// walk stops where the stack does.
 /// </remarks>
-internal sealed class TermText(ExportSide side, int width)
+/// <param name="terms">The table the terms are in.</param>
+/// <param name="names">The table their names are in.</param>
+/// <param name="typeOf">The type of a constant, or null when it is not known. It says which arguments Lean would leave out.</param>
+/// <param name="width">The most characters of one text.</param>
+internal sealed class TermText(ExprArena terms, NameTable names, Func<NameId, ExprId?> typeOf, int width)
 {
-    private readonly ExprArena _a = side.File.Exprs;
-    private readonly NameTable _n = side.File.Names;
+    private readonly ExprArena _a = terms;
+    private readonly NameTable _n = names;
     private readonly Dictionary<int, string> _names = [];
+
+    public TermText(ExportSide side, int width) : this(side.File.Exprs, side.File.Names, side.TypeOf, width)
+    {
+    }
 
     private StringBuilder _out = new();
     private Scope _scope = new();
@@ -97,6 +105,11 @@ internal sealed class TermText(ExportSide side, int width)
             case ExprKind.Sort: Sort(_a.SortLevel(e), around); break;
             case ExprKind.Const: Constant(e); break;
             case ExprKind.App: Application(e, around); break;
+            case ExprKind.LetE when _a.IsByteArrayLit(e):
+                Put("<a byte array literal: ");
+                Term(_a.LetValue(e), Loose);
+                Put(">");
+                break;
             case ExprKind.Lam:
             case ExprKind.ForallE:
             case ExprKind.LetE: Binders(e, around); break;
@@ -195,7 +208,7 @@ internal sealed class TermText(ExportSide side, int width)
         while (!_cut)
         {
             ExprKind kind = _a.Kind(e);
-            if (kind == ExprKind.LetE)
+            if (kind == ExprKind.LetE && !_a.IsByteArrayLit(e))
             {
                 if (last == ExprKind.Lam) Put(" => ");
                 else if (last == ExprKind.ForallE) Put(", ");
@@ -348,9 +361,8 @@ internal sealed class TermText(ExportSide side, int width)
     /// <summary>Which arguments of a constant Lean would fill in by itself, by the constant's own type.</summary>
     private List<bool>? HiddenArguments(ExprId head, int count)
     {
-        if (_a.Kind(head) != ExprKind.Const || side.Find(side.NameNumber(_a.ConstName(head))) is not (>= 0 and int at)) return null;
+        if (_a.Kind(head) != ExprKind.Const || typeOf(_a.ConstName(head)) is not { } type) return null;
         var hidden = new List<bool>();
-        ExprId type = side.Constants[at].Type;
         while (hidden.Count < count && _a.Kind(type) == ExprKind.ForallE)
         {
             hidden.Add(_a.Binder(type) != BinderInfo.Default);

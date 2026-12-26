@@ -6,6 +6,7 @@ using System.IO;
 using Diesis.Cli;
 using Diesis.Load;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -277,18 +278,18 @@ public abstract class Round24ShapeTestsBase(ValueKernelClassGuard guard) : DualK
         var env = new Env();
         var tc = new TypeChecker(env, arena) { UseValueChecker = UseValueChecker, ValueSessionBudget = 0 };
         var none = Array.Empty<NameId>();
-        tc.AddDeclaration(ConstantKind.Axiom, file.Names.FromParts("A"), none, new ExprId(0), null);
-        tc.AddDeclaration(ConstantKind.Axiom, file.Names.FromParts("B"), none, new ExprId(0), null);
-        tc.AddDeclaration(ConstantKind.Axiom, file.Names.FromParts("g"), none, new ExprId(4), null);
-        tc.AddDeclaration(ConstantKind.Axiom, file.Names.FromParts("k"), none, new ExprId(6), null);
-        tc.AddDeclaration(ConstantKind.Definition, file.Names.FromParts("d"), none, new ExprId(4), new ExprId(20));
+        tc.AddDeclaration(ConstantKind.Axiom, file.Names.FromParts("A"), none, Nth(0), null);
+        tc.AddDeclaration(ConstantKind.Axiom, file.Names.FromParts("B"), none, Nth(0), null);
+        tc.AddDeclaration(ConstantKind.Axiom, file.Names.FromParts("g"), none, Nth(4), null);
+        tc.AddDeclaration(ConstantKind.Axiom, file.Names.FromParts("k"), none, Nth(6), null);
+        tc.AddDeclaration(ConstantKind.Definition, file.Names.FromParts("d"), none, Nth(4), Nth(20));
 
         arena.RollbackTo(new ExprArena.ArenaMark(16, 0, 1, 0));
-        ExprId swapped = arena.App(new ExprId(12), new ExprId(11));
-        Assert.Equal(16u, swapped.Value);
+        ExprId swapped = arena.App(Nth(12), Nth(11));
+        Assert.Equal(Nth(16), swapped);
         NameId z = file.Names.FromParts("z"), y = file.Names.FromParts("y"), x = file.Names.FromParts("x");
-        ExprId term = arena.Lam(x, new ExprId(1), arena.Lam(y, new ExprId(2),
-            arena.App(new ExprId(15), arena.Lam(z, new ExprId(2), swapped))));
+        ExprId term = arena.Lam(x, Nth(1), arena.Lam(y, Nth(2),
+            arena.App(Nth(15), arena.Lam(z, Nth(2), swapped))));
         Assert.Throws<TypeCheckException>(() => tc.Infer(term));
     }
 }

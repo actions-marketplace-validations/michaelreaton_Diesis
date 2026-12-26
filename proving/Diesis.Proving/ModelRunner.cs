@@ -1,0 +1,393 @@
+// Copyright 2026 The Diesis contributors, https://github.com/michaelreaton/Diesis
+// SPDX-License-Identifier: Apache-2.0
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Numerics;
+
+namespace Diesis.Proving;
+
+/// <summary>
+/// Follows the steps of a model with real values, as the kernel does with the Lean text of it, and never runs the code that the model is of. It is the only way for a model with
+/// <c>double</c> or <c>decimal</c>, since the kernel knows nothing about a calculation with them: here .NET does it. Every other model can be followed too, and so the runner itself
+/// is tested. What it finds is an example to look at. No proof rests on it.
+/// </summary>
+internal sealed class ModelRunner(CodeModels models)
+{
+    private readonly Dictionary<CilMethod, MethodModel> _models = models.Methods.ToDictionary(static m => m.Model.Method, static m => m.Model);
+
+    /// <summary>A model ends with an exception of this name.</summary>
+    private sealed class Thrown(string name) : Exception(name);
+
+    /// <summary>A model did not end within the steps that it was given.</summary>
+    private sealed class OutOfSteps : Exception;
+
+    private long _left = long.MaxValue;
+    private int _depth;
+
+    /// <summary>Is told each call that the model itself makes, and not those that these make, with what they are given.</summary>
+    public Action<CilMethod, object[]>? Called { get; set; }
+
+    /// <summary>Follows a model for at most so many steps.</summary>
+    public ModelEnd Follow(MethodModel model, object[] given, long steps)
+    {
+        _left = steps;
+        _depth = 0;
+        try
+        {
+            return new ModelEnd(Run(model, given), null, true);
+        }
+        catch (Thrown thrown)
+        {
+            return new ModelEnd(null, thrown.Message, true);
+        }
+        catch (OutOfSteps)
+        {
+            return new ModelEnd(null, null, false);
+        }
+        finally
+        {
+            _left = long.MaxValue;
+        }
+    }
+
+    /// <summary>Follows a condition or another value without steps of its own.</summary>
+    public static object Value(ModelValue value, IEnumerable<KeyValuePair<ModelValue, object>> known) => new Values(new(known)).Of(value);
+
+    /// <summary>Whether a model ends as its method did.</summary>
+    /// <param name="model">The model.</param>
+    /// <param name="given">What it is given.</param>
+    /// <param name="result">What the method returned.</param>
+    /// <param name="exception">Or the type of the exception that it threw.</param>
+    /// <param name="ends">How the model ends.</param>
+    public bool Agrees(MethodModel model, IReadOnlyList<ModelValue> given, ModelValue? result, string? exception, out string ends)
+    {
+        var constants = new Values([]);
+        object? got;
+        try
+        {
+            got = Run(model, [.. given.Select(constants.Of)]);
+        }
+        catch (Thrown thrown)
+        {
+            ends = "throws " + thrown.Message;
+            return thrown.Message == exception;
+        }
+        ends = Text(got);
+        return exception is null && ends == Text(result is null ? null : constants.Of(result));
+    }
+
+    private object? Run(MethodModel model, object[] given) => Run(model.Root, new(model.Parameters.Zip(given).ToDictionary(static p => p.First, static p => p.Second))) is Left left
+        ? left.Result : throw new InvalidOperationException("The round of a loop ended outside of it.");
+
+    private sealed record Left(object? Result);
+
+    private sealed record Next(LoopStep Loop, object[] State);
+
+    /// <summary>What a method or a round of a loop ends with: <see cref="Left"/> or <see cref="Next"/>.</summary>
+    private object Run(StepPlace place, Values values)
+    {
+        while (true)
+        {
+            if (--_left < 0) throw new OutOfSteps();
+            switch (place.Step)
+            {
+                case ReturnStep end:
+                    return new Left(end.Result is null ? null : values.Of(end.Result));
+                case ThrowStep fail:
+                    throw new Thrown(fail.Exception);
+                case NextStep next:
+                    return new Next(next.Loop, [.. next.Arguments.Select(values.Of)]);
+                case ChoiceStep choice:
+                    place = (bool)values.Of(choice.Condition) ? choice.First : choice.Second;
+                    break;
+                case CallStep call:
+                {
+                    object[] given = [.. call.Arguments.Select(values.Of)];
+                    if (_depth == 0 && call.Method is { } called) Called?.Invoke(called, given);
+                    _depth++;
+                    object? result = call.Function is { } function ? CalculateOrThrow(function.Name, given) : Run(_models[call.Method!], given);
+                    _depth--;
+                    if (result is not null) values.Set(call.Result, result);
+                    place = call.Rest;
+                    break;
+                }
+                case JoinStep join:
+                    place = join.Rest;
+                    break;
+                case GoStep go:
+                {
+                    object[] given = [.. go.Arguments.Select(values.Of)];
+                    for (int i = 0; i < given.Length; i++) values.Set(go.Join.Parameters[i], given[i]);
+                    place = go.Join.Joined;
+                    break;
+                }
+                case LoopStep loop:
+                {
+                    (ModelValue, object)[] kept = [.. loop.Kept.Select(v => (v.Variable, values.Of(v.Value)))];
+                    object[] state = [.. loop.State.Select(v => values.Of(v.Value))];
+                    while (true)
+                    {
+                        var inside = new Values(kept.ToDictionary());
+                        for (int i = 0; i < state.Length; i++) inside.Set(loop.State[i].Variable, state[i]);
+                        object end = Run(loop.Round, inside);
+                        if (end is not Next next || next.Loop != loop) return end;
+                        state = next.State;
+                    }
+                }
+                default:
+                    throw new InvalidOperationException($"No way to follow {place.Step.GetType().Name}.");
+            }
+        }
+    }
+
+    private static object CalculateOrThrow(string function, object[] a)
+    {
+        try
+        {
+            return Calculate(function, a);
+        }
+        catch (Exception thrown) when (thrown is ArithmeticException or ArgumentException)
+        {
+            throw new Thrown(thrown.GetType().FullName!);
+        }
+    }
+
+    private static object Calculate(string function, object[] a) => function switch
+    {
+        "Dotnet.Double.add" => (double)a[0] + (double)a[1],
+        "Dotnet.Double.sub" => (double)a[0] - (double)a[1],
+        "Dotnet.Double.mul" => (double)a[0] * (double)a[1],
+        "Dotnet.Double.div" => (double)a[0] / (double)a[1],
+        "Dotnet.Double.rem" => (double)a[0] % (double)a[1],
+        "Dotnet.Double.max" => Math.Max((double)a[0], (double)a[1]),
+        "Dotnet.Double.min" => Math.Min((double)a[0], (double)a[1]),
+        "Dotnet.Double.neg" => -(double)a[0],
+        "Dotnet.Double.abs" => Math.Abs((double)a[0]),
+        "Dotnet.Double.sqrt" => Math.Sqrt((double)a[0]),
+        "Dotnet.Double.floor" => Math.Floor((double)a[0]),
+        "Dotnet.Double.ceiling" => Math.Ceiling((double)a[0]),
+        "Dotnet.Double.truncate" => Math.Truncate((double)a[0]),
+        "Dotnet.Double.round" => Math.Round((double)a[0]),
+        "Dotnet.Double.eq" => (double)a[0] == (double)a[1],
+        "Dotnet.Double.lt" => (double)a[0] < (double)a[1],
+        "Dotnet.Double.unordered" => double.IsNaN((double)a[0]) || double.IsNaN((double)a[1]),
+        "Dotnet.Double.isFinite" => double.IsFinite((double)a[0]),
+        "Dotnet.Double.exp" => Math.Exp((double)a[0]),
+        "Dotnet.Double.log" => Math.Log((double)a[0]),
+        "Dotnet.Double.log10" => Math.Log10((double)a[0]),
+        "Dotnet.Double.pow" => Math.Pow((double)a[0], (double)a[1]),
+        "Dotnet.Double.sin" => Math.Sin((double)a[0]),
+        "Dotnet.Double.cos" => Math.Cos((double)a[0]),
+        "Dotnet.Double.tan" => Math.Tan((double)a[0]),
+        "Dotnet.Double.asin" => Math.Asin((double)a[0]),
+        "Dotnet.Double.acos" => Math.Acos((double)a[0]),
+        "Dotnet.Double.atan" => Math.Atan((double)a[0]),
+        "Dotnet.Double.sinh" => Math.Sinh((double)a[0]),
+        "Dotnet.Double.cosh" => Math.Cosh((double)a[0]),
+        "Dotnet.Double.tanh" => Math.Tanh((double)a[0]),
+        "Dotnet.Double.cbrt" => Math.Cbrt((double)a[0]),
+        "Dotnet.Double.log2" => Math.Log2((double)a[0]),
+        "Dotnet.Double.atan2" => Math.Atan2((double)a[0], (double)a[1]),
+        "Dotnet.Double.sort" => Sorted((object[])a[0]),
+        "Dotnet.Double.roundTo" => Math.Round((double)a[0], (int)(uint)Low(a[1])),
+        "Dotnet.Double.ofInt64" => (double)(long)Low(a[0]),
+        "Dotnet.Double.ofUInt64" => (double)Low(a[0]),
+        "Dotnet.Double.toInt32" => (UInt128)(ulong)(uint)(int)(double)a[0],
+        "Dotnet.Double.toInt64" => (UInt128)(ulong)(long)(double)a[0],
+        "Dotnet.Decimal.add" => (decimal)a[0] + (decimal)a[1],
+        "Dotnet.Decimal.sub" => (decimal)a[0] - (decimal)a[1],
+        "Dotnet.Decimal.mul" => (decimal)a[0] * (decimal)a[1],
+        "Dotnet.Decimal.div" => (decimal)a[0] / (decimal)a[1],
+        "Dotnet.Decimal.rem" => (decimal)a[0] % (decimal)a[1],
+        "Dotnet.Decimal.neg" => -(decimal)a[0],
+        "Dotnet.Decimal.abs" => Math.Abs((decimal)a[0]),
+        "Dotnet.Decimal.floor" => Math.Floor((decimal)a[0]),
+        "Dotnet.Decimal.ceiling" => Math.Ceiling((decimal)a[0]),
+        "Dotnet.Decimal.truncate" => Math.Truncate((decimal)a[0]),
+        "Dotnet.Decimal.round" => Math.Round((decimal)a[0]),
+        "Dotnet.Decimal.roundTo" => Math.Round((decimal)a[0], (int)(uint)Low(a[1])),
+        "Dotnet.Decimal.eq" => (decimal)a[0] == (decimal)a[1],
+        "Dotnet.Decimal.lt" => (decimal)a[0] < (decimal)a[1],
+        "Dotnet.Decimal.ofInt64" => new decimal((long)Low(a[0])),
+        "Dotnet.Decimal.ofUInt64" => new decimal(Low(a[0])),
+        "Dotnet.Decimal.toInt32" => (UInt128)(ulong)(uint)(int)(decimal)a[0],
+        "Dotnet.Decimal.toInt64" => (UInt128)(ulong)(long)(decimal)a[0],
+        "Dotnet.Processor.bmi2X64" => System.Runtime.Intrinsics.X86.Bmi2.X64.IsSupported,
+        _ => throw new InvalidOperationException($"No calculation {function}."),
+    };
+
+    private static object[] Sorted(object[] numbers)
+    {
+        double[] sorted = [.. numbers.Cast<double>()];
+        Array.Sort(sorted);
+        return [.. sorted.Cast<object>()];
+    }
+
+    /// <summary>A number of at most 64 bits.</summary>
+    private static ulong Low(object number) => (ulong)(UInt128)number;
+
+    internal static string Text(object? value) => value switch
+    {
+        null => "nothing",
+        object[] parts => "(" + string.Join(", ", parts.Select(Text)) + ")",
+        double real => double.IsNaN(real) ? "NaN" : $"double {BitConverter.DoubleToUInt64Bits(real):x}",
+        decimal real => "decimal " + string.Join(" ", decimal.GetBits(real)),
+        _ => value.ToString()!,
+    };
+
+    /// <summary>
+    /// The values of one run of a method, or of one round of a loop. A number is a <see cref="UInt128"/> with the bits above its own zero, and what has parts or elements is an array.
+    /// </summary>
+    private sealed class Values(Dictionary<ModelValue, object> known)
+    {
+        public void Set(ModelValue variable, object value) => known[variable] = value;
+
+        public object Of(ModelValue value)
+        {
+            if (known.TryGetValue(value, out object? got)) return got;
+            got = value.Operation switch
+            {
+                // Only the one that is asked for, since the other may be about an element that is not there.
+                ModelOperation.Select => Of(value.Arguments[(bool)Of(value.Arguments[0]) ? 1 : 2]),
+                // What stands behind the first one may divide by what it has found to be zero.
+                ModelOperation.BoolAnd => (bool)Of(value.Arguments[0]) && (bool)Of(value.Arguments[1]),
+                ModelOperation.BoolOr => (bool)Of(value.Arguments[0]) || (bool)Of(value.Arguments[1]),
+                ModelOperation.Real => value.Type == ModelType.Double ? BitConverter.UInt64BitsToDouble((ulong)value.Arguments[0].Literal) : DecimalOf((ulong)value.Arguments[0].Literal, (ulong)value.Arguments[1].Literal),
+                ModelOperation.Constant => Of(value.Content!),
+                ModelOperation.Calculate => Calculate(RealFunction.All[(int)value.Literal].Name, [.. value.Arguments.Select(Of)]),
+                _ => Calculated(value, [.. value.Arguments.Select(Of)]),
+            };
+            known.Add(value, got);
+            return got;
+        }
+
+        private static decimal DecimalOf(ulong low, ulong high) => new([(int)low, (int)(low >> 32), (int)high, (int)(high >> 32)]);
+
+        private static object Calculated(ModelValue value, object[] a)
+        {
+            ModelType of = value.Arguments.Count > 0 ? value.Arguments[0].Type : value.Type;
+            switch (value.Operation)
+            {
+                case ModelOperation.Literal: return value.Literal;
+                case ModelOperation.Text: return value.Name!;
+                case ModelOperation.True: return true;
+                case ModelOperation.False: return false;
+                case ModelOperation.BoolNot: return !(bool)a[0];
+                case ModelOperation.Equal: return a[0].Equals(a[1]);
+                case ModelOperation.Part: return ((object[])a[0])[(int)value.Literal];
+                case ModelOperation.Whole: return a;
+                case ModelOperation.Length: return (UInt128)((object[])a[0]).Length;
+                case ModelOperation.InRange: return Low(a[0]) < (ulong)((object[])a[1]).Length;
+                case ModelOperation.Element: return Low(a[1]) < (ulong)((object[])a[0]).Length ? ((object[])a[0])[Low(a[1])] : a[2];
+                case ModelOperation.EmptyArray: return Array.Empty<object>();
+                case ModelOperation.Elements: return a;
+                case ModelOperation.Push: return (object[])[.. (object[])a[0], a[1]];
+                case ModelOperation.Fill: return Enumerable.Repeat(a[1], ((object[])a[0]).Length).ToArray();
+                case ModelOperation.Append: return (object[])[.. (object[])a[0], .. (object[])a[1]];
+                case ModelOperation.Copy:
+                {
+                    // As Dotnet.copy says it, and not as .NET does it.
+                    object[] from = (object[])a[0], into = (object[])a[2];
+                    int start = (int)Low(a[1]), place = (int)Low(a[3]), count = (int)Low(a[4]);
+                    return (object[])[.. into.Take(place), .. from.Skip(start).Take(count), .. into.Skip(place + count)];
+                }
+                case ModelOperation.NewArray: return Enumerable.Repeat(a[1], (int)Low(a[0])).ToArray();
+                case ModelOperation.SetElement:
+                {
+                    object[] changed = [.. (object[])a[0]];
+                    if (Low(a[1]) < (ulong)changed.Length) changed[Low(a[1])] = a[2];
+                    return changed;
+                }
+            }
+
+            if (of.Width <= 64 && value.Type.Width <= 64) return Short(value, (UInt128)a[0], a.Length > 1 ? (UInt128)a[1] : 0, of.Width);
+            BigInteger size = BigInteger.One << of.Width;
+            BigInteger x = (UInt128)a[0], y = a.Length > 1 ? (UInt128)a[1] : 0;
+            BigInteger signedX = Signed(x, of.Width), signedY = a.Length > 1 ? Signed(y, value.Arguments[1].Type.Width) : 0;
+            return value.Operation switch
+            {
+                ModelOperation.Add => Bits(x + y),
+                ModelOperation.Subtract => Bits(x - y),
+                ModelOperation.Multiply => Bits(x * y),
+                // What Lean gives for a division by zero. The model never asks for it: there the method has thrown already.
+                ModelOperation.SignedDivide => Bits(signedY.IsZero ? 0 : signedX / signedY),
+                ModelOperation.UnsignedDivide => Bits(y.IsZero ? 0 : x / y),
+                ModelOperation.SignedRemainder => Bits(signedY.IsZero ? signedX : signedX % signedY),
+                ModelOperation.UnsignedRemainder => Bits(y.IsZero ? x : x % y),
+                ModelOperation.And => Bits(x & y),
+                ModelOperation.Or => Bits(x | y),
+                ModelOperation.Xor => Bits(x ^ y),
+                ModelOperation.Complement => Bits(-x - 1),
+                ModelOperation.Negate => Bits(-x),
+                ModelOperation.ShiftLeft => Bits(x << (int)y),
+                ModelOperation.SignedShiftRight => Bits(signedX >> (int)y),
+                ModelOperation.UnsignedShiftRight => Bits(x >> (int)y),
+                ModelOperation.SignExtend => Bits(signedX),
+                ModelOperation.ZeroExtend or ModelOperation.Truncate => Bits(x),
+                ModelOperation.SignedLess => signedX < signedY,
+                ModelOperation.UnsignedLess => x < y,
+                ModelOperation.SignedAddOverflows => Leaves(signedX + signedY),
+                ModelOperation.SignedSubtractOverflows => Leaves(signedX - signedY),
+                ModelOperation.SignedMultiplyOverflows => Leaves(signedX * signedY),
+                ModelOperation.SignedDivideOverflows => Leaves(signedY.IsZero ? 0 : signedX / signedY),
+                ModelOperation.UnsignedAddOverflows => x + y >= size,
+                ModelOperation.UnsignedSubtractOverflows => x < y,
+                ModelOperation.UnsignedMultiplyOverflows => x * y >= size,
+                _ => throw new InvalidOperationException($"No calculation for {value.Operation}."),
+            };
+
+            object Bits(BigInteger number) => (UInt128)(((number % (BigInteger.One << value.Type.Width)) + (BigInteger.One << value.Type.Width)) % (BigInteger.One << value.Type.Width));
+            bool Leaves(BigInteger number) => number < -(size / 2) || number >= size / 2;
+            static BigInteger Signed(BigInteger number, int width) => number >> (width - 1) == 1 ? number - (BigInteger.One << width) : number;
+        }
+
+        /// <summary>The same for at most 64 bits, where 128 are enough for every result.</summary>
+        private static object Short(ModelValue value, UInt128 x, UInt128 y, int width)
+        {
+            Int128 signedX = Signed(x, width), signedY = value.Arguments.Count > 1 ? Signed(y, value.Arguments[1].Type.Width) : 0;
+            UInt128 all = (UInt128.One << (value.Type.IsBits ? value.Type.Width : 1)) - 1;
+            Int128 high = Int128.One << (width - 1);
+            return value.Operation switch
+            {
+                ModelOperation.Add => (x + y) & all,
+                ModelOperation.Subtract => (x - y) & all,
+                ModelOperation.Multiply => (x * y) & all,
+                ModelOperation.SignedDivide => (UInt128)(signedY == 0 ? 0 : signedX / signedY) & all,
+                ModelOperation.UnsignedDivide => y == 0 ? 0 : x / y,
+                ModelOperation.SignedRemainder => (UInt128)(signedY == 0 ? signedX : signedX % signedY) & all,
+                ModelOperation.UnsignedRemainder => y == 0 ? x : x % y,
+                ModelOperation.And => x & y,
+                ModelOperation.Or => x | y,
+                ModelOperation.Xor => x ^ y,
+                ModelOperation.Complement => ~x & all,
+                ModelOperation.Negate => (UInt128)(-(Int128)x) & all,
+                ModelOperation.ShiftLeft => (x << (int)y) & all,
+                ModelOperation.SignedShiftRight => (UInt128)(signedX >> (int)y) & all,
+                ModelOperation.UnsignedShiftRight => x >> (int)y,
+                ModelOperation.SignExtend => (UInt128)signedX & all,
+                ModelOperation.ZeroExtend or ModelOperation.Truncate => x & all,
+                ModelOperation.SignedLess => signedX < signedY,
+                ModelOperation.UnsignedLess => x < y,
+                ModelOperation.SignedAddOverflows => Leaves(signedX + signedY),
+                ModelOperation.SignedSubtractOverflows => Leaves(signedX - signedY),
+                ModelOperation.SignedMultiplyOverflows => Leaves(signedX * signedY),
+                ModelOperation.SignedDivideOverflows => Leaves(signedY == 0 ? 0 : signedX / signedY),
+                ModelOperation.UnsignedAddOverflows => x + y >> width != 0,
+                ModelOperation.UnsignedSubtractOverflows => x < y,
+                ModelOperation.UnsignedMultiplyOverflows => x * y >> width != 0,
+                _ => throw new InvalidOperationException($"No calculation for {value.Operation}."),
+            };
+
+            bool Leaves(Int128 number) => number < -high || number >= high;
+            static Int128 Signed(UInt128 number, int width) => (Int128)(number << (128 - width)) >> (128 - width);
+        }
+    }
+}
+
+/// <summary>How a model ended.</summary>
+/// <param name="Result">What it gave, if it gave something.</param>
+/// <param name="Exception">The full name of the exception's type, if it threw one.</param>
+/// <param name="Ended">Whether it ended within the steps that it had.</param>
+internal sealed record ModelEnd(object? Result, string? Exception, bool Ended);

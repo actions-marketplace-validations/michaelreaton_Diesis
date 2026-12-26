@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -52,6 +53,35 @@ public sealed class ExprArenaTests
     }
 
     [Fact]
+    public void A_mark_in_a_fork_keeps_the_terms_the_fork_made_before_it()
+    {
+        var levels = new LevelArena();
+        var arena = new ExprArena(levels);
+        ExprId f = arena.BVar(0), x = arena.BVar(1);
+        arena.Freeze();
+        ExprArena fork = arena.Fork(levels.Fork());
+        ExprId kept = fork.App(f, x);
+        for (int round = 0; round < 3; round++)
+        {
+            ExprArena.ArenaMark outer = fork.MarkForARollback();
+            ExprId first = fork.App(x, f);
+            ExprArena.ArenaMark inner = fork.MarkForARollback();
+            ExprId second = fork.App(first, x);
+            for (int i = 0; i < 5000; i++) second = fork.App(second, x);
+            fork.RollbackTo(inner);
+            Assert.Equal(first, fork.App(x, f));
+            Assert.Equal(inner.Nodes, fork.Count);
+            Assert.Equal(first.Value + TermNodes.Step, fork.App(first, f).Value);
+            fork.RollbackTo(outer);
+            Assert.Equal(kept, fork.App(f, x));
+            Assert.Equal(outer.Nodes, fork.Count);
+            Assert.Equal(kept.Value + TermNodes.Step, fork.App(kept, x).Value);
+            fork.RollbackTo(outer);
+        }
+        arena.Thaw();
+    }
+
+    [Fact]
     public void Freezing_moves_the_scratch_boundary_past_every_term_it_seals()
     {
         var arena = new ExprArena(new LevelArena());
@@ -76,12 +106,12 @@ public sealed class ExprArenaTests
     }
 
     [Fact]
-    public void Node_is_twenty_bytes_and_contains_no_managed_references()
+    public void Node_is_twenty_four_bytes_and_contains_no_managed_references()
     {
         // The property the entire design rests on. An array of pointer-free structs is one
         // object to the GC and is never traced into; a single reference field here would
         // make every gen2 collection walk 10^8 elements.
-        Assert.Equal(20, Unsafe.SizeOf<Node>());
+        Assert.Equal(24, Unsafe.SizeOf<Node>());
         Assert.False(RuntimeHelpers.IsReferenceOrContainsReferences<Node>());
 
         // Compile-time counterpart. This call does not typecheck if Node gains a reference.
@@ -400,7 +430,7 @@ public sealed class ExprArenaTests
     {
         (ExprArena a, _, _) = Setup();
         _ = a.Sort(LevelArena.Zero);
-        Assert.Throws<ArgumentOutOfRangeException>(() => a.Kind(new ExprId(9999)));
+        Assert.Throws<ArgumentOutOfRangeException>(() => a.Kind(Nth(9999)));
     }
 
     [Fact]
@@ -553,7 +583,7 @@ public sealed class ExprArenaTests
         }
 
         // And the terms from before the first mark are still themselves.
-        for (int i = 0; i < 100; i++) Assert.True(Shape(a, names, levels, i).Value < steady);
+        for (int i = 0; i < 100; i++) Assert.True(ExprArena.IndexOf(Shape(a, names, levels, i)) < steady);
     }
 
     [Fact]
@@ -749,16 +779,17 @@ public sealed class ExprArenaTests
     {
         (ExprArena a, _, _) = Setup(blockShift: 8);
         ExprArena.ArenaMark mark = a.Mark();
-        for (uint i = 0; i < 1_000; i++) _ = a.BVar(i);
+        uint count = (uint)TermsIn(4) - 24;
+        for (uint i = 0; i < count; i++) _ = a.BVar(i);
         long allocated = a.BlocksAllocated;
         Assert.Equal(4, allocated);
 
         a.RollbackTo(mark);
-        Assert.Equal(4L * 256 * 20, a.RetainedBytes.SpareBlockBytes);
+        Assert.Equal(4 * BlockBytes(), a.RetainedBytes.SpareBlockBytes);
 
         for (int round = 0; round < 10; round++)
         {
-            for (uint i = 0; i < 1_000; i++) Assert.Equal(i, a.BVarIndex(a.BVar(i + 1_000u * (uint)round)) - 1_000u * (uint)round);
+            for (uint i = 0; i < count; i++) Assert.Equal(i, a.BVarIndex(a.BVar(i + 1_000u * (uint)round)) - 1_000u * (uint)round);
             Assert.Equal(0, a.RetainedBytes.SpareBlockBytes);
             a.RollbackTo(mark);
         }
@@ -777,9 +808,9 @@ public sealed class ExprArenaTests
     {
         (ExprArena a, _, _) = Setup(blockShift: 8);
         ExprArena.ArenaMark mark = a.Mark();
-        for (uint i = 0; i < 40 * 256; i++) _ = a.BVar(i);
+        for (uint i = 0; i < TermsIn(40); i++) _ = a.BVar(i);
         a.RollbackTo(mark);
-        Assert.Equal(40L * 256 * 20, a.RetainedBytes.SpareBlockBytes);
+        Assert.Equal(40 * BlockBytes(), a.RetainedBytes.SpareBlockBytes);
         long allocated = a.BlocksAllocated;
 
         long[] kept = new long[12];
@@ -787,7 +818,7 @@ public sealed class ExprArenaTests
         {
             for (uint i = 0; i < 300; i++) _ = a.BVar(i);
             a.RollbackTo(mark);
-            kept[round] = a.RetainedBytes.SpareBlockBytes / (256 * 20);
+            kept[round] = a.RetainedBytes.SpareBlockBytes / BlockBytes();
         }
 
         Assert.Equal([30, 23, 18, 14, 11, 9, 7, 6, 5, 4, 3, 3], kept);

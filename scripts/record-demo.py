@@ -32,6 +32,7 @@ COMMANDS = [
     "cat Helpers.lean",
 ]
 COLUMNS, CHARACTER, LINE, LEFT, TOP = 92, 8.43, 21, 20, 56
+LABEL = "A theorem that Lean builds without a warning. Diesis refuses it, because it rests on an axiom in another file."
 COLOURS = {"prompt": "#7ee787", "command": "#f0f6fc", "output": "#b1bac4", "good": "#7ee787", "bad": "#ffa198"}
 
 
@@ -58,7 +59,11 @@ def wrap(line):
     return [*parts, line]
 
 
-def draw(scene):
+def colour_of(line):
+    return "bad" if "refused" in line.lower() else "good" if "success" in line else "output"
+
+
+def draw(scene, label=LABEL, colour_of=colour_of):
     rows, clock, y = [], 0.0, TOP  # (y, colour, text, the second at which it lights up)
     for command, printed in scene:
         for number, line in enumerate(command.split("\n")):
@@ -66,7 +71,7 @@ def draw(scene):
             y += LINE
         clock += 0.8
         for line in printed:
-            colour = "bad" if "refused" in line.lower() else "good" if "success" in line else "output"
+            colour = colour_of(line)
             for part in wrap(line):
                 rows.append((y, colour, part, clock))
                 y += LINE
@@ -75,8 +80,7 @@ def draw(scene):
     width, height = round(2 * LEFT + COLUMNS * CHARACTER), y + 4
     out = [
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" width="{width}" height="{height}" '
-        'role="img" aria-label="A theorem that Lean builds without a warning. Diesis refuses it, because it rests on '
-        'an axiom in another file.">',
+        f'role="img" aria-label="{html.escape(label)}">',
         "<style>",
         "text{font:14px ui-monospace,SFMono-Regular,Menlo,Consolas,'DejaVu Sans Mono','Liberation Mono',monospace;"
         "white-space:pre}",

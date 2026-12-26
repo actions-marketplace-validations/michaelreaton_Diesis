@@ -202,8 +202,8 @@ public sealed class Round39Slot317Tests
         Assert.False(store.TryGetEvalConst(new ExprId(140), 0, out _));
         // The same place again with only the term, and with only the substitution, another one.
         uint places = (uint)((Array)typeof(ValueStore).GetField("_evalConstSlots", Hidden)!.GetValue(store)!).Length;
-        Assert.False(store.TryGetEvalConst(new ExprId(100 + places), 5, out _));
-        Assert.False(store.TryGetEvalConst(new ExprId(100), 5 + (places / 8), out _));
+        Assert.False(store.TryGetEvalConst(new ExprId(100 + (places * 2)), 5, out _));
+        Assert.False(store.TryGetEvalConst(new ExprId(100), 5 + (places / 4), out _));
         store.PutEvalConst(new ExprId(108), 4, 42);
         Assert.False(store.TryGetEvalConst(new ExprId(100), 5, out _));
         Assert.True(store.TryGetEvalConst(new ExprId(108), 4, out value));
@@ -227,7 +227,7 @@ public sealed class Round39Slot317Tests
             var env = new Env();
             Checker = new ValueChecker(new TypeChecker(env, Arena) { UseValueChecker = true }, env, Arena, Arena.Levels);
             Eval = typeof(ValueChecker).GetMethod("Eval", Hidden, [typeof(ExprId), typeof(uint), typeof(uint)])!.CreateDelegate<Evaluate>(Checker);
-            typeof(ValueChecker).GetField("_burnLimit", Hidden)!.SetValue(Checker, long.MaxValue);
+            new CheckerMember("_burnLimit").SetValue(Checker, long.MaxValue);
         }
 
         internal ExprId C(string name) => Arena.Const(Names.FromParts(name), []);

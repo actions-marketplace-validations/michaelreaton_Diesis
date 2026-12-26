@@ -3,6 +3,7 @@
 
 #if DIESIS_V5
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -22,7 +23,7 @@ public sealed class DelayedSupportTests
         for (int i = block + 1; i <= 16 * block; i++) arena.BVar(0);
         arena.EndBulkLoad();
         Assert.Equal(1u << 31, arena.SupportMask(wide));
-        Assert.Equal(1u, arena.SupportMask(new ExprId(block)));
+        Assert.Equal(1u, arena.SupportMask(Nth(block)));
     }
 }
 #endif

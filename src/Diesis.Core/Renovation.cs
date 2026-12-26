@@ -75,10 +75,10 @@ internal sealed partial class ValueChecker
 {
     private bool TryPartialRecursor(uint s, uint t)
     {
-        ValNode app = _store.Nodes[s];
+        ValNode app = base.Nodes[s];
         int count = app.Kind == ValKind.NeuApp ? (int)app.C : 0;
         uint head = count == 0 ? s : app.A;
-        ValNode h = _store.Nodes[head];
+        ValNode h = base.Nodes[head];
         if (h.Kind != ValKind.NeuConst || FindVisibleRecursor(new NameId((int)h.A)) is not { } rec
             || count >= rec.Arity || (!rec.IsK && !TryVisibleEtaStructureConstructor(rec.InductiveName, out _)))
             return false;
@@ -91,13 +91,13 @@ internal sealed partial class ValueChecker
             {
                 Burn();
                 type = Whnf(type);
-                if (!IsForallKind(_store.Nodes[type].Kind)) return false;
+                if (!IsForallKind(base.Nodes[type].Kind)) return false;
                 uint local = OpenLocal(ForallDomain(type));
                 t = Apply1(t, local);
                 s = Apply1(s, local);
                 type = InstForall(type, local);
             }
-            ValNode full = _store.Nodes[s];
+            ValNode full = base.Nodes[s];
             if (full.Kind != ValKind.NeuApp || full.A != head || full.C != rec.Arity) return false;
 #if DIESIS_V5
             return TryReduceRec(head, (int)full.B, count, rec, out uint reduced) && IsDefEq(t, reduced);
@@ -116,20 +116,20 @@ internal sealed partial class ValueChecker
         try
         {
             uint result = Whnf(type);
-            while (IsForallKind(_store.Nodes[result].Kind))
+            while (IsForallKind(base.Nodes[result].Kind))
             {
                 Burn();
                 result = Whnf(InstForall(result, OpenLocal(ForallDomain(result))));
             }
-            ValNode app = _store.Nodes[result];
+            ValNode app = base.Nodes[result];
             int count = app.Kind == ValKind.NeuApp ? (int)app.C : 0;
-            ValNode head = _store.Nodes[count == 0 ? result : app.A];
+            ValNode head = base.Nodes[count == 0 ? result : app.A];
             if (head.Kind != ValKind.NeuConst || !TryVisibleEtaStructureConstructor(new NameId((int)head.A), out NameId sole)
                 || FindVisibleConstructor(sole) is not { } meta || meta.NumParams != count
                 || FindConstant(sole) is not { } ctor) return false;
             uint fields = GetConstType(ctor, head.B);
             for (int i = 0; i < count; i++)
-                fields = InstForall(fields, _store.SpinePool[(int)app.B + i]);
+                fields = InstForall(fields, base.SpinePool[(int)app.B + i]);
             for (int i = 0; i < meta.NumFields; i++)
             {
                 uint domain = ForallDomain(fields);

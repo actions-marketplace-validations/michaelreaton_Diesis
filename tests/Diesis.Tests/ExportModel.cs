@@ -43,7 +43,9 @@ internal sealed class ExportModel
     }
 
     // The empty name and level 0 have no line. They are index 0.
-    private readonly Node _noName = new('n', ["0"], []), _zero = new('l', ["0"], []);
+    // All models share them, so that declarations of one can be put into another.
+    private static readonly Node _noNameOfAll = new('n', ["0"], []), _zeroOfAll = new('l', ["0"], []);
+    private readonly Node _noName = _noNameOfAll, _zero = _zeroOfAll;
 
     public string Header { get; set; } = "";
     public List<Node> Declarations { get; } = [];

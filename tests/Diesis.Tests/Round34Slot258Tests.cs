@@ -8,6 +8,7 @@ using System.Linq;
 using System.Text;
 using Diesis.Load;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -19,26 +20,27 @@ public sealed class Round34Slot258Tests
 {
     private const int Block = 1 << 18;
 
-    private static uint Under(uint mask) => ((mask & 0x7FFF_FFFFu) >> 1) | (mask & 0x8000_0000u);
+    private static ulong Under(ulong reads) => ((reads & ~PlainNodes.Far) >> 1) | (reads & PlainNodes.Far);
 
     // Follows the terms and never asks the arena for a mask.
     private static uint[] Masks(ExprArena a, int count)
     {
-        var masks = new uint[count];
+        var masks = new ulong[count];
         for (int id = 0; id < count; id++)
         {
-            Node n = a[new ExprId((uint)id)];
+            Node n = a.PlacedTerm(Nth(id));
             masks[id] = n.Tag switch
             {
-                ExprKind.BVar => n.A < 31 ? 1u << (int)n.A : 0x8000_0000u,
+                ExprKind.BVar => n.A < 63 ? 1UL << (int)n.A : PlainNodes.Far,
                 ExprKind.App => masks[n.A] | masks[n.B],
                 ExprKind.Lam or ExprKind.ForallE => masks[n.A] | Under(masks[n.B]),
                 ExprKind.LetE => masks[n.A] | masks[n.B] | Under(masks[n.C]),
                 ExprKind.Proj => masks[n.C],
-                _ => 0u,
+                _ => 0UL,
             };
         }
-        return masks;
+        // Read as one word of 32 bits, the last of which stands for all variables from the 32nd on.
+        return [.. masks.Select(reads => ((uint)reads & 0x7FFF_FFFF) | (reads >> 31 != 0 ? 0x8000_0000u : 0u))];
     }
 
     private static byte[] Text(int seed, int terms, int width, int padding)
@@ -77,8 +79,8 @@ public sealed class Round34Slot258Tests
     private static void Same(uint[] expected, ExprArena a)
     {
         for (int id = 0; id < expected.Length; id++)
-            if (expected[id] != a.SupportMask(new ExprId((uint)id)))
-                Assert.Fail($"term {id}: {a.SupportMask(new ExprId((uint)id)):X8}, not {expected[id]:X8}");
+            if (expected[id] != a.SupportMask(Nth(id)))
+                Assert.Fail($"term {id}: {a.SupportMask(Nth(id)):X8}, not {expected[id]:X8}");
     }
 
     // Without padding the storage made ahead is too short for the terms, with it too long.
@@ -86,37 +88,58 @@ public sealed class Round34Slot258Tests
     [InlineData(1, 700_000, 14, 0, false)]
     [InlineData(1, 700_000, 14, 0, true)]
     [InlineData(2, 600_000, 31, 900, true)]
-    [InlineData(3, 600_000, 45, 900, true)]
-    [InlineData(4, 600_000, 45, 900, false)]
+    [InlineData(3, 600_000, 75, 900, true)]
+    [InlineData(4, 600_000, 75, 900, false)]
     [InlineData(5, 900_000, 33, 160, true)]
-    public void A_word_holds_the_mask_of_its_term(int seed, int terms, int width, int padding, bool ahead)
+    [InlineData(6, 900_000, 70, 160, true)]
+    public void A_term_holds_its_mask_beside_its_number(int seed, int terms, int width, int padding, bool ahead)
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         ExprArena a = Read(Text(seed, terms, width, padding), ahead);
         Assert.Equal(terms, a.Count);
         uint[] expected = Masks(a, terms);
         Assert.True(expected.Count(m => (m & 0x7FFF_F800u) != 0) > 10_000);
         if (width > 31) Assert.True(expected.Count(m => m >> 31 != 0) > 1000);
-        ulong[] words = a.LoadedShapes;
-        Assert.True(words.Length >= a.LoadedNodes.Length && a.LoadedNodes.Length >= 2 * Block);
-        for (int id = 0; id < a.LoadedNodes.Length; id++)
-            if (expected[id] != (uint)(words[id] >> 32)) Assert.Fail($"word {id}");
+        uint[] words = a.PlacedShapes();
+        Assert.True(words.Length >= a.LoadedCount && a.LoadedCount >= 2 * Block);
+        for (int id = 0; id < a.LoadedCount; id++)
+            if ((a[Nth(id)].Reads >> 63 != 0) != ((words[id] & ShapeNumbers.Named) != 0)) Assert.Fail($"number {id}");
         Same(expected, a);
-        // Only the block behind the loaded array may still have masks of its own.
-        Assert.True(a.SupportBlockBytes <= Block * sizeof(uint), $"{a.SupportBlockBytes}");
 
         a.Mark();
         a.Freeze();
         Same(expected, a.Fork(a.Levels.Fork()));
     }
 
-    // A file too small to be numbered keeps the masks where they were.
+    // A base that is kept gives the words back, and loses no mask.
+    [Theory]
+    [InlineData(8, 600_000, 75, 900)]
+    [InlineData(9, 700_000, 14, 0)]
+    [InlineData(10, 2 * Block, 33, 160)]
+    public void Masks_outlive_words_that_are_given_back(int seed, int terms, int width, int padding)
+    {
+        if (!ProcessorParts.NamesOfTerms) return;
+        ExprArena a = Read(Text(seed, terms, width, padding), true);
+        uint[] expected = Masks(a, terms);
+        Node[] nodes = [.. Enumerable.Range(0, terms).Select(id => a[Nth(id)])];
+        Assert.NotEmpty(a.LoadedShapes);
+        a.Mark();
+        a.DropShapeNumbers();
+        Assert.Empty(a.LoadedShapes);
+        Same(expected, a);
+        for (int id = 0; id < terms; id++) Assert.Equal(nodes[id], a[Nth(id)]);
+        a.DropShapeNumbers();
+        a.Freeze();
+        Same(expected, a.Fork(a.Levels.Fork()));
+    }
+
+    // A file too small to be numbered has the masks as well.
     [Fact]
     public void Terms_without_words_keep_their_masks()
     {
-        ExprArena a = Read(Text(6, 300_000, 45, 0), true);
+        ExprArena a = Read(Text(6, 300_000, 75, 0), true);
         Assert.Empty(a.LoadedShapes);
         Same(Masks(a, 300_000), a);
-        Assert.True(a.SupportBlockBytes > 0);
     }
 
     // The words go with the first loaded term taken back, and the masks of the rest must not.
@@ -128,7 +151,8 @@ public sealed class Round34Slot258Tests
     [InlineData(777)]
     public void Masks_outlive_the_words(int keep)
     {
-        ExprArena a = Read(Text(7, 600_000, 45, 900), true);
+        if (!ProcessorParts.NamesOfTerms) return;
+        ExprArena a = Read(Text(7, 600_000, 75, 900), true);
         uint[] expected = Masks(a, keep);
         Assert.NotEmpty(a.LoadedShapes);
         ExprArena.ArenaMark mark = a.Mark();
@@ -140,8 +164,8 @@ public sealed class Round34Slot258Tests
         // Terms made in the place of others get masks of their own, not what was left there.
         for (int i = 0; i < 2000; i++)
         {
-            var f = new ExprId((uint)(keep - 1 - i % 500));
-            var x = new ExprId((uint)(1 + i % 45));
+            var f = Nth(keep - 1 - i % 500);
+            var x = Nth(1 + i % 45);
             ExprId app = a.App(f, x);
             Assert.Equal(a.SupportMask(f) | a.SupportMask(x), a.SupportMask(app));
         }

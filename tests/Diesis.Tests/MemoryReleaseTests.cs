@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -122,18 +123,20 @@ public sealed class MemoryReleaseTests
         uint[] before = store.SpinePool;
         ReadOnlySpan<uint> held = before.AsSpan(0, store.SpinePoolCount);
         uint[] copy = held.ToArray();
-        ValNode[] nodesBefore = store.Nodes;
-        ValNode third = nodesBefore[3];
+        Array unitsBefore = store.NodeUnits;
+        ValNodes nodesBefore = store.Nodes;
+        const int fourth = 3 * ValNodes.Step;
+        ValNode third = nodesBefore[fourth];
 
-        while (ReferenceEquals(before, store.SpinePool) || ReferenceEquals(nodesBefore, store.Nodes))
+        while (ReferenceEquals(before, store.SpinePool) || ReferenceEquals(unitsBefore, store.NodeUnits))
             store.MkApp(head, [store.MkNatSmall((ulong)store.ValueCount + 1_000_000), head]);
         Assert.True(held.SequenceEqual(copy));
-        Assert.Equal(third.A, nodesBefore[3].A);
-        Assert.Equal(third.Meta, nodesBefore[3].Meta);
+        Assert.Equal(third.A, nodesBefore[fourth].A);
+        Assert.Equal(third.Meta, nodesBefore[fourth].Meta);
 
         store.ReleaseRetired();
         Assert.True(store.SpinePool.AsSpan(0, copy.Length).SequenceEqual(copy));
-        Assert.Equal(third.A, store.Nodes[3].A);
+        Assert.Equal(third.A, store.Nodes[fourth].A);
         uint again = store.MkNatSmall(5_000_000);
         Assert.Equal(again, store.MkNatSmall(5_000_000));
     }
@@ -170,7 +173,7 @@ public sealed class MemoryReleaseTests
             Assert.Equal(0, store.SpinePoolCount);
 
             // Negative: nothing of the session before is found.
-            int fresh = store.ValueCount;
+            int fresh = store.NextValue;
             uint value = store.MkNatSmall(1_000_000UL * (ulong)(session + 1));
             Assert.Equal((uint)fresh, value);
         }
@@ -194,13 +197,13 @@ public sealed class MemoryReleaseTests
             return store.ConstantApplication(head, args[..(i % 8 + 1)]);
         }
 
-        ValNode[] first = store.Nodes;
+        Array first = store.NodeUnits;
         for (int i = 0; i < ids.Length; i++)
         {
             ids[i] = Make(i);
             if (i % 50_000 == 0) store.ReleaseRetired();
         }
-        Assert.NotSame(first, store.Nodes);
+        Assert.NotSame(first, store.NodeUnits);
         int count = store.ValueCount;
         for (int round = 0; round < 2; round++)
         {
@@ -225,7 +228,7 @@ public sealed class MemoryReleaseTests
         var env = new Env();
         var tc = new TypeChecker(env, arena) { UseValueChecker = true };
         var checker = new ValueChecker(tc, env, arena, levels);
-        typeof(ValueChecker).GetField("_burnLimit", Hidden)!.SetValue(checker, long.MaxValue);
+        new CheckerMember("_burnLimit").SetValue(checker, long.MaxValue);
         var eval = typeof(ValueChecker).GetMethod("Eval", Hidden, [typeof(ExprId), typeof(uint), typeof(uint)])!
             .CreateDelegate<Func<ExprId, uint, uint, uint>>(checker);
         FieldInfo[] code =
@@ -310,12 +313,12 @@ public sealed class MemoryReleaseTests
         for (int i = 0; i < actual; i++) a.BVar((uint)(i % 4_093));
         a.EndBulkLoad();
         Assert.True(a.CompactLoadedBlocks());
-        for (uint i = 0; i < actual; i++) Assert.Equal(i % 4_093, a.BVarIndex(new ExprId(i)));
-        Assert.Throws<ArgumentOutOfRangeException>(() => a.Kind(new ExprId((uint)actual)));
+        for (uint i = 0; i < actual; i++) Assert.Equal(i % 4_093, a.BVarIndex(Nth(i)));
+        Assert.Throws<ArgumentOutOfRangeException>(() => a.Kind(Nth(actual)));
 
         // A cut into the moved prefix restores writable blocks with the same terms.
         a.RollbackTo(new ExprArena.ArenaMark(1_000, 0, 1, 0));
-        for (uint i = 0; i < 1_000; i++) Assert.Equal(i % 4_093, a.BVarIndex(new ExprId(i)));
+        for (uint i = 0; i < 1_000; i++) Assert.Equal(i % 4_093, a.BVarIndex(Nth(i)));
     }
 
     /// <summary>

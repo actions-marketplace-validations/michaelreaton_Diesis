@@ -495,19 +495,21 @@ public static class CheckExport
     /// </remarks>
     internal static int ReportUnreadable(ExportFormatException ex, TextWriter? output = null)
     {
-        (string line, int exit) = ex.Code switch
-        {
-            ExportErrorCode.BadHeader =>
-                ($"DECLINED  the export is in a format this checker does not read: {ex.Message}", ExitDeclined),
-            ExportErrorCode.TermTableFull =>
-                ($"DECLINED  the export has more distinct terms than this checker can hold: {ex.Message}", ExitDeclined),
-            ExportErrorCode.AnnotatedDeclaration =>
-                ($"DECLINED  the export has annotations where this checker does not keep them: {ex.Message}", ExitDeclined),
-            _ => ($"REJECTED  the export is not well formed: {ex.Message}", ExitRejected),
-        };
+        (string line, int exit) = Unreadable(ex);
         (output ?? Console.Out).WriteLine(line);
         return exit;
     }
+
+    private static (string Line, int Exit) Unreadable(ExportFormatException ex) => ex.Code switch
+    {
+        ExportErrorCode.BadHeader =>
+            ($"DECLINED  the export is in a format this checker does not read: {ex.Message}", ExitDeclined),
+        ExportErrorCode.TermTableFull =>
+            ($"DECLINED  the export has more distinct terms than this checker can hold: {ex.Message}", ExitDeclined),
+        ExportErrorCode.AnnotatedDeclaration =>
+            ($"DECLINED  the export has annotations where this checker does not keep them: {ex.Message}", ExitDeclined),
+        _ => ($"REJECTED  the export is not well formed: {ex.Message}", ExitRejected),
+    };
 
     /// <summary>
     /// Whether the collector's dynamic adaptation to application size is on, as the runtime
@@ -525,6 +527,15 @@ public static class CheckExport
     internal static long CollectorYoungBudget() =>
         GC.GetConfigurationVariables().TryGetValue("GCGen0MaxBudget", out object? budget)
             ? Convert.ToInt64(budget, CultureInfo.InvariantCulture)
+            : 0;
+
+    /// <summary>
+    /// The heaps of the collector, as the runtime reports them: one for each processor, and
+    /// not more than the project allows.
+    /// </summary>
+    internal static long CollectorHeaps() =>
+        GC.GetConfigurationVariables().TryGetValue("HeapCount", out object? heaps)
+            ? Convert.ToInt64(heaps, CultureInfo.InvariantCulture)
             : 0;
 
     internal static string FormatSubstMemory(SubstRetention retained)
@@ -748,15 +759,14 @@ public static class CheckExport
         QuotNamesOf(names);
     }
 
-    private static NameId EagerReduceOf(NameTable names) => names.FromParts("eagerReduce");
+    internal static NameId EagerReduceOf(NameTable names) => names.FromParts("eagerReduce");
 
-    private static QuotNames QuotNamesOf(NameTable names) => new(
+    internal static QuotNames QuotNamesOf(NameTable names) => new(
         Quot: names.FromParts("Quot"),
         Mk: names.FromParts("Quot", "mk"),
         Lift: names.FromParts("Quot", "lift"),
         Ind: names.FromParts("Quot", "ind"),
-        Eq: names.FromParts("Eq"),
-        EqRefl: names.FromParts("Eq", "refl"));
+        Eq: names.FromParts("Eq"));
 
     /// <summary>
     /// The names of the built-ins in an export's name table. <c>FromParts</c> interns, so this
@@ -1463,7 +1473,11 @@ public static class CheckExport
         report.WriteLine($"Reading {path} ...");
         var swRead = Stopwatch.StartNew();
         long readerAlloc0 = GC.GetTotalAllocatedBytes(false);
+        (long, DateTime)? stamp = SecondOpinion.Stamp(path);
         ExportFile file;
+
+        // Why the file was refused, if that is a rule of Diesis which Lean does not have.
+        string? ownRule = null;
         try
         {
             // The format asks only that an index be unused when defined and defined before use;
@@ -1504,20 +1518,23 @@ public static class CheckExport
                 file = replay.File;
                 gate = replay.Trial;
             }
-            else if (part is null)
+            else if ((part is null ? gate?.Open() : part.Open()) is { } opened)
             {
-                file = ExportReader.ReadFile(path, readerOptions);
+                using Stream lines = opened;
+                file = new ExportReader(readerOptions).Read(lines);
             }
             else
             {
-                using Stream lines = part.Open();
-                file = new ExportReader(readerOptions).Read(lines);
+                file = ExportReader.ReadFile(path, readerOptions);
             }
         }
         catch (ExportFormatException ex)
         {
             host.Unreadable(ex);
-            return ReportUnreadable(ex, report);
+            (string line, int unreadable) = Unreadable(ex);
+            (unreadable, line) = AskTwice(unreadable, line);
+            report.WriteLine(line);
+            return unreadable;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -1984,27 +2001,7 @@ public static class CheckExport
         (InductiveAdmission Admission, RecursorMeta[] Recursors) AdmitFamily(ExportedInductive ind, GeneratedFamilyPlan plan)
             => AdmitInFull(
                 onThreads ? [.. TermsOf(ind)] : [],
-                () =>
-                {
-                    InductiveAdmission family = tc.OpenAdmission();
-                    try
-                    {
-                        // A family that occurs inside another inductive, as `Tree` does in
-                        // `List Tree`, has further recursors, one for each such occurrence. The
-                        // kernel finds the occurrences; only the names are supplied here.
-                        NameId firstMember = plan.Declarations[0].Name;
-                        return (family, tc.AddInductiveFamily(
-                            plan.Declarations,
-                            plan.RecursorNames,
-                            k => file.Names.Str(firstMember, "rec_" + k.ToString(CultureInfo.InvariantCulture)),
-                            StatedOf(plan)));
-                    }
-                    catch
-                    {
-                        family.Dispose();
-                        throw;
-                    }
-                });
+                () => StatedFamily.Admit(tc, plan, file.Names));
 
         bool hasTargetHooks = traced.Length > 0
             || sharingProbe.Target.Length > 0
@@ -2055,7 +2052,7 @@ public static class CheckExport
                               $"{gc.FragmentedBytes / (1024.0 * 1024):N1} MB fragmented");
             report.WriteLine($"Memory    {System.Environment.WorkingSet / (1024 * 1024),7:N0}   MB working set" +
                               $"  (server GC: {System.Runtime.GCSettings.IsServerGC}, adapting: {CollectorAdapts()}, " +
-                              $"young budget: {CollectorYoungBudget() / (1024 * 1024):N0} MB a heap)");
+                              $"young budget: {CollectorYoungBudget() / (1024 * 1024):N0} MB a heap, heaps: {CollectorHeaps()})");
 
             // Total allocation, which is transient garbage rather than retained terms, and the
             // collections it caused.
@@ -2136,7 +2133,7 @@ public static class CheckExport
                               $"proof-irrelevance checks {tc.ProofIrrelevanceChecks:N0}");
             report.WriteLine($"  DEFEQ: arguments of the same definition compared first {tc.SameHeadArgumentChecks:N0}, " +
                               $"found equal {tc.SameHeadArgumentsEqual:N0}, given up {tc.SameHeadArgumentsAbandoned:N0}");
-            report.WriteLine($"  DEFEQ: differing arguments not compared because they are proofs {tc.ProofArgumentsNotCompared:N0}");
+            report.WriteLine($"  DEFEQ: differing arguments not compared, being proofs or never read {tc.ProofArgumentsNotCompared:N0}");
             long oT = tc.InferOnlyCacheHits + tc.InferOnlyCacheMisses;
             report.WriteLine($"  CACHE: infer-only {tc.InferOnlyCacheHits:N0}/{oT:N0} " +
                               $"({(oT == 0 ? 0 : 100.0 * tc.InferOnlyCacheHits / oT):F1}% hit)");
@@ -2299,7 +2296,7 @@ public static class CheckExport
                         // used: who owns which constructor, that every member lists the same
                         // family, and that the recursors are the family's own and no others.
                         ValidateFamilyRecord(ind);
-                        if (namesNestedPrefix) RefuseNestedPrefix(ind, nestedPrefix, file);
+                        if (namesNestedPrefix) RefuseNestedPrefix(ind, nestedPrefix, file.Exprs, file.Names);
                         GeneratedFamilyPlan plan = BuildFamilyPlan(ind, file.Names);
                         InductiveDecl[] declarations = plan.Declarations;
 
@@ -2310,28 +2307,8 @@ public static class CheckExport
                         (InductiveAdmission opened, RecursorMeta[] derivedRecursors) = AdmitFamily(ind, plan);
                         using InductiveAdmission admission = opened;
 
-                        // The family is valid. Now the record must state its recursors, all of
-                        // them and nothing else, and the right number of nested occurrences.
                         int nestedCount = derivedRecursors.Length - declarations.Length;
-                        RequireNamesOfContainers(derivedRecursors.AsSpan(declarations.Length), file.Names);
-                        foreach (InductiveType type in ind.Types)
-                            if (type.NumNested != (uint)nestedCount)
-                                throw new InductiveException(InductiveErrorCode.MalformedRecord,
-                                    $"the record states {type.NumNested} nested occurrence(s) and the family has {nestedCount}");
-                        if (DescribeMemberDifference(ind, tc, derivedRecursors, file.Names) is { } memberDifference)
-                            throw new InductiveException(InductiveErrorCode.MalformedRecord, memberDifference);
-
-                        var statedByName = new Dictionary<int, RecursorInfo>();
-                        foreach (RecursorInfo stated in ind.Recs) statedByName[stated.Name.Value] = stated;
-                        var exportedRecursors = new RecursorInfo[derivedRecursors.Length];
-                        for (int i = 0; i < exportedRecursors.Length; i++)
-                            exportedRecursors[i] = statedByName.TryGetValue(derivedRecursors[i].Name.Value, out RecursorInfo? found)
-                                ? found
-                                : throw new InductiveException(InductiveErrorCode.RecursorMismatch,
-                                    $"the record states no recursor named {file.Names.Format(derivedRecursors[i].Name)}");
-                        if (ind.Recs.Length != exportedRecursors.Length)
-                            throw new InductiveException(InductiveErrorCode.RecursorMismatch,
-                                $"this family has {exportedRecursors.Length} recursor(s) and the record states {ind.Recs.Length}");
+                        RecursorInfo[] exportedRecursors = StatedFamily.RecursorsOf(ind, tc, derivedRecursors, file.Names);
                         if (nestedCount > 0) nestedFamilies++;
 
                         inductivesChecked += declarations.Length;
@@ -2356,51 +2333,26 @@ public static class CheckExport
                         // export states about them is now compared, and a recursor that differs
                         // is a rejection: the file claims an eliminator this family does not
                         // have, and everything after it was elaborated against that claim.
-                        string? firstRecursorMismatch = null;
+                        InductiveException? firstRecursorMismatch = null;
                         foreach (RecursorInfo exported in exportedRecursors)
                         {
-                            RecursorMeta mine = tc.FindRecursor(exported.Name)
-                                ?? throw new InvalidOperationException("the kernel did not register a recursor it generated");
-                            ConstantInfo generated = env.Get(exported.Name);
-
-                            if (mine.IsK != exported.K)
+                            string? difference = StatedFamily.Difference(
+                                tc, file.Exprs, file.Names, exported, out bool identical, out bool equal);
+                            bool isK = tc.FindRecursor(exported.Name)!.IsK;
+                            if (isK != exported.K)
                             {
                                 kFlagMismatches++;
                                 if (kMismatchNames.Count < reportTop)
-                                    kMismatchNames.Add($"{file.Names.Format(exported.Name)} (lean={exported.K}, ours={mine.IsK})");
+                                    kMismatchNames.Add($"{file.Names.Format(exported.Name)} (lean={exported.K}, ours={isK})");
                             }
 
-                            string? difference = DescribeRecursorDifference(file.Exprs, exported, mine, generated);
-
-                            // The rules' right-hand sides must be the family's own as well, though
-                            // reduction never uses the stated ones.
-                            for (int r = 0; difference is null && r < exported.Rules.Length; r++)
-                            {
-                                bool sameRule;
-                                try { sameRule = tc.RuleMatches(mine, r, exported.Rules[r].Rhs); }
-                                catch (TypeCheckException) { sameRule = false; }
-                                if (!sameRule)
-                                    difference = $"its rule for {file.Names.Format(exported.Rules[r].Ctor)} " +
-                                                 "is not the one the kernel derives";
-                            }
-
-                            // Exact alpha-equality including binder annotations and excluding
-                            // binder names, working whether or not loaded terms were interned.
-                            if (file.Exprs.StructurallyEqual(generated.Type, exported.Type)) recursorsMatched++;
+                            if (identical) recursorsMatched++;
                             else
                             {
                                 recursorsMismatched++;
+                                if (equal) recursorsDefEq++;
 
-                                // Binder annotations may differ: lean4export writes one term for
-                                // terms that differ only in binder names and annotations, so a
-                                // constructor or type former in the export can carry another term's
-                                // annotations (docs/design.md, section 5). Nothing else may, even
-                                // where the two types are definitionally equal: Lean compares the
-                                // recursor a file states as it is written.
-                                if (difference is null && file.Exprs.StructurallyEqualIgnoringBinderInfo(generated.Type, exported.Type))
-                                    recursorsDefEq++;
-                                else difference ??= "its type is not the one the kernel derives";
-
+                                ConstantInfo generated = env.Get(exported.Name);
                                 string? where = FirstDifference(file.Exprs, generated.Type, exported.Type);
 
                                 // Keyed on the SHAPE of the difference, not on where it was found.
@@ -2419,13 +2371,10 @@ public static class CheckExport
                             }
 
                             if (difference is not null)
-                                firstRecursorMismatch ??= $"{file.Names.Format(exported.Name)}: {difference}";
+                                firstRecursorMismatch ??= StatedFamily.Mismatch(file.Names, exported, difference);
                         }
 
-                        if (firstRecursorMismatch is not null)
-                            throw new InductiveException(InductiveErrorCode.RecursorMismatch,
-                                "the export states a recursor that is not the one this family has (" +
-                                firstRecursorMismatch + ")");
+                        if (firstRecursorMismatch is not null) throw firstRecursorMismatch;
 
                         admission.Commit();
                         tc.EndAdmissionAhead();
@@ -2464,7 +2413,7 @@ public static class CheckExport
                     seen + 1,
                     file.Declarations.Count);
                 budgetNames.Add(nameText);
-                host.Problem(DeclText(), ex.Message);
+                host.Problem(DeclText(), KernelMessage.WithNames(ex.Message, file.Names));
             }
             catch (InductiveException ex)
             {
@@ -2472,7 +2421,7 @@ public static class CheckExport
                 if (everythingBeforeWasChecked) rejected++;
                 declarationVerdict = DeclarationVerdict.Failed;
                 string nameText = DeclName();
-                host.Problem(DeclText(), ex.Message);
+                host.Problem(DeclText(), KernelMessage.WithNames(ex.Message, file.Names));
                 firstProblems.ReportFailure(
                     nameText,
                     ex.Message,
@@ -2486,9 +2435,10 @@ public static class CheckExport
             {
                 failed++;
                 if (everythingBeforeWasChecked) rejected++;
+                if (ex.Message.Contains("is reserved for a built-in", StringComparison.Ordinal)) ownRule ??= $"{DeclText()}: {ex.Message}";
                 declarationVerdict = DeclarationVerdict.Failed;
                 string nameText = DeclName();
-                host.Problem(DeclText(), ex.Message);
+                host.Problem(DeclText(), KernelMessage.WithNames(ex.Message, file.Names));
                 firstProblems.ReportFailure(
                     nameText,
                     ex.Message,
@@ -2779,6 +2729,7 @@ public static class CheckExport
                     unprocessed > 0 ? $"{unprocessed:N0} were not reached" : null,
                 }.Where(static part => part is not null)),
         };
+        (exitCode, verdictLine) = AskTwice(exitCode, verdictLine);
         if (gate is not null)
         {
             try
@@ -2794,6 +2745,13 @@ public static class CheckExport
         report.WriteLine(verdictLine);
         if (exitCode == ExitAccepted) host.Accepted(file, tc, resourceBudget);
         return exitCode;
+
+        // A part of a file, the terms of an earlier check and a pipe cannot be read by another kernel.
+        (int, string) AskTwice(int exit, string line) =>
+            host.WholeText is { } text ? SecondOpinion.Join(text.Open, text.Bytes, () => true, exit, line, host.SecondLimit, host, ownRule)
+            : part is null && host is not Seal.SealReplay && CanReadAgain(path)
+                ? SecondOpinion.Join(path, stamp, exit, line, host.SecondLimit, host, ownRule)
+                : (exit, line);
     }
 
     // Work shared among threads throws what they threw as one exception.
@@ -2898,7 +2856,7 @@ public static class CheckExport
     /// numbered out of order. Each is a way to get a constant admitted that the family's own
     /// check never looks at.
     /// </remarks>
-    private static void ValidateFamilyRecord(ExportedInductive family)
+    internal static void ValidateFamilyRecord(ExportedInductive family)
     {
         static InductiveException Malformed(string message)
             => new(InductiveErrorCode.MalformedRecord, message);
@@ -2985,9 +2943,8 @@ public static class CheckExport
     /// its check of a nested family makes. This kernel makes no copies, so the name means nothing
     /// to it, and the family is refused only because Lean refuses it.
     /// </remarks>
-    internal static void RefuseNestedPrefix(ExportedInductive family, NameId prefix, ExportFile file)
+    internal static void RefuseNestedPrefix(ExportedInductive family, NameId prefix, ExprArena a, NameTable names)
     {
-        ExprArena a = file.Exprs;
         var seen = new HashSet<ExprId>();
         var pending = new Stack<ExprId>();
         foreach (InductiveType type in family.Types) pending.Push(type.Type);
@@ -3023,10 +2980,10 @@ public static class CheckExport
 
         void RefuseBelow(NameId name)
         {
-            for (NameId n = name; file.Names.TryDecompose(n, out NameId above, out _, out _); n = above)
+            for (NameId n = name; names.TryDecompose(n, out NameId above, out _, out _); n = above)
                 if (n == prefix)
                     throw new InductiveException(InductiveErrorCode.MalformedRecord,
-                        $"{file.Names.Format(name)} uses the reserved prefix _nested");
+                        $"{names.Format(name)} uses the reserved prefix _nested");
         }
     }
 
@@ -3102,7 +3059,7 @@ public static class CheckExport
     /// The terms of the one recursor the record states for a family of one, handed to the kernel
     /// so that it need not make them a second time. They have no part in what it derives.
     /// </summary>
-    private static StatedRecursor? StatedOf(GeneratedFamilyPlan plan)
+    internal static StatedRecursor? StatedOf(GeneratedFamilyPlan plan)
     {
         if (plan.Recursors.Length != 1 || plan.Recursors[0] is not { } only) return null;
         var rules = new ExprId[only.Rules.Length];
@@ -3157,7 +3114,7 @@ public static class CheckExport
     /// What, if anything, a stated recursor gets wrong about the one the kernel derived, apart
     /// from its type.
     /// </summary>
-    private static string? DescribeRecursorDifference(
+    internal static string? DescribeRecursorDifference(
         ExprArena terms,
         RecursorInfo stated,
         RecursorMeta derived,

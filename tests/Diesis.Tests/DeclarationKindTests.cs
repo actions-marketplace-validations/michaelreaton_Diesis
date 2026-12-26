@@ -71,7 +71,7 @@ public sealed class DeclarationKindTests
     {
         var w = new World(useValueChecker);
         ExprArena a = w.Arena;
-        var q = new QuotNames(w.N("Quot"), w.N("mk"), w.N("lift"), w.N("ind"), w.N("Eq"), w.N("refl"));
+        var q = new QuotNames(w.N("Quot"), w.N("mk"), w.N("lift"), w.N("ind"), w.N("Eq"));
         NameId u = w.N("u");
         LevelId level = w.Levels.Param(u);
         ExprId sort = a.Sort(level);

@@ -7,6 +7,7 @@ using System.IO;
 using System.Text;
 using Diesis.Load;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -92,7 +93,7 @@ public sealed class Round29Slot223TailRunTests
         Assert.Equal(Total, reference.Exprs.Count);
         for (uint i = 0; i < Total; i++)
         {
-            var id = new ExprId(i);
+            var id = Nth(i);
             if (!reference.Exprs[id].Equals(fast.Exprs[id])
                 || reference.Exprs.SupportMask(id) != fast.Exprs.SupportMask(id))
             {

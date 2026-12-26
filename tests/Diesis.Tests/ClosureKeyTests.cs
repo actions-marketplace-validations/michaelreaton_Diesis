@@ -7,6 +7,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -45,8 +46,8 @@ public sealed class ClosureKeyTests
         foreach (var (one, two) in Sharing(Place))
         {
             var store = new ValueStore();
-            int Add(uint word) => store.FindOrAddClosureNoRecent(new ExprId(Key(word).Term), Key(word).Env, Key(word).Sub);
-            int Find(uint word) => store.FindClosure(new ExprId(Key(word).Term), Key(word).Env, Key(word).Sub, out _);
+            int Add(uint word) => store.FindOrAddClosureNoRecent(Nth(Key(word).Term), Key(word).Env, Key(word).Sub);
+            int Find(uint word) => store.FindClosure(Nth(Key(word).Term), Key(word).Env, Key(word).Sub, out _);
             int first = Add(one);
             Assert.Equal(0, Find(two));
             int second = Add(two);
@@ -66,7 +67,7 @@ public sealed class ClosureKeyTests
         var store = new ValueStore();
         uint places = Places(store, "_exactClosures");
         Assert.True(places > 1);
-        (ExprId Term, uint Env) Key(uint word) => byEnvironment ? (new ExprId(5), word) : (new ExprId(word), 7);
+        (ExprId Term, uint Env) Key(uint word) => byEnvironment ? (Nth(5), word) : (Nth(word), 7);
         foreach (var (one, two) in Sharing(word => hash(Key(word).Term.Value, Key(word).Env) & (places - 1)))
         {
             store.RememberExactClosure(Key(one).Term, Key(one).Env, 11);

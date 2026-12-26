@@ -1,0 +1,210 @@
+// Copyright 2026 The Diesis contributors, https://github.com/michaelreaton/Diesis
+// SPDX-License-Identifier: Apache-2.0
+
+using System;
+using System.Collections.Generic;
+using System.Collections.Immutable;
+using System.Globalization;
+using System.Linq;
+using System.Reflection.Metadata;
+
+namespace Diesis.Proving;
+
+internal enum ModelTypeKind
+{
+    /// <summary>An integer of a fixed number of bits, without a sign.</summary>
+    Bits,
+
+    Bool,
+
+    /// <summary>A <c>double</c> or a <c>decimal</c>. A model does not say what a calculation with it gives, only which calculation it is.</summary>
+    Real,
+
+    /// <summary>A text that stands in the code, as a key of a dictionary.</summary>
+    Text,
+
+    /// <summary>The result of a method that returns nothing.</summary>
+    Unit,
+
+    /// <summary>The fields of a struct or of an object, each by its name.</summary>
+    Record,
+
+    /// <summary>What an array has in it.</summary>
+    Array,
+
+    /// <summary>Several results of one call: what it returns, and what it leaves in the places it was given.</summary>
+    Tuple,
+
+    /// <summary>Where a value is: a variable, or a field of one. It has no place in a model, and the translator always knows which place it is.</summary>
+    Address,
+
+    /// <summary>A text or another object of which nothing is known. It can only become part of an exception's message.</summary>
+    Opaque,
+
+    /// <summary>A new exception that has not been thrown yet.</summary>
+    Exception,
+
+    /// <summary>How far a <c>foreach</c> is in its list. No model has one: the translator knows the list and what was asked of it.</summary>
+    Enumerator,
+
+    /// <summary>A delegate. No model has one: the translator knows the method that it runs, and what it runs it on.</summary>
+    Function,
+}
+
+/// <summary>The type of a value in a model.</summary>
+internal sealed record ModelType(ModelTypeKind Kind, int Width = 0, ModelRecord? Record = null, string? Name = null, ModelType? Element = null)
+{
+    public static readonly ModelType Bool = new(ModelTypeKind.Bool);
+    public static readonly ModelType Unit = new(ModelTypeKind.Unit);
+    public static readonly ModelType Text = new(ModelTypeKind.Text);
+    public static readonly ModelType Opaque = new(ModelTypeKind.Opaque);
+    public static readonly ModelType Address = new(ModelTypeKind.Address);
+    public static readonly ModelType Function = new(ModelTypeKind.Function);
+    /// <summary>The place of the list, the number of the element that comes next, and whether there was one at the last step.</summary>
+    public static readonly ModelType Enumerator = new(ModelTypeKind.Enumerator, 0, new ModelRecord("", "", [new("list", Address, null), new("next", new(ModelTypeKind.Bits, 32), null), new("open", Bool, null)], []));
+
+    public static readonly ModelType Bits8 = new(ModelTypeKind.Bits, 8);
+    public static readonly ModelType Bits16 = new(ModelTypeKind.Bits, 16);
+    public static readonly ModelType Bits32 = new(ModelTypeKind.Bits, 32);
+    public static readonly ModelType Bits64 = new(ModelTypeKind.Bits, 64);
+    public static readonly ModelType Bits128 = new(ModelTypeKind.Bits, 128);
+
+    public static readonly ModelType Double = new(ModelTypeKind.Real, 64, null, "Dotnet.Double");
+    public static readonly ModelType Decimal = new(ModelTypeKind.Real, 128, null, "Dotnet.Decimal");
+
+    public bool IsBits => Kind == ModelTypeKind.Bits;
+
+    /// <summary>Whether the value can be written in Lean, and not only be thrown.</summary>
+    public bool IsWritable => Kind is not (ModelTypeKind.Opaque or ModelTypeKind.Exception or ModelTypeKind.Address or ModelTypeKind.Enumerator or ModelTypeKind.Function);
+
+    /// <summary>Whether it is made of parts.</summary>
+    public bool HasParts => Record is not null;
+
+    /// <summary>The types of the parts.</summary>
+    public IReadOnlyList<ModelField> Parts => Record?.Fields ?? [];
+
+    public static ModelType Bits(int width) => width switch
+    {
+        8 => Bits8,
+        16 => Bits16,
+        32 => Bits32,
+        64 => Bits64,
+        128 => Bits128,
+        _ => throw new ArgumentOutOfRangeException(nameof(width)),
+    };
+
+    public static ModelType ArrayOf(ModelType element) => new(ModelTypeKind.Array, 0, null, null, element);
+
+    /// <summary>
+    /// Whether a variable of this type has a reference, and what is changed through another variable with the same one is seen in this one. An object that nothing can change is
+    /// a value like any other.
+    /// </summary>
+    public bool IsReference => Kind == ModelTypeKind.Array || Record is { IsObject: true, IsFixed: false };
+
+    /// <summary>Whether a variable of this type can be null.</summary>
+    public bool CanBeNull => Kind == ModelTypeKind.Array || Record is { IsObject: true };
+
+    /// <summary>Whether a new value of this type has a null somewhere in it.</summary>
+    public bool BeginsWithNull => CanBeNull || Parts.Any(static p => p.Type.BeginsWithNull);
+
+    /// <summary>Whether a value of this type has a reference somewhere in it. For an array or an object the question is about its elements or fields.</summary>
+    public bool HasReferences => Parts.Any(static p => p.Type.IsReference || p.Type.HasReferences) || Element is { } e && (e.IsReference || e.HasReferences);
+
+    public static ModelType Of(ModelRecord record) => new(ModelTypeKind.Record, 0, record);
+
+    /// <summary>Several values as one. One value is itself, and none is <see cref="Unit"/>.</summary>
+    public static ModelType TupleOf(IReadOnlyList<ModelType> parts) => parts.Count switch
+    {
+        0 => Unit,
+        1 => parts[0],
+        _ => new(ModelTypeKind.Tuple, 0, new ModelRecord("", "", [.. parts.Select(static (p, i) => new ModelField(i.ToString(CultureInfo.InvariantCulture), p, null))], [])),
+    };
+
+    public static ModelType NewException(string name) => new(ModelTypeKind.Exception, 0, null, name);
+}
+
+/// <summary>A field of a struct or an object.</summary>
+/// <param name="Name">Its name in Lean.</param>
+/// <param name="Type">Its type in the model.</param>
+/// <param name="Code">Its type in the code. Null for a part of several results.</param>
+internal sealed record ModelField(string Name, ModelType Type, CilType? Code)
+{
+    public FieldDefinitionHandle Handle { get; init; }
+
+    /// <summary>Where <see cref="Handle"/> is defined: that of a base class may be in another assembly.</summary>
+    public CodeAssembly? Home { get; init; }
+
+    /// <summary>Whether only a constructor can write it.</summary>
+    public bool IsReadOnly { get; init; }
+}
+
+/// <summary>
+/// The fields of a struct or class. There is one object for each type of the code, so two of them are the same type only when they are the same object.
+/// </summary>
+/// <param name="name">Its name in Lean.</param>
+/// <param name="about">What it is, for a reader.</param>
+/// <param name="fields">The fields that a model speaks about.</param>
+/// <param name="leftOut">The fields that no model speaks about, each with the reason.</param>
+internal sealed class ModelRecord(string name, string about, IReadOnlyList<ModelField> fields, IReadOnlyList<string> leftOut) : IEquatable<ModelRecord>
+{
+    public string Name { get; } = name;
+
+    public string About { get; } = about;
+
+    public IReadOnlyList<ModelField> Fields { get; } = fields;
+
+    public IReadOnlyList<string> LeftOut { get; } = leftOut;
+
+    /// <summary>Whether it is a class.</summary>
+    public bool IsObject { get; init; }
+
+    /// <summary>Whether it is a class of which no field can be written once an object is made. Two variables with the same object are then no different from two with equal ones.</summary>
+    public bool IsFixed { get; init; }
+
+    /// <summary>
+    /// The class that this one is derived from. Its fields are the first ones here, in the same order. Null for a struct, for a class right below <c>object</c>, and when the
+    /// base class has no model: <see cref="LeftOut"/> says so then.
+    /// </summary>
+    public ModelRecord? Base { get; init; }
+
+    /// <summary>Whether an object of this class is one of another class, or of one derived from it.</summary>
+    public bool IsOrDerivesFrom(ModelRecord other)
+    {
+        for (ModelRecord? record = this; record is not null; record = record.Base)
+            if (record == other) return true;
+        return false;
+    }
+
+    /// <summary>Whether it has a field that can be written after an object is made, in a model or left out of it.</summary>
+    public bool HasWritableFields { get; init; }
+
+    /// <summary>What stands for the type parameters of the type.</summary>
+    public IReadOnlyList<CilType> Arguments { get; init; } = [];
+
+    /// <summary>Where the type is defined. Null for several results.</summary>
+    public (CodeAssembly Assembly, TypeDefinitionHandle Type)? Definition { get; init; }
+
+    // Several results have no type of the code. They are the same when their parts are.
+    public bool Equals(ModelRecord? other) => ReferenceEquals(this, other)
+        || (other is { Definition: null } && Definition is null && Fields.Select(static f => f.Type).SequenceEqual(other.Fields.Select(static f => f.Type)));
+
+    public override bool Equals(object? obj) => Equals(obj as ModelRecord);
+
+    public override int GetHashCode() => HashCode.Combine(Name, Fields.Count);
+}
+
+/// <summary>A place where a value is: a variable of the code, then the fields and array elements that lead from it to the value.</summary>
+internal sealed record ModelPlace(int Variable, ImmutableArray<PlaceStep> Path)
+{
+    public ModelPlace Below(PlaceStep step) => this with { Path = Path.Add(step) };
+
+    public ModelPlace Below(int field) => Below(new PlaceStep(field, null));
+
+    /// <summary>Whether this is another place or somewhere in it.</summary>
+    public bool IsIn(ModelPlace other) => Variable == other.Variable && Path.AsSpan().StartsWith(other.Path.AsSpan());
+}
+
+/// <summary>From a value to a part of it.</summary>
+/// <param name="Field">The number of a field.</param>
+/// <param name="Index">For an element of an array, which one.</param>
+internal readonly record struct PlaceStep(int Field, ModelValue? Index);

@@ -158,7 +158,8 @@ public sealed class StackProbeTests
         var f = new Fixture();
         var vc = new ValueChecker(f.Tc, f.Env, f.Arena, f.Levels);
 
-        DirectInfer(vc, f.Nested(2_000));
+        // On a stack of its own: the one of the test runner is too small on Windows for code that is not optimized yet.
+        Assert.Null(OnStackOf(64 * 1024 * 1024, () => DirectInfer(vc, f.Nested(2_000))));
 
         // Each new application level pushes a new caller frame.
         Assert.True(vc.StackChecksWithRuntime >= 2_000,

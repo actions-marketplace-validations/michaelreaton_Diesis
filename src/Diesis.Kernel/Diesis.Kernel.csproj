@@ -14,7 +14,7 @@
     <RootNamespace>Diesis.Kernel</RootNamespace>
     <AssemblyName>Diesis.Kernel</AssemblyName>
     <IsPackable>true</IsPackable>
-    <Version>1.7.4</Version>
+    <Version>2.0.0</Version>
     <PackageId>Diesis.Kernel.Lean.$(LeanVersion)</PackageId>
     <PackageId Condition="'$(LeanVersion)' == '4.36.0'">Diesis.Kernel</PackageId>
     <NuspecFile>Diesis.Kernel.nuspec</NuspecFile>
@@ -29,11 +29,19 @@
     <ProjectReference Include="..\Diesis.Core\Diesis.Core.csproj" />
     <ProjectReference Include="..\Diesis.Load\Diesis.Load.csproj" />
     <ProjectReference Include="..\Diesis.Ref\Diesis.Ref.csproj" />
+    <ProjectReference Include="..\Diesis.Second\Diesis.Second.csproj" />
   </ItemGroup>
+
+  <!-- The package has a build for .NET 10 too. It is made here, so that one command packs both, also with no-build. -->
+  <Target Name="BuildForNet10" BeforeTargets="GenerateNuspec" Condition="'$(NetVersion)' == '11.0'">
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="Restore" Properties="NetVersion=10.0;NoBuild=false;MSBuildRestoreSessionId=$([System.Guid]::NewGuid())" />
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="Build" Properties="NetVersion=10.0;NoBuild=false" />
+  </Target>
 
   <Target Name="SetNuspecProperties" DependsOnTargets="InitializeSourceControlInformation">
     <PropertyGroup>
-      <NuspecProperties>id=$(PackageId);version=$(PackageVersion);lean=$(LeanVersion);commit=$(SourceRevisionId);framework=$(TargetFramework);output=$(TargetDir);interface=@(IntermediateRefAssembly->'%(FullPath)')</NuspecProperties>
+      <OlderBuild>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../../artifacts/net10.0/lean-$(LeanVersion)'))</OlderBuild>
+      <NuspecProperties>id=$(PackageId);version=$(PackageVersion);lean=$(LeanVersion);commit=$(SourceRevisionId);framework=$(TargetFramework);output=$(TargetDir);interface=@(IntermediateRefAssembly->'%(FullPath)');output10=$(OlderBuild)/bin/Diesis.Kernel/$(Configuration.ToLowerInvariant())/;interface10=$(OlderBuild)/obj/Diesis.Kernel/$(Configuration.ToLowerInvariant())/ref/Diesis.Kernel.dll</NuspecProperties>
     </PropertyGroup>
   </Target>
 

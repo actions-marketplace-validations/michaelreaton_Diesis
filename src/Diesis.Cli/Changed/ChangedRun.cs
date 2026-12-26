@@ -2,12 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System;
-using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
-using System.Text;
 using Diesis.Cli.Compare;
 using Microsoft.Win32.SafeHandles;
 
@@ -35,9 +33,9 @@ internal sealed class ChangedRun(ChangedOptions options)
         Console.Out.Flush();
         if (WhyNoRecord() is { } reason) return CheckAll(reason, kernel: null);
 
-        string kernel = Kernel();
+        string kernel = KernelIdentity.WithSettings();
         using SafeFileHandle export = File.OpenHandle(options.Path);
-        if (export.Type != FileHandleType.RegularFile)
+        if (!CanBeReadTwice(export))
         {
             // A check on several threads that comes to no end would have to read it again.
             _jobs = 1;
@@ -61,25 +59,26 @@ internal sealed class ChangedRun(ChangedOptions options)
         return CheckAll(reason, kernel);
     }
 
+    private static bool CanBeReadTwice(SafeFileHandle export)
+    {
+#if NET11_0_OR_GREATER
+        return export.Type == FileHandleType.RegularFile;
+#else
+        // Only the library is built for .NET 10, and it has no command that comes here.
+        try
+        {
+            return RandomAccess.GetLength(export) >= 0;
+        }
+        catch (NotSupportedException)
+        {
+            return false;
+        }
+#endif
+    }
+
     // What says that the comparison is not possible, and nothing about the export.
     private static bool IsNoAnswer(Exception ex)
         => ex is NotCoveredException or IOException or UnauthorizedAccessException or OverflowException or OutOfMemoryException;
-
-    // ---- the build and its settings --------------------------------------------------------
-
-    /// <summary>
-    /// The build and the settings that change how it checks. A record holds for both together.
-    /// </summary>
-    internal static string Kernel()
-    {
-        var kernel = new StringBuilder(KernelIdentity.Value);
-        var settings = new SortedDictionary<string, string>(StringComparer.Ordinal);
-        foreach (DictionaryEntry entry in Environment.GetEnvironmentVariables())
-            if (entry.Key is string key && key.StartsWith("DIESIS_", StringComparison.Ordinal) && key != "DIESIS_JOBS")
-                settings.Add(key, (string?)entry.Value ?? "");
-        foreach ((string key, string value) in settings) kernel.Append(' ').Append(key).Append('=').Append(value);
-        return kernel.ToString();
-    }
 
     // Settings that stop, limit or inspect single declarations are for a check of all of them.
     private static string? WhyNoRecord()

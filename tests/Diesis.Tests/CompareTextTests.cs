@@ -120,7 +120,7 @@ public sealed class CompareTextTests
                 a.NatLit(5), a.NatLit(new System.Numerics.BigInteger(5) << 80), a.StrLit("5"), sort, a.BVar(0), a.BVar(5),
                 a.Lam(names.FromParts(reversed ? "p" : "q"), sort, a.BVar(0)),
                 a.Forall(names.FromParts(reversed ? "p" : "q"), sort, a.BVar(0)),
-                a.Let(NameId.Anonymous, sort, sort, a.BVar(0)),
+                a.Let(NameId.Anonymous, sort, sort, a.BVar(0)), a.ByteArrayLit(sort, sort),
                 a.Proj(names.FromParts("a"), 0, a.BVar(0)), a.Proj(names.FromParts("a"), 1, a.BVar(0)),
                 a.App(a.App(sort, a.BVar(0)), sort), a.App(sort, a.App(a.BVar(0), sort)),
             ];
@@ -157,6 +157,31 @@ public sealed class CompareTextTests
     // An attribute cannot carry half a character, so this is no case of the theory above.
     [Fact]
     public void Half_a_character_is_escaped() => Assert.Equal("\\u{D800}x", SafeText.Of("\ud800x"));
+
+    [Fact]
+    public void A_byte_array_literal_is_another_term_than_the_let_it_stands_for()
+    {
+        ExprId bytes = Const("ByteArray"), empty = Const("ByteArray", "empty"), p = Const("p");
+        ExprId literal = _a.ByteArrayLit(bytes, empty), let = _a.Let(NameId.Anonymous, bytes, empty, _a.BVar(0));
+
+        Assert.Equal("<a byte array literal: ByteArray.empty>", Text(literal));
+        Assert.Equal("fun x => <a byte array literal: ByteArray.empty>", Text(_a.Lam(_names.FromParts("x"), Prop, literal)));
+        Assert.Null(Between(200, _a.App(p, literal), _a.App(p, literal)));
+        Assert.Equal(new TextPair("statement", "p <a byte array literal: ByteArray.empty>", "p (let x : ByteArray := ByteArray.empty; x)"),
+            Between(200, _a.App(p, literal), _a.App(p, let)));
+
+        // Too wide to be shown whole, so the part that differs is looked for.
+        ExprId wide = Const(new string('q', 100));
+        Assert.Equal(new TextPair("statement, where it differs", "<a byte array literal: ByteArray.empty>", "let x : ByteArray := ByteArray.empty; x"),
+            Between(60, Apply(p, wide, literal), Apply(p, wide, let)));
+
+        // A side numbers the terms that exist when it is made, so it is made after them.
+        TextPair? Between(int width, ExprId before, ExprId after)
+        {
+            ExportSide side = Side();
+            return new TermDifference(side, side, width).Between("statement", before, after);
+        }
+    }
 
     [Fact]
     public void Cutting_does_not_split_a_character()

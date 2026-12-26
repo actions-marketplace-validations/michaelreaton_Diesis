@@ -308,6 +308,16 @@ public sealed class Fingerprinter
         return false;
     }
 
+    /// <summary>What is recorded about a constant, to be handed to another table with <see cref="Assume"/>.</summary>
+    internal (Fingerprint Declaration, Cone Cone)? RecordOf(NameId name)
+        => _declared.TryGetValue(name.Value, out (Fingerprint Declaration, Cone Cone) entry) ? entry : null;
+
+    /// <summary>
+    /// Records a constant that another one has hashed, for a declaration of these tables that
+    /// names it: the branch of a base has the names of the base under the same numbers.
+    /// </summary>
+    internal void Assume(NameId name, (Fingerprint Declaration, Cone Cone) record) => _declared.TryAdd(name.Value, record);
+
     /// <summary>
     /// The fingerprint of a declaration as it would be checked now, after every declaration
     /// recorded so far.
@@ -470,6 +480,17 @@ public sealed class Fingerprinter
         Record(declaration, fingerprint, ConeOf(declaration));
     }
 
+    /// <summary>
+    /// Records an admitted constant of which only the type counts, such as a theorem whose proof does not matter. The rest of its declaration may rest on
+    /// constants that are not recorded, so nothing of it may show in the fingerprint of whatever names the constant: neither would be the same each time.
+    /// </summary>
+    public void Record(NameId name, ExprId type, Fingerprint fingerprint)
+    {
+        _local.Clear();
+        _self.Clear();
+        _declared.TryAdd(name.Value, (fingerprint, HashExpr(type).Cone & Cone.Literals));
+    }
+
     internal void Record(ExportedDeclaration declaration, Fingerprint fingerprint, Cone cone)
     {
         if (declaration is ExportedInductive block)
@@ -603,9 +624,10 @@ public sealed class Fingerprinter
 
     private bool TryMemo(ExprId e, out Fingerprint hash, out Cone cone)
     {
-        if (e.Value < _limit && (Cone)Volatile.Read(ref _exprCone[e.Value]) is var known && (known & Cone.Done) != 0)
+        int at = ExprArena.IndexOf(e);
+        if ((uint)at < _limit && (Cone)Volatile.Read(ref _exprCone[at]) is var known && (known & Cone.Done) != 0)
         {
-            hash = _exprHash[e.Value];
+            hash = _exprHash[at];
             cone = known & ~Cone.Done;
             return true;
         }
@@ -624,12 +646,13 @@ public sealed class Fingerprinter
     {
         // A digest that depends on which names are resolved, or on which declaration is being
         // hashed, is kept only for the current one.
-        if (e.Value < _limit && (cone & (Cone.Unresolved | Cone.SelfReference)) == 0)
+        int at = ExprArena.IndexOf(e);
+        if ((uint)at < _limit && (cone & (Cone.Unresolved | Cone.SelfReference)) == 0)
         {
             // The digest before the mark that says it is there, for the other threads. Two that
             // hash the same term write the same digest.
-            _exprHash[e.Value] = hash;
-            Volatile.Write(ref _exprCone[e.Value], (byte)(cone | Cone.Done));
+            _exprHash[at] = hash;
+            Volatile.Write(ref _exprCone[at], (byte)(cone | Cone.Done));
         }
         else
         {

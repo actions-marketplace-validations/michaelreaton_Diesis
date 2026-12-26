@@ -13,16 +13,17 @@ namespace Diesis.Tests;
 /// <remarks>
 /// The tests fail when a decision is believed without reducing it, when it is compared with the
 /// other Boolean, when a proof that a decision drops is worked on at every step, and when the
-/// machine that still reduces projected Booleans is handed a wrong allowance.
+/// machine that still reduces projected Booleans is handed a wrong allowance. They also fail when a
+/// decision compared as an argument, within a limit of steps, is not shared as one on its own is.
 /// </remarks>
 public sealed class Round35DecisionTests
 {
-    private enum Head { Decision, Plain, Projected, Stuck, Carrying }
+    private enum Head { Decision, Plain, Projected, Stuck, Carrying, Twice }
     private static readonly Head[] Reducing = [Head.Decision, Head.Plain, Head.Projected, Head.Carrying];
     private static readonly int[] Sizes = [0, 1, 2, 31, 200];
 
     private static long Certify(Head head, int n, bool claim, long allowance = TypeChecker.NoLimit,
-        bool useValueChecker = true, bool useMachine = true, bool twice = false)
+        bool useValueChecker = true, bool useMachine = true, bool twice = false, bool inside = false)
     {
         var names = new NameTable();
         var levels = new LevelArena();
@@ -81,6 +82,19 @@ public sealed class Round35DecisionTests
                     a.BVar(0))));
             call = App(C(flips), a.NatLit((ulong)n), C(N("p")), tt);
         }
+        else if (head == Head.Twice)
+        {
+            // Every step asks the one below it twice, so without sharing the work doubles.
+            // Nat.rec (fun x => x) (fun _ ih x => Bool.rec false (ih x) (ih x)) n
+            ExprId goal = b.Arrow(b.Bool, b.Bool);
+            ExprId below = App(a.BVar(1), a.BVar(0));
+            tc.AddDeclaration(ConstantKind.Definition, flips, [], b.Arrow(b.Nat, goal),
+                Lam(b.Nat, App(a.Const(b.NatRec, [one]), Lam(b.Nat, goal), Lam(b.Bool, a.BVar(0)),
+                    Lam(b.Nat, Lam(goal, Lam(b.Bool,
+                        App(a.Const(b.BoolRec, [one]), Lam(b.Bool, b.Bool), ff, below, below)))),
+                    a.BVar(0))));
+            call = App(C(flips), a.NatLit((ulong)n), tt);
+        }
         else
         {
             // Nat.rec x (fun _ ih => not ih) n
@@ -101,6 +115,15 @@ public sealed class Round35DecisionTests
         }
 
         ExprId value = claim ? tt : ff;
+        if (inside)
+        {
+            // keep call = keep value: the arguments are compared first, with a limit, and the
+            // two calls are unfolded if that says no or gives up.
+            tc.AddDeclaration(ConstantKind.Definition, N("keep"), [], b.Arrow(b.Bool, b.Bool),
+                Lam(b.Bool, App(C(N("not")), App(C(N("not")), a.BVar(0)))));
+            call = App(C(N("keep")), call);
+            value = App(C(N("keep")), value);
+        }
         ExprId statement = App(a.Const(eq, [one]), b.Bool, call, value);
         ExprId proof = App(a.Const(refl, [one]), b.Bool, value);
         if (twice)
@@ -135,6 +158,39 @@ public sealed class Round35DecisionTests
                         Certify(head, n, !even, useValueChecker: useValueChecker, useMachine: useMachine));
                 }
         });
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void A_decision_compared_as_an_argument_has_the_same_answer(bool useValueChecker, bool useMachine)
+        => DriverStack.Run(() =>
+        {
+            // The last size needs more steps than a comparison of arguments may take.
+            foreach (Head head in Reducing)
+                foreach (int n in (int[])[0, 1, 2, 31, 3_000])
+                {
+                    bool even = n % 2 == 0;
+                    Certify(head, n, even, useValueChecker: useValueChecker, useMachine: useMachine, inside: true);
+                    Assert.Throws<TypeCheckException>(() =>
+                        Certify(head, n, !even, useValueChecker: useValueChecker, useMachine: useMachine, inside: true));
+                }
+            Assert.Throws<TypeCheckException>(() =>
+                Certify(Head.Stuck, 4, claim: true, useValueChecker: useValueChecker, useMachine: useMachine, inside: true));
+        });
+
+#if DIESIS_V5
+    // The other builds give such a decision to the machine on terms first, which computes both.
+    [Fact]
+    public void A_decision_compared_as_an_argument_shares_what_it_computes_twice()
+        => DriverStack.Run(() =>
+        {
+            long alone = Certify(Head.Twice, 60, claim: true);
+            long inside = Certify(Head.Twice, 60, claim: true, inside: true);
+            Assert.True(inside < 2 * alone, $"{alone} steps for the decision alone and {inside} as an argument.");
+            Assert.Throws<TypeCheckException>(() => Certify(Head.Twice, 60, claim: false, inside: true));
+        });
+#endif
 
     [Theory]
     [InlineData(true)]

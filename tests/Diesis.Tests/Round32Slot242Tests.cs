@@ -10,6 +10,7 @@ using System.Text.RegularExpressions;
 using Diesis.Cli;
 using Diesis.Load;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -78,7 +79,7 @@ public sealed class Round32Slot242Tests
         ExprArena a = l.File.Exprs;
         var random = new Random(seed);
         int loaded = a.Count;
-        ExprId Any() => new((uint)random.Next(loaded));
+        ExprId Any() => Nth(random.Next(loaded));
         foreach (ExportedDeclaration decl in l.File.Declarations)
         {
             switch (decl)
@@ -354,15 +355,15 @@ public sealed class Round32Slot242Tests
         var first = new Dictionary<int, uint>();
         int highest = 0;
         for (uint id = 0; id < (uint)a.Count; id++)
-            if (a.Kind(new ExprId(id)) == ExprKind.Const)
+            if (a.Kind(Nth(id)) == ExprKind.Const)
             {
-                int name = a.ConstName(new ExprId(id)).Value;
-                first.TryAdd(name, id);
+                int name = a.ConstName(Nth(id)).Value;
+                first.TryAdd(name, Nth(id).Value);
                 highest = Math.Max(highest, name);
             }
         Assert.True(first.Count > 50);
         for (int name = 0; name <= highest + 5_000; name++)
-            Assert.Equal(first.GetValueOrDefault(name, (uint)a.Count), a.MentionFloor(new NameId(name)));
+            Assert.Equal(first.GetValueOrDefault(name, (uint)a.End), a.MentionFloor(new NameId(name)));
     }
 
     [Fact]
@@ -377,11 +378,11 @@ public sealed class Round32Slot242Tests
         a.Const(g, []);
         Assert.Equal(0u, a.MentionFloor(f));
         a.EndBulkLoad();
-        Assert.Equal(1u, a.MentionFloor(g));
-        Assert.Equal((uint)a.Count, a.MentionFloor(f));
+        Assert.Equal(Nth(1).Value, a.MentionFloor(g));
+        Assert.Equal((uint)a.End, a.MentionFloor(f));
         ExprId later = a.Const(f, []);
         Assert.True(a.MentionFloor(f) <= later.Value);
-        Assert.Equal(1u, a.MentionFloor(g));
+        Assert.Equal(Nth(1).Value, a.MentionFloor(g));
     }
 
     [Fact]
@@ -395,10 +396,10 @@ public sealed class Round32Slot242Tests
         a.Const(g, []);
         a.EndBulkLoad();
         ExprArena.ArenaMark loaded = a.Mark();
-        a.App(new ExprId(1), new ExprId(0));
+        a.App(Nth(1), Nth(0));
         a.RollbackTo(loaded);
-        Assert.Equal(1u, a.MentionFloor(g));
-        Assert.Equal(2u, a.MentionFloor(f));
+        Assert.Equal(Nth(1).Value, a.MentionFloor(g));
+        Assert.Equal(Nth(2).Value, a.MentionFloor(f));
 
         // Now the constant itself goes, and another takes its place. The arena hands out no mark
         // from inside a load, so this one is made by hand.
@@ -430,7 +431,7 @@ public sealed class Round32Slot242Tests
             return a.RetainedBytes.LevelSideTableBytes;
         }
         long plain = Side(false, out uint first, out uint absent);
-        Assert.Equal((1u, 2u), (first, absent));
+        Assert.Equal((Nth(1).Value, Nth(2).Value), (first, absent));
         // The table is part of what the arena says it holds.
         Assert.True(plain > Side(true, out first, out absent));
         Assert.Equal((0u, 0u), (first, absent));

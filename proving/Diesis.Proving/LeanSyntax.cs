@@ -1,0 +1,623 @@
+// Copyright 2026 The Diesis contributors, https://github.com/michaelreaton/Diesis
+// SPDX-License-Identifier: Apache-2.0
+
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Numerics;
+using System.Text;
+
+namespace Diesis.Proving;
+
+/// <summary>The few pieces of Lean that a model is written with. Each gives the term that Lean makes of its text.</summary>
+internal static class LeanSyntax
+{
+    private static readonly LeanTerm NatType = LeanTerm.Const("Nat");
+    private static readonly LeanTerm BoolType = LeanTerm.Const("Bool");
+    private static readonly LeanTerm UnitType = LeanTerm.Const("Unit");
+    internal static readonly LeanTerm Nothing = LeanTerm.Written(LeanTerm.Const("Unit.unit"), "()", LeanTightness.Atom);
+    private static readonly LeanTerm TrueValue = LeanTerm.Written(LeanTerm.Const("Bool.true"), "true", LeanTightness.Name);
+    private static readonly LeanTerm FalseValue = LeanTerm.Written(LeanTerm.Const("Bool.false"), "false", LeanTightness.Name);
+
+    public static LeanTerm Nat(BigInteger value)
+    {
+        LeanTerm number = LeanTerm.Number(value);
+        return LeanTerm.Written(
+            LeanTerm.Apply(LeanTerm.Const("OfNat.ofNat", 0), NatType, number, LeanTerm.Apply(LeanTerm.Const("instOfNatNat"), number)),
+            "{0}", LeanTightness.Atom, (number, LeanTightness.Atom));
+    }
+
+    public static LeanTerm TypeOf(ModelType type) => type.Kind switch
+    {
+        ModelTypeKind.Bits => LeanTerm.Apply(LeanTerm.Const("BitVec"), Nat(type.Width)),
+        ModelTypeKind.Bool => BoolType,
+        ModelTypeKind.Unit => UnitType,
+        ModelTypeKind.Real => LeanTerm.Const(type.Name!),
+        ModelTypeKind.Text => LeanTerm.Const("String"),
+        ModelTypeKind.Record => LeanTerm.Const(type.Record!.Name),
+        ModelTypeKind.Array => LeanTerm.Apply(LeanTerm.Const("Array", 0), TypeOf(type.Element!)),
+        ModelTypeKind.Tuple => TypeOfAll([.. type.Parts.Select(static p => TypeOf(p.Type))]),
+        _ => throw new InvalidOperationException($"No Lean type for {type.Kind}."),
+    };
+
+    public static LeanTerm Outcome(ModelType type) => Outcome(TypeOf(type));
+
+    public static LeanTerm Outcome(LeanTerm type) => LeanTerm.Apply(LeanTerm.Const("Dotnet.Outcome"), type);
+
+    public static LeanTerm Value(ModelType type, LeanTerm? value) => Value(TypeOf(type), value);
+
+    public static LeanTerm Value(LeanTerm type, LeanTerm? value)
+    {
+        LeanTerm result = value ?? Nothing;
+        return LeanTerm.Written(LeanTerm.Apply(LeanTerm.Const("Dotnet.Outcome.value"), type, result),
+            ".value {0}", LeanTightness.Application, (result, LeanTightness.Atom));
+    }
+
+    public static LeanTerm Throws(ModelType type, string exception) => Throws(TypeOf(type), exception);
+
+    public static LeanTerm Throws(LeanTerm type, string exception)
+    {
+        // Which exception a test framework has for this is its own affair.
+        if (exception == TestCode.Fails) exception = "System.InvalidOperationException";
+        LeanTerm name = Exception(exception);
+        return LeanTerm.Written(LeanTerm.Apply(LeanTerm.Const("Dotnet.Outcome.throws"), type, name),
+            ".throws {0}", LeanTightness.Application, (name, LeanTightness.Atom));
+    }
+
+    /// <summary>The first outcome, and what follows with its value if it has one.</summary>
+    public static LeanTerm Then(ModelType from, LeanTerm to, LeanTerm first, LeanBinder result, LeanTerm rest)
+    {
+        LeanTerm next = LeanTerm.Lambda([result], rest);
+        return LeanTerm.Written(LeanTerm.Apply(LeanTerm.Const("Dotnet.Outcome.bind"), TypeOf(from), to, first, next),
+            "{0}.bind {1}", LeanTightness.Open, (first, LeanTightness.Name), (next, LeanTightness.Open));
+    }
+
+    // ---- loops ----------------------------------------------------------------------------
+
+    /// <summary>What a round has as its result: the state for the next one, or the result of the loop.</summary>
+    public static LeanTerm Step(LeanTerm state, LeanTerm result) => LeanTerm.Written(
+        LeanTerm.Apply(LeanTerm.Const("Dotnet.Step"), state, result), "Dotnet.Step {0} {1}", LeanTightness.Application,
+        (state, LeanTightness.Atom), (result, LeanTightness.Atom));
+
+    public static LeanTerm Next(LeanTerm state, LeanTerm result, LeanTerm value) => LeanTerm.Written(
+        LeanTerm.Apply(LeanTerm.Const("Dotnet.Step.next"), state, result, value), ".next {0}", LeanTightness.Application, (value, LeanTightness.Atom));
+
+    public static LeanTerm Done(LeanTerm state, LeanTerm result, LeanTerm? value)
+    {
+        LeanTerm given = value ?? Nothing;
+        return LeanTerm.Written(LeanTerm.Apply(LeanTerm.Const("Dotnet.Step.done"), state, result, given), ".done {0}", LeanTightness.Application,
+            (given, LeanTightness.Atom));
+    }
+
+    /// <summary>Several types as one, nested to the right as Lean does.</summary>
+    public static LeanTerm TypeOfAll(IReadOnlyList<LeanTerm> types)
+    {
+        if (types.Count == 0) return UnitType;
+        LeanTerm all = types[^1];
+        for (int i = types.Count - 2; i >= 0; i--)
+            all = LeanTerm.Written(LeanTerm.Apply(LeanTerm.Const("Prod", 0, 0), types[i], all), "{0} × {1}", LeanTightness.Operator,
+                (types[i], LeanTightness.Application), (all, LeanTightness.Operator));
+        return all;
+    }
+
+    /// <summary>Several values as one.</summary>
+    public static LeanTerm All(IReadOnlyList<LeanTerm> types, IReadOnlyList<LeanTerm> values)
+    {
+        if (types.Count == 0) return Nothing;
+        LeanTerm all = values[^1];
+        string text = "{0}";
+        for (int i = types.Count - 2; i >= 0; i--)
+            all = LeanTerm.Apply(LeanTerm.Const("Prod.mk", 0, 0), types[i], TypeOfAll([.. types.Skip(i + 1)]), values[i], all);
+        if (types.Count == 1) return all;
+        text = string.Join(", ", values.Select(static (_, i) => "{" + i.ToString(CultureInfo.InvariantCulture) + "}"));
+        return LeanTerm.Written(all, $"({text})", LeanTightness.Name, [.. values.Select(static v => (v, LeanTightness.Open))]);
+    }
+
+    /// <summary>A loop. The function for a round has a parameter for each value of the state, and gets them one by one.</summary>
+    public static LeanTerm Loop(IReadOnlyList<LeanTerm> types, LeanTerm result, LeanTerm round, LeanTerm start)
+    {
+        LeanTerm state = TypeOfAll(types);
+        LeanTerm function = round;
+        if (types.Count != 1)
+        {
+            var binder = new LeanBinder(types.Count == 0 ? "_" : "s", state);
+            LeanTerm rest = LeanTerm.Variable(binder);
+            for (int i = 0; i < types.Count; i++)
+            {
+                if (i == types.Count - 1)
+                {
+                    function = LeanTerm.Apply(function, rest);
+                    break;
+                }
+                LeanTerm others = TypeOfAll([.. types.Skip(i + 1)]);
+                function = LeanTerm.Apply(function, First(types[i], others, rest));
+                rest = Second(types[i], others, rest);
+            }
+            function = LeanTerm.Lambda([binder], function);
+        }
+        return LeanTerm.Written(LeanTerm.Apply(LeanTerm.Const("Dotnet.loop"), state, result, function, start), "Dotnet.loop {0} {1}",
+            LeanTightness.Application, (function, LeanTightness.Atom), (start, LeanTightness.Atom));
+    }
+
+    private static LeanTerm First(LeanTerm first, LeanTerm second, LeanTerm of)
+        => LeanTerm.Written(LeanTerm.Apply(LeanTerm.Const("Prod.fst", 0, 0), first, second, of), "{0}.1", LeanTightness.Name, (of, LeanTightness.Name));
+
+    private static LeanTerm Second(LeanTerm first, LeanTerm second, LeanTerm of)
+        => LeanTerm.Written(LeanTerm.Apply(LeanTerm.Const("Prod.snd", 0, 0), first, second, of), "{0}.2", LeanTightness.Name, (of, LeanTightness.Name));
+
+    /// <summary>One part of a value that has parts.</summary>
+    private static LeanTerm Part(ModelType type, int number, LeanTerm of)
+    {
+        if (type.Kind == ModelTypeKind.Record)
+        {
+            string field = type.Parts[number].Name;
+            return LeanTerm.Written(LeanTerm.Apply(LeanTerm.Const($"{type.Record!.Name}.{field}"), of), $"{{0}}.{field}", LeanTightness.Name, (of, LeanTightness.Name));
+        }
+        LeanTerm[] types = [.. type.Parts.Select(static p => TypeOf(p.Type))];
+        for (int i = 0; i < number; i++) of = Second(types[i], TypeOfAll(types[(i + 1)..]), of);
+        return number == types.Length - 1 ? of : First(types[number], TypeOfAll(types[(number + 1)..]), of);
+    }
+
+    /// <summary>A value made of its parts. If it is a variable with some parts changed, only these are written.</summary>
+    private static LeanTerm Whole(ModelValue value, LeanTerm[] parts, Func<ModelValue, bool> isVariable, Func<ModelValue, LeanTerm> write)
+    {
+        if (value.Type.Kind == ModelTypeKind.Tuple) return All([.. value.Type.Parts.Select(static p => TypeOf(p.Type))], parts);
+        LeanTerm made = LeanTerm.Apply(LeanTerm.Const(value.Type.Record!.Name + ".mk"), parts);
+        ModelValue? from = value.Arguments.Where((_, i) => IsKept(i)).Select(static p => p.Arguments[0]).FirstOrDefault();
+        // Lean would make the variable itself of it.
+        if (Enumerable.Range(0, parts.Length).All(i => IsKept(i) && value.Arguments[i].Arguments[0] == from)) return made;
+        return LeanTerm.Record(made, from is null ? null : write(from),
+            [.. value.Type.Parts.Select((p, i) => (p.Name, Value: parts[i], Kept: from is not null && IsKept(i) && value.Arguments[i].Arguments[0] == from))
+                .Where(static f => !f.Kept).Select(static f => (f.Name, f.Value))]);
+
+        bool IsKept(int i) => value.Arguments[i] is { Operation: ModelOperation.Part } p && p.Literal == (ulong)i && p.Arguments[0].Type == value.Type && isVariable(p.Arguments[0]);
+    }
+
+    /// <summary>The exceptions with a name of their own in the library.</summary>
+    internal static readonly Dictionary<string, string> KnownExceptions = new()
+    {
+        ["System.OverflowException"] = "overflow",
+        ["System.DivideByZeroException"] = "divideByZero",
+        ["System.IndexOutOfRangeException"] = "indexOutOfRange",
+        ["System.NullReferenceException"] = "nullReference",
+        ["System.ArgumentException"] = "argument",
+        ["System.ArgumentNullException"] = "argumentNull",
+        ["System.ArgumentOutOfRangeException"] = "argumentOutOfRange",
+        ["System.InvalidOperationException"] = "invalidOperation",
+        ["System.NotSupportedException"] = "notSupported",
+        ["System.NotImplementedException"] = "notImplemented",
+        ["System.FormatException"] = "format",
+        ["System.InvalidCastException"] = "invalidCast",
+    };
+
+    private static LeanTerm Exception(string name)
+    {
+        if (KnownExceptions.TryGetValue(name, out string? known))
+            return LeanTerm.Written(LeanTerm.Const("Dotnet.Exn." + known), "." + known, LeanTightness.Atom);
+        // Any other has the letters of its name as one number. Two names never give the same.
+        LeanTerm number = Nat(new BigInteger(Encoding.UTF8.GetBytes(name), isUnsigned: true, isBigEndian: true));
+        return LeanTerm.Written(LeanTerm.Apply(LeanTerm.Const("Dotnet.Exn.other"), number),
+            ".other {0} /- " + name + " -/", LeanTightness.Application, (number, LeanTightness.Atom));
+    }
+
+    /// <summary><c>if</c> on a condition that is a value of <c>Bool</c>.</summary>
+    public static LeanTerm If(LeanTerm type, LeanTerm condition, LeanTerm first, LeanTerm second)
+        => Ite(type, LeanTerm.Written(Eq(BoolType, condition, TrueValue), "{0}", LeanTightness.Operator, (condition, LeanTightness.Operator)),
+            LeanTerm.Apply(LeanTerm.Const("instDecidableEqBool"), condition, TrueValue), first, second);
+
+    /// <summary><c>if</c> on the equality of two values.</summary>
+    public static LeanTerm IfEqual(LeanTerm type, ModelType of, LeanTerm a, LeanTerm b, LeanTerm first, LeanTerm second)
+        => Ite(type, Equation(of, a, b), DecidableEquation(of, a, b), first, second);
+
+    private static LeanTerm Ite(LeanTerm type, LeanTerm condition, LeanTerm decidable, LeanTerm first, LeanTerm second)
+        => LeanTerm.Choice(LeanTerm.Apply(LeanTerm.Const("ite", 1), type, condition, decidable, first, second), condition, first, second);
+
+    private static LeanTerm Eq(LeanTerm type, LeanTerm a, LeanTerm b) => LeanTerm.Apply(LeanTerm.Const("Eq", 1), type, a, b);
+
+    private static LeanTerm Equation(ModelType of, LeanTerm a, LeanTerm b)
+        => LeanTerm.Written(Eq(TypeOf(of), a, b), "{0} = {1}", LeanTightness.Operator, (a, LeanTightness.Application), (b, LeanTightness.Application));
+
+    private static LeanTerm DecidableEquation(ModelType of, LeanTerm a, LeanTerm b)
+        => of == ModelType.Bool ? LeanTerm.Apply(LeanTerm.Const("instDecidableEqBool"), a, b)
+            : LeanTerm.Apply(LeanTerm.Const("instDecidableEqBitVec"), Nat(of.Width), a, b);
+
+    // ---- arrays ---------------------------------------------------------------------------
+
+    /// <summary><c>if</c> on whether an array has an element with a number.</summary>
+    public static LeanTerm IfInRange(LeanTerm type, ModelType array, LeanTerm index, LeanTerm of, LeanTerm first, LeanTerm second)
+        => Ite(type, IsInRange(array, index, of), DecidableInRange(array, index, of), first, second);
+
+    private static LeanTerm IsInRange(ModelType array, LeanTerm index, LeanTerm of)
+    {
+        LeanTerm number = Number(index);
+        LeanTerm size = Size(array, of);
+        return LeanTerm.Written(LeanTerm.Apply(LeanTerm.Const("LT.lt", 0), NatType, LeanTerm.Const("instLTNat"), number, size), "{0} < {1}", LeanTightness.Operator,
+            (number, LeanTightness.Application), (size, LeanTightness.Application));
+    }
+
+    private static LeanTerm DecidableInRange(ModelType array, LeanTerm index, LeanTerm of)
+        => LeanTerm.Apply(LeanTerm.Const("Nat.decLt"), Number(index), Size(array, of));
+
+    /// <summary>A number of 32 bits as a <c>Nat</c>. A negative one is larger than any array.</summary>
+    private static LeanTerm Number(LeanTerm bits)
+        => LeanTerm.Written(LeanTerm.Apply(LeanTerm.Const("BitVec.toNat"), Nat(32), bits), "{0}.toNat", LeanTightness.Name, (bits, LeanTightness.Name));
+
+    private static LeanTerm Size(ModelType array, LeanTerm of)
+        => LeanTerm.Written(LeanTerm.Apply(LeanTerm.Const("Array.size", 0), TypeOf(array.Element!), of), "{0}.size", LeanTightness.Name, (of, LeanTightness.Name));
+
+    /// <summary>A value, given its arguments.</summary>
+    /// <param name="value">The value.</param>
+    /// <param name="a">Its arguments.</param>
+    /// <param name="write">Writes a variable. Only a value with parts needs it.</param>
+    public static LeanTerm Of(ModelValue value, LeanTerm[] a, Func<ModelValue, LeanTerm>? write = null)
+    {
+        ModelType of = value.Arguments.Count > 0 ? value.Arguments[0].Type : value.Type;
+        switch (value.Operation)
+        {
+            case ModelOperation.Part:
+                return Part(of, (int)value.Literal, a[0]);
+            case ModelOperation.Whole:
+                return Whole(value, a, v => write is not null && v.Operation == ModelOperation.Variable, v => write!(v));
+            case ModelOperation.True:
+                return TrueValue;
+            case ModelOperation.False:
+                return FalseValue;
+            case ModelOperation.Literal:
+            {
+                LeanTerm number = Nat(value.Literal);
+                LeanTerm width = Nat(value.Type.Width);
+                return LeanTerm.Written(LeanTerm.Apply(LeanTerm.Const("BitVec.ofNat"), width, number), "{0}#{1}", LeanTightness.Atom,
+                    (number, LeanTightness.Atom), (width, LeanTightness.Atom));
+            }
+            case ModelOperation.Add:
+                return Operator("+", "HAdd.hAdd", "instHAdd", "BitVec.instAdd");
+            case ModelOperation.Subtract:
+                return Operator("-", "HSub.hSub", "instHSub", "BitVec.instSub");
+            case ModelOperation.Multiply:
+                return Operator("*", "HMul.hMul", "instHMul", "BitVec.instMul");
+            case ModelOperation.UnsignedDivide:
+                return Operator("/", "HDiv.hDiv", "instHDiv", "BitVec.instDiv");
+            case ModelOperation.UnsignedRemainder:
+                return Operator("%", "HMod.hMod", "instHMod", "BitVec.instMod");
+            case ModelOperation.And:
+                return Operator("&&&", "HAnd.hAnd", "instHAndOfAndOp", "BitVec.instAndOp");
+            case ModelOperation.Or:
+                return Operator("|||", "HOr.hOr", "instHOrOfOrOp", "BitVec.instOrOp");
+            case ModelOperation.Xor:
+                return Operator("^^^", "HXor.hXor", "instHXorOfXorOp", "BitVec.instXorOp");
+            case ModelOperation.ShiftLeft:
+                return ShiftOperator("<<<", "HShiftLeft.hShiftLeft", "BitVec.instHShiftLeft");
+            case ModelOperation.UnsignedShiftRight:
+                return ShiftOperator(">>>", "HShiftRight.hShiftRight", "BitVec.instHShiftRight");
+            case ModelOperation.SignedShiftRight:
+                return LeanTerm.Written(
+                    LeanTerm.Apply(LeanTerm.Const("BitVec.sshiftRight'"), Nat(of.Width), Nat(value.Arguments[1].Type.Width), a[0], a[1]),
+                    "{0}.sshiftRight' {1}", LeanTightness.Application, (a[0], LeanTightness.Name), (a[1], LeanTightness.Atom));
+            case ModelOperation.Negate:
+                return Prefix("-", "Neg.neg", "BitVec.instNeg");
+            case ModelOperation.Complement:
+                return Prefix("~~~", "Complement.complement", "BitVec.instComplement");
+            case ModelOperation.SignExtend:
+                return Resize("signExtend");
+            case ModelOperation.ZeroExtend or ModelOperation.Truncate:
+                return Resize("setWidth");
+            case ModelOperation.Equal:
+                return LeanTerm.Written(LeanTerm.Apply(LeanTerm.Const("Decidable.decide"), Equation(of, a[0], a[1]), DecidableEquation(of, a[0], a[1])),
+                    "decide ({0})", LeanTightness.Application, (Equation(of, a[0], a[1]), LeanTightness.Operator));
+            case ModelOperation.BoolNot:
+                return LeanTerm.Written(LeanTerm.Apply(LeanTerm.Const("Bool.not"), a[0]), "!{0}", LeanTightness.Operator, (a[0], LeanTightness.Atom));
+            case ModelOperation.BoolAnd:
+                return Logical("&&", "Bool.and");
+            case ModelOperation.BoolOr:
+                return Logical("||", "Bool.or");
+            case ModelOperation.Element:
+            {
+                LeanTerm number = Number(a[1]);
+                return LeanTerm.Written(LeanTerm.Apply(LeanTerm.Const("Array.getD", 0), TypeOf(of.Element!), a[0], number, a[2]), "{0}.getD {1} {2}", LeanTightness.Application,
+                    (a[0], LeanTightness.Name), (number, LeanTightness.Atom), (a[2], LeanTightness.Atom));
+            }
+            case ModelOperation.SetElement:
+            {
+                LeanTerm number = Number(a[1]);
+                return LeanTerm.Written(LeanTerm.Apply(LeanTerm.Const("Array.setIfInBounds", 0), TypeOf(of.Element!), a[0], number, a[2]), "{0}.setIfInBounds {1} {2}",
+                    LeanTightness.Application, (a[0], LeanTightness.Name), (number, LeanTightness.Atom), (a[2], LeanTightness.Atom));
+            }
+            case ModelOperation.Length:
+                return LeanTerm.Apply(LeanTerm.Const("BitVec.ofNat"), Nat(32), Size(of, a[0]));
+            case ModelOperation.InRange:
+            {
+                LeanTerm question = IsInRange(value.Arguments[1].Type, a[0], a[1]);
+                return LeanTerm.Written(LeanTerm.Apply(LeanTerm.Const("Decidable.decide"), question, DecidableInRange(value.Arguments[1].Type, a[0], a[1])),
+                    "decide ({0})", LeanTightness.Application, (question, LeanTightness.Operator));
+            }
+            case ModelOperation.NewArray:
+            {
+                LeanTerm number = Number(a[0]);
+                return LeanTerm.Written(LeanTerm.Apply(LeanTerm.Const("Array.replicate", 0), TypeOf(value.Type.Element!), number, a[1]), "Array.replicate {0} {1}",
+                    LeanTightness.Application, (number, LeanTightness.Atom), (a[1], LeanTightness.Atom));
+            }
+            case ModelOperation.Text:
+                return LeanTerm.Text(value.Name!);
+            case ModelOperation.Real:
+                return NumberOf(value);
+            case ModelOperation.Calculate:
+                return LeanTerm.Apply(LeanTerm.Const(RealFunction.All[(int)value.Literal].Name), a);
+            case ModelOperation.EmptyArray:
+            {
+                LeanTerm element = TypeOf(value.Type.Element!);
+                return LeanTerm.Written(LeanTerm.Apply(LeanTerm.Const("List.toArray", 0), element, LeanTerm.Apply(LeanTerm.Const("List.nil", 0), element)), "#[]", LeanTightness.Atom);
+            }
+            case ModelOperation.Elements:
+                return Elements(TypeOf(value.Type.Element!), a);
+            case ModelOperation.Constant:
+                return LeanTerm.Const(LeanNames.Of(value.Function!));
+            case ModelOperation.Push:
+                return LeanTerm.Written(LeanTerm.Apply(LeanTerm.Const("Array.push", 0), TypeOf(of.Element!), a[0], a[1]), "{0}.push {1}", LeanTightness.Application,
+                    (a[0], LeanTightness.Name), (a[1], LeanTightness.Atom));
+            case ModelOperation.Fill:
+            {
+                LeanTerm size = Size(of, a[0]);
+                return LeanTerm.Written(LeanTerm.Apply(LeanTerm.Const("Array.replicate", 0), TypeOf(of.Element!), size, a[1]), "Array.replicate {0} {1}",
+                    LeanTightness.Application, (size, LeanTightness.Atom), (a[1], LeanTightness.Atom));
+            }
+            case ModelOperation.Append:
+                return LeanTerm.Written(LeanTerm.Apply(LeanTerm.Const("Array.append", 0), TypeOf(of.Element!), a[0], a[1]), "{0}.append {1}", LeanTightness.Application,
+                    (a[0], LeanTightness.Name), (a[1], LeanTightness.Atom));
+            case ModelOperation.Copy:
+            {
+                LeanTerm start = Number(a[1]), place = Number(a[3]), count = Number(a[4]);
+                return LeanTerm.Written(LeanTerm.Apply(LeanTerm.Const("Dotnet.copy"), TypeOf(of.Element!), a[0], start, a[2], place, count), "Dotnet.copy {0} {1} {2} {3} {4}", LeanTightness.Application,
+                    (a[0], LeanTightness.Atom), (start, LeanTightness.Atom), (a[2], LeanTightness.Atom), (place, LeanTightness.Atom), (count, LeanTightness.Atom));
+            }
+            case ModelOperation.Select:
+                return value.Arguments[0].Operation == ModelOperation.Equal
+                    ? throw new InvalidOperationException("The equation is written by the caller.")
+                    : If(TypeOf(value.Type), a[0], a[1], a[2]);
+            default:
+                return QuestionNames.TryGetValue(value.Operation, out string? name) ? Method(name)
+                    : throw new InvalidOperationException($"No Lean text for {value.Operation}.");
+        }
+
+        LeanTerm Operator(string sign, string function, string instance, string own)
+        {
+            LeanTerm type = TypeOf(of);
+            LeanTerm operation = LeanTerm.Apply(LeanTerm.Const(instance, 0), type, LeanTerm.Apply(LeanTerm.Const(own), Nat(of.Width)));
+            return LeanTerm.Written(LeanTerm.Apply(LeanTerm.Const(function, 0, 0, 0), type, type, type, operation, a[0], a[1]),
+                $"{{0}} {sign} {{1}}", LeanTightness.Operator, (a[0], LeanTightness.Application), (a[1], LeanTightness.Application));
+        }
+
+        LeanTerm ShiftOperator(string sign, string function, string own)
+        {
+            LeanTerm type = TypeOf(of);
+            ModelType by = value.Arguments[1].Type;
+            LeanTerm operation = LeanTerm.Apply(LeanTerm.Const(own), Nat(of.Width), Nat(by.Width));
+            return LeanTerm.Written(LeanTerm.Apply(LeanTerm.Const(function, 0, 0, 0), type, TypeOf(by), type, operation, a[0], a[1]),
+                $"{{0}} {sign} {{1}}", LeanTightness.Operator, (a[0], LeanTightness.Application), (a[1], LeanTightness.Application));
+        }
+
+        LeanTerm Prefix(string sign, string function, string own)
+            => LeanTerm.Written(LeanTerm.Apply(LeanTerm.Const(function, 0), TypeOf(of), LeanTerm.Apply(LeanTerm.Const(own), Nat(of.Width)), a[0]),
+                sign + "{0}", LeanTightness.Operator, (a[0], LeanTightness.Atom));
+
+        LeanTerm Logical(string sign, string function)
+            => LeanTerm.Written(LeanTerm.Apply(LeanTerm.Const(function), a[0], a[1]), $"{{0}} {sign} {{1}}", LeanTightness.Operator,
+                (a[0], LeanTightness.Application), (a[1], LeanTightness.Application));
+
+        LeanTerm Resize(string name)
+        {
+            LeanTerm width = Nat(value.Type.Width);
+            return LeanTerm.Written(LeanTerm.Apply(LeanTerm.Const("BitVec." + name), Nat(of.Width), width, a[0]), $"{{0}}.{name} {{1}}",
+                LeanTightness.Application, (a[0], LeanTightness.Name), (width, LeanTightness.Atom));
+        }
+
+        LeanTerm Method(string name)
+            => LeanTerm.Written(LeanTerm.Apply(LeanTerm.Const("BitVec." + name), [Nat(of.Width), .. a]), $"{{0}}.{name} {{1}}",
+                LeanTightness.Application, (a[0], LeanTightness.Name), (a[1], LeanTightness.Atom));
+    }
+
+    /// <summary>An array by its elements. Lean writes a long one in another way than the kernel has it, so it is put together from short ones.</summary>
+    private static LeanTerm Elements(LeanTerm element, ReadOnlySpan<LeanTerm> all)
+    {
+        const int most = 32;
+        if (all.Length > most)
+        {
+            LeanTerm first = Elements(element, all[..most]), rest = Elements(element, all[most..]);
+            return LeanTerm.Written(LeanTerm.Apply(LeanTerm.Const("Array.append", 0), element, first, rest), "{0}.append ({1})", LeanTightness.Application, (first, LeanTightness.Name), (rest, LeanTightness.Open));
+        }
+        LeanTerm list = LeanTerm.Apply(LeanTerm.Const("List.nil", 0), element);
+        for (int i = all.Length - 1; i >= 0; i--) list = LeanTerm.Apply(LeanTerm.Const("List.cons", 0), element, all[i], list);
+        return LeanTerm.Written(LeanTerm.Apply(LeanTerm.Const("List.toArray", 0), element, list),
+            $"#[{string.Join(", ", Enumerable.Range(0, all.Length).Select(static i => $"{{{i.ToString(CultureInfo.InvariantCulture)}}}"))}]", LeanTightness.Atom, [.. all.ToArray().Select(static e => (e, LeanTightness.Open))]);
+    }
+
+    /// <summary>A value without variables.</summary>
+    public static LeanTerm OfKnown(ModelValue value) => Of(value, [.. value.Arguments.Select(OfKnown)]);
+
+    /// <summary>A <c>double</c> by its bits, with the number itself in a comment, and a <c>decimal</c> by its digits and how many of them stand behind the point.</summary>
+    private static LeanTerm NumberOf(ModelValue value)
+    {
+        UInt128 bits = value.Arguments[1].Literal << 64 | value.Arguments[0].Literal;
+        if (value.Type == ModelType.Double)
+        {
+            LeanTerm number = Nat((BigInteger)bits), width = Nat(64);
+            LeanTerm pattern = LeanTerm.Written(LeanTerm.Apply(LeanTerm.Const("BitVec.ofNat"), width, number), "{0}#{1}", LeanTightness.Atom, (number, LeanTightness.Atom), (width, LeanTightness.Atom));
+            string shown = BitConverter.UInt64BitsToDouble((ulong)bits).ToString("R", CultureInfo.InvariantCulture);
+            return LeanTerm.Written(LeanTerm.Apply(LeanTerm.Const("Dotnet.Double.mk"), pattern), $"Dotnet.Double.mk {{0}} /- {shown} -/", LeanTightness.Application, (pattern, LeanTightness.Atom));
+        }
+        // The sign is the highest bit, the scale stands in the eight bits from the 113th on, and the digits are the lowest 96.
+        bool isNegative = bits >> 127 != 0;
+        return LeanTerm.Apply(LeanTerm.Const(isNegative ? "Dotnet.Decimal.negative" : "Dotnet.Decimal.of"), Nat((BigInteger)(bits & ((UInt128.One << 96) - 1))), Nat((int)((bits >> 112) & 0xff)));
+    }
+
+    /// <summary>Terms that together have every constant a model can have.</summary>
+    public static IEnumerable<LeanTerm> Vocabulary()
+    {
+        foreach (ModelOperation operation in Enum.GetValues<ModelOperation>())
+        {
+            // Of these, a variable and an address are no words, and the others are among the words below.
+            if (operation is ModelOperation.Variable or ModelOperation.Select or ModelOperation.Part or ModelOperation.Whole or ModelOperation.Address or ModelOperation.Function) continue;
+            if (operation is ModelOperation.Element or ModelOperation.SetElement or ModelOperation.Length or ModelOperation.InRange or ModelOperation.NewArray
+                or ModelOperation.EmptyArray or ModelOperation.Push or ModelOperation.Fill or ModelOperation.Append or ModelOperation.Copy or ModelOperation.Text or ModelOperation.Real or ModelOperation.Calculate or ModelOperation.Elements or ModelOperation.Constant) continue;
+            bool ofBools = operation is ModelOperation.BoolNot or ModelOperation.BoolAnd or ModelOperation.BoolOr;
+            ModelType type = ofBools ? ModelType.Bool : ModelType.Bits32;
+            var a = new ModelValue(ModelOperation.Variable, type, [], 0, null, 0);
+            LeanTerm any = LeanTerm.Number(0);
+            yield return Of(new ModelValue(operation, type, [a, a], 0, null, 1), [any, any]);
+        }
+        LeanTerm zero = LeanTerm.Number(0);
+        LeanTerm outcome = Outcome(ModelType.Unit);
+        yield return IfEqual(outcome, ModelType.Bool, zero, zero, zero, zero);
+        yield return If(outcome, zero, Value(ModelType.Unit, null), Throws(ModelType.Unit, "another"));
+        yield return Then(ModelType.Bool, UnitType, zero, new LeanBinder("a", BoolType), zero);
+        foreach (string exception in KnownExceptions.Keys) yield return Throws(ModelType.Unit, exception);
+        LeanTerm step = Step(BoolType, UnitType);
+        yield return LeanTerm.Apply(step, Next(BoolType, UnitType, zero), Done(BoolType, UnitType, null));
+        yield return Loop([BoolType, BoolType], UnitType, zero, All([BoolType, BoolType], [zero, zero]));
+        var values = new ModelValues();
+        ModelValue array = values.Variable(ModelType.ArrayOf(ModelType.Bits32), null);
+        ModelValue some = values.Variable(ModelType.Bits32, null);
+        foreach (ModelValue value in new[] { values.Element(array, some), values.SetElement(array, some, some), values.Length(array), values.InRange(some, array), values.NewArray(ModelType.Bits32, some),
+            values.EmptyArray(ModelType.Bits32), values.Push(array, some), values.Elements(ModelType.Bits32, [some]), values.Fill(array, some), values.Append(array, array), values.Copy(array, some, array, some, some) })
+            yield return Of(value, [.. value.Arguments.Select(_ => zero)]);
+        yield return LeanTerm.Apply(TypeOf(array.Type), IfInRange(outcome, array.Type, zero, zero, zero, zero));
+        foreach (ModelType real in new[] { ModelType.Double, ModelType.Decimal }) yield return LeanTerm.Apply(TypeOf(real), Of(values.Real(real, 0), []));
+        yield return Of(values.Real(ModelType.Decimal, UInt128.One << 127), []);
+        foreach (RealFunction function in RealFunction.All) yield return LeanTerm.Const(function.Name);
+        // The kernel reads a text that is written out as a call of these two.
+        yield return LeanTerm.Apply(TypeOf(ModelType.Text), LeanTerm.Const("String.ofList"), LeanTerm.Const("Char.ofNat"));
+        // What is known of it.
+        yield return LeanTerm.Const("Dotnet.Double.sort_perm");
+        // What the library has for statements.
+        yield return LeanTerm.Const("Dotnet.Outcome.returns");
+        yield return LeanTerm.Const("Dotnet.Outcome.ifReturns");
+    }
+
+    /// <summary>The operations that Lean has as functions of two numbers.</summary>
+    private static readonly Dictionary<ModelOperation, string> QuestionNames = new()
+    {
+        [ModelOperation.SignedDivide] = "sdiv",
+        [ModelOperation.SignedRemainder] = "srem",
+        [ModelOperation.SignedLess] = "slt",
+        [ModelOperation.UnsignedLess] = "ult",
+        [ModelOperation.SignedAddOverflows] = "saddOverflow",
+        [ModelOperation.UnsignedAddOverflows] = "uaddOverflow",
+        [ModelOperation.SignedSubtractOverflows] = "ssubOverflow",
+        [ModelOperation.UnsignedSubtractOverflows] = "usubOverflow",
+        [ModelOperation.SignedMultiplyOverflows] = "smulOverflow",
+        [ModelOperation.UnsignedMultiplyOverflows] = "umulOverflow",
+        [ModelOperation.SignedDivideOverflows] = "sdivOverflow",
+    };
+}
+
+/// <summary>Names of the code as names of Lean.</summary>
+internal static class LeanNames
+{
+    /// <summary>What every name of a model begins with. No definition written by a person may.</summary>
+    public const string Models = "Compiled";
+
+    // A word that is missing here gives a text that Lean refuses, and never another meaning.
+    private static readonly HashSet<string> Words = [.. (
+        "abbrev assert at attribute axiom break by calc catch class continue def deriving do elab else end example export extends finally " +
+        "for forall from fun have if import in include inductive infix infixl infixr initialize instance let local macro match meta module mut mutual " +
+        "namespace noncomputable nomatch nofun nonrec notation omit opaque open partial postfix prefix private protected public rec return scoped " +
+        "section set_option show sorry structure suffices syntax termination_by decreasing_by then theorem this throw try Type Prop Sort universe unless unsafe " +
+        "using variable where while with").Split(' ')];
+
+    /// <summary>One part of a name, in « » where Lean needs them.</summary>
+    public static string Part(string name)
+    {
+        if (name.Length == 0 || name.AsSpan().ContainsAny('«', '»') || name.Any(char.IsControl)) throw new NotModeledException("a name that Lean cannot write");
+        bool plain = !Words.Contains(name) && (char.IsAsciiLetter(name[0]) || name[0] == '_') && name != "_"
+            && name.All(static c => char.IsAsciiLetterOrDigit(c) || c == '_');
+        return plain ? name : $"«{name}»";
+    }
+
+    /// <summary>The name of the structure for a type, which is also the first part of the names of its methods.</summary>
+    /// <param name="name">The name of a type in the code.</param>
+    /// <param name="arguments">What stands for its type parameters. They are part of the name: <c>Pair_of_int</c>.</param>
+    public static string OfType(string name, IReadOnlyList<CilType> arguments)
+    {
+        if (arguments.Count > 0) name = string.Join('_', [CodeTypes.WithoutNumbers(name), "of", .. arguments.Select(static t => PlainText(t.Text))]);
+        return OfType(name);
+    }
+
+    public static string OfType(CodeAssembly assembly, System.Reflection.Metadata.TypeDefinitionHandle type, IReadOnlyList<CilType> arguments)
+        => OfType(assembly.CompilerNames.Of(type) ?? assembly.NameOf(type), arguments);
+
+    public static string OfType(string name) => string.Join('.', [Models, .. name.Split('.').Where(static p => p.Length > 0).Select(Part)]);
+
+    /// <summary>The name of the model of a method.</summary>
+    public static string Of(CilMethod method)
+    {
+        if (method.Initializer is not null) return $"{OfType(method.Assembly, method.DeclaringType, [])}.{Part(method.Name)}";
+        // What the compiler has made of a lambda stands in a type of its own. In Lean it stands beside the method around it.
+        string? ofLambda = method.Assembly.CompilerNames.Of(method.Handle);
+        string name = ofLambda ?? method.Name;
+        // Methods that share a name are told apart by their parameters.
+        if (method.IsConstructor) name = "new";
+        CilMethod declared = new(method.Assembly, method.Handle);
+        CilMethod[] all = ofLambda is not null ? [declared] : [.. CilMethod.OfType(method.Assembly, method.DeclaringType).Where(m => m.Name == method.Name)];
+        if (all.Length > 1) name = string.Join('_', [name, .. TextsOf(declared)]);
+        // Of the conversions of a type, several can differ only in what they give.
+        CilMethod[] same = [.. all.Where(m => TextsOf(m).SequenceEqual(TextsOf(declared)))];
+        if (same.Length > 1)
+        {
+            if (same.Count(m => PlainText(m.Signature.ReturnType.Text) == PlainText(declared.Signature.ReturnType.Text)) > 1) throw new NotModeledException("two methods with one name in Lean", method.Display);
+            name = $"{name}_to_{PlainText(declared.Signature.ReturnType.Text)}";
+        }
+        System.Reflection.Metadata.TypeDefinitionHandle type = ofLambda is null ? method.DeclaringType : method.Assembly.CompilerNames.OwnerOf(method.DeclaringType);
+        // That type has the type parameters of the method around the lambda behind those of the type around it.
+        int ofType = ofLambda is null ? method.Context.OfType.Count : method.Assembly.Metadata.GetTypeDefinition(type).GetGenericParameters().Count;
+        CilType[] arguments = [.. method.Context.OfType.Skip(ofType), .. method.TypeArguments];
+        if (arguments.Length > 0) name = string.Join('_', [name, "of", .. arguments.Select(static t => PlainText(t.Text))]);
+        string around = OfType(method.Assembly, type, [.. method.Context.OfType.Take(ofType)]);
+        foreach (CodeFunction function in method.Functions)
+        {
+            string given = Of(function.Method);
+            given = given.StartsWith(around + ".", StringComparison.Ordinal) ? given[(around.Length + 1)..] : given[(Models.Length + 1)..];
+            name += "_with_" + new string([.. given.Where(static c => c is not ('«' or '»')).Select(static c => c == '.' ? '_' : c)]);
+            if (function.Same is { } at) name += "_on_" + (method.Parameters[at].Name ?? at.ToString(CultureInfo.InvariantCulture));
+        }
+        return $"{around}.{Part(name)}";
+    }
+
+    /// <summary>The methods of an assembly whose model has a name.</summary>
+    public static IEnumerable<CilMethod> MethodsOf(CodeAssembly assembly, string model)
+    {
+        for (int dot = model.IndexOf('.', StringComparison.Ordinal); dot >= 0; dot = model.IndexOf('.', dot + 1))
+        {
+            foreach (CilMethod method in assembly.TypesInLean[model[..dot]].SelectMany(type => WithLambdas(assembly, type)).SelectMany(type => CilMethod.OfType(assembly, type)))
+                if (method.Name != ".cctor" && !method.Name.AsSpan().ContainsAny('«', '»') && !method.IsOpen && Of(method) == model) yield return method;
+        }
+    }
+
+    /// <summary>A type, and those that the compiler has put into it for lambdas.</summary>
+    private static IEnumerable<System.Reflection.Metadata.TypeDefinitionHandle> WithLambdas(CodeAssembly assembly, System.Reflection.Metadata.TypeDefinitionHandle type)
+        => assembly.Metadata.GetTypeDefinition(type).GetNestedTypes().Where(t => assembly.CompilerNames.OwnerOf(t) == type).Prepend(type);
+
+    /// <summary>The type of an assembly whose fields a structure has.</summary>
+    public static ModelRecord? RecordOf(CodeAssembly assembly, string structure)
+        => assembly.TypesInLean[structure].Select(type => CodeTypes.RecordOf(assembly, type, [])).FirstOrDefault();
+
+    private static IEnumerable<string> TextsOf(CilMethod method) => method.Signature.ParameterTypes.Select(static p => PlainText(p.Text));
+
+    private static string PlainText(string type)
+    {
+        string text = type.Replace("[]", "Array", StringComparison.Ordinal);
+        return new string([.. text.Select(static c => char.IsAsciiLetterOrDigit(c) ? c : '_')]);
+    }
+
+    /// <summary>A name that is not in use yet, and is from then on.</summary>
+    public static string Fresh(string wish, bool numbered, HashSet<string> used)
+    {
+        // The name of a field can have them already.
+        wish = wish.Replace("«", "", StringComparison.Ordinal).Replace("»", "", StringComparison.Ordinal);
+        if (!numbered && used.Add(wish)) return Part(wish);
+        for (int i = 1; ; i++)
+        {
+            string name = wish + i.ToString(CultureInfo.InvariantCulture);
+            if (used.Add(name)) return Part(name);
+        }
+    }
+}

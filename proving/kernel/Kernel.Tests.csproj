@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Proofs about a few methods of Diesis itself, see README.md. The kernel under test is the one that this build makes: LeanVersion and NetVersion choose it, as everywhere in the repository. -->
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+    <RootNamespace>Diesis.Kernel.Tests</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
+    <ProjectReference Include="..\Diesis.Proving\Diesis.Proving.csproj" />
+    <ProjectReference Include="..\..\src\Diesis.Core\Diesis.Core.csproj" />
+  </ItemGroup>
+
+  <!-- A kernel reads the exports of its own version of Lean, so there is one file for each. Proofs/remake.sh writes them. -->
+  <ItemGroup>
+    <None Include="Proofs\proofs-$(LeanVersion).ndjson.gz" Link="proofs.ndjson.gz" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <Import Project="..\Diesis.Proving\build\Diesis.Proving.targets" />
+
+</Project>

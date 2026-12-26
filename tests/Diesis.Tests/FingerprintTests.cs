@@ -391,6 +391,18 @@ public abstract class FingerprintTestsBase : IDisposable
 public sealed class FingerprintTests : FingerprintTestsBase
 {
     protected override bool InternLoadedNodes => false;
+
+    [Fact]
+    public void Fingerprints_are_in_the_order_of_their_digits()
+    {
+        Fingerprint[] sorted = [default, new(0, 0, 0, 1), new(0, 0, 1, 0), new(0, 1, 0, 0), new(1, 0, 0, 0), new(ulong.MaxValue, 0, 0, 0)];
+        for (int i = 0; i < sorted.Length; i++)
+            for (int j = 0; j < sorted.Length; j++)
+            {
+                Assert.Equal(Math.Sign(i - j), Math.Sign(sorted[i].CompareTo(sorted[j])));
+                Assert.Equal(Math.Sign(i - j), Math.Sign(string.CompareOrdinal(sorted[i].ToHex(), sorted[j].ToHex())));
+            }
+    }
 }
 
 public sealed class FingerprintTests_InternedLoad : FingerprintTestsBase

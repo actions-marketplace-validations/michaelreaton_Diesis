@@ -1,0 +1,50 @@
+// Copyright 2026 The Diesis contributors, https://github.com/michaelreaton/Diesis
+// SPDX-License-Identifier: Apache-2.0
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text;
+
+namespace Diesis.Proving;
+
+/// <summary>
+/// A Lean file with an open theorem for each method that a person has named: what the call is given is there, what holds of its result is for the person to say.
+/// Lean accepts the file with a warning for each <c>sorry</c>. No test accepts a proof in which one is left.
+/// </summary>
+internal static class ProofStart
+{
+    public static string Write(CodeModels models, IReadOnlyCollection<CilMethod> named)
+    {
+        var text = new StringBuilder("import Compiled\nimport DotnetPatterns\nopen Dotnet\n");
+        foreach ((MethodModel model, string name) in models.Methods.Where(m => named.Contains(m.Model.Method)))
+        {
+            LeanDefinition definition = models.Definitions.First(d => d.Name == name);
+            string call = definition.Parameters.Count == 0 ? name : $"({name} {string.Join(' ', definition.Parameters.Select(static p => p.Name))})";
+            string result = definition.Result.Write();
+            text.Append($"""
+
+                /-- Say here in words what {definition.About.Replace("-/", "- /", StringComparison.Ordinal)} gives, for all arguments. -/
+                theorem {name[(LeanNames.Models.Length + 1)..]}_is_right{definition.WriteParameters()} :
+                    {call}.returns fun r => sorry := by
+                  -- The model gives: {result}{(model.Written.Count > 0 ? ", which is what the call returns and then what is in each place that it may change: r.1, r.2" : "")}
+                  -- Write what holds of `r` in place of the first `sorry`. What has to be true before the call goes before the colon: (h : ...)
+                  -- {Hint(models, model, name)}
+                  sorry
+
+                """.ReplaceLineEndings("\n"));
+        }
+        return text.ToString();
+    }
+
+    private static string Hint(CodeModels models, MethodModel model, string name)
+    {
+        string[] rounds = [.. models.Definitions.Select(static d => d.Name).Where(d => d.StartsWith(name + ".loop", StringComparison.Ordinal))];
+        if (rounds.Length > 0)
+            return $"It has a loop: `loop_over_array` for one over an array or a list (docs/first-proof.md has one), else `loop_returns` with what holds before each round. One round is {rounds[^1]}";
+        IReadOnlyList<string> called = models.CalledBy(model);
+        return called.Count == 0
+            ? $"Try: unfold {name}; numbers       (or `bits` for masks and shifts)"
+            : $"Try: simp only [{string.Join(", ", called.Append(name))}, Outcome.value_bind]; numbers";
+    }
+}

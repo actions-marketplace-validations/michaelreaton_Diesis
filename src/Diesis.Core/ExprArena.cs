@@ -123,7 +123,7 @@ public sealed class ArenaCapacityException(string message, long currentBytes, lo
 }
 
 /// <summary>
-/// Hash-consed term storage: a chunked arena of 20-byte pointer-free nodes addressed by
+/// Hash-consed term storage: a chunked arena of 24-byte pointer-free nodes addressed by
 /// <see cref="ExprId"/>.
 /// </summary>
 /// <remarks>
@@ -149,12 +149,16 @@ public sealed class ExprArena
     private readonly int _blockShift;
     private readonly int _blockSize;
     private readonly uint _blockMask;
+#if DIESIS_V5
+    // The block shift for which the reader writes terms without a call.
+    internal const int BulkBlockShift = 18 + TermNodes.BlockShift;
+#endif
 
     // Whole blocks only. Entries below _loaded.Length are always live, even in forks.
     // Their node directory slots are null, but their side tables keep the same numbering.
-    private Node[] _loaded = [];
-    internal Node[] LoadedNodes => _loaded;
-    private Node[][] _blocks;
+    private TermUnit[] _loaded = [];
+    internal ref readonly TermUnit[] LoadedNodes => ref _loaded;
+    private TermUnit[][] _blocks;
 
     // One array per node block, holding each node's largest free variable plus one, or null
     // while every node in the block has none. Terms read from an export never contain a free
@@ -163,30 +167,24 @@ public sealed class ExprArena
     // and the block they land in gets its array then.
     private uint[]?[] _maxFVarBlocks;
 
-    // 32-bit loose-bvar support mask per node: bit k (0..30) is set iff BVar(k) occurs loose
-    // in the subtree; bit 31 (SupportWideBit) is set conservatively if any BVar(>= 31) occurs.
-    // Lazily allocated per block when a node in the block has non-zero support (closed blocks
-    // stay null).
+    /// <summary>In <see cref="SupportMask"/>: a variable after the 31st may occur loose.</summary>
     public const uint SupportWideBit = 1u << 31;
-    private uint[]?[] _supportBlocks;
 
     // Blocks a rollback released, kept for the nodes made next (see RollbackTo), and how many
     // may be kept.
-    private readonly Stack<Node[]> _spareNodes = new();
+    private readonly Stack<TermUnit[]> _spareNodes = new();
     private readonly Stack<uint[]> _spareMaxFVar = new();
-    private readonly Stack<uint[]> _spareSupport = new();
     private int _spareAllowance;
     private int _count;
     private bool _bulkLoading;
     private uint _internOrigin;
     private int _bulkCurBlock = -1;
-    private Node[]? _bulkCurNodes;
-    private uint[]? _bulkCurSupport;
+    private TermUnit[]? _bulkCurNodes;
 #if DIESIS_V5
     // Pre-allocated contiguous storage for whole blocks during bulk load of a
     // seekable export. On EndBulkLoad, filled blocks transfer directly to _loaded
     // without allocating or copying a second buffer.
-    private Node[]? _bulkContiguous;
+    private TermUnit[]? _bulkContiguous;
     private int _bulkContiguousBlocks;
     private bool _compacted;
 #endif
@@ -253,6 +251,9 @@ public sealed class ExprArena
 
     // Set while forks of this arena exist: nothing may then be added to it or taken from it.
     private bool _frozen;
+
+    // A fork that keeps what is made between two marks (see Branch), and an arena that has some.
+    private bool _isBranch, _hasBranches;
 
     // In a fork, the let binder names of the arena it was forked from: read, never written.
     private readonly Dictionary<uint, NameId>? _baseBinderNames;
@@ -336,7 +337,7 @@ public sealed class ExprArena
         _lowLevelListCount = _levelListsUsed;
     }
 
-    private const int NodeBytes = 20;
+    internal const int NodeBytes = 24;
     private const int UIntBytes = 4;
     private const int IntBytes = 4;
     private const int DictionaryBucketBytes = 4;
@@ -383,12 +384,12 @@ public sealed class ExprArena
         _levels = levels;
         _maxInternSlots = maxInternSlots;
         _resourceBudget = resourceBudget;
-        _blockShift = blockShift;
-        _blockSize = 1 << blockShift;
+        _blockShift = blockShift + TermNodes.BlockShift;
+        _blockSize = 1 << _blockShift;
         _blockMask = (uint)(_blockSize - 1);
-        _blocks = new Node[4][];
+        MostBlocks = LastNumber >> _blockShift;
+        _blocks = new TermUnit[4][];
         _maxFVarBlocks = new uint[_blocks.Length][];
-        _supportBlocks = new uint[_blocks.Length][];
 
         // Round up to a power of two with headroom for the 70% load factor, and then again for
         // the scratch a check produces on top of what was loaded. Growing rehashes every entry
@@ -414,17 +415,16 @@ public sealed class ExprArena
         _blockShift = parent._blockShift;
         _blockSize = parent._blockSize;
         _blockMask = parent._blockMask;
+        MostBlocks = parent.MostBlocks;
 
         // The fork's own terms start at a block boundary, so that no block is written by two
         // arenas: the ids between the parent's last term and the boundary are never issued.
-        int baseBlocks = (parent._count + _blockSize - 1) >> _blockShift;
-        _forkBase = checked(baseBlocks << _blockShift);
-        _blocks = new Node[Math.Max(parent._blocks.Length, baseBlocks + 1)][];
+        int baseBlocks = BlocksFor(parent._count);
+        _forkBase = TermNodes.From((long)baseBlocks << _blockShift);
+        _blocks = new TermUnit[Math.Max(parent._blocks.Length, baseBlocks + 1)][];
         _maxFVarBlocks = new uint[_blocks.Length][];
-        _supportBlocks = new uint[_blocks.Length][];
         Array.Copy(parent._blocks, _blocks, baseBlocks);
         Array.Copy(parent._maxFVarBlocks, _maxFVarBlocks, baseBlocks);
-        Array.Copy(parent._supportBlocks, _supportBlocks, baseBlocks);
         _count = _forkBase;
 
         _internSlots = parent._internSlots;
@@ -437,8 +437,7 @@ public sealed class ExprArena
         _projections = parent._projections;
         _projectionCount = parent._projectionCount;
         _shapeNumbers = parent._shapeNumbers;
-        _maskWords = parent._maskWords;
-        _masked = parent._masked;
+        _wideNames = parent._wideNames;
         _forkOf = parent;
         _forkOfCount = parent._count;
         _forkOfEpoch = parent.Epoch;
@@ -487,6 +486,8 @@ public sealed class ExprArena
     {
         if (_forkBase >= 0)
             throw new InvalidOperationException("A fork is frozen only when it is given up, and stays so.");
+        if (_hasBranches)
+            throw new InvalidOperationException("The arena has branches that read it, and stays frozen.");
         _frozen = false;
         _levels.Thaw();
     }
@@ -548,6 +549,47 @@ public sealed class ExprArena
     }
 
     /// <summary>
+    /// A fork for a checker that admits declarations on top of this arena's
+    /// (<see cref="TypeChecker.Branch"/>). The arena stays frozen from now on.
+    /// </summary>
+    /// <remarks>
+    /// A checker that admits takes a mark for each declaration, and what was made before it
+    /// stays: the terms of the declarations to come, and the types of the recursors that were
+    /// derived. A fork has no main table to move them into, so they stay in its own table, and a
+    /// rollback to the mark takes the later entries out one by one, as after
+    /// <see cref="MarkForARollback"/>. All of them count as scratch, for which the kernel keeps less.
+    /// </remarks>
+    internal ExprArena Branch(LevelArena levels)
+    {
+        ExprArena branch = Fork(levels);
+        branch._isBranch = true;
+        branch._branchOf = this;
+        if (_blocksOfBranches.TryTake(out TermUnit[]? block)) branch._spareNodes.Push(block);
+        _hasBranches = true;
+        return branch;
+    }
+
+    // The arena a branch was made of, until the branch ends.
+    private ExprArena? _branchOf;
+
+    // The first block of terms of each branch that ended, for the next one. As with a block that
+    // passes between forks (TakeBlockOf), whatever is in it is written before it is read, and
+    // the table in which a branch looks up its terms is always its own and new.
+    private readonly System.Collections.Concurrent.ConcurrentBag<TermUnit[]> _blocksOfBranches = [];
+
+    /// <summary>Ends the use of a branch, whose terms are gone with it, and keeps its first block for the next.</summary>
+    internal void EndBranch()
+    {
+        if (_branchOf is not { } below) return;
+        _branchOf = null;
+        _frozen = true;
+        int first = _forkBase >> _blockShift;
+        if (first >= _blocks.Length || _blocks[first] is not { } block) return;
+        _blocks[first] = null!;
+        below._blocksOfBranches.Add(block);
+    }
+
+    /// <summary>
     /// Takes the blocks a fork that is finished with holds in reserve, or failing that the first
     /// block it wrote and that block's array of free-variable bounds, as this arena's blocks in
     /// reserve; and ends the other fork's use.
@@ -561,9 +603,8 @@ public sealed class ExprArena
     /// </remarks>
     private void TakeBlockOf(ExprArena spent)
     {
-        while (spent._spareNodes.TryPop(out Node[]? nodes)) _spareNodes.Push(nodes);
+        while (spent._spareNodes.TryPop(out TermUnit[]? nodes)) _spareNodes.Push(nodes);
         while (spent._spareMaxFVar.TryPop(out uint[]? bounds)) _spareMaxFVar.Push(bounds);
-        while (spent._spareSupport.TryPop(out uint[]? support)) _spareSupport.Push(support);
         _spareAllowance = spent._spareAllowance;
         spent._spareAllowance = 0;
 
@@ -572,16 +613,8 @@ public sealed class ExprArena
         {
             if (spent._blocks[b] is { } nodes) _spareNodes.Push(nodes);
             if (_spareMaxFVar.Count == 0 && spent._maxFVarBlocks[b] is { } bounds) _spareMaxFVar.Push(bounds);
-            if (_spareSupport.Count == 0 && spent._supportBlocks[b] is { } support)
-            {
-#if DIESIS_V5
-                Array.Clear(support);
-#endif
-                _spareSupport.Push(support);
-            }
             spent._blocks[b] = null!;
             spent._maxFVarBlocks[b] = null;
-            spent._supportBlocks[b] = null;
         }
 
         // Whatever the other fork had made went with its block: it holds no term of its own
@@ -633,7 +666,22 @@ public sealed class ExprArena
                 "A forked arena cannot change the main intern table: it belongs to the arena it was forked from.");
     }
 
-    public int Count => _count;
+    /// <summary>How many terms there are.</summary>
+    public int Count => _count / TermNodes.Step;
+
+    /// <summary>The number that the next term gets: more than that of any term.</summary>
+    internal int End => _count;
+
+    /// <summary>How many loaded terms lie in one array.</summary>
+    internal int LoadedCount => _loaded.Length / TermNodes.Step;
+
+    /// <summary>How many terms come before one in its arena. The value of an <see cref="ExprId"/> can have gaps, this has none.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int IndexOf(ExprId term) => (int)TermNodes.Before(term.Value);
+
+    /// <summary>The term that has so many before it.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static ExprId TermAt(int index) => TermNodes.Nth((uint)index);
 
     /// <summary>How many times a non-empty universe list was offered to the interner.</summary>
     public long InternLevelListCalls { get; private set; }
@@ -669,10 +717,10 @@ public sealed class ExprArena
 
     public LevelArena Levels => _levels;
 
-    /// <summary>Number of 20-byte node slots currently allocated across all blocks.</summary>
+    /// <summary>Number of 24-byte node slots currently allocated across all blocks.</summary>
     public long AllocatedNodes
     {
-        get => (long)ActiveBlockCount() * _blockSize;
+        get => (long)ActiveBlockCount() * _blockSize / TermNodes.Step;
     }
 
     /// <summary>
@@ -686,7 +734,7 @@ public sealed class ExprArena
             int binderCapacity = _binderNames.EnsureCapacity(0);
             int literalCapacity = _literalIntern.EnsureCapacity(0);
 
-            long nodeBlockBytes = (long)activeBlocks * _blockSize * NodeBytes;
+            long nodeBlockBytes = (long)activeBlocks * (_blockSize + TermNodes.Spill) * TermNodes.UnitBytes;
             long maxFVarBlockBytes = (long)ActiveMaxFVarBlockCount() * _blockSize * UIntBytes;
             long levelSideTableBytes = checked(
                 ((long)_levelPool.Length
@@ -695,7 +743,7 @@ public sealed class ExprArena
             if (_bulkLevels is not null)
                 levelSideTableBytes += (long)_bulkLevels.Length * Unsafe.SizeOf<BulkLevelEntry>();
             levelSideTableBytes += ((long)_firstConstants.Length + _projections.Length) * UIntBytes;
-            levelSideTableBytes += (long)Math.Max(_shapeNumbers.Length, _maskWords.Length) * sizeof(ulong);
+            levelSideTableBytes += (long)_shapeNumbers.Length * sizeof(uint) + _wideNames.Bytes;
 #endif
             long literalSideTableBytes = checked(
                 (long)_literals.Capacity * Unsafe.SizeOf<LiteralValue>()
@@ -711,28 +759,28 @@ public sealed class ExprArena
                 levelSideTableBytes,
                 literalSideTableBytes,
                 (long)_rollbackMarks.Capacity * IntBytes,
-                (long)_spareNodes.Count * _blockSize * NodeBytes
+                (long)_spareNodes.Count * (_blockSize + TermNodes.Spill) * TermNodes.UnitBytes
                     + (long)_spareMaxFVar.Count * _blockSize * UIntBytes);
         }
     }
 
     /// <summary>
     /// Direct access to a node, by reference. Returning by reference is not a stylistic
-    /// choice: a 20-byte struct copy in the hottest loop in the program is a real cost.
+    /// choice: a 24-byte struct copy in the hottest loop in the program is a real cost.
     /// </summary>
     public ref readonly Node this[ExprId id]
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         get
         {
-            Node[] loaded = _loaded;
+            TermUnit[] loaded = _loaded;
             uint v = id.Value;
-            if (v < (uint)loaded.Length) return ref loaded[v];
+            if (v < (uint)loaded.Length) return ref TermNodes.At(ref MemoryMarshal.GetArrayDataReference(loaded), (nint)v);
             if (v >= (uint)_count) ThrowNotInArena(v);
 #if DIESIS_V5
-            if (_bulkContiguous is { } contig && v < (uint)contig.Length) return ref contig[v];
+            if (_bulkContiguous is { } contig && v < (uint)contig.Length) return ref TermNodes.At(contig, v);
 #endif
-            return ref _blocks[v >> _blockShift][v & _blockMask];
+            return ref TermNodes.At(_blocks[v >> _blockShift], v & _blockMask);
         }
     }
 
@@ -758,7 +806,7 @@ public sealed class ExprArena
     /// <summary>One past the largest loose de Bruijn index; 0 when the term is closed.</summary>
     public uint LooseBVars(ExprId e) => this[e].LooseBVars;
 
-    public bool IsClosed(ExprId e) => this[e].LooseBVars == 0;
+    public bool IsClosed(ExprId e) => this[e].Loose == 0;
 
     public bool HasFVar(ExprId e) => (this[e].Flags & ExprTraits.HasFVar) != 0;
 
@@ -862,6 +910,17 @@ public sealed class ExprArena
         return own < 0 ? _baseLiterals![index] : _literals[own];
     }
 
+#if DIESIS_V5
+    // The same in its place, for a reader that needs one word of it. Good until a literal is added.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal ref readonly LiteralValue LiteralInPlace(ExprId e)
+    {
+        int index = (int)Field(e, ExprKind.Lit).A;
+        int own = index - _forkLiterals;
+        return ref CollectionsMarshal.AsSpan(own < 0 ? _baseLiterals! : _literals)[own < 0 ? index : own];
+    }
+
+#endif
     /// <summary>
     /// The binder name recorded for this node, or anonymous if none was supplied.
     /// </summary>
@@ -932,7 +991,8 @@ public sealed class ExprArena
     /// <remarks>
     /// Typing and reduction read it as the let it is. Where terms are compared as written, Lean
     /// tells a literal from the term it stands for, and the mark does. No file can write the mark,
-    /// and nothing rebuilds the term without it, because it is closed and has no universe parameter.
+    /// and no reduction or substitution rebuilds the term without it, because it is closed and has
+    /// no universe parameter. Whoever copies terms into another arena has to copy the mark.
     /// </remarks>
     public ExprId ByteArrayLit(ExprId type, ExprId value)
         => MkBinder(ExprKind.LetE, NameId.Anonymous, LiteralMark, type.Value, value.Value, BVar(0).Value);
@@ -1090,58 +1150,32 @@ public sealed class ExprArena
         _projectionCount = 0;
     }
 
-    // One word for each term of the loaded array, or none: see ShapeNumbers. Dropped with the
+    // One number for each term of the loaded array, or none: see ShapeNumbers. Dropped with the
     // first loaded term that is taken back. Forks share it.
-    private ulong[] _shapeNumbers = [];
+    private uint[] _shapeNumbers = [];
 
     /// <summary>
-    /// The words of the terms in <see cref="LoadedNodes"/>, or none. Any after those claim nothing.
+    /// The numbers of the terms in <see cref="LoadedNodes"/>, or none. Any after those claim nothing.
     /// </summary>
-    internal ulong[] LoadedShapes => _shapeNumbers;
+    internal uint[] LoadedShapes => _shapeNumbers;
 
-    // The support masks of the first _masked terms are in the high halves of these words, and
-    // those of all others in the blocks. The words are made together with the storage for the
-    // terms, by the reader for the terms it enters itself and by MaskTo for the rest, and
-    // become _shapeNumbers. Only the first _masked words mean anything before that.
-    private ulong[] _maskWords = [];
-    private int _masked;
+    // The names of the far terms among those, which their numbers point to.
+    private ShapeNumbers.WideNames _wideNames = ShapeNumbers.WideNames.None;
 
-    /// <summary>
-    /// The words for a reader that enters terms in the contiguous storage itself, with the masks
-    /// of all terms so far, or none. It says with <see cref="Masked"/> how many it has written.
-    /// </summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal ulong[] BulkMaskWords(int count)
-    {
-        if (_masked < count) MaskTo(count);
-        return _maskWords;
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal void Masked(int count) => _masked = count;
+    internal ShapeNumbers.WideNames LoadedWideShapes => _wideNames;
 
     // Called wherever the count goes down. Other terms may be entered at the places above it, so
-    // nothing that is known of those may stay, and nobody may be naming them.
-    private void ForgetMasks(int count)
+    // nobody may be naming those.
+    private void StopFollower()
     {
         _follower?.Stop();
         _follower = null;
-        if (_bulkLoading) _masked = Math.Min(_masked, count);
-    }
-
-    // Terms that anything but the reader's run has written get their masks in the words here.
-    private void MaskTo(int count)
-    {
-        int to = Math.Min(count, _maskWords.Length);
-        if (_masked >= to) return;
-        ShapeNumbers.Supports(_bulkContiguous.AsSpan(0, to), _masked, _maskWords);
-        _masked = to;
     }
 
     // Called by the reader once the loaded array is complete. A checker names the few terms of a
     // small file on demand, which costs less than the tables. It can do so for any file, so
-    // without room for the words nothing is lost but time. A budgeted run never compacts its
-    // blocks, so it is never charged for the words either.
+    // without room for the numbers nothing is lost but time. A budgeted run never compacts its
+    // blocks, so it is never charged for the numbers either.
     internal bool NumberLoadedTerms()
     {
         RequireWritable();
@@ -1149,46 +1183,40 @@ public sealed class ExprArena
         ShapeNumbers.Follower? follower = _follower;
         if (_bulkLoading) return false;
         _follower = null;
-        if (!_compacted || _loaded.Length < FewestNumbered || _shapeNumbers.Length != 0) return false;
+        if (!_compacted || LoadedCount < FewestNumbered || _shapeNumbers.Length != 0) return false;
         // As many slots as a follower has, or would have had: they decide where a search ends,
-        // so the words are the same with one and without.
+        // so the numbers are the same with one and without.
         int slots = Math.Max(ShapeNumbers.SlotsFor(_expectedTerms), 1);
-        ulong[] words;
+        uint[] numbers;
         try
         {
-            if (slots >= _loaded.Length && follower is not null)
+            if (slots >= LoadedCount && follower is not null)
             {
-                words = follower.Finish(_loaded, _masked);
+                numbers = follower.Finish(_loaded, out _wideNames);
             }
             else
             {
-                if (slots < _loaded.Length) slots = ShapeNumbers.SlotsFor(_loaded.Length);
-                if (!MayNumber(_loaded.Length)) return false;
-                words = ShapeNumbers.Number(_loaded, _maskWords, _masked, slots);
+                if (slots < LoadedCount) slots = ShapeNumbers.SlotsFor(LoadedCount);
+                if (!MayNumber(LoadedCount)) return false;
+                numbers = ShapeNumbers.Number(_loaded, slots, out _wideNames);
             }
         }
         catch (OutOfMemoryException) { return false; }
-        _shapeNumbers = _maskWords = words;
-        _masked = Math.Min(words.Length, _loaded.Length);
-        // Each word holds the mask of its term, so the masks need not be kept twice. They go only
-        // once every loaded term has its word.
-        if (words.Length >= _loaded.Length) Array.Clear(_supportBlocks, 0, _loaded.Length >> _blockShift);
+        _shapeNumbers = numbers;
         return true;
     }
 
-    // The masks of the first terms of the loaded array as a dense block, or null where the words
-    // do not hold them or no term of the block needs one. Only an explicit mark asks for it.
-    private uint[]? SupportFromWords(int block, int count)
+    /// <summary>
+    /// Gives back the numbers of <see cref="ShapeNumbers"/>. They make a long check faster. A term
+    /// without one is described on demand.
+    /// </summary>
+    internal void DropShapeNumbers()
     {
-        if (_masked == 0) return _supportBlocks[block];
-        uint[]? dense = null;
-        int from = block << _blockShift;
-        for (int i = 0; i < count; i++)
-        {
-            if (((ushort)_loaded[from + i].Flags & 0x83E0) != 0x83E0) continue;
-            (dense ??= new uint[_blockSize])[i] = OverflowSupport((uint)(from + i));
-        }
-        return dense;
+        RequireWritable();
+        RequireOwnMainTable();
+        if (_shapeNumbers.Length == 0 || _bulkLoading) return;
+        _shapeNumbers = [];
+        _wideNames = ShapeNumbers.WideNames.None;
     }
 
     // Numbers the terms on another thread while the reader enters them, as far as their final
@@ -1196,8 +1224,8 @@ public sealed class ExprArena
     internal void NumberWhileLoading()
     {
         RequireWritable();
-        if (!_bulkLoading || _count != 0 || _follower is not null || _bulkContiguous is not { } terms || _maskWords.Length != terms.Length) return;
-        try { _follower = new ShapeNumbers.Follower(terms, _maskWords); }
+        if (!_bulkLoading || _count != 0 || _follower is not null || _bulkContiguous is not { } terms || !MayNumber(terms.Length / TermNodes.Step)) return;
+        try { _follower = new ShapeNumbers.Follower(terms); }
         catch (Exception e) when (e is OutOfMemoryException or System.Threading.ThreadStartException) { }
     }
 
@@ -1209,7 +1237,7 @@ public sealed class ExprArena
     private const int FewestNumbered = 1 << 19;
 
     private static bool MayNumber(int terms)
-        => ShapeNumbers.IsSupported && terms >= FewestNumbered
+        => ShapeNumbers.IsSupported && terms is >= FewestNumbered and <= ShapeNumbers.MostTerms
             && ShapeNumbers.BytesFor(terms) <= (GC.GetGCMemoryInfo().TotalAvailableMemoryBytes - GC.GetTotalMemory(false)) / 2;
 #endif
 
@@ -1246,23 +1274,23 @@ public sealed class ExprArena
     {
         BeginBulkLoad();
         if (_resourceBudget is null && expectedNodes < LargePages.TermsThatMakeRoom) LargePages.EnsurePinnedRoom();
-        if (_resourceBudget is not null || _blockShift != 18 || expectedNodes < _blockSize)
+        if (_resourceBudget is not null || _blockShift != BulkBlockShift || expectedNodes < _blockSize / TermNodes.Step)
             return;
 
         // An export has about one name for every seventeen terms. Where that is too few, the
         // table grows.
         _firstConstants = LargePages.NewArray<uint>((int)Math.Min(expectedNodes / 16, 1 << 24));
 
-        int maxBlocks = Array.MaxLength >> 18;
-        int preBlocks = (int)Math.Min(expectedNodes >> 18, maxBlocks);
+        int maxBlocks = Math.Min(Array.MaxLength >> BulkBlockShift, MostBlocks);
+        int preBlocks = (int)Math.Min(expectedNodes * TermNodes.Step >> BulkBlockShift, maxBlocks);
         if (preBlocks <= 0) return;
 
-        int preLen = preBlocks << 18;
+        int preLen = TermNodes.From((long)preBlocks << BulkBlockShift);
         long available = GC.GetGCMemoryInfo().TotalAvailableMemoryBytes - GC.GetTotalMemory(false);
-        if ((long)preLen * NodeBytes > available / 2) return;
+        if ((long)preLen * TermNodes.UnitBytes > available / 2) return;
 
-        Node[] contig;
-        try { contig = LargePages.AllocateUninitialized<Node>(preLen); }
+        TermUnit[] contig;
+        try { contig = LargePages.AllocateUninitialized<TermUnit>(preLen); }
         catch (OutOfMemoryException) { return; }
 
         if (_blocks.Length <= preBlocks)
@@ -1271,20 +1299,12 @@ public sealed class ExprArena
             while (newCap <= preBlocks) newCap <<= 1;
             Array.Resize(ref _blocks, newCap);
             Array.Resize(ref _maxFVarBlocks, newCap);
-            Array.Resize(ref _supportBlocks, newCap);
         }
         _bulkContiguous = contig;
-        if (MayNumber(preLen))
-        {
-            // Without them the masks are kept in blocks, as in a small file.
-            try { _maskWords = LargePages.AllocateUninitialized<ulong>(preLen); }
-            catch (OutOfMemoryException) { }
-        }
-        _expectedTerms = preLen;
+        _expectedTerms = preLen / TermNodes.Step;
         _bulkContiguousBlocks = preBlocks;
         _bulkCurBlock = 0;
         _bulkCurNodes = null;
-        _bulkCurSupport = null;
         BlocksAllocated += preBlocks;
     }
 #endif
@@ -1300,7 +1320,6 @@ public sealed class ExprArena
 #if DIESIS_V5
         // The storage that it reads is about to be moved.
         _follower?.Stop();
-        MaskTo(_count);
 #endif
         _bulkLoading = false;
 #if DIESIS_V5
@@ -1310,7 +1329,7 @@ public sealed class ExprArena
             _bulkContiguous = null;
             _bulkContiguousBlocks = 0;
             int fullBlocks = _count >> _blockShift;
-            int fullLen = fullBlocks << _blockShift;
+            int fullLen = TermNodes.From((long)fullBlocks << _blockShift);
             if (fullLen >= contig.Length)
             {
                 _loaded = contig;
@@ -1319,44 +1338,25 @@ public sealed class ExprArena
             {
                 if (fullLen > 0)
                 {
-                    Node[] exact = LargePages.AllocateUninitialized<Node>(fullLen);
+                    TermUnit[] exact = LargePages.AllocateUninitialized<TermUnit>(fullLen);
                     LargePages.Move(contig, exact, 0, fullLen);
                     _loaded = exact;
                 }
                 int tail = _count - fullLen;
                 if (tail > 0)
                 {
-                    Node[] tailBlock = LargePages.Allocate<Node>(_blockSize);
-                    Array.Copy(contig, fullLen, tailBlock, 0, tail);
+                    TermUnit[] tailBlock = LargePages.Allocate<TermUnit>(_blockSize + TermNodes.Spill);
+                    Array.Copy(contig, fullLen, tailBlock, fullLen - (fullBlocks << _blockShift), tail);
                     _blocks[fullBlocks] = tailBlock;
-                    // The words are for the loaded array, so these terms keep their masks here.
-                    if (_masked > fullLen) _supportBlocks[fullBlocks] = MasksOf(tailBlock, tail, fullLen);
                 }
-                _masked = Math.Min(_masked, fullLen);
-                if (_masked == 0) _maskWords = [];
                 LargePages.DiscardRange(contig, fullLen, contig.Length - fullLen);
             }
         }
 #endif
         _bulkCurBlock = -1;
         _bulkCurNodes = null;
-        _bulkCurSupport = null;
         _internOrigin = (uint)_count;
     }
-
-#if DIESIS_V5
-    // The masks of so many terms from the one given on as a block, or null if none needs one.
-    private uint[]? MasksOf(Node[] terms, int count, int from)
-    {
-        uint[]? masks = null;
-        for (int i = 0; i < count; i++)
-        {
-            if (((ushort)terms[i].Flags & 0x83E0) != 0x83E0) continue;
-            (masks ??= LoadedMasks(_blockSize))[i] = OverflowSupport((uint)(from + i));
-        }
-        return masks;
-    }
-#endif
 
     // Called only after the reader has finished and dropped its temporary index tables.
     // A partial last block must stay writable. Never charge a budgeted run for a second
@@ -1365,7 +1365,7 @@ public sealed class ExprArena
     {
         RequireWritable();
         RequireOwnMainTable();
-        int length = _count & ~(int)_blockMask;
+        int length = TermNodes.From(_count & ~(int)_blockMask);
 #if DIESIS_V5
         if (_resourceBudget is not null || _bulkLoading || _internOrigin != (uint)_count
             || _compacted || length == 0 || length > Array.MaxLength)
@@ -1381,14 +1381,14 @@ public sealed class ExprArena
             return false;
 #endif
         long available = GC.GetGCMemoryInfo().TotalAvailableMemoryBytes - GC.GetTotalMemory(false);
-        if ((long)length * NodeBytes > available) return false;
+        if ((long)length * TermNodes.UnitBytes > available) return false;
 
-        Node[] loaded;
+        TermUnit[] loaded;
 #if DIESIS_V5
         // Every element is overwritten by the block copies below.
-        try { loaded = LargePages.AllocateUninitialized<Node>(length); }
+        try { loaded = LargePages.AllocateUninitialized<TermUnit>(length); }
 #else
-        try { loaded = LargePages.Allocate<Node>(length); }
+        try { loaded = LargePages.Allocate<TermUnit>(length); }
 #endif
         catch (OutOfMemoryException) { return false; }
 
@@ -1399,118 +1399,56 @@ public sealed class ExprArena
         // piece is given back once it is copied: the terms are never in memory twice.
         if (already > 0) LargePages.Move(_loaded, loaded, 0, _loaded.Length);
         for (int b = already; b < blocks; b++)
-            LargePages.Move(_blocks[b], loaded, b << _blockShift, _blockSize);
+            MoveBlock(_blocks[b], loaded, b);
         _loaded = loaded;
         Array.Clear(_blocks, already, blocks - already);
         _compacted = true;
 #else
         for (int b = 0; b < blocks; b++)
-            LargePages.Move(_blocks[b], loaded, b << _blockShift, _blockSize);
+            MoveBlock(_blocks[b], loaded, b);
         _loaded = loaded;
         Array.Clear(_blocks, 0, blocks);
 #endif
         return true;
     }
 
+    // The numbers of the terms that begin in a block. Its first words can belong to the last term of the block before.
+    private (int From, int To) NumbersIn(int block) => (TermNodes.From((long)block << _blockShift), TermNodes.From((long)(block + 1) << _blockShift));
+
+    // How many blocks hold the terms before a number.
+    private int BlocksFor(int end) => end == 0 ? 0 : ((end - TermNodes.Step) >> _blockShift) + 1;
+
+    private void MoveBlock(TermUnit[] block, TermUnit[] loaded, int b)
+    {
+        (int from, int to) = NumbersIn(b);
+        LargePages.Move(block, from - (b << _blockShift), loaded, from, to - from);
+    }
+
     // Only an explicit mark can cut the loaded prefix. Prepare the surviving blocks
     // before changing the arena, so even an allocation failure leaves the prefix intact.
     private void RestoreLoadedBlocks(int keep)
     {
-        int surviving = (int)(((long)keep + _blockMask) >> _blockShift);
-        var restored = (Node[][])_blocks.Clone();
+        int surviving = BlocksFor(keep);
+        var restored = (TermUnit[][])_blocks.Clone();
         for (int b = 0; b < surviving; b++)
         {
-            restored[b] = LargePages.Allocate<Node>(_blockSize);
-            Array.Copy(_loaded, b << _blockShift, restored[b], 0, _blockSize);
+            restored[b] = LargePages.Allocate<TermUnit>(_blockSize + TermNodes.Spill);
+            (int from, int to) = NumbersIn(b);
+            Array.Copy(_loaded, from, restored[b], from - (b << _blockShift), to - from);
         }
 #if DIESIS_V5
-        var supports = (uint[]?[])_supportBlocks.Clone();
-        for (int b = 0; b < surviving; b++)
-            supports[b] = SupportFromWords(b, Math.Min(_blockSize, keep - (b << _blockShift)));
-        _supportBlocks = supports;
-        // The words go with the first loaded term that is taken back.
-        _shapeNumbers = _maskWords = [];
-        _masked = 0;
+        _shapeNumbers = [];
+        _wideNames = ShapeNumbers.WideNames.None;
 #endif
         _blocks = restored;
         BlocksAllocated += surviving;
     }
 
-    /// <summary>Bytes retained by the parallel loose-bvar support-mask blocks.</summary>
-    public long SupportBlockBytes
-    {
-        get
-        {
-            int blocks = (_count + _blockSize - 1) >> _blockShift;
-            long words = (long)_spareSupport.Count * _blockSize;
-            for (int i = 0; i < blocks; i++)
-                words += _supportBlocks[i]?.Length ?? 0;
-            return words * sizeof(uint);
-        }
-    }
-
-#if DIESIS_V5
-    internal const uint OverflowCaptureSingle = 30u;
-    internal const uint OverflowCaptureMany = 31u;
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static uint InlineOrSmallOverflowMask(uint flags, uint loose)
-    {
-        if ((flags & (ushort)ExprTraits.InlineSupportOverflow) == 0)
-            return (uint)(flags >> 4);
-        uint code = ((uint)flags >> 5) & 31u;
-        uint hi = 1u << (int)(loose - 1u);
-        return code == OverflowCaptureSingle ? hi : (hi | (1u << (int)code));
-    }
-#endif
-
-#if DIESIS_V5
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static ushort PackInlineSupportOverflow(uint fullSupport)
-    {
-        uint bit0 = ((fullSupport & 1u) | (fullSupport >> 31)) << 4;
-        uint rem = fullSupport & (fullSupport - 1u);
-        uint code = (fullSupport & SupportWideBit) != 0u || (rem & (rem - 1u)) != 0u
-            ? OverflowCaptureMany
-            : (rem == 0u ? OverflowCaptureSingle : (uint)BitOperations.TrailingZeroCount(fullSupport));
-        return (ushort)(bit0 | (code << 5) | (uint)ExprTraits.InlineSupportOverflow);
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static ushort PackInlineSupport(uint fullSupport)
-#else
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static ushort PackInlineSupport(uint fullSupport)
-#endif
-    {
-        if (fullSupport == 0u) return 0;
-        if ((fullSupport & ~0x7FFu) == 0u) return (ushort)(fullSupport << 4);
-#if DIESIS_V5
-        // Bit 4 (InlineUsesBVar0) is exact for BVar(0) and conservative when SupportWideBit is set.
-        // Bits 5..9 encode overflow capture cardinality so DemandNode/EvalRev avoid _supportBlocks:
-        //   30 = exactly 1 capture (at LooseBVars - 1),
-        //   0..29 = exactly 2 captures (first = code, last = LooseBVars - 1),
-        //   31 = 3+ captures or SupportWideBit.
-        uint bit0 = (fullSupport & (1u | SupportWideBit)) != 0u ? (uint)ExprTraits.InlineUsesBVar0 : 0u;
-        uint rem = fullSupport & (fullSupport - 1u);
-        uint code = (fullSupport & SupportWideBit) != 0u || (rem & (rem - 1u)) != 0u
-            ? OverflowCaptureMany
-            : (rem == 0u ? OverflowCaptureSingle : (uint)BitOperations.TrailingZeroCount(fullSupport));
-        return (ushort)(bit0 | (code << 5) | (uint)ExprTraits.InlineSupportOverflow);
-#else
-        uint low = (fullSupport & 0x7FFu) << 4;
-        // Conservatively set bit 4 (InlineUsesBVar0) whenever SupportWideBit is set so UsesBVar0
-        // can answer from Node.Flags alone without ever touching _supportBlocks.
-        uint wideBit0 = (fullSupport & SupportWideBit) != 0 ? (uint)ExprTraits.InlineUsesBVar0 : 0u;
-        return (ushort)(low | wideBit0 | (uint)ExprTraits.InlineSupportOverflow);
-#endif
-    }
-
     /// <summary>
     /// 32-bit loose-bvar support mask: bit k (0..30) is set iff BVar(k) occurs loose in the
-    /// subtree; bit 31 (<see cref="SupportWideBit"/>) is set conservatively if any BVar(>= 31)
-    /// occurs. Closed terms always return 0. Terms with all loose variables below 11 answer
-    /// directly from the inline bits of <see cref="Node.Flags"/> with zero side-array access.
+    /// subtree; bit 31 (<see cref="SupportWideBit"/>) is set if any later one does. It is
+    /// conservative past the 63rd: such a variable keeps it set until the term is closed, and the
+    /// other bits may miss it once binders have brought it near. Closed terms always return 0.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public uint SupportMask(ExprId e)
@@ -1518,26 +1456,12 @@ public sealed class ExprArena
         uint v = e.Value;
         if (v >= (uint)_count)
             throw new ArgumentOutOfRangeException(nameof(e), v, "ExprId is not in this arena.");
-        ref readonly Node n = ref this[e];
-        ushort f = (ushort)n.Flags;
-        if ((f & (ushort)ExprTraits.InlineSupportOverflow) == 0)
-            return (uint)(f >> 4);
-#if DIESIS_V5
-        uint code = ((uint)f >> 5) & 31u;
-        if (code < OverflowCaptureMany)
-        {
-            uint hi = 1u << (int)(n.LooseBVars - 1u);
-            return code == OverflowCaptureSingle ? hi : (hi | (1u << (int)code));
-        }
-        return OverflowSupport(v);
-#else
-        return SupportAt(v);
-#endif
+        return this[e].Support;
     }
 
     /// <summary>Whether <c>BVar(0)</c> may occur loose in <paramref name="e"/>.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public bool UsesBVar0(ExprId e) => (this[e].Flags & ExprTraits.InlineUsesBVar0) != 0;
+    public bool UsesBVar0(ExprId e) => (this[e].Reads & (1 | Node.Far)) != 0;
 
     /// <summary>
     /// Specialized bulk-load constructors for <see cref="BeginBulkLoad"/>: bypasses interning,
@@ -1554,46 +1478,21 @@ public sealed class ExprArena
         int shift = _blockShift;
         uint mask = _blockMask;
 #if DIESIS_V5
-        Node[]? contig = _bulkContiguous;
+        TermUnit[]? contig = _bulkContiguous;
         ref readonly Node fn = ref (contig is not null && a < (uint)contig.Length
-            ? ref contig[a] : ref _blocks[a >> shift][a & mask]);
+            ? ref TermNodes.At(contig, a) : ref TermNodes.At(_blocks[a >> shift], a & mask));
         ref readonly Node arg = ref (contig is not null && b < (uint)contig.Length
-            ? ref contig[b] : ref _blocks[b >> shift][b & mask]);
+            ? ref TermNodes.At(contig, b) : ref TermNodes.At(_blocks[b >> shift], b & mask));
 #else
-        ref readonly Node fn = ref _blocks[a >> shift][a & mask];
-        ref readonly Node arg = ref _blocks[b >> shift][b & mask];
+        ref readonly Node fn = ref TermNodes.At(_blocks[a >> shift], a & mask);
+        ref readonly Node arg = ref TermNodes.At(_blocks[b >> shift], b & mask);
 #endif
         uint fnLoose = fn.LooseBVars;
         uint argLoose = arg.LooseBVars;
         uint loose = fnLoose >= argLoose ? fnLoose : argLoose;
         uint head = fn.Tag == ExprKind.App ? fn.C : a;
-        ushort fnF = (ushort)fn.Flags;
-        ushort argF = (ushort)arg.Flags;
-        ushort combined = (ushort)(fnF | argF);
-        uint support = 0u;
-        if ((combined & (ushort)ExprTraits.InlineSupportOverflow) != 0)
-        {
-#if DIESIS_V5
-            uint sFn = (fnF & 0x83E0) == 0x83E0 ? OverflowSupport(a) : InlineOrSmallOverflowMask(fnF, fnLoose);
-            uint sArg = (argF & 0x83E0) == 0x83E0 ? OverflowSupport(b) : InlineOrSmallOverflowMask(argF, argLoose);
-            uint sup = sFn | sArg;
-            if (loose > 31u || (fnF & 0x83E0) == 0x83E0 || (argF & 0x83E0) == 0x83E0)
-            {
-                combined = (ushort)((combined & 0x001Fu) | 0x83E0u);
-                support = sup;
-            }
-            else
-            {
-                combined = (ushort)((combined & (ushort)ExprTraits.PublicMask) | PackInlineSupportOverflow(sup));
-                if ((combined & 0x03E0) == 0x03E0) support = sup;
-            }
-#else
-            support = (fnLoose == 0 ? 0u : SupportAt(a)) | (argLoose == 0 ? 0u : SupportAt(b));
-            combined = (ushort)((combined & (ushort)ExprTraits.PublicMask) | PackInlineSupport(support));
-#endif
-        }
         var id = new ExprId((uint)_count);
-        AppendBulk(new Node(ExprKind.App, BinderInfo.Default, (ExprTraits)combined, loose, a, b, head), support);
+        AppendBulk(new Node(ExprKind.App, BinderInfo.Default, fn.Flags | arg.Flags, loose, fn.Reads | arg.Reads, a, b, head));
         return id;
     }
 
@@ -1601,24 +1500,26 @@ public sealed class ExprArena
     /// <summary>
     /// The bulk cursor may write nodes directly only in a mutable, unbudgeted load.
     /// </summary>
-    internal bool CanAppendBulkLean => _bulkLoading && !_frozen && _resourceBudget is null;
+    /// <remarks>
+    /// Never after a variable whose <see cref="Node.LooseBVars"/> does not fit in 16 bits: whoever
+    /// writes nodes directly need not know how such a count is kept.
+    /// </remarks>
+    internal bool CanAppendBulkLean => _bulkLoading && !_frozen && _resourceBudget is null && !_longLoose;
+
+    private bool _longLoose;
 
     internal readonly struct BulkCursor(
-        Node[][]? blocks, Node[]? contiguous, Node[]? curNodes, uint[]?[]? supportBlocks, uint[]? curSupport,
-        uint blockBase, uint supBlockBase, int blockEnd)
+        TermUnit[][]? blocks, TermUnit[]? contiguous, TermUnit[]? curNodes, uint blockBase, int blockEnd)
     {
-        internal readonly Node[][]? Blocks = blocks;
-        internal readonly Node[]? Contiguous = contiguous;
-        internal readonly Node[]? CurNodes = curNodes;
-        internal readonly uint[]?[]? SupportBlocks = supportBlocks;
-        internal readonly uint[]? CurSupport = curSupport;
+        internal readonly TermUnit[][]? Blocks = blocks;
+        internal readonly TermUnit[]? Contiguous = contiguous;
+        internal readonly TermUnit[]? CurNodes = curNodes;
         internal readonly uint BlockBase = blockBase;
-        internal readonly uint SupBlockBase = supBlockBase;
         internal readonly int BlockEnd = blockEnd;
     }
 
     /// <summary>
-    /// Exposes the current bulk-load node storage and support block for a tight run of nodes when
+    /// Exposes the current bulk-load node storage for a tight run of nodes when
     /// the arena is bulk-loading, unfrozen, unbudgeted, uses block shift 18, and has allocated
     /// storage for the current block. The caller must call <see cref="CommitBulk"/> before calling
     /// any other arena method or returning control.
@@ -1626,37 +1527,30 @@ public sealed class ExprArena
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal BulkCursor GetBulkCursor()
     {
-        if (CanAppendBulkLean && _blockShift == 18)
+        if (CanAppendBulkLean && _blockShift == BulkBlockShift)
         {
-            int block = _count >> 18;
-            uint supBase = (uint)block << 18;
-            int blockEnd = (block + 1) << 18;
+            int block = _count >> BulkBlockShift;
+            if (block >= MostBlocks) return default;
+            uint blockBase = (uint)block << BulkBlockShift;
+            // As a count of terms: those before the first that begins in the next block.
+            int blockEnd = TermNodes.From((long)(block + 1) << BulkBlockShift) / TermNodes.Step;
             if (_bulkContiguous is { } contig && block < _bulkContiguousBlocks)
             {
                 if (block != _bulkCurBlock)
                 {
-                    if (block >= 16 && (_count & 0x3FFFF) == 0)
-                        PackSupportBlock(block - 16);
-                    MaskTo(block << 18);
-                    _follower?.Completed(block << 18);
+                    _follower?.Completed(TermNodes.From((long)block << BulkBlockShift));
                     _bulkCurBlock = block;
                     _bulkCurNodes = null;
-                    _bulkCurSupport = _supportBlocks[block];
                 }
-                return new BulkCursor(_blocks, contig, contig, _supportBlocks, _bulkCurSupport,
-                    0u, supBase, blockEnd);
+                return new BulkCursor(_blocks, contig, contig, 0u, blockEnd);
             }
             if (block == _bulkCurBlock && _bulkCurNodes is { } cur)
-                return new BulkCursor(_blocks, _bulkContiguous, cur, _supportBlocks, _bulkCurSupport,
-                    supBase, supBase, blockEnd);
+                return new BulkCursor(_blocks, _bulkContiguous, cur, blockBase, blockEnd);
             if ((uint)block < (uint)_blocks.Length && _blocks[block] is { } existing)
             {
                 _bulkCurBlock = block;
                 _bulkCurNodes = existing;
-                uint[]? sup = _supportBlocks[block];
-                _bulkCurSupport = sup;
-                return new BulkCursor(_blocks, _bulkContiguous, existing, _supportBlocks, sup,
-                    supBase, supBase, blockEnd);
+                return new BulkCursor(_blocks, _bulkContiguous, existing, blockBase, blockEnd);
             }
         }
         return default;
@@ -1665,24 +1559,11 @@ public sealed class ExprArena
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal void CommitBulk(int count)
     {
+        count *= TermNodes.Step;
 #if DIESIS_V5
-        if (count < _count) ForgetMasks(count);
+        if (count < _count) StopFollower();
 #endif
         _count = count;
-    }
-
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    internal uint[] EnsureCurrentBulkSupport(int blockIndex)
-    {
-        if (_supportBlocks[blockIndex] is { } existing)
-        {
-            _bulkCurSupport = existing;
-            return existing;
-        }
-        uint[] supports = _spareSupport.TryPop(out uint[]? spare) ? spare : LoadedMasks(_blockSize);
-        _supportBlocks[blockIndex] = supports;
-        _bulkCurSupport = supports;
-        return supports;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -1715,47 +1596,21 @@ public sealed class ExprArena
         int shift = _blockShift;
         uint mask = _blockMask;
 #if DIESIS_V5
-        Node[]? contig = _bulkContiguous;
+        TermUnit[]? contig = _bulkContiguous;
         ref readonly Node dom = ref (contig is not null && a < (uint)contig.Length
-            ? ref contig[a] : ref _blocks[a >> shift][a & mask]);
+            ? ref TermNodes.At(contig, a) : ref TermNodes.At(_blocks[a >> shift], a & mask));
         ref readonly Node body = ref (contig is not null && b < (uint)contig.Length
-            ? ref contig[b] : ref _blocks[b >> shift][b & mask]);
+            ? ref TermNodes.At(contig, b) : ref TermNodes.At(_blocks[b >> shift], b & mask));
 #else
-        ref readonly Node dom = ref _blocks[a >> shift][a & mask];
-        ref readonly Node body = ref _blocks[b >> shift][b & mask];
+        ref readonly Node dom = ref TermNodes.At(_blocks[a >> shift], a & mask);
+        ref readonly Node body = ref TermNodes.At(_blocks[b >> shift], b & mask);
 #endif
         uint domLoose = dom.LooseBVars;
         uint bodyLoose = body.LooseBVars;
         uint bodyUnder = bodyLoose == 0 ? 0u : bodyLoose - 1u;
         uint loose = domLoose >= bodyUnder ? domLoose : bodyUnder;
-        ushort domF = (ushort)dom.Flags;
-        ushort bodyF = (ushort)body.Flags;
-        ushort lowTraits = (ushort)((domF | bodyF) & (ushort)ExprTraits.PublicMask);
-        ushort combined;
-        uint support = 0u;
-        if (((domF | bodyF) & (ushort)ExprTraits.InlineSupportOverflow) == 0)
-        {
-            uint domSup = (uint)(domF >> 4);
-            uint bodySup = (uint)(bodyF >> 5);
-            combined = (ushort)(lowTraits | ((domSup | bodySup) << 4));
-        }
-        else
-        {
-#if DIESIS_V5
-            uint sDom = (domF & 0x83E0) == 0x83E0 ? OverflowSupport(a) : InlineOrSmallOverflowMask(domF, domLoose);
-            uint sBody = bodyUnder == 0u ? 0u
-                : ShiftSupportUnder((bodyF & 0x83E0) == 0x83E0 ? OverflowSupport(b) : InlineOrSmallOverflowMask(bodyF, bodyLoose));
-            uint sup = sDom | sBody;
-            combined = (ushort)(lowTraits | PackInlineSupport(sup));
-            if ((combined & 0x83E0) == 0x83E0) support = sup;
-#else
-            support = (domLoose == 0 ? 0u : SupportAt(a))
-                | (bodyUnder == 0 ? 0u : ShiftSupportUnder(SupportAt(b)));
-            combined = (ushort)(lowTraits | PackInlineSupport(support));
-#endif
-        }
         var id = new ExprId((uint)_count);
-        AppendBulk(new Node(tag, binder, (ExprTraits)combined, loose, a, b, (uint)name.Value), support);
+        AppendBulk(new Node(tag, binder, dom.Flags | body.Flags, loose, dom.Reads | body.ReadsUnder, a, b, (uint)name.Value));
         return id;
     }
 
@@ -1894,92 +1749,46 @@ public sealed class ExprArena
 #if DIESIS_V5
         NoteBulkConstant((uint)name.Value, id.Value);
 #endif
-        AppendBulk(new Node(ExprKind.Const, BinderInfo.Default, flags, 0, (uint)name.Value, listId, 0), 0u);
+        AppendBulk(new Node(ExprKind.Const, BinderInfo.Default, flags, 0, 0, (uint)name.Value, listId, id.Value));
         return id;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private void AppendBulk(Node node, uint support)
+    private void AppendBulk(Node node)
     {
         int count = _count;
         int block = count >> _blockShift;
         uint offset = (uint)count & _blockMask;
         if (block != _bulkCurBlock)
         {
-            AppendBulkBoundary(node, support);
+            AppendBulkBoundary(node);
             return;
         }
 
 #if DIESIS_V5
-        if (_bulkCurNodes is { } cur) cur[offset] = node;
-        else _bulkContiguous![count] = node;
+        if (_bulkCurNodes is { } cur) TermNodes.At(cur, offset) = node;
+        else TermNodes.At(_bulkContiguous!, (uint)count) = node;
 #else
-        _bulkCurNodes![offset] = node;
+        TermNodes.At(_bulkCurNodes!, offset) = node;
 #endif
-        if ((support & ~0x7FFu) != 0u)
-        {
-            uint[]? supports = _bulkCurSupport;
-            if (supports is not null) supports[offset] = support;
-            else AllocSupportBlock(block, offset, support);
-        }
-#if !DIESIS_V5
-        else if (_bulkCurSupport is { } existingSupport)
-        {
-            existingSupport[offset] = 0u;
-        }
-#endif
-
-        _count = count + 1;
+        _count = count + TermNodes.Step;
         if (_resourceBudget is IResourceBudget budget && --_resourceCheckCountdown <= 0)
         {
             _resourceCheckCountdown = ResourceCheckInterval;
-            budget.Check("arena", _count);
+            budget.Check("arena", Count);
         }
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private void AppendBulkBoundary(Node node, uint support)
+    private void AppendBulkBoundary(Node node)
     {
         int block = _count >> _blockShift;
-        Append(node, 0u, support);
+        Append(node, 0u);
 #if DIESIS_V5
-        MaskTo(block << _blockShift);
-        _follower?.Completed(block << _blockShift);
+        _follower?.Completed(TermNodes.From((long)block << _blockShift));
 #endif
         _bulkCurBlock = block;
         _bulkCurNodes = _blocks[block];
-        _bulkCurSupport = _supportBlocks[block];
-    }
-
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private void AllocSupportBlock(int block, uint offset, uint support)
-    {
-        uint[]? existing = _supportBlocks[block];
-        if (existing is not null)
-        {
-            existing[offset] = support;
-            _bulkCurSupport = existing;
-            return;
-        }
-        uint[] supports;
-        if (_spareSupport.TryPop(out uint[]? spareSupport))
-        {
-            supports = spareSupport;
-#if !DIESIS_V5
-            Array.Clear(supports, 0, (int)offset);
-#endif
-        }
-        else
-        {
-#if DIESIS_V5
-            supports = LoadedMasks(_blockSize);
-#else
-            supports = new uint[_blockSize];
-#endif
-        }
-        supports[offset] = support;
-        _supportBlocks[block] = supports;
-        _bulkCurSupport = supports;
     }
 
     /// <summary>
@@ -2120,10 +1929,10 @@ public sealed class ExprArena
             stamp = t_equalStamp = 1;
         }
 
-        Node[] flat = _loaded.Length != 0 ? _loaded : (_bulkContiguous ?? _loaded);
+        TermUnit[] flat = _loaded.Length != 0 ? _loaded : (_bulkContiguous ?? _loaded);
         uint flatLen = (uint)flat.Length;
-        ref Node flatBase = ref MemoryMarshal.GetArrayDataReference(flat);
-        Node[][] blocks = _blocks;
+        ref TermUnit flatBase = ref MemoryMarshal.GetArrayDataReference(flat);
+        TermUnit[][] blocks = _blocks;
         int blockShift = _blockShift;
         uint blockMask = _blockMask;
 
@@ -2147,11 +1956,11 @@ public sealed class ExprArena
 
             // Every child of a valid arena node has id < count; a and b were validated at entry.
             ref readonly Node nx = ref (xv < flatLen
-                ? ref Unsafe.Add(ref flatBase, (nint)xv)
-                : ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(blocks[xv >> blockShift]), (nint)(xv & blockMask)));
+                ? ref TermNodes.At(ref flatBase, (nint)xv)
+                : ref TermNodes.At(ref MemoryMarshal.GetArrayDataReference(blocks[xv >> blockShift]), (nint)(xv & blockMask)));
             ref readonly Node ny = ref (yv < flatLen
-                ? ref Unsafe.Add(ref flatBase, (nint)yv)
-                : ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(blocks[yv >> blockShift]), (nint)(yv & blockMask)));
+                ? ref TermNodes.At(ref flatBase, (nint)yv)
+                : ref TermNodes.At(ref MemoryMarshal.GetArrayDataReference(blocks[yv >> blockShift]), (nint)(yv & blockMask)));
 
             if (nx.Tag != ny.Tag) { equal = false; goto done; }
             if (nx.Binder != ny.Binder) binderDiff = true;
@@ -2409,7 +2218,7 @@ public sealed class ExprArena
             if (found)
             {
                 created = false;
-                return new ExprId(_internOrigin + (_internSlots[slot] & _internMask) - 1);
+                return new ExprId(_internOrigin + (_internSlots[slot] & _internMask) * TermNodes.Step - TermNodes.Step);
             }
         }
 
@@ -2421,7 +2230,7 @@ public sealed class ExprArena
             if (found)
             {
                 created = false;
-                return new ExprId((uint)_scratchFrom + (_scratchSlots[scratchSlot] & _scratchMask) - 1);
+                return new ExprId((uint)_scratchFrom + (_scratchSlots[scratchSlot] & _scratchMask) * TermNodes.Step - TermNodes.Step);
             }
 
             created = true;
@@ -2478,7 +2287,7 @@ public sealed class ExprArena
         ExprTraits flags;
         uint loose;
         uint maxFVar;
-        uint support;
+        ulong reads;
         switch (tag)
         {
             case ExprKind.App:
@@ -2491,11 +2300,7 @@ public sealed class ExprArena
                 flags = fnF | argF;
                 loose = Math.Max(fn.LooseBVars, arg.LooseBVars);
                 maxFVar = (flags & ExprTraits.HasFVar) == 0 ? 0u : Math.Max(MaxFVarAt(a), MaxFVarAt(b));
-#if DIESIS_V5
-                support = loose == 0u ? 0u : (SupportAt(a, fnF) | SupportAt(b, argF));
-#else
-                support = loose == 0u ? 0u : (SupportAt(a) | SupportAt(b));
-#endif
+                reads = loose == 0u ? 0u : (fn.Reads | arg.Reads);
                 break;
             }
             case ExprKind.Lam:
@@ -2509,13 +2314,8 @@ public sealed class ExprArena
                 uint bodyUnder = Under(body.LooseBVars);
                 loose = Math.Max(dom.LooseBVars, bodyUnder);
                 maxFVar = (flags & ExprTraits.HasFVar) == 0 ? 0u : Math.Max(MaxFVarAt(a), MaxFVarAt(b));
-#if DIESIS_V5
-                support = loose == 0u ? 0u
-                    : (SupportAt(a, domF) | (bodyUnder == 0u ? 0u : ShiftSupportUnder(SupportAt(b, bodyF))));
-#else
-                support = loose == 0u ? 0u
-                    : (SupportAt(a) | (bodyUnder == 0u ? 0u : ShiftSupportUnder(SupportAt(b))));
-#endif
+                reads = loose == 0u ? 0u
+                    : (dom.Reads | body.ReadsUnder);
                 break;
             }
             case ExprKind.LetE:
@@ -2531,13 +2331,8 @@ public sealed class ExprArena
                 loose = Math.Max(Math.Max(ty.LooseBVars, val.LooseBVars), bodyUnder);
                 maxFVar = (flags & ExprTraits.HasFVar) == 0 ? 0u
                     : Math.Max(Math.Max(MaxFVarAt(a), MaxFVarAt(b)), MaxFVarAt(c));
-#if DIESIS_V5
-                support = loose == 0u ? 0u
-                    : (SupportAt(a, tyF) | SupportAt(b, valF) | (bodyUnder == 0u ? 0u : ShiftSupportUnder(SupportAt(c, bodyF))));
-#else
-                support = loose == 0u ? 0u
-                    : (SupportAt(a) | SupportAt(b) | (bodyUnder == 0u ? 0u : ShiftSupportUnder(SupportAt(c))));
-#endif
+                reads = loose == 0u ? 0u
+                    : (ty.Reads | val.Reads | body.ReadsUnder);
                 break;
             }
             case ExprKind.Proj:
@@ -2546,24 +2341,23 @@ public sealed class ExprArena
                 flags = v.Flags;
                 loose = v.LooseBVars;
                 maxFVar = (flags & ExprTraits.HasFVar) == 0 ? 0u : MaxFVarAt(c);
-#if DIESIS_V5
-                support = loose == 0u ? 0u : SupportAt(c, flags);
-#else
-                support = loose == 0u ? 0u : SupportAt(c);
-#endif
+                reads = loose == 0u ? 0u : v.Reads;
                 break;
             }
             case ExprKind.BVar:
                 flags = ExprTraits.None;
                 loose = a + 1u;
                 maxFVar = 0u;
-                support = a < 31u ? (1u << (int)a) : SupportWideBit;
+                reads = a < 63u ? 1UL << (int)a : Node.Far;
+#if DIESIS_V5
+                if (loose >= Node.Most) _longLoose = true;
+#endif
                 break;
             case ExprKind.FVar:
                 flags = ExprTraits.HasFVar;
                 loose = 0u;
                 maxFVar = a + 1u;
-                support = 0u;
+                reads = 0u;
                 break;
             case ExprKind.Const:
             {
@@ -2573,39 +2367,35 @@ public sealed class ExprArena
                 flags = f;
                 loose = 0u;
                 maxFVar = 0u;
-                support = 0u;
+                reads = 0u;
                 break;
             }
             case ExprKind.Sort:
                 flags = LevelTraitsOf(new LevelId((int)a));
                 loose = 0u;
                 maxFVar = 0u;
-                support = 0u;
+                reads = 0u;
                 break;
             case ExprKind.MVar:
                 flags = ExprTraits.HasMVar;
                 loose = 0u;
                 maxFVar = 0u;
-                support = 0u;
+                reads = 0u;
                 break;
             case ExprKind.Lit:
                 flags = ExprTraits.None;
                 loose = 0u;
                 maxFVar = 0u;
-                support = 0u;
+                reads = 0u;
                 break;
             default:
                 throw new InvalidOperationException($"Unhandled expression kind {tag}.");
         }
 
-        ExprTraits packedFlags = (ExprTraits)((ushort)(flags & ExprTraits.PublicMask) | PackInlineSupport(support));
         var id = new ExprId((uint)_count);
-#if DIESIS_V5
-        uint storedSupport = _bulkLoading && ((ushort)packedFlags & 0x83E0) != 0x83E0 ? 0u : support;
-        Append(new Node(tag, binder, packedFlags, loose, a, b, c), maxFVar, storedSupport);
-#else
-        Append(new Node(tag, binder, packedFlags, loose, a, b, c), maxFVar, support);
-#endif
+        // A leaf holds its own number where an application holds its head.
+        if (tag <= ExprKind.Const) c = id.Value;
+        Append(new Node(tag, binder, flags, loose, reads, a, b, c), maxFVar);
         return id;
     }
 
@@ -2639,7 +2429,7 @@ public sealed class ExprArena
             // address. Equal bits prove nothing. Only the entire key can give a hit.
             if ((entry & ~mask) == tagBits)
             {
-                ref readonly Node n = ref At(origin + (entry & mask) - 1);
+                ref readonly Node n = ref At(origin + (entry & mask) * TermNodes.Step - TermNodes.Step);
                 if (n.Tag == tag && n.Binder == binder && n.A == a && n.B == b && KeyC(tag, n.C) == keyC)
                 {
                     found = true;
@@ -2656,7 +2446,7 @@ public sealed class ExprArena
     // fits in the low k bits and is never zero. Use the other bits for the part of the
     // hash that did not select the home slot. Changing the table size re-packs every entry.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static uint Pack(uint offset, uint hash, uint mask) => (offset + 1) | (hash & ~mask);
+    private static uint Pack(uint offset, uint hash, uint mask) => (TermNodes.Before(offset) + 1) | (hash & ~mask);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static uint Hash(ExprKind tag, BinderInfo binder, uint a, uint b, uint c)
@@ -2691,7 +2481,7 @@ public sealed class ExprArena
     {
         RequireOwnMainTable();
         uint start = Math.Min((uint)keep, _internOrigin);
-        int keptInterned = keep - (int)start;
+        int keptInterned = (keep - (int)start) / TermNodes.Step;
         int targetSlots = InternSlotsFor(keptInterned);
         if (_internSlots.Length > (long)targetSlots * 4)
         {
@@ -2705,7 +2495,7 @@ public sealed class ExprArena
         }
         _internCount = 0;
 
-        for (uint id = start; id < (uint)keep; id++)
+        for (uint id = start; id < (uint)keep; id += TermNodes.Step)
         {
             ref readonly Node n = ref At(id);
             uint hash = HashOf(in n);
@@ -2790,7 +2580,7 @@ public sealed class ExprArena
             uint entry = Unsafe.Add(ref oldBase, i);
             if (entry == 0) continue;
 
-            uint offset = (entry & oldMask) - 1;
+            uint offset = (entry & oldMask) * TermNodes.Step - TermNodes.Step;
             uint hash = HashOf(in At(origin + offset));
             uint j = hash & mask;
             while (Unsafe.Add(ref grownBase, (nint)j) != 0) j = (j + 1) & mask;
@@ -2823,7 +2613,7 @@ public sealed class ExprArena
         // until a transfer so read-only consumers pay nothing.
         long expected = _internCount + _scratchCount;
         if (_resourceBudget is null && _internSlots.Length == MinInternSlots)
-            expected = Math.Max(expected, _internOrigin / 32);
+            expected = Math.Max(expected, _internOrigin / (32 * TermNodes.Step));
         ExpectTerms(expected);
 #endif
         uint[] slots = _internSlots;
@@ -2831,7 +2621,7 @@ public sealed class ExprArena
         ref uint slotsBase = ref MemoryMarshal.GetArrayDataReference(slots);
         uint origin = _internOrigin;
         int internCount = _internCount;
-        for (uint id = (uint)_scratchFrom; id < (uint)_count; id++)
+        for (uint id = (uint)_scratchFrom; id < (uint)_count; id += TermNodes.Step)
         {
             ref readonly Node n = ref At(id);
             uint hash = HashOf(in n);
@@ -2902,7 +2692,7 @@ public sealed class ExprArena
     /// <remarks>
     /// <para>
     /// Kept in a parallel array rather than in <see cref="Node"/>, deliberately. Node is exactly
-    /// twenty bytes and pointer-free, which is the property the whole arena design rests on and
+    /// twenty-four bytes and pointer-free, which is the property the whole arena design rests on and
     /// which a test asserts; a fourth <c>uint</c> would break it. Four bytes a node alongside is
     /// about 25 MB at this scale.
     /// </para>
@@ -2933,253 +2723,6 @@ public sealed class ExprArena
         ExprKind.Proj => MaxFVarAt(c),
         _ => 0u,
     };
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-#if DIESIS_V5
-    internal static uint ShiftSupportUnder(uint mask)
-#else
-    private static uint ShiftSupportUnder(uint mask)
-#endif
-        => ((mask & ~SupportWideBit) >> 1) | (mask & SupportWideBit);
-
-    private uint DeriveSupport(ExprKind tag, uint a, uint b, uint c) => tag switch
-    {
-        ExprKind.BVar => a < 31 ? (1u << (int)a) : SupportWideBit,
-        ExprKind.App => SupportAt(a) | SupportAt(b),
-        ExprKind.Lam or ExprKind.ForallE => SupportAt(a) | ShiftSupportUnder(SupportAt(b)),
-        ExprKind.LetE => SupportAt(a) | SupportAt(b) | ShiftSupportUnder(SupportAt(c)),
-        ExprKind.Proj => SupportAt(c),
-        _ => 0u,
-    };
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private uint SupportAt(uint raw)
-    {
-        ref readonly Node n = ref this[new ExprId(raw)];
-#if DIESIS_V5
-        return SupportAt(raw, n.Flags);
-    }
-
-    // Use the flags from the node already read at raw. Looking it up again
-    // on overflow repeats the arena block lookup before reading the mask.
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal uint SupportAt(uint raw, ExprTraits flags)
-    {
-        if ((flags & ExprTraits.InlineSupportOverflow) == 0)
-            return (uint)flags >> 4;
-        uint code = ((uint)flags >> 5) & 31u;
-        if (code < OverflowCaptureMany)
-        {
-            uint hi = 1u << (int)(this[new ExprId(raw)].LooseBVars - 1u);
-            return code == OverflowCaptureSingle ? hi : (hi | (1u << (int)code));
-        }
-        return OverflowSupport(raw);
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal uint OverflowSupport(uint raw)
-    {
-        if (raw < (uint)_masked) return Unsafe.Add(ref Unsafe.As<ulong, uint>(ref _maskWords[raw]), 1);
-#else
-        ushort f = (ushort)n.Flags;
-        if ((f & (ushort)ExprTraits.InlineSupportOverflow) == 0)
-            return (uint)(f >> 4);
-#endif
-        uint[]? block = _supportBlocks[raw >> _blockShift];
-        uint offset = raw & _blockMask;
-        if (block is null) return 0u;
-        return block.Length == _blockSize ? block[offset] : PackedSupportAt(block, offset);
-    }
-
-    // For each group of 32 consecutive nodes store a bitmap and the start of
-    // its nonzero masks. The caller already knows this node overflowed.
-#if DIESIS_V5
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static uint PackedSupportAt(uint[] packed, uint offset)
-#else
-    private static uint PackedSupportAt(uint[] packed, uint offset)
-#endif
-    {
-        uint group = (offset >> 5) * 2;
-        uint below = (1u << (int)(offset & 31)) - 1;
-        int rank = BitOperations.PopCount(packed[group] & below);
-        return packed[packed[group + 1] + (uint)rank];
-    }
-
-#if DIESIS_V5
-    // For each set of the eight lanes, the lanes in it from the lowest and then lane zero.
-    private static readonly ulong[] NonzeroFirst = MakeNonzeroFirst();
-
-    private static ulong[] MakeNonzeroFirst()
-    {
-        var order = new ulong[256];
-        for (int lanes = 0; lanes < 256; lanes++)
-        {
-            int at = 0;
-            for (int lane = 0; lane < 8; lane++)
-                if ((lanes & (1 << lane)) != 0) order[lanes] |= (ulong)lane << (8 * at++);
-        }
-        return order;
-    }
-
-    // Writes the lanes in the set together, then up to seven words that the next step replaces.
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static int PackEight(Vector256<uint> words, byte lanes, ref ulong order, ref uint to, int next)
-    {
-        Vector256<int> permutation = Avx2.ConvertToVector256Int32(
-            Vector128.CreateScalarUnsafe(Unsafe.Add(ref order, (nint)lanes)).AsByte());
-        Avx2.PermuteVar8x32(words, permutation.AsUInt32()).StoreUnsafe(ref to, (nuint)(uint)next);
-        return next + BitOperations.PopCount((uint)lanes);
-    }
-
-#endif
-#if DIESIS_V5
-    // Zeroed room for masks of terms being loaded. It is dropped when the terms have their words. In
-    // the large-object heap, so much dying at once made the collector allow little to be allocated
-    // there before the next full collection. In the pinned heap it lies beside the terms.
-    private static uint[] LoadedMasks(int length) => GC.AllocateArray<uint>(length, pinned: true);
-
-#endif
-    // During bulk load, only the current block can still be appended to.
-    // Keep the dense layout if the directory would cancel out the saving.
-    private void PackSupportBlock(int block)
-    {
-        if (_supportBlocks[block] is not { } dense || dense.Length != _blockSize) return;
-        int directory = (_blockSize >> 5) * 2;
-#if DIESIS_V5
-        if ((block + 1) << _blockShift <= _masked)
-        {
-            // The words have them all.
-            Array.Clear(dense);
-            _supportBlocks[block] = null;
-            _spareSupport.Push(dense);
-            return;
-        }
-        // A boundary can be crossed by either the reader cursor or a normal
-        // append. Size from the completed block itself, before clearing it.
-        int length = directory + (dense.Length - dense.AsSpan().Count(0u));
-#else
-        int length = directory;
-        foreach (uint mask in dense)
-            if (mask != 0) length++;
-#endif
-        if (length >= _blockSize) return;
-
-#if DIESIS_V5
-        uint[] packed = LoadedMasks(length);
-#else
-        var packed = new uint[length];
-#endif
-        int next = directory;
-#if DIESIS_V5
-        if (Avx2.IsSupported && (_blockSize & 31) == 0)
-        {
-            ref uint denseRef = ref System.Runtime.InteropServices.MemoryMarshal.GetArrayDataReference(dense);
-            Vector256<uint> zero = Vector256<uint>.Zero;
-            for (int i = 0; i < _blockSize; i += 32)
-            {
-                int group = (i >> 5) * 2;
-                packed[group + 1] = (uint)next;
-                Vector256<uint> v0 = Vector256.LoadUnsafe(ref denseRef, (nuint)i);
-                Vector256<uint> v1 = Vector256.LoadUnsafe(ref denseRef, (nuint)(i + 8));
-                Vector256<uint> v2 = Vector256.LoadUnsafe(ref denseRef, (nuint)(i + 16));
-                Vector256<uint> v3 = Vector256.LoadUnsafe(ref denseRef, (nuint)(i + 24));
-                Vector256<uint> any = (v0 | v1) | (v2 | v3);
-                if (Avx.TestZ(any, any)) continue;
-
-                uint m0 = (uint)Avx.MoveMask(Avx2.CompareEqual(v0, zero).AsSingle());
-                uint m1 = (uint)Avx.MoveMask(Avx2.CompareEqual(v1, zero).AsSingle());
-                uint m2 = (uint)Avx.MoveMask(Avx2.CompareEqual(v2, zero).AsSingle());
-                uint m3 = (uint)Avx.MoveMask(Avx2.CompareEqual(v3, zero).AsSingle());
-                uint bits = ~(m0 | (m1 << 8) | (m2 << 16) | (m3 << 24));
-                packed[group] = bits;
-
-                if (next <= packed.Length - 32)
-                {
-                    // Each step writes eight words, of which the nonzero ones come first and
-                    // stay, and moves on by their number, so the four end within 32 words.
-                    ref uint to = ref System.Runtime.InteropServices.MemoryMarshal.GetArrayDataReference(packed);
-                    ref ulong order = ref System.Runtime.InteropServices.MemoryMarshal.GetArrayDataReference(NonzeroFirst);
-                    next = PackEight(v0, (byte)bits, ref order, ref to, next);
-                    next = PackEight(v1, (byte)(bits >> 8), ref order, ref to, next);
-                    next = PackEight(v2, (byte)(bits >> 16), ref order, ref to, next);
-                    next = PackEight(v3, (byte)(bits >> 24), ref order, ref to, next);
-                }
-                else
-                {
-                    uint rem = bits;
-                    while (rem != 0)
-                    {
-                        int j = BitOperations.TrailingZeroCount(rem);
-                        packed[next++] = Unsafe.Add(ref denseRef, i + j);
-                        rem &= rem - 1;
-                    }
-                }
-
-                Vector256.StoreUnsafe(zero, ref denseRef, (nuint)i);
-                Vector256.StoreUnsafe(zero, ref denseRef, (nuint)(i + 8));
-                Vector256.StoreUnsafe(zero, ref denseRef, (nuint)(i + 16));
-                Vector256.StoreUnsafe(zero, ref denseRef, (nuint)(i + 24));
-            }
-        }
-        else
-        {
-            for (int i = 0; i < _blockSize; i += 32)
-            {
-                int group = (i >> 5) * 2;
-                packed[group + 1] = (uint)next;
-                uint bits = 0;
-                for (int j = 0; j < 32; j++)
-                {
-                    uint mask = dense[i + j];
-                    if (mask == 0) continue;
-                    dense[i + j] = 0u;
-                    bits |= 1u << j;
-                    packed[next++] = mask;
-                }
-                packed[group] = bits;
-            }
-        }
-#else
-        for (int i = 0; i < _blockSize; i += 32)
-        {
-            int group = (i >> 5) * 2;
-            packed[group + 1] = (uint)next;
-            uint bits = 0;
-            for (int j = 0; j < 32; j++)
-            {
-                uint mask = dense[i + j];
-                if (mask == 0) continue;
-                bits |= 1u << j;
-                packed[next++] = mask;
-            }
-            packed[group] = bits;
-        }
-#endif
-        _supportBlocks[block] = packed;
-        _spareSupport.Push(dense);
-    }
-
-    // Marks taken through Mark() never cut a bulk load. A caller can also
-    // supply an explicit ArenaMark, in which case the tail becomes writable.
-    private void UnpackSupportTail(int block, int count)
-    {
-        if (_supportBlocks[block] is not { } packed || packed.Length == _blockSize) return;
-        var dense = new uint[_blockSize];
-        for (int i = 0; i < count; i++)
-        {
-#if DIESIS_V5
-            ref readonly Node n = ref (_bulkContiguous is { } contig && block < _bulkContiguousBlocks
-                ? ref contig[(block << _blockShift) + i]
-                : ref _blocks[block][i]);
-            if (((ushort)n.Flags & 0x83E0) == 0x83E0)
-#else
-            if ((_blocks[block][i].Flags & ExprTraits.InlineSupportOverflow) != 0)
-#endif
-                dense[i] = PackedSupportAt(packed, (uint)i);
-        }
-        _supportBlocks[block] = dense;
-    }
 
     private (ExprTraits Flags, uint Loose) Derive(ExprKind tag, uint a, uint b, ref uint c)
     {
@@ -3270,9 +2813,21 @@ public sealed class ExprArena
         return block is null ? 0u : block[raw & _blockMask];
     }
 
+    // Every number and the one after it stay below 2^31: the bit above marks terms in several tables.
+    private const int LastNumber = int.MaxValue - TermNodes.Spill;
+
+    /// <summary>How many blocks an arena and its forks may fill. Tests set a small number.</summary>
+    internal int MostBlocks { get; set; }
+
+    private ArenaCapacityException NumbersUsedUp()
+        => new(
+            $"The term arena holds {Count:N0} terms and has no numbers left for more.",
+            (long)_count * TermNodes.UnitBytes,
+            ((long)MostBlocks << _blockShift) * TermNodes.UnitBytes);
+
     private int ActiveBlockCount()
     {
-        int blocks = (_count + _blockSize - 1) >> _blockShift;
+        int blocks = BlocksFor(_count);
         int loaded = _loaded.Length >> _blockShift;
 #if DIESIS_V5
         if (_bulkContiguous is not null)
@@ -3292,7 +2847,7 @@ public sealed class ExprArena
 
     private int ActiveMaxFVarBlockCount()
     {
-        int blocks = (_count + _blockSize - 1) >> _blockShift;
+        int blocks = BlocksFor(_count);
         int active = 0;
         for (int i = 0; i < blocks; i++)
             if (_maxFVarBlocks[i] is not null) active++;
@@ -3374,9 +2929,26 @@ public sealed class ExprArena
         RequireWritable();
         if (_bulkLoading)
             throw new InvalidOperationException("Cannot take a mark while bulk loading is active.");
-        if (_scratchFrom >= 0 && _scratchCount > 0) SealScratch();
+        if (_scratchFrom >= 0 && _scratchCount > 0)
+        {
+            if (_isBranch) return new(Count, LiteralCount, LevelListCount, LevelPoolCount);
+            SealScratch();
+        }
         _scratchFrom = _count;
-        return new(_count, LiteralCount, LevelListCount, LevelPoolCount);
+        return new(Count, LiteralCount, LevelListCount, LevelPoolCount);
+    }
+
+    /// <summary>Records the current position for work that ends with a rollback to it.</summary>
+    /// <remarks>
+    /// Like <see cref="Mark"/>, but a fork that has made terms can take one too. It has no main table
+    /// of its own to move them into, so they stay in the scratch table, and the rollback takes the
+    /// later entries out one by one.
+    /// </remarks>
+    internal ArenaMark MarkForARollback()
+    {
+        if (_forkBase < 0 || _scratchCount == 0) return Mark();
+        RequireWritable();
+        return new(Count, LiteralCount, LevelListCount, LevelPoolCount);
     }
 
     /// <summary>Where each rollback so far cut the arena back to.</summary>
@@ -3469,11 +3041,12 @@ public sealed class ExprArena
     /// </remarks>
     public void RollbackTo(ArenaMark mark)
     {
-        if (mark.Nodes > _count || mark.Literals > LiteralCount
+        if ((uint)mark.Nodes > (uint)Count || mark.Literals > LiteralCount
             || mark.LevelLists > LevelListCount || mark.LevelPool > LevelPoolCount)
             throw new ArgumentOutOfRangeException(nameof(mark), "Mark is ahead of the arena.");
+        int keep = mark.Nodes * TermNodes.Step;
         RequireWritable();
-        if (mark.Nodes < _forkBase || mark.Literals < _forkLiterals || mark.LevelLists < _forkLevelLists
+        if (keep < _forkBase || mark.Literals < _forkLiterals || mark.LevelLists < _forkLevelLists
             || mark.LevelPool < _forkLevelPool)
             throw new ArgumentOutOfRangeException(nameof(mark),
                 "A forked arena cannot roll back into the arena it was forked from.");
@@ -3482,10 +3055,10 @@ public sealed class ExprArena
         if (_bulkLevels is not null && mark.LevelLists < LevelListCount)
             Array.Clear(_bulkLevels);
         // A loaded term may go, and another take its id with a constant that was first seen later.
-        if (_bulkLoading || (uint)mark.Nodes < _internOrigin) ForgetFirstConstants();
-        ForgetMasks(mark.Nodes);
+        if (_bulkLoading || (uint)keep < _internOrigin) ForgetFirstConstants();
+        StopFollower();
 #endif
-        if (mark.Nodes < _loaded.Length) RestoreLoadedBlocks(mark.Nodes);
+        if (keep < _loaded.Length) RestoreLoadedBlocks(keep);
 
         // Intern entries first, while the nodes they describe can still be read. Hash-consing
         // guarantees each node owns exactly one slot: a term structurally equal to an earlier
@@ -3502,57 +3075,57 @@ public sealed class ExprArena
         // The terms made since the open mark are in the scratch table, and emptying it discards
         // them all at once. Only terms below the open mark, which a rollback to an older mark
         // also discards, are in the main table and need the two ways above.
-        int scratch = _count - mark.Nodes;
-        bool largeRollback = scratch > mark.Nodes / 4;
+        int scratch = _count - keep;
+        bool largeRollback = scratch > keep / 4;
         int scratchFrom = _scratchFrom;
         int mainEnd = scratchFrom >= 0 ? scratchFrom : _count;
 
         if (scratchFrom >= 0)
         {
-            if (mark.Nodes <= scratchFrom)
+            if (keep <= scratchFrom)
             {
                 EmptyScratch(release: largeRollback);
             }
             else
             {
-                for (uint id = (uint)mark.Nodes; id < (uint)_count; id++)
+                for (uint id = (uint)keep; id < (uint)_count; id += TermNodes.Step)
                     if (RemoveEntry(_scratchSlots, _scratchMask, id, (uint)scratchFrom)) _scratchCount--;
                 ResizeScratch(_scratchSlots.Length);
             }
         }
 
-        int mainDiscarded = mainEnd - mark.Nodes;
-        if (mark.Nodes <= (int)_internOrigin)
+        int mainDiscarded = mainEnd - keep;
+        if (keep <= (int)_internOrigin)
         {
             if (_internCount > 0)
             {
                 Array.Clear(_internSlots);
                 _internCount = 0;
             }
-            _internOrigin = (uint)mark.Nodes;
+            _internOrigin = (uint)keep;
         }
-        else if (mainDiscarded > (mark.Nodes - (int)_internOrigin) / 4)
+        else if (mainDiscarded > (keep - (int)_internOrigin) / 4)
         {
-            RebuildInternFrom(mark.Nodes);
+            RebuildInternFrom(keep);
         }
         else
         {
-            for (uint id = (uint)mark.Nodes; id < (uint)mainEnd; id++)
+            for (uint id = (uint)keep; id < (uint)mainEnd; id += TermNodes.Step)
                 if (RemoveEntry(_internSlots, _internMask, id, _internOrigin)) _internCount--;
         }
 
-        while (_namedLets.Count > 0 && _namedLets[^1] >= (uint)mark.Nodes)
+        while (_namedLets.Count > 0 && _namedLets[^1] >= (uint)keep)
         {
             _binderNames.Remove(_namedLets[^1]);
             _namedLets.RemoveAt(_namedLets.Count - 1);
         }
 
-        if (scratchFrom >= 0) _scratchFrom = Math.Min(scratchFrom, mark.Nodes);
+        if (scratchFrom >= 0) _scratchFrom = Math.Min(scratchFrom, keep);
 
-        _rollbackMarks.Add(mark.Nodes);
+        _rollbackMarks.Add(keep);
 
         int oldCount = _count;
-        _count = mark.Nodes;
+        _count = keep;
         if (_count < _loaded.Length)
         {
             _loaded = [];
@@ -3574,47 +3147,23 @@ public sealed class ExprArena
         // fills hundreds of blocks does not leave them in reserve for good: with each later
         // rollback that takes blocks out a quarter of the allowance goes, down to what those
         // rollbacks need.
-        int liveBlocks = (_count + _blockSize - 1) >> _blockShift;
-        int hadBlocks = (oldCount + _blockSize - 1) >> _blockShift;
-        int tail = _count & (int)_blockMask;
-        if (tail != 0 && _count > _forkBase)
-        {
-            UnpackSupportTail(liveBlocks - 1, tail);
-#if DIESIS_V5
-            if (_supportBlocks[liveBlocks - 1] is { } liveSupport && liveSupport.Length == _blockSize)
-            {
-                int oldEnd = hadBlocks == liveBlocks ? (oldCount & (int)_blockMask) : _blockSize;
-                if (oldEnd == 0) oldEnd = _blockSize;
-                if (oldEnd > tail) Array.Clear(liveSupport, tail, oldEnd - tail);
-            }
-#endif
-        }
+        int liveBlocks = BlocksFor(_count);
+        int hadBlocks = BlocksFor(oldCount);
         if (_bulkLoading)
         {
             _bulkCurBlock = -1;
             _bulkCurNodes = null;
-            _bulkCurSupport = null;
         }
         int released = 0;
         for (int b = liveBlocks; b < hadBlocks && b < _blocks.Length; b++)
         {
-            Node[]? nodes = _blocks[b];
+            TermUnit[]? nodes = _blocks[b];
             uint[]? maxFVar = _maxFVarBlocks[b];
-            uint[]? support = _supportBlocks[b];
             _blocks[b] = null!;
             _maxFVarBlocks[b] = null;
-            _supportBlocks[b] = null;
             if (nodes is null) continue; // Discarded part of the contiguous prefix.
             _spareNodes.Push(nodes);
             if (maxFVar is not null) _spareMaxFVar.Push(maxFVar);
-            if (support?.Length == _blockSize)
-            {
-#if DIESIS_V5
-                int used = Math.Min(_blockSize, oldCount - (b << _blockShift));
-                if (used > 0) Array.Clear(support, 0, used);
-#endif
-                _spareSupport.Push(support);
-            }
             released++;
         }
 
@@ -3623,7 +3172,6 @@ public sealed class ExprArena
             _spareAllowance = Math.Max(released, _spareAllowance - _spareAllowance / 4);
             while (_spareNodes.Count > _spareAllowance) _spareNodes.Pop();
             while (_spareMaxFVar.Count > _spareAllowance) _spareMaxFVar.Pop();
-            while (_spareSupport.Count > _spareAllowance) _spareSupport.Pop();
         }
 
         // Indices into this arena's own tables: for a fork, the mark counts from what it
@@ -3696,7 +3244,7 @@ public sealed class ExprArena
             uint entry = slots[j];
             if (entry == 0) return;
 
-            ref readonly Node n = ref At(origin + (entry & mask) - 1);
+            ref readonly Node n = ref At(origin + (entry & mask) * TermNodes.Step - TermNodes.Step);
             uint k = HashOf(in n) & mask;
 
             // Leave the entry alone when its home position lies cyclically in (i, j]: moving it
@@ -3719,7 +3267,7 @@ public sealed class ExprArena
     {
         uint slot = HashOf(in At(id)) & mask;
         uint entry;
-        while (((entry = slots[slot]) & mask) != id - origin + 1 && entry != 0)
+        while (((entry = slots[slot]) & mask) != TermNodes.Before(id - origin) + 1 && entry != 0)
             slot = (slot + 1) & mask;
         if (entry == 0) return false;
 
@@ -3730,70 +3278,53 @@ public sealed class ExprArena
 #if DIESIS_V5
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
 #endif
-    private void Append(Node node, uint maxFVar, uint support)
+    private void Append(Node node, uint maxFVar)
     {
 #if DIESIS_V5
         // Nearly every node made while checking goes into a block that exists and needs no
-        // entry in a side array: it holds no free variable and its support is inline. Outside
-        // a bulk load there is no contiguous storage and nothing to pack.
+        // entry in the side array: it holds no free variable. Outside a bulk load there is no
+        // contiguous storage.
         int count = _count;
         int target = count >> _blockShift;
-        Node[][] blocks = _blocks;
-        if (!_bulkLoading && maxFVar == 0 && (support & ~0x7FFu) == 0u
+        TermUnit[][] blocks = _blocks;
+        if (!_bulkLoading && maxFVar == 0
             && (uint)target < (uint)blocks.Length && blocks[target] is { } nodes)
         {
             uint at = (uint)count & _blockMask;
-            nodes[at] = node;
+            TermNodes.At(nodes, at) = node;
             if (_maxFVarBlocks[target] is { } bounds) bounds[at] = 0u;
-            _count = count + 1;
+            _count = count + TermNodes.Step;
             if (_resourceBudget is not null) CheckArenaBudget();
             return;
         }
 
-        AppendSlow(node, maxFVar, support);
+        AppendSlow(node, maxFVar);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private void AppendSlow(Node node, uint maxFVar, uint support)
+    private void AppendSlow(Node node, uint maxFVar)
     {
 #endif
-        // Every node owns a slot in one of the two intern tables, each of which holds fewer than
-        // MaxInternSlots, so _count stays below 2^31 and neither the count nor the doubling of
-        // the block directory can overflow.
+        // No block is made past MostBlocks, so _count stays below 2^31 and neither the count nor
+        // the doubling of the block directory can overflow.
         int block = _count >> _blockShift;
         if (block >= _blocks.Length)
         {
             Array.Resize(ref _blocks, _blocks.Length * 2);
             Array.Resize(ref _maxFVarBlocks, _maxFVarBlocks.Length * 2);
-            Array.Resize(ref _supportBlocks, _supportBlocks.Length * 2);
         }
 
         // Counted: rollback releases blocks past the mark, so a workload that repeatedly crosses
         // a block boundary and rolls back would reallocate a 1.3 MB array each time.
 #if DIESIS_V5
-        int packLag = _blockShift == 18 ? 16 : 1;
         bool inContig = _bulkContiguous is not null && block < _bulkContiguousBlocks;
-        if (inContig)
-        {
-            if (_bulkLoading && block > 0 && (_count & (int)_blockMask) == 0)
-            {
-                if (block >= packLag) PackSupportBlock(block - packLag);
-            }
-        }
-        else if (_blocks[block] is null)
+        if (!inContig && _blocks[block] is null)
 #else
         if (_blocks[block] is null)
 #endif
         {
-#if DIESIS_V5
-            if (_bulkLoading && block > 0)
-            {
-                if (block >= packLag) PackSupportBlock(block - packLag);
-            }
-#else
-            if (_bulkLoading && block > 0) PackSupportBlock(block - 1);
-#endif
-            if (_spareNodes.TryPop(out Node[]? spare))
+            if (block >= MostBlocks) throw NumbersUsedUp();
+            if (_spareNodes.TryPop(out TermUnit[]? spare))
             {
                 _blocks[block] = spare;
                 BlocksReused++;
@@ -3802,9 +3333,9 @@ public sealed class ExprArena
             {
                 BlocksAllocated++;
 #if DIESIS_V5
-                _blocks[block] = LargePages.AllocateUninitialized<Node>(_blockSize);
+                _blocks[block] = LargePages.AllocateUninitialized<TermUnit>(_blockSize + TermNodes.Spill);
 #else
-                _blocks[block] = LargePages.Allocate<Node>(_blockSize);
+                _blocks[block] = LargePages.Allocate<TermUnit>(_blockSize + TermNodes.Spill);
 #endif
             }
         }
@@ -3830,42 +3361,15 @@ public sealed class ExprArena
             _maxFVarBlocks[block] = maxFVars;
         }
 
-        uint[]? supports = _supportBlocks[block];
-        bool needsSupportBlock = (support & ~0x7FFu) != 0u;
-        if (supports is null && needsSupportBlock)
-        {
-            if (_spareSupport.TryPop(out uint[]? spareSupport))
-            {
-                supports = spareSupport;
-#if !DIESIS_V5
-                Array.Clear(supports, 0, (int)((uint)_count & _blockMask));
-#endif
-            }
-            else
-            {
-                supports = new uint[_blockSize];
-            }
-
-            _supportBlocks[block] = supports;
-        }
-
         uint offset = (uint)_count & _blockMask;
 #if DIESIS_V5
-        if (inContig) _bulkContiguous![_count] = node;
-        else _blocks[block][offset] = node;
+        if (inContig) TermNodes.At(_bulkContiguous!, (uint)_count) = node;
+        else TermNodes.At(_blocks[block], offset) = node;
 #else
-        _blocks[block][offset] = node;
+        TermNodes.At(_blocks[block], offset) = node;
 #endif
         if (maxFVars is not null) maxFVars[offset] = maxFVar;
-#if DIESIS_V5
-        if (needsSupportBlock)
-        {
-            supports![offset] = support;
-        }
-#else
-        if (supports is not null) supports[offset] = needsSupportBlock ? support : 0u;
-#endif
-        _count++;
+        _count += TermNodes.Step;
 
         if (_resourceBudget is not null) CheckArenaBudget();
     }
@@ -3877,7 +3381,7 @@ public sealed class ExprArena
         if (--_resourceCheckCountdown <= 0)
         {
             _resourceCheckCountdown = ResourceCheckInterval;
-            _resourceBudget!.Check("arena", _count);
+            _resourceBudget!.Check("arena", Count);
         }
     }
 
@@ -4017,7 +3521,7 @@ public sealed class ExprArena
         if (end > _levelPool.Length) Array.Resize(ref _levelPool, Grown(_levelPool.Length, end));
         if (_levelListsUsed == _levelLists.Length)
             Array.Resize(ref _levelLists, Grown(_levelLists.Length, _levelListsUsed + 1));
-        levels.CopyTo(_levelPool.AsSpan(start));
+        levels.CopyWords(_levelPool.AsSpan(start));
         _levelLists[_levelListsUsed++] = (uint)start | ((ulong)levels.Length << 32);
         _levelPoolUsed = end;
         SyncLowLevelLists();

@@ -13,15 +13,15 @@ namespace Diesis;
 internal sealed partial class ValueChecker
 {
     /// <summary>What the checkers of one file compile from its loaded terms.</summary>
-    private sealed class SharedCode(Node[] terms)
+    private sealed class SharedCode(TermUnit[] terms)
     {
-        private static readonly ConditionalWeakTable<Node[], SharedCode> Files = new();
+        private static readonly ConditionalWeakTable<TermUnit[], SharedCode> Files = new();
 
-        internal static SharedCode For(Node[] terms) => Files.GetValue(terms, static t => new SharedCode(t));
+        internal static SharedCode For(TermUnit[] terms) => Files.GetValue(terms, static t => new SharedCode(t));
 
-        internal Node[] Terms { get; } = terms;
-        internal CodeStore<TeleOp> Plans { get; } = new(terms.Length);
-        internal CodeStore<TelePatNode> Patterns { get; } = new(terms.Length);
+        internal TermUnit[] Terms { get; } = terms;
+        internal CodeStore<TeleOp> Plans { get; } = new(terms.Length / TermNodes.Step);
+        internal CodeStore<TelePatNode> Patterns { get; } = new(terms.Length / TermNodes.Step);
     }
 
     /// <summary>
@@ -167,7 +167,7 @@ internal sealed partial class ValueChecker
     private SharedCode? SharedCodeFor(ExprId expr)
     {
         if (!_a.IsFork) return null;
-        Node[] terms = _a.LoadedNodes;
+        TermUnit[] terms = _a.LoadedNodes;
         if (expr.Value >= (uint)terms.Length) return null;
         if (_sharedCode is not { } shared || !ReferenceEquals(shared.Terms, terms))
             _sharedCode = shared = SharedCode.For(terms);

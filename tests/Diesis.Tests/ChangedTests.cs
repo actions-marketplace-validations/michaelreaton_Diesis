@@ -288,7 +288,7 @@ public abstract class ChangedTestsBase(ValueKernelClassGuard guard) : DualKernel
     {
         string? previous = Environment.GetEnvironmentVariable("DIESIS_VALUE_CHECKER");
         Environment.SetEnvironmentVariable("DIESIS_VALUE_CHECKER", UseValueChecker ? "1" : "0");
-        try { return ChangedRun.Kernel(); }
+        try { return KernelIdentity.WithSettings(); }
         finally { Environment.SetEnvironmentVariable("DIESIS_VALUE_CHECKER", previous); }
     }
 
@@ -767,7 +767,25 @@ public abstract class ChangedTestsBase(ValueKernelClassGuard guard) : DualKernel
         finally { Environment.SetEnvironmentVariable("DIESIS_CLCACHE", previous); }
         // Now the record is of those settings.
         Assert.Contains("another build", Reason(Changed().Report), StringComparison.Ordinal);
-        Assert.Contains(KernelIdentity.Value, ChangedRun.Kernel(), StringComparison.Ordinal);
+        Assert.Contains(KernelIdentity.Value, KernelIdentity.WithSettings(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Two_different_lists_of_settings_never_read_alike()
+    {
+        const string first = "DIESIS_TEST_A", second = "DIESIS_TEST_B";
+        static string With(string? a, string? b)
+        {
+            Environment.SetEnvironmentVariable(first, a);
+            Environment.SetEnvironmentVariable(second, b);
+            return KernelIdentity.WithSettings();
+        }
+        try
+        {
+            string[] kernels = [With(null, null), With("0", null), With("0 DIESIS_TEST_B=0", null), With("0", "0"), With("0 DIESIS_TEST_B=1:0", null), With("", "0"), With(null, "0")];
+            Assert.Equal(kernels.Length, kernels.Distinct().Count());
+        }
+        finally { With(null, null); }
     }
 
     [Theory]

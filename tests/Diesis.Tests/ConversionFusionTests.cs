@@ -303,7 +303,7 @@ public sealed class ConversionFusionTests
         // its arguments. The identity function has no projection arity.
         ExprId innerT = f.Apps(f.C("Inner"), t);
         ExprId x = a.BVar(0);
-        for (uint fresh = 100; ((uint)a.Count & 4095) != (innerOpVal.Value & 4095); fresh++)
+        for (uint fresh = 100; ((uint)a.End & 4095) != (innerOpVal.Value & 4095); fresh++)
             a.BVar(fresh);
         ExprId identity = f.Lam(innerT, x);
         Assert.Equal(innerOpVal.Value & 4095, identity.Value & 4095);
