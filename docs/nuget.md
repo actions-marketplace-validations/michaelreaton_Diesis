@@ -24,10 +24,10 @@ that a file does not choose the rules it is checked by. A file of another versio
 with commands such as `diesis-4.37.1`. All of them can be installed side by side. Lean 4.38.0-rc1 uses `lean4export` format 3.2.0, the
 earlier versions 3.1.0.
 
-**Version 1.7.3 repairs wrong verdicts. Please update.** Every earlier version accepts some invalid files
-that were made by hand. For those that 1.7.2 accepts no proof of `False` is known; versions before 1.7.1
+**Version 1.7.4 repairs wrong verdicts. Please update.** Every earlier version accepts some invalid files
+that were made by hand. For those that 1.7.1 to 1.7.3 accept no proof of `False` is known; versions before 1.7.1
 accept even [proofs of `False`](https://github.com/michaelreaton/Diesis/blob/main/docs/changes.md#changes-in-171).
-See [what was wrong](https://github.com/michaelreaton/Diesis/blob/main/docs/changes.md#changes-in-173).
+See [what was wrong](https://github.com/michaelreaton/Diesis/blob/main/docs/changes.md#changes-in-174).
 
 Version 1.7 checks faster and answers new questions:
 [`--why`](#find-out-which-proof-to-finish-first) shows which unfinished proof to finish first,
@@ -165,8 +165,8 @@ source can make a tactic choose another proof.
 
 ## How fast is it?
 
-**Diesis 1.7.1 placed 2nd of 32** in the
-[25 December 2026 Lean Kernel Arena results](https://github.com/leanprover/lean-kernel-arena/actions/runs/51772789353).
+**Diesis 1.7.4 placed 5th of 32** in the
+[26 December 2026 Lean Kernel Arena results](https://github.com/leanprover/lean-kernel-arena/actions/runs/51921097405).
 It accepted every valid proof and rejected every invalid one. These results
 include startup on Lean 4.38.0-rc1 with eight workers. The Arena runs a native
 build of the same source. These tools run on the .NET runtime, which needs more
@@ -174,16 +174,16 @@ time to start.
 
 | Export | Retired instructions | Virtual CPU time | Wall time | Peak RSS |
 | --- | ---: | ---: | ---: | ---: |
-| Init.Prelude | 120,241,742 | 20 ms | 64 ms | 59.6 MiB |
-| Init | 7,120,664,125 | 1.19 s | 1.22 s | 1.62 GiB |
-| Mathlib | 105,462,211,553 | 17.58 s | 15.02 s | 8.51 GiB |
+| Init.Prelude | 125,019,719 | 21 ms | 114 ms | 60.2 MiB |
+| Init | 7,123,377,456 | 1.19 s | 1.22 s | 1.62 GiB |
+| Mathlib | 105,696,911,817 | 17.62 s | 15.81 s | 8.50 GiB |
 
 The [Arena](https://arena.lean-lang.org/) ranks checkers by correctness
 first, then by Mathlib instructions. It calculates virtual CPU time at
 six billion instructions per second. Wall time measures elapsed time
 on the runner. Results can vary by machine and Lean version.
 
-1.7.1 to 1.7.3 are as fast as 1.7.0. See the
+1.7.1 to 1.7.4 are as fast as 1.7.0. See the
 [1.7.0 performance notes](https://github.com/michaelreaton/Diesis/blob/main/docs/performance.md#diesis-170)
 for local comparisons and the measurement method.
 
