@@ -1722,7 +1722,7 @@ internal sealed partial class ValueChecker
         ulong function = ((ulong)rep << 32) | _generation;
         uint hash = (uint)ShapeHash(ShapeHash(rep ^ (sub << 16), first), second);
         RevLambda[] lambdas = _revLambdas;
-        nint place = (nint)(hash & (uint)(lambdas.Length - 1));
+        nint place = (nint)(hash & _revLambdaMask);
         ref RevLambda slot = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(lambdas), place);
         if (slot.First == first && slot.Function == function && slot.Second == second && slot.Sub == sub)
             return slot.Lambda;

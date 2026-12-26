@@ -467,18 +467,24 @@ internal sealed partial class ValueChecker : ValueStore
 #if DIESIS_V5
         _compact = compact;
         _prefix = LargePages.NewArray<PrefixSlot>(initCap == 65_536 ? PrefixSlots : CompactPrefixSlots);
+        _prefixMask = ValueStore.MaskOf(_prefix);
         // The declarations of a large file need more places than those of a small one, and a
         // session over many of them more still. An index is always masked with the length of its
         // own table, and every entry is compared by its full key.
         bool large = initCap == 65_536 && arena.LoadedCount > TypeChecker.TermsOfLongRounds;
         _cases = new CasesEntry[large ? 65_536 : brief ? 512 : 4_096];
         _defProjs = new DefProjEntry[large ? 32_768 : brief ? 256 : 2_048];
+        _defProjMask = ValueStore.MaskOf(_defProjs);
         _fieldReads = LargePages.NewArray<FieldRead>(large ? 262_144 : brief ? 512 : 4_096);
+        _fieldReadMask = ValueStore.MaskOf(_fieldReads);
         _chainEnds = LargePages.NewArray<ChainEnd>(large ? 32_768 : brief ? 256 : 2_048);
+        _chainEndMask = ValueStore.MaskOf(_chainEnds);
         _revLambdas = LargePages.NewArray<RevLambda>(large ? 65_536 : brief ? 1_024 : 8_192);
+        _revLambdaMask = ValueStore.MaskOf(_revLambdas);
 
         // Most of these are read without a test of the index, so its size is always the mask and one.
         int fewer = brief ? 6 : 0;
+        _mask19 = (1u << (19 - fewer)) - 1;
         _mask18 = (1u << (18 - fewer)) - 1;
         _mask17 = (1u << (17 - fewer)) - 1;
         _mask16 = (1u << (16 - fewer)) - 1;
@@ -493,11 +499,11 @@ internal sealed partial class ValueChecker : ValueStore
         _facts = LargePages.NewArray<GroupFact>((int)_mask16 + 1);
         _wide1Slots = LargePages.NewArray<Wide1Slot>((int)SmallTableMask + 1);
         _shapeChecks = LargePages.NewArray<ShapeCheck>((int)SmallTableMask + 1);
+        _checkOnly = LargePages.NewArray<CheckOnlySlot>((int)_mask17 + 1);
+        _headResults = LargePages.NewArray<HeadResult>((int)_mask16 + 1);
+        _links = LargePages.NewArray<CallLink>((int)_mask19 + 1);
+        _checkedLists = LargePages.NewArray<CheckedList>((int)_mask16 + 1);
         // Whoever reads these masks the index with their length.
-        _checkOnly = LargePages.NewArray<CheckOnlySlot>(1 << (17 - fewer));
-        _headResults = LargePages.NewArray<HeadResult>(1 << (16 - fewer));
-        _links = LargePages.NewArray<CallLink>(1 << (19 - fewer));
-        _checkedLists = LargePages.NewArray<CheckedList>(1 << (16 - fewer));
         _calls = LargePages.NewArray<CallCode>(1 << (17 - fewer));
         _planMemo = LargePages.NewArray<PlanMemo>(1 << (15 - fewer));
         _patternMemo = LargePages.NewArray<PlanMemo>(1 << (13 - fewer));
@@ -526,7 +532,10 @@ internal sealed partial class ValueChecker : ValueStore
     // long check. Tables of one size share one, so that code which looks up a term in two of them
     // computes the place once. A table of another size only forgets sooner: every entry is
     // compared by its whole key.
-    private readonly uint _mask18, _mask17, _mask16, _mask15;
+    private readonly uint _mask19, _mask18, _mask17, _mask16, _mask15;
+
+    // The masks of tables with other sizes. None of these arrays is ever replaced.
+    private readonly uint _prefixMask, _defProjMask, _fieldReadMask, _chainEndMask, _revLambdaMask;
 
     // A worker of a long round compiles more than the tables of a short one hold, and each step on
     // the way there would leave an array behind. All of these still grow when they are full.
@@ -672,8 +681,8 @@ internal sealed partial class ValueChecker : ValueStore
     private uint OpenPrefix(uint env, ExprId domain, bool share, out LevelId level)
     {
         PrefixSlot[] slots = _prefix;
-        uint at = ValueStore.StartHash(domain.Value, env) & (uint)(slots.Length - 1);
-        ref PrefixSlot slot = ref slots[at];
+        uint at = ValueStore.StartHash(domain.Value, env) & _prefixMask;
+        ref PrefixSlot slot = ref Table.At(slots, (nint)at);
         if (share && slot.Domain == domain.Value && slot.Parent == env && slot.Epoch == _prefixEpoch
             && (slot.Parameters == 0 || slot.Parameters == _currentUParamSetId
                 || UParamSetIsSubset(slot.Parameters, _currentUParamSetId)))

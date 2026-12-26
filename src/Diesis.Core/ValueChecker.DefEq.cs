@@ -1901,7 +1901,7 @@ internal sealed partial class ValueChecker
     [MethodImpl(NativeCode.Inline)]
     private bool TryChainEnd(uint source, NameId structure, uint field, int rest, out uint end)
     {
-        ref ChainEnd slot = ref Table.AtField(in _chainEnds, (nint)(BitOperations.Crc32C(source, field) & (uint)(_chainEnds.Length - 1)));
+        ref ChainEnd slot = ref Table.AtField(in _chainEnds, (nint)(BitOperations.Crc32C(source, field) & _chainEndMask));
         if (slot.Source == source && slot.Field == field && slot.Generation == _generation && slot.Structure == structure)
         {
             end = slot.Value;

@@ -104,8 +104,7 @@ public sealed class Round39Slot315Tests
         ValueChecker checker = Checker(w);
         foreach (string name in new[] { "_cases", "_defProjs", "_fieldReads", "_chainEnds", "_revLambdas" })
         {
-            FieldInfo field = typeof(ValueChecker).GetField(name, Hidden)!;
-            field.SetValue(checker, Array.CreateInstance(field.FieldType.GetElementType()!, 1));
+            TableMaskTests.Replace(checker, name, 1);
         }
     }
 
@@ -337,7 +336,7 @@ public sealed class Round39Slot315Tests
         Method<Action>("SyncShapeLoaded")();
         Field("_shapeNumbers").SetValue(checker, numbers);
         Type entry = Field("_revLambdas").FieldType.GetElementType()!;
-        if (places != 0) Field("_revLambdas").SetValue(checker, Array.CreateInstance(entry, places));
+        if (places != 0) TableMaskTests.Replace(checker, "_revLambdas", places);
         var ask = Method<Function>("EvalRevLambda");
         var make = Method<Function>("EvalRevLambdaSlow");
         var random = new Random(315);

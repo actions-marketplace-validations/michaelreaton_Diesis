@@ -1698,7 +1698,7 @@ internal sealed partial class ValueChecker
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private ref FieldRead FieldReadAt(uint target, uint field)
-        => ref Table.AtField(in _fieldReads, (nint)(BitOperations.Crc32C(target, field) & (uint)(_fieldReads.Length - 1)));
+        => ref Table.AtField(in _fieldReads, (nint)(BitOperations.Crc32C(target, field) & _fieldReadMask));
 
     // Only a finished read comes here, and none that met an absent constant.
     [MethodImpl(NativeCode.Inline)]

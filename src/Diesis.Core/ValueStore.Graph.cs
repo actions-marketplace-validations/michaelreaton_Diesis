@@ -72,7 +72,7 @@ internal partial class ValueStore
     internal ref ExactClosure ExactClosureSlot(ExprId expr, uint env)
     {
         ExactClosure[] slots = _exactClosures;
-        return ref Table.AtDoubled(slots, ExactClosureHashDoubled(expr.Value, env) & (uint)(slots.Length * 2 - 2));
+        return ref Table.AtDoubled(slots, ExactClosureHashDoubled(expr.Value, env) & _exactMask);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -280,7 +280,7 @@ internal partial class ValueStore
         ref uint staged = ref Table.AtField(in _captures, (nint)_captureCount + 1);
         uint hash = WordsHash(unchecked(expr * 0x9E3779B1u), ref staged, ref end);
         int count = (int)(Unsafe.ByteOffset(ref staged, ref end) >>> 2);
-        ref int bucket = ref Table.AtField(in _graphIndex, (nint)(hash & (uint)(_graphIndex.Length - 1)));
+        ref int bucket = ref Table.AtField(in _graphIndex, (nint)(hash & _graphMask));
         int id = bucket;
         if (id != 0)
         {
@@ -309,7 +309,7 @@ internal partial class ValueStore
                 && SameBlocks(ref Table.AtField(in _captures, (nint)(n.Env & ~CaptureTag) + 1),
                     ref staged, count)) return id;
         }
-        return create ? AddCaptured(expr, hash, count, ref Table.AtField(in _graphIndex, (nint)(hash & (uint)(_graphIndex.Length - 1)))) : 0;
+        return create ? AddCaptured(expr, hash, count, ref Table.AtField(in _graphIndex, (nint)(hash & _graphMask))) : 0;
     }
 
     // The same after the view of the environment was built.
@@ -649,10 +649,10 @@ internal partial class ValueStore
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal int FindClosure(ExprId expr, uint env, uint sub, out uint bucket)
     {
-        uint mask = (uint)_graphIndex.Length - 1;
 #if DIESIS_V5
-        bucket = ClosureHash(expr.Value, env, sub) & mask;
+        bucket = ClosureHash(expr.Value, env, sub) & _graphMask;
 #else
+        uint mask = (uint)_graphIndex.Length - 1;
         bucket = OpenExact(expr.Value, env, sub) & mask;
 #endif
 #if DIESIS_V4
@@ -704,7 +704,7 @@ internal partial class ValueStore
     internal ref int RecentClosure(ExprId expr, uint sub)
     {
         int[] recent = _recentClosure;
-        return ref Table.At(recent, (nint)(RecentPlace(expr.Value, sub) & (uint)(recent.Length - 1)));
+        return ref Table.At(recent, (nint)(RecentPlace(expr.Value, sub) & _recentMask));
     }
 #else
     internal int RecentClosure(ExprId expr, uint sub)
@@ -716,7 +716,7 @@ internal partial class ValueStore
     internal int FindOrAddClosureNoRecent(ExprId expr, uint env, uint sub)
     {
         int[] index = _graphIndex;
-        uint bucket = ClosureHash(expr.Value, env, sub) & (uint)(index.Length - 1);
+        uint bucket = ClosureHash(expr.Value, env, sub) & _graphMask;
         ref int idxSlot = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(index), (nint)bucket);
         int head = idxSlot;
         ClosureUnit[] graph = ClosureUnits;
@@ -756,7 +756,7 @@ internal partial class ValueStore
     internal int FindOrAddClosure(ExprId expr, uint env, uint sub, ref int recent)
     {
         int[] index = _graphIndex;
-        uint bucket = ClosureHash(expr.Value, env, sub) & (uint)(index.Length - 1);
+        uint bucket = ClosureHash(expr.Value, env, sub) & _graphMask;
         ref int idxSlot = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(index), (nint)bucket);
         int head = idxSlot;
         ClosureUnit[] graph = ClosureUnits;
@@ -889,6 +889,7 @@ internal partial class ValueStore
 #endif
         _graphIndex = next;
 #if DIESIS_V5
+        SetMasks();
         uint bucket = StoredHash(expr.Value, env, sub) & mask;
 #else
         uint bucket = OpenExact(expr.Value, env, sub) & mask;
@@ -1004,7 +1005,7 @@ internal partial class ValueStore
     {
         uint epoch = _epoch;
         Key2ValSlot[] slots = _pushSlots;
-        uint mask = (uint)slots.Length * 2 - 2;
+        uint mask = _pushMask;
         uint bucket = Hash2(parent, value) & mask;    // twice the place
         while (true)
         {
@@ -1079,6 +1080,7 @@ internal partial class ValueStore
         }
         _retired.Add(old);
         _pushSlots = next;
+        SetMasks();
     }
 #else
         uint mask = (uint)_pushIndex.Length - 1;

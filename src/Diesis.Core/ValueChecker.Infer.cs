@@ -289,7 +289,7 @@ internal sealed partial class ValueChecker
     private ref CheckOnlySlot CheckOnly(ExprId expr)
     {
         CheckOnlySlot[] slots = _checkOnly;
-        return ref Table.At(slots, (nint)(expr.Value & (uint)(slots.Length - 1)));
+        return ref Table.At(slots, (nint)(expr.Value & _mask17));
     }
 
     private bool CanStageCheck
@@ -351,7 +351,7 @@ internal sealed partial class ValueChecker
                         if (!IsLevelDeclared(new LevelId((int)node.A), ref visits, 0)) return false;
                         break;
                     case ExprKind.Const:
-                        ref readonly CheckedList known = ref _checkedLists[node.B & (uint)(_checkedLists.Length - 1)];
+                        ref readonly CheckedList known = ref Table.AtField(in _checkedLists, (nint)(node.B & _mask16));
                         if (known.List == node.B && known.Generation == _generation && (known.Parameters == _currentUParamSetId
                             || (known.Proven & (UParamOverflowBit | ~_uparamMasks[_currentUParamSetId])) == 0)) break;
                         foreach (LevelId level in _a.LevelList((int)node.B))
@@ -1647,7 +1647,7 @@ internal sealed partial class ValueChecker
     private uint ResultOfHead(uint head, uint level, uint sub, ExprId constant)
     {
         HeadResult[] results = _headResults;
-        ref HeadResult slot = ref Table.At(results, (nint)(head & (uint)(results.Length - 1)));
+        ref HeadResult slot = ref Table.At(results, (nint)(head & _mask16));
         return slot.Key == ((ulong)head << 32 | _mainGeneration) ? slot.Value : MakeResultOfHead(head, level, sub, constant, ref slot);
     }
 

@@ -579,7 +579,7 @@ public sealed class Round31ShapeTableTests
         foreach (int length in (int[])[1, 2, 3, 7, 8, 9, 10, 15, 16, 17, 23, 24, 25, 31, 32, 33, 48, 63, 64])
         {
             var store = new ValueStore();
-            index.SetValue(store, new int[1]);
+            TableMaskTests.Replace(store, "_graphIndex", 1);
             var ids = new HashSet<int>();
             ulong support = length == 64 ? ulong.MaxValue : (1UL << length) - 1;
             var values = new uint[length];

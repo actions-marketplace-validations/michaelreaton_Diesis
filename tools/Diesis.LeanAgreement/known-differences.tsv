@@ -12,7 +12,9 @@ refuses what Lean accepts: [other] MalformedRecord: the record states N nested o
 refuses what Lean accepts: [other] MalformedRecord: the members of a family disagree about the number of param	numParams	on purpose: Lean up to 4.37 does not compare this number
 refuses what Lean accepts: REJECTED  the export is not well formed: IndexOutOfRange	numIndices	on purpose: a count from 2^31 on is not read
 refuses what Lean accepts: REJECTED  the export is not well formed: IndexOutOfRange	numNested	on purpose: a count from 2^31 on is not read
+refuses what Lean accepts: REJECTED  the export is not well formed: IndexOutOfRange	numFields	on purpose: a count from 2^31 on is not read
 refuses what Lean accepts: REJECTED  the export is not well formed: IndexOutOfRange	numParams	on purpose: a count from 2^31 on is not read
 refuses what Lean accepts: REJECTED  the export is not well formed: MalformedJson at line N: Invalid UTF-N or unpaired surrogate	\ud83d	stricter than Lean up to 4.37: half a surrogate pair is no text
 gives no answer: first     REJECTED  the export is not well formed	text, meta	on purpose: only the first kernel reads all of the first line; Lean up to 4.37 and the second kernel do not
 refuses what Lean accepts: [other] MalformedRecord: the members of a family disagree about their universe param	levelParams	on purpose: Lean up to 4.37 does not compare these lists
+gives no answer: first     REJECTED  the export is not well formed: MalformedJson at line N: Invalid UTF-N or unpaired surrogat	\ud83d	stricter than Lean up to 4.37: half a surrogate pair is no text

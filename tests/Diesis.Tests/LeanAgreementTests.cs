@@ -106,6 +106,8 @@ public sealed class LeanAgreementTests : IDisposable
         Assert.Equal(Reason, Comparison.Reason($"Reading a.ndjson ...\nFIRST     {Reason} (a second kernel looks at it now, at most 10 s)\n{Reason}\n"));
         Assert.Equal("!! FIRST FAILURE: T index=3/8 [other] a message",
             Comparison.Reason("FIRST     REJECTED (a second kernel looks at it now, at most 10 s)\n  !! FIRST FAILURE: T index=3/8 [other] a message\nVERDICT   rejected\n"));
+        Assert.Equal("the two kernels of Diesis do not agree, second: a numeral, but 'Nat' is odd",
+            Comparison.Reason("SECOND    the two kernels of Diesis do not agree:\n  first     accepted: every declaration was checked\n  second    rejected: A.b_1: a numeral, but 'Nat' is odd\nVERDICT   declined: the two kernels of Diesis do not agree\n"));
     }
 
     /// <summary>A program that gives no answer never disagrees, so the search must not begin with one.</summary>

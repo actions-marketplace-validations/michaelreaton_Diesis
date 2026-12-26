@@ -41,7 +41,8 @@ internal partial class ValueStore
 {
     internal static bool ArraysStartAsExpected()
         => ArrayStarts.Is<Key2ValSlot>() && ArrayStarts.Is<MonoSlot>()
-            && ArrayStarts.Is<ConversionEntry>() && ArrayStarts.Is<CheckedExprSlot>() && ArrayStarts.Is<LevelSubNode>();
+            && ArrayStarts.Is<ConversionEntry>() && ArrayStarts.Is<CheckedExprSlot>() && ArrayStarts.Is<LevelSubNode>()
+            && ArrayStarts.Is<TripleKeySlot>();
 }
 
 internal sealed partial class ValueChecker
@@ -54,7 +55,7 @@ internal sealed partial class ValueChecker
             && ArrayStarts.Is<Wide1Slot>() && ArrayStarts.Is<SubstitutedApp>() && ArrayStarts.Is<ApplicationCode>()
             && ArrayStarts.Is<ClosedPrefixSlot>() && ArrayStarts.Is<ChainEnd>() && ArrayStarts.Is<GroupFact>()
             && ArrayStarts.Is<ShiftedSlot>() && ArrayStarts.Is<ShapeCheck>() && ArrayStarts.Is<FieldRead>()
-            && ArrayStarts.Is<(ExprId, ExprId)>();
+            && ArrayStarts.Is<DefProjEntry>() && ArrayStarts.Is<CheckedList>() && ArrayStarts.Is<(ExprId, ExprId)>();
 }
 
 public sealed partial class LevelArena

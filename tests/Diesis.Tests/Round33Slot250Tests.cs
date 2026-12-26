@@ -43,8 +43,7 @@ public sealed class Round33Slot250Tests
         // Every binder competes for the same few entries.
         private void Shrink(int slots)
         {
-            FieldInfo table = typeof(ValueChecker).GetField("_prefix", BindingFlags.Instance | BindingFlags.NonPublic)!;
-            table.SetValue(Tc.ValueCheckerForTesting!, Array.CreateInstance(table.FieldType.GetElementType()!, slots));
+            TableMaskTests.Replace(Tc.ValueCheckerForTesting!, "_prefix", slots);
         }
 #endif
 

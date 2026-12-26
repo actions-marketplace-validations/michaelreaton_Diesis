@@ -269,6 +269,22 @@ internal partial class ValueStore
         (RefLiterals, other.RefLiterals) = (other.RefLiterals, RefLiterals);
         (_refLitIntern, other._refLitIntern) = (other._refLitIntern, _refLitIntern);
         (_epoch, other._epoch) = (other._epoch, _epoch);
+#if DIESIS_V5
+        (_valueMask, other._valueMask) = (other._valueMask, _valueMask);
+        (_graphMask, other._graphMask) = (other._graphMask, _graphMask);
+        (_frameMask, other._frameMask) = (other._frameMask, _frameMask);
+        (_monoMask, other._monoMask) = (other._monoMask, _monoMask);
+        (_sortMask, other._sortMask) = (other._sortMask, _sortMask);
+        (_lambdaMask, other._lambdaMask) = (other._lambdaMask, _lambdaMask);
+        (_recentMask, other._recentMask) = (other._recentMask, _recentMask);
+        (_openMask, other._openMask) = (other._openMask, _openMask);
+        (_polyMask, other._polyMask) = (other._polyMask, _polyMask);
+        (_localMask, other._localMask) = (other._localMask, _localMask);
+        (_closedMask, other._closedMask) = (other._closedMask, _closedMask);
+        (_exactMask, other._exactMask) = (other._exactMask, _exactMask);
+        (_pushMask, other._pushMask) = (other._pushMask, _pushMask);
+        (_trimMask, other._trimMask) = (other._trimMask, _trimMask);
+#endif
         (_levelEpoch, other._levelEpoch) = (other._levelEpoch, _levelEpoch);
         (_levelsKept, other._levelsKept) = (other._levelsKept, _levelsKept);
         (_declEpoch, other._declEpoch) = (other._declEpoch, _declEpoch);
@@ -431,7 +447,7 @@ internal partial class ValueStore
     private uint InferOnlyOpenMask;
     private uint InferOnlyOpenSupMask;
     private uint LamCheckMask;
-    private uint DefEqPosMask;
+    private uint DefEqPosMask;    // doubled, for Table.AtDoubled
 #if !DIESIS_V3
     private uint DefEqNegMask;
 #endif
@@ -442,8 +458,40 @@ internal partial class ValueStore
     private uint RecRuleMask;
     private uint LevelSubstMask;
     private uint LevelListSubstMask;    // doubled, for Table.AtDoubled
-    private uint EvalConstMask;
+    private uint EvalConstMask;    // doubled, for Table.AtDoubled
     private uint IdentLevelListMask;
+#if DIESIS_V5
+    // The masks of tables that grow or are cut back. Most questions end at the first place they look
+    // at, and need nothing else of the array than its mask: read from here it takes neither the
+    // length nor the header of the table. SetMasks follows every assignment of one of the arrays.
+    private uint _valueMask, _graphMask, _frameMask, _monoMask, _sortMask, _lambdaMask, _recentMask, _openMask;
+    private uint _polyMask, _localMask, _closedMask, _exactMask, _pushMask, _trimMask;    // doubled, for Table.AtDoubled
+
+    // The mask of a table whose length is a power of two. Another length has none.
+    internal static uint MaskOf<T>(T[] table)
+        => BitOperations.IsPow2(table.Length) ? (uint)table.Length - 1
+            : throw new InvalidOperationException($"A table of {table.Length} places has no mask.");
+
+    // No code between an assignment and this one asks a table: a mask always belongs to the array
+    // that lies beside it, and an index under the mask lies in that array.
+    private void SetMasks()
+    {
+        _valueMask = MaskOf(_valSlots);
+        _graphMask = MaskOf(_graphIndex);
+        _frameMask = MaskOf(_envFrameSlots);
+        _monoMask = MaskOf(_constMonoSlots);
+        _sortMask = MaskOf(_sortSlots);
+        _lambdaMask = MaskOf(_lambdaSlots);
+        _recentMask = MaskOf(_recentClosure);
+        _openMask = MaskOf(_checkedOpenBits);
+        _polyMask = MaskOf(_constPolySlots) * 2;
+        _localMask = MaskOf(_canonLocalSlots) * 2;
+        _closedMask = MaskOf(_evalClosedSlots) * 2;
+        _exactMask = MaskOf(_exactClosures) * 2;
+        _pushMask = MaskOf(_pushSlots) * 2;
+        _trimMask = MaskOf(_trimSlots) * 2;
+    }
+#endif
 #if !DIESIS_V5
     private uint EnvPushMask;
 #endif
@@ -742,6 +790,10 @@ internal partial class ValueStore
         while (NextValue >= _growValuesAt) GrowValTable();
     }
 
+    // Read again for each place, so that the first one, where most searches end, keeps no register for it.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private nuint NextValuePlace(nuint place) => (place + 1) & System.Threading.Volatile.Read(ref _valueMask);
+
     private struct Key1EpochSlot
     {
         public uint Epoch;
@@ -982,9 +1034,9 @@ internal partial class ValueStore
 #if DIESIS_V5
         // Longer sessions reuse conversions across declarations. Scratch
         // stores still use their original cache shift.
-        DefEqPosMask = (1u << (s == 0 ? 20 : 15 - s)) - 1;
+        DefEqPosMask = ((1u << (s == 0 ? 20 : 15 - s)) - 1) * 2;
 #else
-        DefEqPosMask = (1u << (15 - sharedShift)) - 1;
+        DefEqPosMask = ((1u << (15 - sharedShift)) - 1) * 2;
 #endif
 #if !DIESIS_V3
         DefEqNegMask = (1u << (13 - s)) - 1;
@@ -997,7 +1049,7 @@ internal partial class ValueStore
         RecRuleMask = (1u << (10 - s)) - 1;
         LevelSubstMask = (1u << (s == 0 ? 17 : 12 - sharedShift)) - 1;
         LevelListSubstMask = ((1u << (s == 0 ? 20 : 12 - sharedShift)) - 1) * 2;
-        EvalConstMask = (1u << (s == 0 ? 20 : 12 - sharedShift)) - 1;
+        EvalConstMask = ((1u << (s == 0 ? 20 : 12 - sharedShift)) - 1) * 2;
         IdentLevelListMask = (1u << (s == 0 ? 18 : 12 - sharedShift)) - 1;
 #else
         ConstCacheMask = ((1u << (13 - sharedShift)) - 1) * 2;
@@ -1005,7 +1057,7 @@ internal partial class ValueStore
         RecRuleMask = (1u << (10 - s)) - 1;
         LevelSubstMask = (1u << (12 - sharedShift)) - 1;
         LevelListSubstMask = ((1u << (12 - sharedShift)) - 1) * 2;
-        EvalConstMask = (1u << (12 - sharedShift)) - 1;
+        EvalConstMask = ((1u << (12 - sharedShift)) - 1) * 2;
         IdentLevelListMask = (1u << (12 - sharedShift)) - 1;
 #endif
 
@@ -1024,7 +1076,7 @@ internal partial class ValueStore
         EnvPushMask = (1u << (14 - s)) - 1;
         _envPushSlots = new Key2ValSlot[(int)EnvPushMask + 1];
 #endif
-        _evalConstSlots = LargePages.NewArray<Key2ValSlot>((int)EvalConstMask + 1);
+        _evalConstSlots = LargePages.NewArray<Key2ValSlot>((int)(EvalConstMask / 2) + 1);
         _identLevelListSlots = LargePages.NewArray<MonoSlot>((int)IdentLevelListMask + 1);
         _lvlSubstSlots = LargePages.NewArray<Key2ValSlot>((int)LevelSubstMask + 1);
         _lvlListSubstSlots = LargePages.NewArray<Key2ValSlot>((int)(LevelListSubstMask / 2) + 1);
@@ -1053,9 +1105,9 @@ internal partial class ValueStore
         _inferOnlyOpenSupSlots = new InferOnlyOpenSlot[(int)InferOnlyOpenSupMask + 1];
         _lamCheckSlots = new LamCheckSlot[(int)LamCheckMask + 1];
 #if DIESIS_V3
-        _conversions = LargePages.NewArray<ConversionEntry>((int)DefEqPosMask + 1);
+        _conversions = LargePages.NewArray<ConversionEntry>((int)(DefEqPosMask / 2) + 1);
 #else
-        _defEqPosSlots = new PairSlot[(int)DefEqPosMask + 1];
+        _defEqPosSlots = new PairSlot[(int)(DefEqPosMask / 2) + 1];
         _defEqNegSlots = new NegativePairSlot[(int)DefEqNegMask + 1];
 #endif
         _argFailSlots = LargePages.NewArray<PairSlot>((int)ArgFailMask + 1);
@@ -1140,6 +1192,9 @@ internal partial class ValueStore
 
 #if DIESIS_GRAPH
         _recentClosure = LargePages.NewArray<int>(s == 0 ? 262_144 : 65_536);
+#endif
+#if DIESIS_V5
+        SetMasks();
 #endif
         InitSentinels();
     }
@@ -1399,6 +1454,9 @@ internal partial class ValueStore
         if (_evalOpenExactSlots.Length > tableTrim) { releasedBytes += (long)_evalOpenExactSlots.Length * 20; _evalOpenExactSlots = new TripleKeySlot[2_048]; }
         if (_inferCheckOpenExactSlots.Length > tableTrim) { releasedBytes += (long)_inferCheckOpenExactSlots.Length * 28; _inferCheckOpenExactSlots = new InferCheckOpenSlot[2_048]; }
 
+#if DIESIS_V5
+        SetMasks();
+#endif
         if (releasedBytes > 0)
         {
             GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
@@ -1747,7 +1805,7 @@ internal partial class ValueStore
     {
         // Use the actual level id after substitution, never level equivalence.
         uint key = (uint)level.Value;
-        ref MonoSlot slot = ref _sortSlots[key & (uint)(_sortSlots.Length - 1)];
+        ref MonoSlot slot = ref Table.AtField(in _sortSlots, (nint)(key & _sortMask));
         if (slot.Epoch == _epoch && slot.Key == key) return slot.ValId;
         return InternSort(key, ref slot);
     }
@@ -1766,7 +1824,7 @@ internal partial class ValueStore
     public bool TryGetSort(LevelId level, out uint value)
     {
         uint key = (uint)level.Value;
-        ref MonoSlot slot = ref _sortSlots[key & (uint)(_sortSlots.Length - 1)];
+        ref MonoSlot slot = ref Table.AtField(in _sortSlots, (nint)(key & _sortMask));
         value = slot.ValId;
         return slot.Epoch == _epoch && slot.Key == key;
     }
@@ -1855,7 +1913,7 @@ internal partial class ValueStore
 #if DIESIS_V5
         hash = KindHash(ValKind.Lam, hash);
         ValueSlot[] slots = _valSlots;
-        uint slot = hash & ((uint)slots.Length - 1);
+        uint slot = hash & _valueMask;
         ref ValueSlot first = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(slots), (nuint)slot);
         if (first.Hash == hash)
         {
@@ -1976,7 +2034,7 @@ internal partial class ValueStore
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal uint RecentLambda(ExprId expr, uint sub, uint env, uint mask)
     {
-        ref readonly TripleKeySlot slot = ref _lambdaSlots[(expr.Value + sub) & (uint)(_lambdaSlots.Length - 1)];
+        ref readonly TripleKeySlot slot = ref Table.AtField(in _lambdaSlots, (nint)((expr.Value + sub) & _lambdaMask));
         return slot.Epoch == _epoch && slot.ExprId == expr.Value && slot.SubId == sub
             && (mask == 0 || EnvsAgreeOnSupport(env, slot.EnvId, mask)) ? slot.Val : 0;
     }
@@ -1985,14 +2043,14 @@ internal partial class ValueStore
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal uint RecentLambda(ExprId expr, uint sub, uint env)
     {
-        ref readonly TripleKeySlot slot = ref _lambdaSlots[(expr.Value + sub) & (uint)(_lambdaSlots.Length - 1)];
+        ref readonly TripleKeySlot slot = ref Table.AtField(in _lambdaSlots, (nint)((expr.Value + sub) & _lambdaMask));
         return slot.Epoch == _epoch && slot.ExprId == expr.Value && slot.SubId == sub && slot.EnvId == env ? slot.Val : 0;
     }
 
     [MethodImpl(NativeCode.Inline)]
     internal uint RememberLambda(ExprId expr, uint sub, uint env, uint value)
     {
-        _lambdaSlots[(expr.Value + sub) & (uint)(_lambdaSlots.Length - 1)] = new TripleKeySlot
+        Table.AtField(in _lambdaSlots, (nint)((expr.Value + sub) & _lambdaMask)) = new TripleKeySlot
         {
             Epoch = _epoch, ExprId = expr.Value, SubId = sub, EnvId = env, Val = value,
         };
@@ -2031,7 +2089,7 @@ internal partial class ValueStore
         uint keyA = (uint)name.Value;
         uint epoch = _epoch;
         Key2ValSlot[] slots = _constPolySlots;
-        uint slot = Hash2(keyA, valLevelListId) & ((uint)slots.Length * 2 - 2);
+        uint slot = Hash2(keyA, valLevelListId) & _polyMask;
         ref Key2ValSlot first = ref Table.AtDoubled(slots, slot);
         if (first.Epoch == epoch)
         {
@@ -2046,7 +2104,7 @@ internal partial class ValueStore
     internal ref readonly Key2ValSlot ConstPolyAt(uint name, uint levels)
     {
         Key2ValSlot[] slots = _constPolySlots;
-        return ref Table.AtDoubled(slots, Hash2(name, levels) & ((uint)slots.Length * 2 - 2));
+        return ref Table.AtDoubled(slots, Hash2(name, levels) & _polyMask);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -2142,6 +2200,7 @@ internal partial class ValueStore
         }
         _retired.Add(old);
         _constPolySlots = next;
+        SetMasks();
     }
 #else
         return InternSimple(ValKind.NeuConst, isOpen: false, (uint)name.Value, valLevelListId, 0, 0);
@@ -2155,7 +2214,7 @@ internal partial class ValueStore
         uint key = (uint)name.Value;
         uint epoch = _epoch;
         Key1EpochSlot[] slots = _constMonoSlots;
-        uint slot = (key ^ (key >> 11)) & ((uint)slots.Length - 1);
+        uint slot = (key ^ (key >> 11)) & _monoMask;
         ref Key1EpochSlot first = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(slots), (nuint)slot);
         if (first.Epoch == epoch && first.Key == key) return first.Id;
         return InternConstMonoSlow(key, slot);
@@ -2210,6 +2269,7 @@ internal partial class ValueStore
         }
         _retired.Add(old);
         _constMonoSlots = next;
+        SetMasks();
     }
 #else
         => InternSimple(ValKind.NeuConst, isOpen: false, (uint)name.Value, EmptyLevelList, 0, 0);
@@ -2228,7 +2288,7 @@ internal partial class ValueStore
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool TryGetEvalConst(ExprId expr, uint subId, out uint value)
     {
-        ref readonly Key2ValSlot slot = ref Table.AtField(in _evalConstSlots, (nint)(EvalConstPlace(expr.Value, subId) & EvalConstMask));
+        ref readonly Key2ValSlot slot = ref Table.AtDoubledField(in _evalConstSlots, EvalConstPlace(expr.Value, subId) & EvalConstMask);
         value = slot.Val;
         return slot.Epoch == _epoch && slot.KeyA == expr.Value && slot.KeyB == subId;
     }
@@ -2236,7 +2296,7 @@ internal partial class ValueStore
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public uint PutEvalConst(ExprId expr, uint subId, uint value)
     {
-        Table.AtField(in _evalConstSlots, (nint)(EvalConstPlace(expr.Value, subId) & EvalConstMask)) = new Key2ValSlot
+        Table.AtDoubledField(in _evalConstSlots, EvalConstPlace(expr.Value, subId) & EvalConstMask) = new Key2ValSlot
         {
             Epoch = _epoch, KeyA = expr.Value, KeyB = subId, Val = value,
         };
@@ -2309,8 +2369,7 @@ internal partial class ValueStore
         if (i < count) hash = BitOperations.Crc32C(hash, Unsafe.Add(ref row, i));
         hash = (BitOperations.Crc32C(hash, arg0) & HashBits) | SpineTag((int)count + 1);
         ValueSlot[] slots = _valSlots;
-        nuint mask = (uint)slots.Length - 1;
-        nuint slot = hash & mask;
+        nuint slot = hash & _valueMask;
         while (true)
         {
             ref ValueSlot entry = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(slots), slot);
@@ -2326,7 +2385,7 @@ internal partial class ValueStore
                 }
             }
             else if (entry.Id == 0) break;
-            slot = (slot + 1) & mask;
+            slot = NextValuePlace(slot);
         }
         int id = NextValue;
         nint start = SpinePoolCount;
@@ -2532,8 +2591,7 @@ internal partial class ValueStore
 #endif
 #if DIESIS_V5
         ValueSlot[] slots = _valSlots;
-        nuint mask = (uint)slots.Length - 1;
-        nuint slot = hash & mask;
+        nuint slot = hash & _valueMask;
         while (true)
         {
             ref ValueSlot entry = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(slots), slot);
@@ -2545,7 +2603,7 @@ internal partial class ValueStore
                     return entry.Id;
             }
             else if (entry.Id == 0) break;
-            slot = (slot + 1) & mask;
+            slot = NextValuePlace(slot);
         }
         int id = NextValue;
         int start = SpinePoolCount;
@@ -2636,8 +2694,7 @@ internal partial class ValueStore
         key.Add(arg1);
         uint hash = key.Finish();
         ValueSlot[] slots = _valSlots;
-        nuint mask = (uint)slots.Length - 1;
-        nuint slot = hash & mask;
+        nuint slot = hash & _valueMask;
         while (true)
         {
             ref ValueSlot entry = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(slots), slot);
@@ -2652,7 +2709,7 @@ internal partial class ValueStore
                 }
             }
             else if (entry.Id == 0) break;
-            slot = (slot + 1) & mask;
+            slot = NextValuePlace(slot);
         }
         int id = NextValue;
         int start = SpinePoolCount;
@@ -2790,8 +2847,7 @@ internal partial class ValueStore
         key.Add(arg2);
         uint hash = key.Finish();
         ValueSlot[] slots = _valSlots;
-        nuint mask = (uint)slots.Length - 1;
-        nuint slot = hash & mask;
+        nuint slot = hash & _valueMask;
         while (true)
         {
             ref ValueSlot entry = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(slots), slot);
@@ -2806,7 +2862,7 @@ internal partial class ValueStore
                 }
             }
             else if (entry.Id == 0) break;
-            slot = (slot + 1) & mask;
+            slot = NextValuePlace(slot);
         }
         int id = NextValue;
         int start = SpinePoolCount;
@@ -2854,8 +2910,7 @@ internal partial class ValueStore
         key.Add(arg3);
         uint hash = key.Finish();
         ValueSlot[] slots = _valSlots;
-        nuint mask = (uint)slots.Length - 1;
-        nuint slot = hash & mask;
+        nuint slot = hash & _valueMask;
         while (true)
         {
             ref ValueSlot entry = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(slots), slot);
@@ -2871,7 +2926,7 @@ internal partial class ValueStore
                 }
             }
             else if (entry.Id == 0) break;
-            slot = (slot + 1) & mask;
+            slot = NextValuePlace(slot);
         }
         int id = NextValue;
         int start = SpinePoolCount;
@@ -2922,8 +2977,7 @@ internal partial class ValueStore
         key.Add(arg4);
         uint hash = key.Finish();
         ValueSlot[] slots = _valSlots;
-        nuint mask = (uint)slots.Length - 1;
-        nuint slot = hash & mask;
+        nuint slot = hash & _valueMask;
         while (true)
         {
             ref ValueSlot entry = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(slots), slot);
@@ -2940,7 +2994,7 @@ internal partial class ValueStore
                 }
             }
             else if (entry.Id == 0) break;
-            slot = (slot + 1) & mask;
+            slot = NextValuePlace(slot);
         }
         int id = NextValue;
         int start = SpinePoolCount;
@@ -2994,8 +3048,7 @@ internal partial class ValueStore
         key.Add(arg5);
         uint hash = key.Finish();
         ValueSlot[] slots = _valSlots;
-        nuint mask = (uint)slots.Length - 1;
-        nuint slot = hash & mask;
+        nuint slot = hash & _valueMask;
         while (true)
         {
             ref ValueSlot entry = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(slots), slot);
@@ -3012,7 +3065,7 @@ internal partial class ValueStore
                 }
             }
             else if (entry.Id == 0) break;
-            slot = (slot + 1) & mask;
+            slot = NextValuePlace(slot);
         }
         int id = NextValue;
         int start = SpinePoolCount;
@@ -3069,8 +3122,7 @@ internal partial class ValueStore
         key.Add(arg6);
         uint hash = key.Finish();
         ValueSlot[] slots = _valSlots;
-        nuint mask = (uint)slots.Length - 1;
-        nuint slot = hash & mask;
+        nuint slot = hash & _valueMask;
         while (true)
         {
             ref ValueSlot entry = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(slots), slot);
@@ -3088,7 +3140,7 @@ internal partial class ValueStore
                 }
             }
             else if (entry.Id == 0) break;
-            slot = (slot + 1) & mask;
+            slot = NextValuePlace(slot);
         }
         int id = NextValue;
         int start = SpinePoolCount;
@@ -3148,8 +3200,7 @@ internal partial class ValueStore
         key.Add(arg7);
         uint hash = key.Finish();
         ValueSlot[] slots = _valSlots;
-        nuint mask = (uint)slots.Length - 1;
-        nuint slot = hash & mask;
+        nuint slot = hash & _valueMask;
         while (true)
         {
             ref ValueSlot entry = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(slots), slot);
@@ -3167,7 +3218,7 @@ internal partial class ValueStore
                 }
             }
             else if (entry.Id == 0) break;
-            slot = (slot + 1) & mask;
+            slot = NextValuePlace(slot);
         }
         int id = NextValue;
         int start = SpinePoolCount;
@@ -3415,7 +3466,7 @@ internal partial class ValueStore
     {
         uint hash = key.Finish();
         ValueSlot[] slots = _valSlots;
-        uint slot = hash & ((uint)slots.Length - 1);
+        uint slot = hash & _valueMask;
         ref ValueSlot first = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(slots), (nuint)slot);
         if (first.Hash == hash)
         {
@@ -3649,7 +3700,7 @@ internal partial class ValueStore
     {
         uint hash = KindHash(kind, BitOperations.Crc32C(StartHash((uint)kind, a), b));
         ValueSlot[] slots = _valSlots;
-        ref readonly ValueSlot first = ref Table.At(slots, (nint)(hash & ((uint)slots.Length - 1)));
+        ref readonly ValueSlot first = ref Table.At(slots, (nint)(hash & _valueMask));
         uint known = first.Id;
         if (known != 0 && first.Hash == hash)
         {
@@ -3662,8 +3713,7 @@ internal partial class ValueStore
     private uint InternSimple2Behind(ValKind kind, bool isOpen, uint a, uint b, uint hash)
     {
         ValueSlot[] slots = _valSlots;
-        nuint mask = (uint)slots.Length - 1;
-        nuint slot = hash & mask;
+        nuint slot = hash & _valueMask;
         ref ValueSlot slotBase = ref MemoryMarshal.GetArrayDataReference(slots);
         ref NodeUnit nodeBase = ref Table.First(in NodeUnits);
         while (true)
@@ -3677,7 +3727,7 @@ internal partial class ValueStore
                 if (n.A == a && n.B == b)
                     return sid;
             }
-            slot = (slot + 1) & mask;
+            slot = NextValuePlace(slot);
         }
         int id = NextValue;
         if (id >= _appLimit) return GrowSimple2(kind, isOpen, a, b, hash);
@@ -3706,7 +3756,7 @@ internal partial class ValueStore
     {
         uint hash = KindHash(kind, Hash4((uint)kind, a, b, c));
         ValueSlot[] slots = _valSlots;
-        uint slot = hash & ((uint)slots.Length - 1);
+        uint slot = hash & _valueMask;
         ref ValueSlot first = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(slots), (nuint)slot);
         if (first.Hash == hash)
         {
@@ -4003,6 +4053,7 @@ internal partial class ValueStore
 #endif
         _valSlots = next;
 #if DIESIS_V5
+        SetMasks();
         SetValueThreshold();
 #endif
     }
@@ -4033,8 +4084,8 @@ internal partial class ValueStore
 #if DIESIS_V5
         uint epoch = _epoch;
         CanonLocalSlot[] slots = _canonLocalSlots;
-        uint slot = Hash2(index, typeKey) & ((uint)slots.Length - 1);
-        ref CanonLocalSlot first = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(slots), (nuint)slot);
+        uint slot = Hash2(index, typeKey) & _localMask;
+        ref CanonLocalSlot first = ref Table.AtDoubled(slots, slot);
         if (first.Epoch == epoch && first.Index == index && first.TypeKey == typeKey)
             return first.LocalVal;
         return InternLocalSlow(index, typeValId, typeKey, slot);
@@ -4044,11 +4095,10 @@ internal partial class ValueStore
     {
         uint epoch = _epoch;
         CanonLocalSlot[] slots = _canonLocalSlots;
-        ref CanonLocalSlot slotsRef = ref MemoryMarshal.GetArrayDataReference(slots);
-        uint mask = (uint)slots.Length - 1;
+        uint mask = _localMask;
         while (true)
         {
-            ref CanonLocalSlot s = ref Unsafe.Add(ref slotsRef, (nuint)slot);
+            ref CanonLocalSlot s = ref Table.AtDoubled(slots, slot);
             if (s.Epoch != epoch)
             {
                 uint valId = (uint)NextValue;
@@ -4073,7 +4123,7 @@ internal partial class ValueStore
             }
             if (s.Index == index && s.TypeKey == typeKey)
                 return s.LocalVal;
-            slot = (slot + 1) & mask;
+            slot = (slot + 2) & mask;
         }
     }
 
@@ -4136,7 +4186,7 @@ internal partial class ValueStore
         {
             if (old[i].Epoch != epoch) continue;
 #if DIESIS_V5
-            uint j = Hash2(old[i].Index, old[i].TypeKey) & mask;
+            uint j = (Hash2(old[i].Index, old[i].TypeKey) >> 1) & mask;
 #else
             uint j = Hash4(0x4C4F4341u, old[i].Index, old[i].TypeKey, 0) & mask;
 #endif
@@ -4147,6 +4197,9 @@ internal partial class ValueStore
         _retired.Add(old);
 #endif
         _canonLocalSlots = next;
+#if DIESIS_V5
+        SetMasks();
+#endif
     }
 
     // ---- environments (direct-mapped Push & exact trimmed Frame) ---------
@@ -4224,7 +4277,7 @@ internal partial class ValueStore
 
         uint hash = WordsHash(FrameKey.Seed(length), ref frame, ref Unsafe.Add(ref frame, last));
         Slot[] slots = _envFrameSlots;
-        uint mask = (uint)slots.Length - 1;
+        uint mask = _frameMask;
         uint epoch = _epoch;
         for (uint slot = hash; ; slot++)
         {
@@ -4243,7 +4296,7 @@ internal partial class ValueStore
     {
         uint hash = WordsHash(FrameKey.Seed(length), ref frame, ref Unsafe.Add(ref frame, length));
         Slot[] slots = _envFrameSlots;
-        uint mask = (uint)slots.Length - 1;
+        uint mask = _frameMask;
         uint epoch = _epoch;
         for (uint slot = hash; ; slot++)
         {
@@ -4365,7 +4418,7 @@ internal partial class ValueStore
     internal bool TryGetTrimCache(uint envId, uint mask, out uint trimmed)
     {
         Key2ValSlot[] slots = _trimSlots;
-        ref readonly Key2ValSlot s = ref Table.AtDoubled(slots, Hash2(envId, mask) & (uint)(slots.Length * 2 - 2));
+        ref readonly Key2ValSlot s = ref Table.AtDoubled(slots, Hash2(envId, mask) & _trimMask);
         trimmed = s.Val;
         return s.Epoch == _epoch && s.KeyA == envId && s.KeyB == mask;
     }
@@ -4374,7 +4427,7 @@ internal partial class ValueStore
     internal void PutTrimCache(uint envId, uint mask, uint trimmed)
     {
         Key2ValSlot[] slots = _trimSlots;
-        Table.AtDoubled(slots, Hash2(envId, mask) & (uint)(slots.Length * 2 - 2)) = new Key2ValSlot
+        Table.AtDoubled(slots, Hash2(envId, mask) & _trimMask) = new Key2ValSlot
         {
             Epoch = _epoch,
             KeyA = envId,
@@ -6338,6 +6391,9 @@ internal partial class ValueStore
         _retired.Add(old);
 #endif
         _envFrameSlots = next;
+#if DIESIS_V5
+        SetMasks();
+#endif
     }
 
     // ---- level lists & substitutions -------------------------------------
@@ -6764,7 +6820,7 @@ internal partial class ValueStore
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private ref ConversionEntry Entry(ulong pair)
-        => ref Table.AtField(in _conversions, (nint)(BucketHash(pair) & DefEqPosMask));
+        => ref Table.AtDoubledField(in _conversions, BucketHash(pair) & DefEqPosMask);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal Conversion LookupConversion(ulong pair)
@@ -6778,7 +6834,7 @@ internal partial class ValueStore
     internal Conversion LookupConversion(ulong pair, out int slot)
     {
         slot = (int)(BucketHash(pair) & DefEqPosMask);
-        ref readonly ConversionEntry e = ref Unsafe.Add(ref Table.First(in _conversions), (nint)(uint)slot);
+        ref readonly ConversionEntry e = ref Table.AtDoubledField(in _conversions, (uint)slot);
         return e.Pair == pair && (e.Stamp == _epoch || e.Stamp >= _failuresFrom) ? e.Result : Conversion.Unknown;
     }
 
@@ -6787,7 +6843,7 @@ internal partial class ValueStore
     {
         // _conversions is a readonly fixed-size array, so `slot` computed from
         // `BucketHash(pair) & DefEqPosMask` remains valid across arbitrary recursion.
-        Unsafe.Add(ref Table.First(in _conversions), (nint)(uint)slot) = new ConversionEntry
+        Table.AtDoubledField(in _conversions, (uint)slot) = new ConversionEntry
         {
             Pair = pair, Result = result,
             Stamp = result is Conversion.Equal or Conversion.EqualByProofs ? _epoch : _declEpoch | FailureStamp,
@@ -6852,7 +6908,7 @@ internal partial class ValueStore
     public bool HasDefEqPos(uint a, uint b)
     {
         OrderPair(a, b, out uint lo, out uint hi);
-        ref readonly PairSlot s = ref _defEqPosSlots[Hash2(lo, hi) & DefEqPosMask];
+        ref readonly PairSlot s = ref _defEqPosSlots[(Hash2(lo, hi) & DefEqPosMask) / 2];
         bool hit = s.Epoch == _epoch && s.Lo == lo && s.Hi == hi;
         return hit;
     }
@@ -6861,7 +6917,7 @@ internal partial class ValueStore
     public void PutDefEqPos(uint a, uint b)
     {
         OrderPair(a, b, out uint lo, out uint hi);
-        ref PairSlot s = ref _defEqPosSlots[Hash2(lo, hi) & DefEqPosMask];
+        ref PairSlot s = ref _defEqPosSlots[(Hash2(lo, hi) & DefEqPosMask) / 2];
         s.Epoch = _epoch;
         s.Lo = lo;
         s.Hi = hi;
@@ -6958,7 +7014,12 @@ internal partial class ValueStore
     internal ref readonly Key2ValSlot EvalClosedFirst(ExprId expr, uint subId)
     {
         Key2ValSlot[] slots = _evalClosedSlots;
-        return ref Table.AtDoubled(slots, Hash2(expr.Value, subId) & ((uint)slots.Length * 2 - 2));
+#if DIESIS_V5
+        uint mask = _closedMask;
+#else
+        uint mask = (uint)slots.Length * 2 - 2;
+#endif
+        return ref Table.AtDoubled(slots, Hash2(expr.Value, subId) & mask);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -6966,7 +7027,7 @@ internal partial class ValueStore
     {
 #if DIESIS_V5
         Key2ValSlot[] slots = _evalClosedSlots;
-        uint slot = Hash2(expr.Value, subId) & ((uint)slots.Length * 2 - 2);
+        uint slot = Hash2(expr.Value, subId) & _closedMask;
         ref readonly Key2ValSlot first = ref Table.AtDoubled(slots, slot);
         if (first.Epoch != _epoch) return 0;
         if (first.KeyA == expr.Value && first.KeyB == subId) return first.Val;
@@ -6998,7 +7059,7 @@ internal partial class ValueStore
     {
 #if DIESIS_V5
         Key2ValSlot[] slots = _evalClosedSlots;
-        uint slot = Hash2(expr.Value, subId) & ((uint)slots.Length * 2 - 2);
+        uint slot = Hash2(expr.Value, subId) & _closedMask;
         ref readonly Key2ValSlot first = ref Table.AtDoubled(slots, slot);
         if (first.Epoch != _epoch)
         {
@@ -7124,6 +7185,9 @@ internal partial class ValueStore
         _retired.Add(old);
 #endif
         _evalClosedSlots = next;
+#if DIESIS_V5
+        SetMasks();
+#endif
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -7291,7 +7355,7 @@ internal partial class ValueStore
     internal ref ulong CheckedOpenWord(ExprId expr)
     {
         ulong[] bits = _checkedOpenBits;
-        return ref Table.At(bits, (nint)((expr.Value >> 6) & (uint)(bits.Length - 1)));
+        return ref Table.At(bits, (nint)((expr.Value >> 6) & _openMask));
     }
 
     // A large file shares each bit of the small filter between many terms, so
@@ -7311,6 +7375,7 @@ internal partial class ValueStore
         if (bits.AsSpan().ContainsAnyExcept(0UL))
             for (int at = 0; at < words; at += bits.Length) bits.CopyTo(wide, at);
         _checkedOpenBits = wide;
+        SetMasks();
     }
 
     private const int CheckedOpenWords = 1 << 17, CheckedOpenWordsOfLongSession = 1 << 20;

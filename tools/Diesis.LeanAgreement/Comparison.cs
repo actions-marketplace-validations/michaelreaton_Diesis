@@ -66,7 +66,7 @@ internal sealed partial record Outcome(Answer Checker, Answer Lean, string Rule)
 }
 
 /// <summary>Runs the checker once for each file, as its user does, and keeps one process of Lean for all of them.</summary>
-internal sealed class Comparison(string checker, LeanInstallation lean, int seconds) : IDisposable
+internal sealed partial class Comparison(string checker, LeanInstallation lean, int seconds) : IDisposable
 {
     private Process? _judge;
 
@@ -165,12 +165,19 @@ internal sealed class Comparison(string checker, LeanInstallation lean, int seco
         // The checker says what it found before the second kernel begins, and all of it again after that.
         string[] lines = [.. text.Split('\n').Select(static line => line.Trim())
             .Where(static line => line.Length > 0 && !line.Contains("(a second kernel looks at it now", StringComparison.Ordinal))];
+        // Where only the second kernel refuses, what it says is the reason. Else every such file would look like the first one.
+        if (lines.FirstOrDefault(static line => line.StartsWith("second ", StringComparison.Ordinal)) is { } second && SecondRefuses().Match(second) is { Success: true } said)
+            return "the two kernels of Diesis do not agree, second: " + said.Groups[1].Value;
         return lines.FirstOrDefault(static line => line.Contains("FIRST ", StringComparison.Ordinal)
                 || line.Contains("ERROR", StringComparison.Ordinal) || line.Contains("not well formed", StringComparison.Ordinal)
                 || line.Contains("DECLINED", StringComparison.Ordinal) || line.Contains("RESOURCE-LIMIT", StringComparison.Ordinal))
             ?? lines.SkipWhile(static line => line != "Examples:").Skip(1).FirstOrDefault()
             ?? lines.LastOrDefault("");
     }
+
+    /// <summary>With the name of the declaration, if there is one, left out.</summary>
+    [GeneratedRegex(@"^second +rejected: (?:\S+: )?(.*)$")]
+    private static partial Regex SecondRefuses();
 
     public void Dispose()
     {

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the whole unit suite of one built Lean profile, as three processes at the same time.
+# Runs the whole unit suite of one built Lean profile, as four processes at the same time.
 #
 #   dotnet build Diesis.slnx -c Release [-p:LeanVersion=VERSION]
 #   bash scripts/run-tests.sh [VERSION]
@@ -22,15 +22,23 @@ results="$tmp"
 # dotnet on Windows needs a Windows path, which Git Bash does not derive inside an argument.
 if command -v cygpath >/dev/null; then results="$(cygpath -m "$tmp")"; fi
 
-# The classes that take longest, measured in December 2026.
-levels='Diesis.Tests.Round30Slot230LevelTests.'
-runs='Diesis.Tests.Round31Slot236ReaderTests.'
-lines='Diesis.Tests.ReaderRunTests.'
-names=(levels readers rest)
+# The classes that take longest, measured in December 2026, in three parts that take about as long as the rest.
+sessions=(SessionAgreesOnKernelRulesTests SessionAgreesOnChangedFilesTests SessionAgreesOnRuleBookTests
+    SessionAgreesOnBuiltinRulesFirstHalfTests SessionAgreesOnBuiltinRulesSecondHalfTests SessionAgreesWithWholeFileTests
+    KeptAnswersTests)
+kernel=(ChangedValueTests Round39Slot303Tests Round31ShapeTableTests Round35ArgumentStepTests Round33Slot250Tests
+    RulebookTests SecondKernelTests Round35Slot266NumberTests ChangedClassicTests)
+readers=(Round30Slot230LevelTests Round31Slot236ReaderTests ReaderRunTests ReaderRoads RandomizedDifferentialTests
+    ArgumentTypeAgreementTests RulebookTests_TermKernel CompareTests)
+# any NAME...: a filter for these classes. others NAME...: a filter for all but these.
+any() { local f; f="$(printf '|FullyQualifiedName~Diesis.Tests.%s.' "$@")"; printf '%s' "${f#|}"; }
+others() { local f; f="$(printf '&FullyQualifiedName!~Diesis.Tests.%s.' "$@")"; printf '%s' "${f#&}"; }
+names=(sessions kernel readers rest)
 filters=(
-    "FullyQualifiedName~$levels"
-    "FullyQualifiedName~$runs|FullyQualifiedName~$lines"
-    "FullyQualifiedName!~$levels&FullyQualifiedName!~$runs&FullyQualifiedName!~$lines"
+    "$(any "${sessions[@]}")"
+    "$(any "${kernel[@]}")"
+    "$(any "${readers[@]}")"
+    "$(others "${sessions[@]}" "${kernel[@]}" "${readers[@]}")"
 )
 
 suite() {
@@ -38,7 +46,7 @@ suite() {
 }
 
 pids=()
-for i in 0 1 2; do
+for i in "${!names[@]}"; do
     suite --filter "${filters[$i]}" --logger 'console;verbosity=minimal' \
         --logger "trx;LogFileName=${names[$i]}.trx" --results-directory "$results" \
         > "$tmp/${names[$i]}.log" 2>&1 &
@@ -49,7 +57,7 @@ suite --list-tests > "$tmp/list.log" 2>&1 || listed=$?
 
 failed=0
 ran=0
-for i in 0 1 2; do
+for i in "${!names[@]}"; do
     status=0
     wait "${pids[$i]}" || status=$?
     echo "== Lean $version, tests: ${names[$i]} (exit $status)"

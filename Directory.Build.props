@@ -13,6 +13,9 @@
   </Target>
 
   <PropertyGroup>
+    <!-- V5 is the kernel of the packages and of the Arena. -p:DiesisV5=false builds the first one, and the
+         other switches the steps between them. -->
+    <DiesisV5 Condition="'$(DiesisV5)$(DiesisV4)$(DiesisV3)$(DiesisV2)$(DiesisGraph)' == ''">true</DiesisV5>
     <DefineConstants Condition="'$(DiesisGraph)' == 'true'">$(DefineConstants);DIESIS_GRAPH</DefineConstants>
     <DefineConstants Condition="'$(DiesisV2)' == 'true'">$(DefineConstants);DIESIS_GRAPH;DIESIS_V2</DefineConstants>
     <DefineConstants Condition="'$(DiesisV3)' == 'true'">$(DefineConstants);DIESIS_GRAPH;DIESIS_V2;DIESIS_V3</DefineConstants>

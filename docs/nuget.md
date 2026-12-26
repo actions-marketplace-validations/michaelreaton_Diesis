@@ -24,17 +24,20 @@ that a file does not choose the rules it is checked by. A file of another versio
 with commands such as `diesis-4.37.1`. All of them can be installed side by side. Lean 4.38.0-rc1 uses `lean4export` format 3.2.0, the
 earlier versions 3.1.0.
 
-**Version 1.7.4 repairs wrong verdicts. Please update.** Every earlier version accepts some invalid files
-that were made by hand. For those that 1.7.1 to 1.7.3 accept no proof of `False` is known; versions before 1.7.1
-accept even [proofs of `False`](https://github.com/michaelreaton/Diesis/blob/main/docs/changes.md#changes-in-171).
-See [what was wrong](https://github.com/michaelreaton/Diesis/blob/main/docs/changes.md#changes-in-174).
+**New in 2.0:**
 
-Version 1.7 checks faster and answers new questions:
-[`--why`](#find-out-which-proof-to-finish-first) shows which unfinished proof to finish first,
-[`--changed`](#check-again-after-an-edit) checks only what an edit can have broken, and
-[`--seal`](#see-which-proofs-need-a-definition-to-unfold) finds the proofs that need a definition to unfold.
-Against 1.6.0, these tools take 6% less time on Mathlib and 10% less on `Init` with eight threads. Mathlib now
-needs 9.5 GB of memory in place of 6.8.
+- `diesis --propose` looks at the compiled condition of a C# test, finds an input that breaks it, or proves it for every input. The package
+  `Diesis.Proving` then checks the proof against the loaded method in every `dotnet test`.
+  See [your first proof](https://github.com/michaelreaton/Diesis/blob/main/proving/docs/first-proof.md).
+- `diesis` without arguments checks the project in the current folder, without an export.
+- A second kernel, which shares no code with the first, checks every file it can finish in ten seconds. Only what both say is a verdict.
+- `diesis mcp` answers an AI agent's questions about a project and checks one new file at a time.
+- 19% fewer instructions than 1.7.4 on Mathlib with eight threads, in the native program that enters the Lean Kernel Arena.
+
+**Please update from any version before 1.7.4.** They accept some invalid files that were made by hand, those before 1.7.1
+even [proofs of `False`](https://github.com/michaelreaton/Diesis/blob/main/docs/changes.md#changes-in-171).
+Up to 1.7.4 the kernels for Lean 4.35 and 4.36 also accept some equations that Lean refuses. No false statement is known to follow from them.
+[All changes](https://github.com/michaelreaton/Diesis/blob/main/docs/changes.md) are listed.
 
 .NET programs can call the checker directly with the package
 [`Diesis.Kernel`](https://github.com/michaelreaton/Diesis/blob/main/docs/library.md).

@@ -57,13 +57,19 @@ suite for Lean 4.38.0-rc1 has 5,557. All pass.
 
 ## Changes for 2.0.0 (not released)
 
-Counts of native runs over Mathlib (Lean 4.38.0-rc1) in user mode. In the second row eight workers take
-turns in a fixed order, so that a repeat gives the same count.
+Counts of whole runs of the native programs over Mathlib (Lean 4.38.0-rc1) in user mode, as they are published, with the compiler
+profile of each version.
 
-| Workers | 1.7.0 | Now | Reduction |
+| Run | 1.7.4 | 2.0.0 | Reduction |
 | --- | ---: | ---: | ---: |
-| One | 113.36 billion | 102.42 billion | 9.65% |
-| Eight, in turns | 107.40 billion | 97.25 billion | 9.45% |
+| Mathlib, one worker | 111.68 billion | 90.76 billion | 18.7% |
+| Mathlib, eight workers, mean of three | 107.04 billion | 86.44 billion | 19.2% |
+| First 100,000 declarations, one worker | 11.64 billion | 9.58 billion | 17.7% |
+| `Init`, one worker | 6.51 billion | 5.38 billion | 17.4% |
+
+The run with one worker gives the same count each time. With eight the three counts lie within 2.1% of each other for 1.7.4 and within 0.1% for 2.0.0.
+The paragraphs below give what each change saved when it was made, most of them with one worker. They were measured against different versions, so
+they do not add up to the table. "In turns" means that the workers take turns in a fixed order, so that a repeat with eight gives the same count.
 
 **Names of bound variables, 1.8%.** The kernel gives the copies of a term one number, so that work on one
 serves the others. Terms read from a file were copies only if the names written at their binders agreed too.
@@ -263,6 +269,21 @@ successor, an argument appended to a short application, the inner maximum of two
 The four together are 2.09% on Mathlib (102,157 to 100,020 million instructions, one worker) and 2.11% on its first 100,000
 declarations. No comparison is left out and no answer changes. Memory stays the same. Time was not measured.
 
+**Numbers of terms without a multiplication, 1.36%.** A term takes 24 bytes, and an address can scale an index by eight at most, so each look at a term by its number
+took a multiplication by three. The number of a term now counts the words of eight bytes before it. No step of the check changes. On Mathlib with one worker the count fell
+from 94.70 to 93.41 billion. Peak memory with one worker rose by 19%, from 4.68 to 5.58 million KB, because the names of the loaded terms are an array with one entry for each number.
+In 28 pairs of runs on a busy machine no difference in time could be shown.
+
+**Tables that bring their mask along, 0.66%.** A look into a table of the store took the length of its array, one off, and then the place. The mask now lies beside the
+array in a field of its own, and one method sets all masks from the arrays that are there, after every line that puts another array in place. The places of evaluated constants
+and of conversions are kept doubled, because an address can scale an index by eight at most and an entry takes 16 bytes. No table grows and no step of the check changes. On
+Mathlib with one worker the count fell from 93.41 to 92.79 billion. No difference in time could be shown.
+
+**Large pages for all tables of a checker.** The tables of a worker were meant to lie on pages of 2 MB, but were asked for only after all of them had been made. The system gives a large page only
+where no small one is yet, and each new array begins with a header that is written at once, so many of the places were taken. Tables under 4 MB were left out. Now each table asks as it is made, for the whole pages it
+begins and ends in. The instructions stay the same, and the time falls. With eight workers, in turns with the version before, medians: `Init` 1.48 to 1.27 seconds in six pairs,
+the first 100,000 declarations 2.39 to 2.11 in four, and Mathlib in 16 GB of memory 14.97 to 13.82 in only two. Page faults fall by a third to a half. The peak rises by at most 0.1 GB.
+
 ### A new compiler profile
 
 The native build for the Arena reads counts of a training run. Those of 1.7.0 no longer fitted the
@@ -276,7 +297,7 @@ last changes of this version:
 | Recorded again | 94.11 billion | 9.89 billion |
 | Recorded again, other methods left out | 93.35 billion | 9.82 billion |
 
-The last row is used: 2.6% fewer instructions than with the old counts. No gain in time could be
+The way of the last row is used: 2.6% fewer instructions than with the old counts. Recorded once more from the finished kernel it saves 2.45% there on Mathlib. No gain in time could be
 shown. In nine runs in turns on Mathlib with eight workers the first three rows were level, and a
 difference of 1 to 2% would not have been seen. The last row was not timed.
 

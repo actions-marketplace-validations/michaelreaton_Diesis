@@ -4501,7 +4501,7 @@ internal sealed partial class ValueChecker
     {
         uint parameters = (node.Flags & ExprTraits.HasLevelParam) != 0 ? _currentUParamSetId : 0;
         CallLink[] links = _links;
-        ref CallLink slot = ref Table.At(links, (nint)(head.Value & (uint)(links.Length - 1)));
+        ref CallLink slot = ref Table.At(links, (nint)(head.Value & _mask19));
         // The same head under another declaration's parameter set hits too.
         // The substitution, order and telescope never depended on that set,
         // only the proof that its levels are declared did. A mask with the
@@ -4550,7 +4550,7 @@ internal sealed partial class ValueChecker
         uint list = node.B;
         if (list == 0) return 0;
         if (!check) return _a.LevelList((int)list).Length;
-        ref CheckedList slot = ref _checkedLists[list & (uint)(_checkedLists.Length - 1)];
+        ref CheckedList slot = ref Table.AtField(in _checkedLists, (nint)(list & _mask16));
         bool known = _checkDeclaredLevels && slot.Generation == _generation && slot.List == list;
         if (known && slot.Parameters == _currentUParamSetId) return slot.Arity;
         return CheckDeclaredList(list, known, ref slot);

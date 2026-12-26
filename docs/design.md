@@ -1565,8 +1565,8 @@ environment still requires exact agreement on all captured values. The
 judgment and its visibility and universe checks remain separate from
 the evaluated value.
 
-**Compiled calls and cache lifetimes in V5.** Building with
-`-p:DiesisV5=true` selects the experimental kernel. The JIT specializes
+**Compiled calls and cache lifetimes in V5.** V5 is the
+kernel of the packages, of the Arena and of a build without options. The JIT specializes
 checking and type inference separately. As a call consumes its argument
 expressions in order, it can replace each expression id with a value id in
 the same stack slot. Both occupy one 32-bit word. A computed function type

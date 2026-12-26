@@ -145,8 +145,10 @@ internal sealed class Known
             && nat.All.Length == 1 && nat.Constructors.AsSpan().SequenceEqual([Zero, Succ])
             && env.Find(Zero) is Constructor zero && env.Find(Succ) is Constructor succ)
         {
+            // Lean does not ask how the file writes the types of the three.
             Expr type = _t.Const(_nat);
-            _hasNat = nat.Type == _t.Sort(_t.Levels.One) && zero.Type == type && succ.Type == _t.Pi(type, type);
+            Checker checker = new(_run, env, []);
+            _hasNat = checker.Equal(nat.Type, _t.Sort(_t.Levels.One)) && checker.Equal(zero.Type, type) && checker.Equal(succ.Type, _t.Pi(type, type));
         }
 
         return _hasNat;

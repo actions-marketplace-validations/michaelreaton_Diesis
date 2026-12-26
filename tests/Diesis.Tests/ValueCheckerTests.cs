@@ -1685,9 +1685,9 @@ public sealed class ValueCheckerTests
     public void Conversion_collisions_preserve_pair_and_declaration_scope(int shift)
     {
         var store = new ValueStore(cacheShift: shift);
-        // Changing bit 20 of the high word leaves the low 20 bucket
-        // bits of the multiply-high hash unchanged. Keep both pairs sorted.
-        const uint a = 1, b = a + (1u << 20), c = b + 1;
+        // Changing bit 21 of the high word leaves the low 21 bits of the multiply-high hash
+        // unchanged, and the place is chosen by all of these but the lowest. Keep both pairs sorted.
+        const uint a = 1, b = a + (1u << 21), c = b + 1;
         store.PutDefEqPos(a, c);
         store.NextDeclaration();
         Assert.True(store.HasDefEqPos(c, a));
@@ -1707,14 +1707,14 @@ public sealed class ValueCheckerTests
 
 #if DIESIS_V5
     [Theory]
-    [InlineData(0, 1048577u, 131073u)]
-    [InlineData(1, 32769u, 4097u)]
+    [InlineData(0, 2097153u, 262145u)]
+    [InlineData(1, 65537u, 8193u)]
     public void Constant_evaluation_cache_checks_both_keys_and_session_on_a_collision(
         int shift, uint otherId, uint differentSub)
     {
         var store = new ValueStore(cacheShift: shift);
         // A place is the term plus eight times the substitution. Both triples share place 9, the
-        // first in its 20 low bits and the second in its 15.
+        // first in its 21 low bits and the second in its 16, of which the lowest does not count.
         var other = Nth(otherId);
 #else
     [Fact]
@@ -1722,13 +1722,13 @@ public sealed class ValueCheckerTests
     {
         var store = new ValueStore();
 #if DIESIS_V3
-        // All three keys use bucket 1486 with the multiply-high index.
-        var other = Nth(4097);
-        const uint differentSub = 7038;
+        // All three keys use place 2791 with the multiply-high index, whose lowest bit does not count.
+        var other = Nth(4926);
+        const uint differentSub = 2107;
 #else
-        // All three keys use bucket 2913 with the original index.
-        var other = Nth(1105);
-        const uint differentSub = 3316;
+        // All three keys use place 3504 with the original index, whose lowest bit does not count.
+        var other = Nth(624);
+        const uint differentSub = 8262;
 #endif
 #endif
         var expr = Nth(1);

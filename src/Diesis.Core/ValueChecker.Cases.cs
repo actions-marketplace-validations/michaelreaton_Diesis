@@ -2263,8 +2263,13 @@ internal sealed partial class ValueChecker
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private ref readonly DefProjEntry DefProjFor(ConstantInfo info)
     {
+#if DIESIS_V5
+        int slot = info.Name.Value & (int)_defProjMask;
+        ref readonly DefProjEntry cached = ref Table.AtField(in _defProjs, slot);
+#else
         int slot = info.Name.Value & (_defProjs.Length - 1);
         ref readonly DefProjEntry cached = ref _defProjs[slot];
+#endif
         if (ReferenceEquals(cached.Owner, info))
             return ref cached;
         return ref DefProjForSlow(info, slot);

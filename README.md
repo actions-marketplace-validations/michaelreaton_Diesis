@@ -69,7 +69,7 @@ solve more with it. In a small trial of ours they solved the same tasks with and
 ```yaml
     steps:
       - uses: actions/checkout@v7
-      - uses: michaelreaton/Diesis@v1.7.4
+      - uses: michaelreaton/Diesis@v2.0.0
 ```
 
 This builds your project on GitHub and checks all of its proofs. A wrong proof, a `sorry` or a new axiom fails
@@ -193,8 +193,7 @@ same kernel rules. For **Lean 4.37.1**, use
 `dotnet build src/Diesis.Cli -c Release -p:LeanVersion=4.37.1` and run
 `dotnet artifacts/lean-4.37.1/bin/Diesis.Cli/release/diesis.dll --check-export <file.ndjson>`.
 Use `4.37.0` or `4.38.0-rc1` in both places for the other profiles.
-Add `-p:DiesisV5=true` to the build and test commands to match the
-kernel used in the 1.2.x NuGet tools and the Arena build.
+These builds have the kernel of the NuGet tools and of the Arena.
 Each build has fixed kernel rules.
 Use the matching toolchain's bundled `leanexport`. Unknown or mismatched toolchains
 are declined, with explicit exceptions for historical Arena inputs in the default build.
@@ -598,8 +597,8 @@ checking their types. It reported zero failures and zero budget declines.
 The [experiment log](docs/experiment-log.md#round-23-on-the-arena) compares
 the 1.2.0 run with the estimate from the first 100,000 declarations.
 
-For 1.7.4, the default Release build passed 6,570 tests. The V5 build for
-Lean 4.38.0-rc1 passed 8,450 tests. Both runs used .NET SDK 11.0.100 on Linux.
+For 2.0.0, the builds for Lean 4.36.0, 4.37.0 and 4.37.1 passed 10,450 tests each, and the build for
+4.38.0-rc1 passed 10,490, with .NET SDK 11.0.100 on Linux.
 
 The [earlier results](docs/results.md) on Lean 4.36.0 cover eight libraries, with times and memory on
 one thread and on eight, and how they moved from build to build.
