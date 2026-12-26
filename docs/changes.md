@@ -43,7 +43,7 @@ project, check one new file on top of what the project imports, and say what a t
 the open proofs below it are named, first the one that rests on no other. A check of a project now names first what most
 theorems rest on, and no longer goes by the order of the files. The server's `check` keeps what the project takes from outside for the
 next call. If the call asks for the second kernel, it checks everything anew, as the command does.
-See the [README](../README.md#give-it-to-an-ai-agent).
+See the [README](commands.md#give-it-to-an-ai-agent).
 
 A check on several threads no longer stalls on a machine that is busy with other work. The runtime's collector had
 one thread for each processor, and with 32 processors in use the check of a tiny file could take more than half a
@@ -185,15 +185,15 @@ See the [release measurements](performance.md#diesis-170).
 
 `diesis --why AXIOM EXPORT` says how theorems come to rest on an axiom, and
 which unfinished proof frees the most of them. See
-[Find out which proof to finish first](../README.md#find-out-which-proof-to-finish-first).
+[Find out which proof to finish first](commands.md#find-out-which-proof-to-finish-first).
 
 `diesis --seal NAME EXPORT` finds the proofs that fail when a definition can no longer
-unfold. See [Which proofs need a definition to unfold?](../README.md#which-proofs-need-a-definition-to-unfold).
+unfold. See [Which proofs need a definition to unfold?](commands.md#which-proofs-need-a-definition-to-unfold).
 
 `diesis --changed EXPORT` checks an export again after an edit and leaves out what is still the same.
 On Mathlib, a changed proof near the end took 3.8 s instead of 41 s. A change that a
 large part of the library rests on gains nothing. See
-[Check again after an edit](../README.md#check-again-after-an-edit).
+[Check again after an edit](commands.md#check-again-after-an-edit).
 
 `--jobs N` now also speeds up a check with `--target`, `--all-theorems`, `--allow-axioms`,
 `--expect-kind`, `--expect-statement` or `--json`. All theorems of `Init` took 8 s with four threads in
@@ -252,7 +252,7 @@ See the [release measurements](performance.md#diesis-150).
 
 `diesis --compare OLD NEW` checks a new export and tells you which theorems of
 the old one still mean the same, and which definition is to blame for the
-others. See [Compare two versions of a library](../README.md#compare-two-versions-of-a-library).
+others. See [Compare two versions of a library](commands.md#compare-two-versions-of-a-library).
 
 The eight workers of a check no longer repeat so much of each other's work.
 They share finished checks and compiled code, and each takes a longer run of

@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 816 78" width="816" height="78" role="img" aria-label="From your compiled C# to a model and a proof in Lean, checked by two kernels, and compared by dotnet test with the code it has loaded.">
+<rect x="1" y="1" width="178" height="76" rx="12" fill="#f6f8fa" stroke="#d1d9e0"/>
+<text x="90.0" y="34" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif" font-size="16" font-weight="600" fill="#1f2328" text-anchor="middle">Your compiled C#</text>
+<text x="90.0" y="57" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#59636e" text-anchor="middle">a method and a claim</text>
+<rect x="211" y="1" width="178" height="76" rx="12" fill="#f6f8fa" stroke="#d1d9e0"/>
+<text x="300.0" y="34" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif" font-size="16" font-weight="600" fill="#1f2328" text-anchor="middle">Lean</text>
+<text x="300.0" y="57" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#59636e" text-anchor="middle">a model and a proof</text>
+<path d="M185 39h18m-6 -6l6 6l-6 6" fill="none" stroke="#5b3fd6" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="421" y="1" width="178" height="76" rx="12" fill="#f6f8fa" stroke="#d1d9e0"/>
+<text x="510.0" y="34" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif" font-size="16" font-weight="600" fill="#1f2328" text-anchor="middle">Two kernels</text>
+<text x="510.0" y="57" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#59636e" text-anchor="middle">check every step</text>
+<path d="M395 39h18m-6 -6l6 6l-6 6" fill="none" stroke="#5b3fd6" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="631" y="1" width="178" height="76" rx="12" fill="#f6f8fa" stroke="#d1d9e0"/>
+<text x="720.0" y="34" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif" font-size="16" font-weight="600" fill="#1f2328" text-anchor="middle">dotnet test</text>
+<text x="720.0" y="57" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#59636e" text-anchor="middle">same code as proved?</text>
+<path d="M605 39h18m-6 -6l6 6l-6 6" fill="none" stroke="#5b3fd6" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

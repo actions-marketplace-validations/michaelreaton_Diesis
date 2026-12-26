@@ -1,6 +1,6 @@
 # Results on Lean 4.36.0
 
-The [README](../README.md#measured-results) has the current results.
+The [Arena results](arena.md) are the current ones.
 
 ## Historical results on Lean 4.36.0
 
