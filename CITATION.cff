@@ -1,0 +1,8 @@
+cff-version: 1.2.0
+message: "To cite Diesis, use this, and name the version that you ran."
+title: "Diesis: an independent proof checker for Lean 4 that proves C# methods for every input"
+type: software
+authors:
+  - name: "The Diesis contributors"
+repository-code: "https://github.com/michaelreaton/Diesis"
+license: Apache-2.0

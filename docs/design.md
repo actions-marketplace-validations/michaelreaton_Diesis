@@ -3027,7 +3027,7 @@ forks share. Code for any other term is removed, since its id may name another t
 **Runs on worker forks.** The V5 CLI retains up to 917,504 values per worker by default,
 corresponding to 7,340,032 terms. The value kernel defaults to the same session size on every
 worker as on one thread, except on a large file (below). Each worker checks the threshold
-between declarations. The [Mathlib census](experiment-log.md#where-the-97-million-values-come-from) measured
+between declarations. The [Mathlib census](history/experiment-log.md#where-the-97-million-values-come-from) measured
 3.17% fewer value constructions on one worker at this setting. The larger
 tables can increase peak memory. To restore the previous V5 defaults, set
 both `DIESIS_RUN_TERMS` and `DIESIS_FORK_RUN_TERMS` to 4194304.

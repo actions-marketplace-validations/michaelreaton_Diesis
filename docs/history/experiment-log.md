@@ -20,7 +20,7 @@ soundness test or had a known invalidation error. Exclude them from
 performance comparisons.
 Rows marked `calibration` compare identical binaries. The
 first two rounds and the root retention and Boolean trials use the
-[native screen](performance.md#screening-v3-kernel-edits-before-counting-instructions)
+[native screen](../performance.md#screening-v3-kernel-edits-before-counting-instructions)
 on the first 25,000 declarations of the Lean 4.36.0 Mathlib export.
 Input SHA-256 is `de0e0f6f37a26c9107a0353cb4c38c337d20acba0c089bf0a79b53fb303c6489`.
 Each control checked 24,049, assumed three, failed and declined zero,
@@ -291,11 +291,11 @@ under uneven load. These few pairs cannot establish a general noise floor.
 
 ### Which application results deserve a permanent value?
 
-The [combined type and value trial](performance.md#returning-a-canonical-term-together-with-its-checked-type)
+The [combined type and value trial](../performance.md#returning-a-canonical-term-together-with-its-checked-type)
 removed 126 million ordinary evaluation calls but barely changed the
-number of new applications. The [source argument trial](performance.md#reducing-and-comparing-applications-straight-from-the-export)
+number of new applications. The [source argument trial](../performance.md#reducing-and-comparing-applications-straight-from-the-export)
 avoided evaluating 22.96 million slots while adding 23.31 million
-records. The [projection change](performance.md#computing-one-field-on-demand-in-v3-19-december-2026)
+records. The [projection change](../performance.md#computing-one-field-on-demand-in-v3-19-december-2026)
 did better on its target because it could calculate a selected field
 without constructing the record and still return an ordinary value.
 The question is where the checker can predict this behavior in advance.
@@ -695,7 +695,7 @@ Both builds accepted `con-leche` with eight workers. Fuel rose from
 steps in the control and 25,545,528 in the trial. The patch on
 `af82965` passed all 1,963 existing V3 tests on Lean 4.36.0.
 
-I isolated the failure in [a regression test](../tests/Diesis.Tests/ValueCheckerTests.cs)
+I isolated the failure in [a regression test](../../tests/Diesis.Tests/ValueCheckerTests.cs)
 that starts with the identity function. Each layer replaces `f` by
 `fun x => B (f x) (f (id x))`. The two arguments evaluate to the same
 value. Ordinary evaluation reuses the forced closure for the shared
@@ -849,7 +849,7 @@ second argument. The trial reused the first expected type and accepted
 the declaration. Reversing the two expected types made both builds
 reject. These were local variations of the export.
 
-The [self-contained regression](../tests/Diesis.Tests/ValueCheckerTests.cs)
+The [self-contained regression](../../tests/Diesis.Tests/ValueCheckerTests.cs)
 `Shared_lambda_arguments_do_not_chain_nontransitive_conversions`
 recreates the three comparisons with a recursive proof and a recursor.
 An initial nonrecursive fixture failed to separate the endpoints.
@@ -1533,7 +1533,7 @@ its shared projection state.
   projection before the outer step reads the field. The inner request
   overwrote the outer index. Clearing the pending flag at entry did
   not protect the saved index.
-* The [regression test](../tests/Diesis.Tests/ValueCheckerTests.cs)
+* The [regression test](../../tests/Diesis.Tests/ValueCheckerTests.cs)
   makes both inner fields contain a box holding proposition P.
   The outer pair has P at the requested index and Q at the other.
   Unboxing the selected field makes the goal P. The trial accepted
@@ -2056,7 +2056,7 @@ with only the modes and slot changes passed 2,082 on 4.36.0 and
 4.37.0. On 4.37.1 the warm two-argument substitution allocation
 test measured 7,072 bytes where it expects zero. That test passed
 alone and in two full repeats on the same binary. It has also failed
-intermittently in [earlier runs](performance.md).
+intermittently in [earlier runs](../performance.md).
 
 ### Captures, registers and binder domains
 
@@ -2567,7 +2567,7 @@ model in isolation.
 ### Parent experiment with deferred result types
 
 Can we check a proof once and compare its result directly with each
-consumer's expected type? The [earlier trial](performance.md#checking-a-result-type-before-building-it)
+consumer's expected type? The [earlier trial](../performance.md#checking-a-result-type-before-building-it)
 lost sharing when it skipped the result. This time a checked closure
 kept a reference to the result description. When a structural match
 failed, the checker built and cached the ordinary type for conversion.
@@ -4830,7 +4830,7 @@ the unfolding shared by argument checking and conversion. At this point
 the checker has resolved the declaration, checked visibility and level
 arity, and already holds the argument values in order. V5 evaluates
 the definition body on that slice. The existing evaluator constructs
-any result that must escape the call. The [design](design.md) describes
+any result that must escape the call. The [design](../design.md) describes
 partial calls, extra arguments and fallback.
 
 ### What the alternatives cost
@@ -5036,7 +5036,7 @@ Total construction fell by only 128,977 values (0.13%). Fuel fell by
 
 ### Reproduction
 
-The [trace tool](kernel-tracing.md) checks the sum of the kind counts
+The [trace tool](../kernel-tracing.md) checks the sum of the kind counts
 against a separate counter in `AllocVal`. It attributes each value to
 the innermost of 19 instrumented methods. Run the following on the
 4.38.0-rc1 export without checker overrides.
@@ -5117,7 +5117,7 @@ On `38486fd` the head and arity probe counted 21,021,421 distinct-id
 comparison requests with identical application heads and arities.
 12,644,997 differed in one argument and 8,038,441 differed only in the
 last. These totals include cache hits. On the retained version the
-[trace](kernel-tracing.md) splits out calls past the cache.
+[trace](../kernel-tracing.md) splits out calls past the cache.
 
 | Full Mathlib at `f516add` | Requests with an application on the left | Entered conversion | Same head and arity | One different argument | Only the last differed |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -5218,7 +5218,7 @@ All 465 Arena replays matched hashes, counts, verdicts and exit codes.
 
 ### Parallel screens against the retained build
 
-The [batch tool](kernel-tracing.md#test-bundles-and-locate-regressions)
+The [batch tool](../kernel-tracing.md#test-bundles-and-locate-regressions)
 ran four frozen settings in 31.35 and 28.06 seconds serially versus
 8.03 and 11.41 seconds with four workers. The ratio of the means is
 3.06×. Pinning to busy CPUs 12–15 gave 168.94 and 126.83 versus 57.80
@@ -5357,7 +5357,7 @@ establish a new Arena score. No submission was made.
 
 ### Savings and regressions in the retained combination
 
-The [profiler](kernel-tracing.md#count-instructions-and-explain-both-directions)
+The [profiler](../kernel-tracing.md#count-instructions-and-explain-both-directions)
 reused the measured 4.38 25k binaries. The separate Callgrind run
 fell from 6,778,986,369 to 6,746,532,500 guest instructions. Cheaper
 methods saved 38,036,178 and costlier ones added 5,582,309, leaving
@@ -5385,7 +5385,7 @@ reduction concealed the cost of checking and storing prefixes.
 
 ## Mining and replaying past experiments, 20 December 2026
 
-The [offline search](kernel-tracing.md#find-useful-parts-of-past-experiments)
+The [offline search](../kernel-tracing.md#find-useful-parts-of-past-experiments)
 at `8f6d939` reconstructed seven V5 trials measured against `7ea2653` on
 the 4.38 25k export. It took 2.11 seconds on this host without running
 a compiler or checker. Inside a bundle that cost 0.337% more than its
@@ -5830,7 +5830,7 @@ results in this search.
 
 ### Round 21 discovery campaigns on the provisional round 20 kernel
 
-The [discovery tools](kernel-tracing.md#search-combinations-in-one-command)
+The [discovery tools](../kernel-tracing.md#search-combinations-in-one-command)
 at 31db6b8 screened two groups of three source changes on Lean
 4.38.0-rc1. The [trial ledger](round-21-discovery.csv) includes all
 14 subsets, matched replays and the comparison with the retained
@@ -6100,7 +6100,7 @@ All entrants start at the validated round 21 combination. A separate
 [recovery screen](round-21-recovery.csv) against that same source.
 Each checked the sample twice with 20,183,541 fuel per pass. These
 are single warm Cachegrind measurements. The
-[projections](kernel-tracing.md) assume the ratio transfers to Mathlib.
+[projections](../kernel-tracing.md) assume the ratio transfers to Mathlib.
 
 | 100k build | Guest instructions | Saved vs 1.1.0 | Cut to first |
 | --- | ---: | ---: | ---: |
@@ -6198,7 +6198,7 @@ The 100k projection above includes only the trio.
 
 ### Round 22 tool check
 
-The [direct screen](kernel-tracing.md#screen-first-and-trace-the-interesting-cases)
+The [direct screen](../kernel-tracing.md#screen-first-and-trace-the-interesting-cases)
 rebuilt the trio plus packing once on the frozen 25k input. Both native
 preflight passes and both Cachegrind passes accepted with 3,795,893 fuel.
 The new runner counted 5,537,921,127 instructions with a reused reference
@@ -6217,7 +6217,7 @@ Neither archive contained a paired result for the combination.
 
 ### Round 22 file diagnosis and patch recovery
 
-[File diagnosis](kernel-tracing.md#find-a-regression-in-one-multi-file-diff)
+[File diagnosis](../kernel-tracing.md#find-a-regression-in-one-multi-file-diff)
 took the two-file combined diff as one input. A cache-only search
 against the earlier fresh 25k archive reproduced both omission costs.
 Including ExprArena saved 7,667,115 instructions with the compiler edits
@@ -6237,7 +6237,7 @@ The other four omissions were missing. The tool reported those effects
 as unknown and exited with partial results. This checks the tool against
 past evidence. Neither case adds a new kernel saving.
 
-[Patch recovery](kernel-tracing.md#recover-a-stale-patch-from-another-checkout)
+[Patch recovery](../kernel-tracing.md#recover-a-stale-patch-from-another-checkout)
 checked 17 distinct patches from search 37 and two current controls
 against the round 21 combined source. Three applied directly and 15
 conflicted. The original projhop1 patch failed ordinary application.
@@ -6294,7 +6294,7 @@ Of 210 distinct older patches selected from conflicts against the
 round 21 source, 194 still conflicted, 13 could not be resolved and one
 had unsupported paths or modes. Two merged. One wrote diagnostic files
 and was excluded. The other, search 82, affected only an older kernel.
-The [guard check](kernel-tracing.md#recover-a-stale-patch-from-another-checkout)
+The [guard check](../kernel-tracing.md#recover-a-stale-patch-from-another-checkout)
 flagged it and 11 of the 127 directly applicable archived patches as
 having identical selected V5 lines. It distinguished the port to V5
 from the inactive original.
@@ -7072,7 +7072,7 @@ and assumed four axioms with zero failures and zero budget declines.
 The 25.76-point gap persists with no sampling. Startup, JIT tiering,
 worker count, hardware and counter choice vary together. This comparison
 cannot separate them or assign that gap to Mathlib. The
-[calibrated estimate](kernel-tracing.md#calibrate-the-prefix-measurements-against-arena)
+[calibrated estimate](../kernel-tracing.md#calibrate-the-prefix-measurements-against-arena)
 uses the two Mathlib scores only. Treat extrapolations as hypotheses
 until another submission provides an independent measurement.
 
@@ -7105,14 +7105,14 @@ compilation can vary with scheduling. This experiment cannot attribute
 the gap to a particular cause or establish the repeatability of either
 cold result. Matching the worker count and starting from a fresh process
 still overstated the official saving by 28.93 percentage points.
-Use [cold replay](kernel-tracing.md#check-whether-a-warm-gain-survives-a-cold-start)
+Use [cold replay](../kernel-tracing.md#check-whether-a-warm-gain-survives-a-cold-start)
 to investigate surprises. Never substitute cold guest counts for
 hardware counts in the Mathlib model.
 
 ## Round 24 on the 1.2.0 baseline
 
 The [paired runs](arena-progress.csv) use the same 4.38.0-rc1 inputs,
-one worker and Cachegrind 3.26.0. The [calibration](kernel-tracing.md#calibrate-the-prefix-measurements-against-arena)
+one worker and Cachegrind 3.26.0. The [calibration](../kernel-tracing.md#calibrate-the-prefix-measurements-against-arena)
 keeps the historical leader at 249,792,264,360 retired instructions.
 All percentages in the table use 1.2.0 as the denominator. These are
 single warm observations. The 100k column reuses the exact runner from
@@ -7179,7 +7179,7 @@ combined result above retains the existing capacities.
 
 The launcher changed while four processes were reading it in the Joint
 13 run. Bash reported syntax errors after the expected verdicts. The
-[offline audit](kernel-tracing.md#audit-old-verdicts-and-replay-only-the-failures)
+[offline audit](../kernel-tracing.md#audit-old-verdicts-and-replay-only-the-failures)
 isolated all four contradictory statuses among 488 logs in 0.70 seconds.
 Replaying its four-case manifest against the 1.2.0, Joint 13, Joint 15
 and Joint 17 binaries took 3.68 seconds with four concurrent inputs.

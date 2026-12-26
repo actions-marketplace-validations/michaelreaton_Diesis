@@ -6,7 +6,7 @@ workers in the [1.2.0 run](https://github.com/leanprover/lean-kernel-arena/actio
 and [1.1.0 run](https://github.com/leanprover/lean-kernel-arena/actions/runs/50600593269/job/156134830523).
 The older build is the comparison row. Percentage changes use 1.2.0 as
 the denominator. The runs used separate hosted runners. Compare retired
-instructions here and keep [local projections](kernel-tracing.md#calibrate-the-prefix-measurements-against-arena)
+instructions here and keep [local projections](../kernel-tracing.md#calibrate-the-prefix-measurements-against-arena)
 separate. The frozen first-place target of 249,792,264,360 instructions
 requires a further 22.91% reduction from 1.2.0 on Mathlib.
 
@@ -912,7 +912,7 @@ a small meter build and sample preparation overlapped part of the
 second round. The second campaign finished all meters before timing.
 Treat small timing differences cautiously.
 
-For warm guest counts use the [kernel meter](../scripts/measure-kernels.sh)
+For warm guest counts use the [kernel meter](../../scripts/measure-kernels.sh)
 with one worker and tiering off. This batch used its measurement
 sequence with separate processes per build and input, Cachegrind 3.26.0
 and `DOTNET_PROCESSOR_COUNT=1`. Each process checked the input, collected
@@ -924,9 +924,9 @@ The differences between them are a reason to keep each result separate.
 
 For full-file retired instructions, use `retired_instructions` only
 when direct measurements for both builds are available under the same
-conditions. The historical [local submission count](performance.md#full-mathlib)
+conditions. The historical [local submission count](../performance.md#full-mathlib)
 was 1,347.76 billion retired instructions. The later
-[direct reader build](performance.md#read-the-writers-common-theorem-and-definition-records-directly)
+[direct reader build](../performance.md#read-the-writers-common-theorem-and-definition-records-directly)
 averaged 1,134.05 billion, a 15.86% reduction. Both measurements
 predate V3. This host denied `perf stat -e instructions:u` at
 `perf_event_paranoid=4`. The report leaves the current full-file

@@ -202,13 +202,19 @@ have no wrong verdict either and use fewer instructions; by time on the clock, t
 
 | | |
 |---|---|
-| **Prove C#** | [Your first proof](proving/docs/first-proof.md) · [Compiled code and its models](proving/docs/compiled-code.md) · [A calendar proved for every tick](proving/docs/calendar.md) |
+| **Prove C#** | [Your first proof](proving/docs/first-proof.md) · [Compiled code and its models](proving/docs/compiled-code.md) · [A calendar proved for every tick](proving/docs/calendar.md) · [Two example projects](proving/example/README.md) |
 | **Check Lean** | [All commands](docs/commands.md) · [GitHub Action](docs/github-action.md) · [Lean versions](docs/lean-versions.md) · [The tools on NuGet](docs/nuget.md) |
+| **For AI agents** | [llms.txt](llms.txt), to use Diesis · [AGENTS.md](AGENTS.md), to work on it |
 | **Build on it** | [.NET library](docs/library.md) · [Build from source](docs/building.md) · [Contributing](CONTRIBUTING.md) · [Changes in each release](docs/changes.md) |
 | **Trust it** | [What it checks, and known gaps](docs/what-it-checks.md) · [The second kernel](docs/second.md) · [A proof about reuse](proofs/reuse/README.md) · [How the adversarial tests are written](docs/calibration.md) · [Defects found while scaling](docs/findings.md) |
 | **How it works** | [Design](docs/design.md) · [The type theory and the export format](docs/kernel-spec.md) · [Performance](docs/performance.md) · [Tracing the kernel](docs/kernel-tracing.md) |
-| **Results** | [Lean Kernel Arena](docs/arena.md) · [Libraries on Lean 4.36.0](docs/results.md) |
-| **Around it** | [Other checkers and projects](docs/related-projects.md) · [Why a second .NET kernel](docs/positioning.md) · [A certificate for one .NET method](docs/dotnet-gate.md), with [an example](examples/dotnet-gate) |
+| **Results** | [Lean Kernel Arena](docs/arena.md) · [Libraries on Lean 4.36.0](docs/results.md) · [How it got faster](docs/history/README.md) |
+| **Around it** | [Other checkers and projects](docs/related-projects.md) · [A certificate for one .NET method](docs/dotnet-gate.md), with [an example](examples/dotnet-gate) |
+
+## Take part
+
+Found a method that Diesis cannot read, or a proof it gets wrong? [Tell us](https://github.com/michaelreaton/Diesis/issues/new/choose), and if it
+*accepts* something wrong, please [in private](SECURITY.md). To change something yourself, begin with [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## How this was written
 

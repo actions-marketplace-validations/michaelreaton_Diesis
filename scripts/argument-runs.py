@@ -12,7 +12,7 @@ import math
 from collections import Counter
 from pathlib import Path
 
-DATA = Path(__file__).resolve().parents[1] / 'docs' / 'argument-runs.csv'
+DATA = Path(__file__).resolve().parents[1] / 'docs' / 'history' / 'argument-runs.csv'
 SHAPES = 'ABCDEF'
 
 

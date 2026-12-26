@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Diesis accepts something that is wrong
+    url: https://github.com/michaelreaton/Diesis/security/advisories/new
+    about: Please report a wrong "accepted" or "proved" in private.
