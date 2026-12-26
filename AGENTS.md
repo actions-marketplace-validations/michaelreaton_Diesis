@@ -25,4 +25,6 @@ Rules that are not up for a shortcut:
 2. **A repair needs a test that fails without it.** Do not weaken, skip or delete a test.
 3. **No warnings, and no suppressed warnings.** See [CONTRIBUTING.md](CONTRIBUTING.md#no-warnings-and-no-suppressed-warnings).
 4. **An equation that is true is not enough.** Diesis accepts what Lean's own comparison finds, and no more.
-5. **Say what you measured, and what you did not.** No number goes into the documents that did not come from a run.
+5. **Ask for a second look.** Before you open a pull request, have a frontier model of another maker review the change, if you can reach one. Give it the
+   change and not your conclusion, and write down what it found.
+6. **Say what you measured, and what you did not.** No number goes into the documents that did not come from a run.

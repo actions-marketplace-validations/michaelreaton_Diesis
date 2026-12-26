@@ -221,6 +221,8 @@ We are very pro AI. Most of Diesis was [written by AI assistants](#how-this-was-
   you is to read the claim. Agents begin with [llms.txt](llms.txt).
 - **Pull requests from agents are welcome,** as those from people are, and the bar is the same: a repair comes with a
   test that fails without it. Agents begin with [AGENTS.md](AGENTS.md).
+- **Please cross-check with more than one frontier model.** Let one write and another, best from a different maker,
+  look for what is wrong. They miss different things.
 
 ## Take part
 
