@@ -9,12 +9,14 @@
 [![CI](https://github.com/michaelreaton/Diesis/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/michaelreaton/Diesis/actions/workflows/ci.yml)
 [![Lean 4.35 to 4.38](https://img.shields.io/badge/Lean-4.35_to_4.38-6d4aff)](docs/lean-versions.md)
 [![Licence: Apache-2.0](https://img.shields.io/badge/licence-Apache--2.0-6d4aff)](LICENSE)
+[![AI and agents welcome](https://img.shields.io/badge/%F0%9F%A4%96_AI_%26_agents-welcome-1a7f37)](#ai-is-welcome-here)
 
 **[Prove a C# method](#prove-a-c-method)** ·
 **[Check a Lean project](#check-a-lean-project)** ·
 **[Speed](#speed)** ·
 **[What it does not tell you](#what-it-does-not-tell-you)** ·
-**[Documentation](#documentation)**
+**[Documentation](#documentation)** ·
+**[Discussions](https://github.com/michaelreaton/Diesis/discussions)**
 
 </div>
 
@@ -211,10 +213,21 @@ have no wrong verdict either and use fewer instructions; by time on the clock, t
 | **Results** | [Lean Kernel Arena](docs/arena.md) · [Libraries on Lean 4.36.0](docs/results.md) · [How it got faster](docs/history/README.md) |
 | **Around it** | [Other checkers and projects](docs/related-projects.md) · [A certificate for one .NET method](docs/dotnet-gate.md), with [an example](examples/dotnet-gate) |
 
+## AI is welcome here
+
+We are very pro AI. Most of Diesis was [written by AI assistants](#how-this-was-written), directed and reviewed by a person.
+
+- **Your agent writes the proof, and you need not take its word.** Two kernels check every step. What is left for
+  you is to read the claim. Agents begin with [llms.txt](llms.txt).
+- **Pull requests from agents are welcome,** as those from people are, and the bar is the same: a repair comes with a
+  test that fails without it. Agents begin with [AGENTS.md](AGENTS.md).
+
 ## Take part
 
-Found a method that Diesis cannot read, or a proof it gets wrong? [Tell us](https://github.com/michaelreaton/Diesis/issues/new/choose), and if it
-*accepts* something wrong, please [in private](SECURITY.md). To change something yourself, begin with [CONTRIBUTING.md](CONTRIBUTING.md).
+Ask, show what you proved, or suggest something in the [Discussions](https://github.com/michaelreaton/Diesis/discussions). Found a method
+that Diesis cannot read, or a right proof that it refuses? [Open an issue](https://github.com/michaelreaton/Diesis/issues/new/choose), and if it
+*accepts* something wrong, please [tell us in private](SECURITY.md). To change something yourself, begin with
+[CONTRIBUTING.md](CONTRIBUTING.md) and the [good first issues](https://github.com/michaelreaton/Diesis/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22).
 
 ## How this was written
 

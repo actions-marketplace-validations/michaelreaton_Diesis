@@ -12,7 +12,8 @@ Help is welcome, also small help: a C# method that Diesis cannot read, a Lean fi
   ```
 
   A repair comes with a test that fails without it. Your contribution is under the project's licence, [Apache-2.0](LICENSE).
-- **Good places to begin** are the C# methods [without a model](proving/docs/compiled-code.md#what-a-model-is) and the
+- **AI is welcome.** Use as much of it as you like, or let an agent do all of it. Say what was run and what was not. The rules are the same for all.
+- **Good places to begin** are the [tasks for newcomers](https://github.com/michaelreaton/Diesis/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22), the C# methods [without a model](proving/docs/compiled-code.md#what-a-model-is) and the
   [known gaps](docs/what-it-checks.md#known-gaps). [AGENTS.md](AGENTS.md) says where things are, for people too.
 
 The rest of this page has the rules in detail.
