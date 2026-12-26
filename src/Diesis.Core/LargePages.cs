@@ -23,7 +23,8 @@ namespace Diesis;
 /// </para>
 /// <para>
 /// Huge page advice preserves the contents of the managed array.
-/// The advised range lies inside the array. Where the advice is unavailable — another operating
+/// The range lies inside an array of <see cref="Allocate{T}(int)"/>. For the tables of a checker it goes
+/// to the ends of the pages they begin and end in. Where the advice is unavailable — another operating
 /// system, a C library without <c>madvise</c>, a kernel that refuses it — the arrays are
 /// allocated as usual and nothing else differs.
 /// </para>
@@ -97,21 +98,46 @@ internal static class LargePages
     /// </remarks>
     internal static T[] NewArray<T>(int length) where T : unmanaged
 #if DIESIS_V5
-        => (long)length * Unsafe.SizeOf<T>() >= LargeObjectBytes ? GC.AllocateArray<T>(length, pinned: true) : new T[length];
+    {
+        if ((long)length * Unsafe.SizeOf<T>() < LargeObjectBytes) return new T[length];
+        T[] array = GC.AllocateArray<T>(length, pinned: true);
+        if (AdvisesTables) Advise(array);
+        return array;
+    }
 
-    /// <summary>
-    /// Asks for 2 MB pages behind an array of <see cref="NewArray{T}"/> that nothing has touched yet.
-    /// </summary>
+    /// <summary>Whether <see cref="NewArray{T}"/> asks for 2 MB pages on this thread (<see cref="Advise{T}"/>).</summary>
     /// <remarks>
-    /// For the tables of a worker that will fill them over a large file. They are read at random
-    /// places, and with small pages half of the misses of the translation cache came from them. A
-    /// check of a small file touches little of such a table and would pay for clearing whole pages.
+    /// <para>
+    /// For the tables of a checker that will fill them over a large file. They are read at random
+    /// places, and with small pages half of the misses of the translation cache came from them, and nearly
+    /// every page took a fault of its own. A check of a small file touches little of such a table and would pay
+    /// for clearing whole pages.
+    /// </para>
+    /// <para>
+    /// It has to be asked as each table is made. The system gives a large page only where no small one is
+    /// yet, and the next table begins with a header that is written at once.
+    /// </para>
     /// </remarks>
+    [field: ThreadStatic]
+    internal static bool AdvisesTables { get; set; }
+
+    /// <summary>Asks for 2 MB pages behind an array of <see cref="NewArray{T}"/> that nothing has touched yet.</summary>
     internal static void Advise<T>(T[] array) where T : unmanaged
     {
-        // Every array of that size is pinned (LargeObjectBytes).
+        // Every array of that size is pinned.
         long bytes = (long)array.Length * Unsafe.SizeOf<T>();
-        if (!_unavailable && bytes >= 2 * PageBytes) AdvisePinned(array, bytes);
+        if (_unavailable || bytes < LargeObjectBytes) return;
+        // Tables lie side by side, so a page between two of them serves both. The advice changes nothing in a
+        // page, whoever has it, and is refused only for what is no memory of the process.
+        long start = Marshal.UnsafeAddrOfPinnedArrayElement(array, 0);
+        long from = start & ~(PageBytes - 1);
+        long to = (start + bytes + PageBytes - 1) & ~(PageBytes - 1);
+        try
+        {
+            _ = Madvise((nint)from, (nuint)(to - from), MadviseHugePage);
+        }
+        catch (DllNotFoundException) { _unavailable = true; }
+        catch (EntryPointNotFoundException) { _unavailable = true; }
     }
 
     /// <summary>As <c>Array.Resize</c>, for a stack or pool that may double while a declaration is deep.</summary>
@@ -130,7 +156,7 @@ internal static class LargePages
     private static byte[]? _pinnedRoom;
     private const int PinnedRoomBytes = 512 * 1024 * 1024;
     // As many terms take that much themselves.
-    internal const int TermsThatMakeRoom = PinnedRoomBytes / 20;
+    internal const int TermsThatMakeRoom = PinnedRoomBytes / ExprArena.NodeBytes;
 
     /// <summary>
     /// Makes the collector allow the pinned heap of a run over a small file about what it allows it
@@ -210,20 +236,25 @@ internal static class LargePages
     /// </summary>
     /// <remarks>The source range is unspecified afterwards, as <see cref="Discard{T}"/> says.</remarks>
     internal static void Move<T>(T[] source, T[] target, int targetStart, int length) where T : unmanaged
+        => Move(source, 0, target, targetStart, length);
+
+    /// <summary><see cref="Move{T}(T[], T[], int, int)"/> from a place in the source on.</summary>
+    internal static void Move<T>(T[] source, int start, T[] target, int targetStart, int length) where T : unmanaged
     {
         // Check the entire move before discarding any part of the source.
         if (ReferenceEquals(source, target))
             throw new ArgumentException("The destination must be a different array.", nameof(target));
         ArgumentOutOfRangeException.ThrowIfNegative(targetStart);
         ArgumentOutOfRangeException.ThrowIfNegative(length);
-        ArgumentOutOfRangeException.ThrowIfGreaterThan(length, source.Length);
+        ArgumentOutOfRangeException.ThrowIfNegative(start);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan((long)start + length, source.Length, nameof(length));
         ArgumentOutOfRangeException.ThrowIfGreaterThan((long)targetStart + length, target.Length, nameof(length));
         int step = Math.Max(1, MoveBytes / Unsafe.SizeOf<T>());
         for (int done = 0; done < length;)
         {
             int part = Math.Min(step, length - done);
-            Array.Copy(source, done, target, targetStart + done, part);
-            DiscardRange(source, done, part);
+            Array.Copy(source, start + done, target, targetStart + done, part);
+            DiscardRange(source, start + done, part);
             done += part;
         }
     }

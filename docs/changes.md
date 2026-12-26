@@ -4,10 +4,72 @@ The newest come first. Lines about speed are explained in [performance](performa
 
 ## Changes in 2.0.0 (not released)
 
+Diesis now contains a second, small kernel, written from Lean's source without the first one's code. A verdict
+counts only if both agree, otherwise the file is declined and the report names the declaration and what each says. The
+report also says when a file was too large to be checked twice. See [the second kernel](second.md).
+
+`diesis` without arguments, in the folder of a built Lean project, checks all theorems of the
+project. No export is needed: Diesis reads the compiled modules of Lean 4.35.0 to 4.38.0-rc1 itself.
+It answers with one line, or with the finding, its file and line and the next step. It refuses to
+say PASS when the compiled modules are not what the source files say. It also says which theorems
+are new or mean something else since the last PASS, and which ones say nothing because their
+hypotheses contradict each other. For the latter the kernel has checked a proof of `False` from
+them. [Section 16 of the design](design.md#16-a-project-folder-without-an-export) has the details.
+One tool, `Diesis`, has the kernels for all supported Lean versions and takes the one that the
+project or the export asks for, or the one given with `--lean`. The tools with one kernel are still
+there. All earlier options stay as they are. Reasons for a rejected declaration name the constants,
+which they gave as numbers before.
+
 One of the kernel's shortcuts is proved in Lean: when the check of an application may answer for the
 same application under other variables. The proof is about the rule in a model, not about the code. It
 is in [`proofs/reuse`](../proofs/reuse/README.md), which says what is left out, and Diesis checks it
 with every change.
+
+The library package has a `ProofSession`. It checks a library once and then checks new declarations on
+top of it, question after question, without checking the library again. A question leaves nothing
+behind, and several threads may ask at the same time. `DeclarationInfo.IsProved` says that something is a
+theorem that rests on nothing but Lean's three axioms. A question is an export, or is built in C# with `Term`
+and `Question`. See the [library guide](library.md).
+
+`diesis mcp` is a server for AI agents, by the Model Context Protocol over standard input and output. Its tools check the
+project, check one new file on top of what the project imports, and say what a theorem states and rests on. If it is not proved,
+the open proofs below it are named, first the one that rests on no other. A check of a project now names first what most
+theorems rest on, and no longer goes by the order of the files. The server's `check` keeps what the project takes from outside for the
+next call. If the call asks for the second kernel, it checks everything anew, as the command does.
+See the [README](../README.md#give-it-to-an-ai-agent).
+
+A check on several threads no longer stalls on a machine that is busy with other work. The runtime's collector had
+one thread for each processor, and with 32 processors in use the check of a tiny file could take more than half a
+minute. It now has at most eight. Checks on one thread, and machines with up to eight processors, are as before.
+
+Builds for Lean 4.35 and 4.36 accepted some equations that Lean refuses, and now refuse them. Two proofs of one statement are always
+equal, but a recursor that computes data from a proof can compute with one of them and be stuck with the other. Lean lets both sides
+compute first and compares what is left. The checker compared the arguments first, or remembered the two proofs as equal. It
+now keeps apart an equality that rests on two proofs. All the equations we know hold in the type theory, and no false
+statement is known to follow. Lean 4.38 has no such recursors. In builds for 4.37 the difference stays in the first kernel
+(see [the design](design.md)), and the second kernel declines such files.
+
+A string literal is checked by Lean 4.38's rule, in builds for that version. There it stands for its
+UTF-8 bytes and no longer for its characters. The two are the same in Lean's library. In a file that
+declares another `Char.ofNat` or `String.ofList` they can differ, and such a file could be accepted
+although Lean refuses it. The fingerprint of a declaration with a string literal is another than
+before in builds for 4.38. A byte array literal is now another term than its bytes written out, so a
+recursor that has one in place of the other is refused. An inductive type is refused if a byte array
+literal in one of its constructors stands for a term in which the type is nested.
+
+A type is refused, as Lean does, if it is nested in a type with a constructor that does not begin with
+its type's name. A private constructor is one. Lean refuses such a type because of the way it names its
+own copies; nothing false could be proved with it.
+
+A constructor with the name of a nested recursor of its own family (`Tree.rec_1`) is refused. It ended the
+program with an internal error before.
+
+A file with quotients is accepted, as Lean does, whatever name the constructor of its `Eq` has. It had to be `Eq.refl` before.
+
+Three more things are refused as Lean refuses them. Nothing false could be proved with them. Up to Lean 4.37 a file
+without quotients cannot give the names `Quot.mk`, `Quot.lift` and `Quot.ind` to something of its own. In the data of an
+annotation a number cannot have an exponent above 100,000. And in the first line of a file for Lean 4.38, members that
+nothing uses must still be written in a way that Lean can read.
 
 ## Changes in 1.7.3
 

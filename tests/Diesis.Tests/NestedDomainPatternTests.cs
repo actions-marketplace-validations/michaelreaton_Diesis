@@ -108,11 +108,11 @@ public sealed class NestedDomainPatternTests
     }
 
 #if DIESIS_V5
-    private delegate bool Matches(uint actual, ExprId pattern, ReadOnlySpan<uint> registers, uint sub);
+    private delegate uint Writer(ExprId pattern, ReadOnlySpan<uint> registers, uint sub, uint epoch);
 
     /// <summary>
-    /// The walk for a domain that was not prepared compares the arguments from the last one on. Each
-    /// is compared with the one in its own place, also when all that are written are the same.
+    /// A domain that was not prepared is written out and compared by its number. Each argument
+    /// stands in its own place, also when all that are written are the same.
     /// </summary>
     [Theory]
     [InlineData(1)]
@@ -125,8 +125,9 @@ public sealed class NestedDomainPatternTests
         var arena = new ExprArena(new LevelArena());
         var checker = new ValueChecker(new TypeChecker(new Env(), arena) { UseValueChecker = true }, new Env(), arena, arena.Levels);
         const BindingFlags Hidden = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
-        var store = (ValueStore)typeof(ValueChecker).GetField("_store", Hidden)!.GetValue(checker)!;
-        var matches = typeof(ValueChecker).GetMethod("MatchesValRev", Hidden)!.CreateDelegate<Matches>(checker);
+        ValueStore store = checker;
+        var write = typeof(ValueChecker).GetMethod("EvalRev", Hidden)!.CreateDelegate<Writer>(checker);
+        uint epoch = 0;
         NameId head = names.FromParts("P");
         uint[] atoms = [.. Enumerable.Range(0, count + 1).Select(i => store.MkConstMono(names.FromParts($"c{i}")))];
         uint Value(IEnumerable<uint> arguments) => store.MkApp(store.MkConstMono(head), arguments.ToArray());
@@ -147,12 +148,12 @@ public sealed class NestedDomainPatternTests
                 uint[] registers = [.. atoms.Take(count)];
                 uint Argument(int i, uint atom) => i == nested ? store.MkApp(inner, [atom]) : atom;
                 uint[] arguments = [.. Enumerable.Range(0, count).Select(i => Argument(i, atoms[same ? count - 1 : i]))];
-                Assert.True(matches(Value(arguments), pattern, registers, ValueStore.EmptySub), $"{same}, {nested}");
+                Assert.True(Value(arguments) == write(pattern, registers, ValueStore.EmptySub, ++epoch), $"{same}, {nested}");
                 for (int at = 0; at < count; at++)
                 {
                     uint[] other = [.. arguments];
                     other[at] = Argument(at, atoms[count]);
-                    Assert.False(matches(Value(other), pattern, registers, ValueStore.EmptySub), $"{same}, {nested}, {at}");
+                    Assert.False(Value(other) == write(pattern, registers, ValueStore.EmptySub, ++epoch), $"{same}, {nested}, {at}");
                 }
             }
     }

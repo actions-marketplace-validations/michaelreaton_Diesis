@@ -11,6 +11,7 @@ using System.Reflection;
 using System.Text;
 using Diesis.Load;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -70,10 +71,10 @@ public sealed class BinderNamesInCopiesTests
         }
     }
 
-    private static uint Representative(ulong[] numbers, int term)
+    private static uint Representative(uint[] numbers, int term)
     {
-        Assert.True((long)numbers[term] >= 0);
-        return (uint)numbers[term] & ShapeNumbers.Name;
+        Assert.Equal(0u, numbers[term] & ShapeNumbers.Named);
+        return numbers[term] & ShapeNumbers.Name;
     }
 
     // Slots zero stands for the table that most files get. One slot makes every search meet others.
@@ -97,11 +98,16 @@ public sealed class BinderNamesInCopiesTests
         // The names inside a term do not split the terms around it either.
         int inner = t.App(g, t.Lam("x", b, t.Pi("y", b, t.App(g, t.Var(1), t.Var(0), t.Var(2))))), same = t.App(g, t.Lam("y", b, t.Pi("x", b, t.App(g, t.Var(1), t.Var(0), t.Var(6)))));
         int swapped = t.App(g, t.Lam("y", b, t.Pi("x", b, t.App(g, t.Var(0), t.Var(1), t.Var(6)))));
-        ulong[] numbers = ShapeNumbers.Number(t.Load(1).Exprs.LoadedNodes, slots);
-        Assert.Equal(Representative(numbers, lam), Representative(numbers, copies[0]));
-        Assert.Equal(Representative(numbers, lam), Representative(numbers, copies[1]));
-        Assert.Equal(Representative(numbers, pi), Representative(numbers, copies[2]));
-        Assert.Equal(Representative(numbers, pi), Representative(numbers, copies[3]));
+        ReadOnlySpan<Node> terms = t.Load(1).Exprs.PlacedTerms();
+        uint[] numbers = Number(terms, slots != 0 ? slots : ShapeNumbers.SlotsFor(terms.Length), out _);
+        // With one slot the table is full after two terms, and those that find no place there keep their own names.
+        if (slots != 1)
+        {
+            Assert.Equal(Representative(numbers, lam), Representative(numbers, copies[0]));
+            Assert.Equal(Representative(numbers, lam), Representative(numbers, copies[1]));
+            Assert.Equal(Representative(numbers, pi), Representative(numbers, copies[2]));
+            Assert.Equal(Representative(numbers, pi), Representative(numbers, copies[3]));
+        }
         Assert.NotEqual(Representative(numbers, lam), Representative(numbers, pi));
         foreach (int other in others)
         {
@@ -109,7 +115,7 @@ public sealed class BinderNamesInCopiesTests
             Assert.NotEqual(Representative(numbers, pi), Representative(numbers, other));
         }
         Assert.Equal(others.Length, others.Select(o => Representative(numbers, o)).Distinct().Count());
-        Assert.Equal(Representative(numbers, inner), Representative(numbers, same));
+        if (slots != 1) Assert.Equal(Representative(numbers, inner), Representative(numbers, same));
         Assert.NotEqual(Representative(numbers, inner), Representative(numbers, swapped));
     }
 
@@ -140,7 +146,7 @@ public sealed class BinderNamesInCopiesTests
         object? Call(string name, params object[] args)
             => (typeof(ValueChecker).GetMethod(name, Hidden) ?? throw new MissingMethodException(name)).Invoke(checker, args);
         Call("SyncShapeLoaded");
-        uint Describe(int term) => ((ExprId)Call("ShapeOfFirst", new ExprId((uint)term), file.Exprs[new ExprId((uint)term)])!).Value;
+        uint Describe(int term) => ((ExprId)Call("ShapeOfFirst", Nth(term), file.Exprs[Nth(term)])!).Value;
         uint first = Describe(lam), second = Describe(pi);
         Assert.NotEqual(first, second);
         Assert.All(lams, copy => Assert.Equal(first, Describe(copy)));
@@ -186,17 +192,17 @@ public sealed class BinderNamesInCopiesTests
                     cases.Add((Pis(binders, b), Lams(binders, body), code == 0, $"{binders}: {outer} {inner} {code}"));
                 }
         ExportFile file = t.Load(numbered ? 2 : 1);
-        Assert.Equal(numbered, ((ulong[])typeof(ExprArena).GetField("_shapeNumbers", Hidden)!.GetValue(file.Exprs)!).Length != 0);
+        Assert.Equal(numbered, ((uint[])typeof(ExprArena).GetField("_shapeNumbers", Hidden)!.GetValue(file.Exprs)!).Length != 0);
         foreach (bool goodFirst in new[] { true, false })
         {
             var tc = new TypeChecker(new Env(), file.Exprs) { UseValueChecker = true };
             foreach (var (name, axiom) in axioms)
-                tc.AddDeclaration(ConstantKind.Axiom, file.Names.FromParts(name), [], new ExprId((uint)axiom), null);
+                tc.AddDeclaration(ConstantKind.Axiom, file.Names.FromParts(name), [], Nth(axiom), null);
             int at = 0;
             foreach (var (goal, value, good, what) in cases.OrderBy(one => one.Good != goodFirst))
             {
                 Exception? thrown = Record.Exception(() => tc.AddDeclaration(ConstantKind.Definition,
-                    file.Names.FromParts($"d{at++}"), [], new ExprId((uint)goal), new ExprId((uint)value)));
+                    file.Names.FromParts($"d{at++}"), [], Nth(goal), Nth(value)));
                 Assert.True(good ? thrown is null : thrown is TypeCheckException, $"{what}, good={good}: {thrown}");
             }
         }

@@ -9,8 +9,8 @@ namespace Diesis;
 
 public sealed partial class TypeChecker
 {
-    private readonly Dictionary<int, ConstructorMeta> _ctorMeta = [];
-    private readonly Dictionary<int, RecursorMeta> _recMeta = [];
+    private readonly RecordsByName<ConstructorMeta> _ctorMeta;
+    private readonly RecordsByName<RecursorMeta> _recMeta;
     private const int MetaPageShift = 6;
     private const int MetaPageSize = 1 << MetaPageShift;
     private const uint MetaPageMask = MetaPageSize - 1u;
@@ -34,6 +34,12 @@ public sealed partial class TypeChecker
     {
         int raw = name.Value;
         _ctorMeta[raw] = meta;
+        if (_branchOf is not null)
+        {
+            if (raw >> MetaPageShift is var own && (uint)own < (uint)_ctorPages.Length)
+                OwnPage(ref _ctorPages, _branchOf._ctorPages, own)[raw & (int)MetaPageMask] = meta;
+            return;
+        }
         int curCapacity = _ctorPages.Length << MetaPageShift;
         if (DenseTableTakes(raw, curCapacity))
         {
@@ -45,7 +51,7 @@ public sealed partial class TypeChecker
                 while (nextPages <= page) nextPages <<= 1;
                 Array.Resize(ref _ctorPages, nextPages);
                 int after = nextPages << MetaPageShift;
-                foreach (KeyValuePair<int, ConstructorMeta> entry in _ctorMeta)
+                foreach (KeyValuePair<int, ConstructorMeta> entry in _ctorMeta.Own)
                 {
                     if (entry.Key >= before && entry.Key < after)
                     {
@@ -62,6 +68,12 @@ public sealed partial class TypeChecker
     {
         int raw = name.Value;
         _recMeta[raw] = meta;
+        if (_branchOf is not null)
+        {
+            if (raw >> MetaPageShift is var own && (uint)own < (uint)_recPages.Length)
+                OwnPage(ref _recPages, _branchOf._recPages, own)[raw & (int)MetaPageMask] = meta;
+            return;
+        }
         int curCapacity = _recPages.Length << MetaPageShift;
         if (DenseTableTakes(raw, curCapacity))
         {
@@ -73,7 +85,7 @@ public sealed partial class TypeChecker
                 while (nextPages <= page) nextPages <<= 1;
                 Array.Resize(ref _recPages, nextPages);
                 int after = nextPages << MetaPageShift;
-                foreach (KeyValuePair<int, RecursorMeta> entry in _recMeta)
+                foreach (KeyValuePair<int, RecursorMeta> entry in _recMeta.Own)
                 {
                     if (entry.Key >= before && entry.Key < after)
                     {
@@ -84,6 +96,16 @@ public sealed partial class TypeChecker
             }
             (_recPages[page] ??= new RecursorMeta?[MetaPageSize])[raw & (int)MetaPageMask] = meta;
         }
+    }
+
+    // The constructor where two reads find it, else null, also for one kept elsewhere.
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal ConstructorMeta? FindConstructorAtOnce(NameId n)
+    {
+        uint u = (uint)n.Value;
+        uint page = u >> MetaPageShift;
+        ConstructorMeta?[]?[] pages = _ctorPages;
+        return page < (uint)pages.Length && pages[page] is { } bucket ? bucket[u & MetaPageMask] : null;
     }
 
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
@@ -1125,12 +1147,13 @@ public sealed partial class TypeChecker
             int slot = (int)(u & MetaPageMask);
             _env.Withdraw(name);
             _ctorMeta.Remove(name.Value);
-            if (page < (uint)_ctorPages.Length && _ctorPages[page] is { } cp) cp[slot] = null;
+            // Nothing is written where nothing is: on a branch that page is the base's.
+            if (page < (uint)_ctorPages.Length && _ctorPages[page] is { } cp && cp[slot] is not null) cp[slot] = null;
             _recMeta.Remove(name.Value);
-            if (page < (uint)_recPages.Length && _recPages[page] is { } rp) rp[slot] = null;
+            if (page < (uint)_recPages.Length && _recPages[page] is { } rp && rp[slot] is not null) rp[slot] = null;
             _inductives.Remove(name.Value);
             _structures.Remove(name.Value);
-            if (page < (uint)_structPages.Length && _structPages[page] is { } sp) sp[slot] = default;
+            if (page < (uint)_structPages.Length && _structPages[page] is { } sp && sp[slot].Flags != 0) sp[slot] = default;
             ForgetBuiltin(name);
         }
 
@@ -1140,6 +1163,7 @@ public sealed partial class TypeChecker
         // that every registered constant under it was scheduled then. A name withdrawn here
         // can be registered again, under a term walked while it was something else.
         if (_coneWalked is not null) Array.Clear(_coneWalked);
+        _coneWalkedInBranch?.Clear();
 
         // Every memo may hold an answer that relied on a withdrawn constant, the ones kept from
         // one declaration to the next included: they rest on the environment only growing, and
@@ -1378,6 +1402,15 @@ public sealed partial class TypeChecker
 
         var allRecursorNames = new NameId[family.Count];
         var claimed = new HashSet<int>();
+        // That the declared names are new and distinct is known. The recursors of nested occurrences
+        // are named here, and a type or constructor of this family may have such a name.
+        if (family.Count > members.Length)
+            foreach (InductiveDecl member in members)
+            {
+                claimed.Add(member.Name.Value);
+                foreach (ConstructorDecl ctor in member.Ctors) claimed.Add(ctor.Name.Value);
+            }
+
         for (int i = 0; i < family.Count; i++)
         {
             allRecursorNames[i] = i < members.Length
@@ -1671,7 +1704,7 @@ public sealed partial class TypeChecker
     }
 
     /// <summary>What the kernel keeps about an inductive type it has admitted.</summary>
-    private readonly Dictionary<int, InductiveMeta> _inductives = [];
+    private readonly RecordsByName<InductiveMeta> _inductives;
 
     public InductiveMeta? FindInductive(NameId n)
         => _inductives.TryGetValue(n.Value, out InductiveMeta? m) ? m : null;
@@ -2557,7 +2590,13 @@ public sealed partial class TypeChecker
                 {
                     ExprId t = Child(_a.LetType(e)), v = Child(_a.LetValue(e)), b = Child(_a.LetBody(e));
                     if (stack.Count == waiting && (t != _a.LetType(e) || v != _a.LetValue(e) || b != _a.LetBody(e)))
+                    {
+                        // A byte array literal that stands for a term with a nested occurrence is refused.
+                        if (_a.IsByteArrayLit(e))
+                            throw new InductiveException(InductiveErrorCode.NotStrictlyPositive,
+                                "a byte array literal stands for a term with a nested occurrence of the family");
                         result = _a.Let(_a.BinderName(e), t, v, b);
+                    }
                     break;
                 }
                 case ExprKind.Proj:

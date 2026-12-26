@@ -7,6 +7,7 @@ using System.Collections.Generic;
 using System.Numerics;
 using System.Reflection;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -40,14 +41,14 @@ public sealed class Round32CheckedHintTests
                 1 => 77u + ((uint)random.Next(1 << 12) << 19),
                 _ => (uint)random.Next(),
             };
-            store.MarkCheckedOpen(new ExprId(expr));
+            store.MarkCheckedOpen(Nth(expr));
             marked.Add(expr);
         }
-        foreach (uint expr in marked) Assert.True(store.MayHaveCheckedOpen(new ExprId(expr)));
+        foreach (uint expr in marked) Assert.True(store.MayHaveCheckedOpen(Nth(expr)));
         foreach (uint expr in (uint[])[0, 63, 64, uint.MaxValue, uint.MaxValue - 1, 1u << 31])
         {
-            store.MarkCheckedOpen(new ExprId(expr));
-            Assert.True(store.MayHaveCheckedOpen(new ExprId(expr)));
+            store.MarkCheckedOpen(Nth(expr));
+            Assert.True(store.MayHaveCheckedOpen(Nth(expr)));
         }
     }
 
@@ -59,16 +60,16 @@ public sealed class Round32CheckedHintTests
         int recent = 0;
         for (uint expr = 1; expr < 3_000_000; expr += 99_991)
         {
-            Assert.False(store.MayHaveCheckedOpen(new ExprId(expr)));
-            int id = store.FindOrAddClosure(new ExprId(expr), ValueStore.EmptyEnv, ValueStore.EmptySub, ref recent);
-            Assert.False(store.MayHaveCheckedOpen(new ExprId(expr)));
+            Assert.False(store.MayHaveCheckedOpen(Nth(expr)));
+            int id = store.FindOrAddClosure(Nth(expr), ValueStore.EmptyEnv, ValueStore.EmptySub, ref recent);
+            Assert.False(store.MayHaveCheckedOpen(Nth(expr)));
             store.CheckClosure(id, 1, 0, 0);
-            Assert.True(store.MayHaveCheckedOpen(new ExprId(expr)));
+            Assert.True(store.MayHaveCheckedOpen(Nth(expr)));
         }
         for (uint expr = 2; expr < 3_000_000; expr += 99_991)
         {
-            store.PutInferCheckOpen(new ExprId(expr), ValueStore.EmptyEnv, ValueStore.EmptySub, 1, 0, 0);
-            Assert.True(store.MayHaveCheckedOpen(new ExprId(expr)));
+            store.PutInferCheckOpen(Nth(expr), ValueStore.EmptyEnv, ValueStore.EmptySub, 1, 0, 0);
+            Assert.True(store.MayHaveCheckedOpen(Nth(expr)));
         }
     }
 
@@ -81,9 +82,9 @@ public sealed class Round32CheckedHintTests
         store.WidenCheckedOpen(3_000_000);
         uint size = (uint)Bits(store).Length * 64;
         Assert.True(BitOperations.IsPow2(size) && size >= 1u << 21);
-        for (uint i = 0; i < size; i += 1_021) store.MarkCheckedOpen(new ExprId(i));
+        for (uint i = 0; i < size; i += 1_021) store.MarkCheckedOpen(Nth(i));
         for (uint i = 0; i < size; i += 7)
-            Assert.Equal(i % 1_021 == 0, store.MayHaveCheckedOpen(new ExprId(i)));
+            Assert.Equal(i % 1_021 == 0, store.MayHaveCheckedOpen(Nth(i)));
     }
 
     // Small stores for direct requests keep a small filter, with the same rule.
@@ -92,8 +93,8 @@ public sealed class Round32CheckedHintTests
     {
         var store = new ValueStore(cacheShift: 1);
         Assert.True(Bits(store).Length < Bits(new ValueStore()).Length);
-        for (uint i = 1; i < 40_000_000; i += 99_991) store.MarkCheckedOpen(new ExprId(i));
-        for (uint i = 1; i < 40_000_000; i += 99_991) Assert.True(store.MayHaveCheckedOpen(new ExprId(i)));
+        for (uint i = 1; i < 40_000_000; i += 99_991) store.MarkCheckedOpen(Nth(i));
+        for (uint i = 1; i < 40_000_000; i += 99_991) Assert.True(store.MayHaveCheckedOpen(Nth(i)));
     }
 
     // The filter grows in the middle of a session. No mark may be lost.
@@ -108,11 +109,11 @@ public sealed class Round32CheckedHintTests
         {
             for (int i = 0; i < 500; i++, next = next * 1_103_515_245 + 12_345)
             {
-                store.MarkCheckedOpen(new ExprId(next));
+                store.MarkCheckedOpen(Nth(next));
                 marked.Add(next);
             }
             store.WidenCheckedOpen(terms);
-            foreach (uint expr in marked) Assert.True(store.MayHaveCheckedOpen(new ExprId(expr)));
+            foreach (uint expr in marked) Assert.True(store.MayHaveCheckedOpen(Nth(expr)));
             Assert.True(Bits(store).Length >= length);
             if (Bits(store).Length > length) grown++;
             length = Bits(store).Length;
@@ -154,7 +155,7 @@ public sealed class Round32CheckedHintTests
         store.WidenCheckedOpen(int.MaxValue);
         for (int round = 0; round < 2; round++)
         {
-            for (uint i = 1; i < 5_000; i += 7) store.MarkCheckedOpen(new ExprId(i * 1_013));
+            for (uint i = 1; i < 5_000; i += 7) store.MarkCheckedOpen(Nth(i * 1_013));
             if (round == 0) store.ResetSession(1_024); else store.ResetForCompaction();
             Assert.DoesNotContain(Bits(store), word => word != 0);
         }

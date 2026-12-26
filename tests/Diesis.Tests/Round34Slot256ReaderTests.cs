@@ -12,6 +12,7 @@ using System.Runtime.Intrinsics.X86;
 using System.Text;
 using Diesis.Load;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -28,7 +29,9 @@ public sealed class Round34Slot256ReaderTests
 {
     private const int Block = 1 << 18;
     private const int Hundred = 100_000_000;
-    // Terms 0 to 199 exist in every such reader: a sort, variables 0 to 44, then applications.
+    // The block in which a term begins.
+    private static int BlockOf(int term) => (int)((long)term * TermNodes.Step >> (18 + TermNodes.BlockShift));
+    // Terms 0 to 199 exist in every such reader: a sort, variables 0 to 74, then applications.
     private const int Seeds = 200;
 
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_exprs")]
@@ -45,16 +48,12 @@ public sealed class Round34Slot256ReaderTests
     private static extern void ParseLine(ExportReader reader, ReadOnlySpan<byte> line);
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "ConsumeRun")]
     private static extern int ConsumeRun(ExportReader reader, byte[] buffer, int from, int end, int maxLineBytes);
-    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "PackSupportBlock")]
-    private static extern void Pack(ExprArena arena, int block);
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_blocks")]
-    private static extern ref Node[][] Blocks(ExprArena arena);
+    private static extern ref TermUnit[][] Blocks(ExprArena arena);
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_maxFVarBlocks")]
     private static extern ref uint[]?[] FreeVariableBlocks(ExprArena arena);
-    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_supportBlocks")]
-    private static extern ref uint[]?[] SupportBlocks(ExprArena arena);
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_bulkContiguous")]
-    private static extern ref Node[]? Contiguous(ExprArena arena);
+    private static extern ref TermUnit[]? Contiguous(ExprArena arena);
 
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_binderNames")]
     private static extern ref Dictionary<uint, NameId> LetNames(ExprArena arena);
@@ -83,14 +82,13 @@ public sealed class Round34Slot256ReaderTests
         private readonly bool _direct;
 
         /// <param name="tail">Whether the lines go to the block after the contiguous storage.</param>
-        /// <param name="pack">Whether the support of the seeds is packed, as it is many blocks later.</param>
-        internal Far(int from, bool direct, bool tail = false, bool pack = false)
+        internal Far(int from, bool direct, bool tail = false)
         {
             From = from;
             _direct = direct;
             Reader = new ExportReader(new ExportReaderOptions { InternLoadedNodes = false, ReadPlainRecords = direct, DecodeAhead = false });
             Terms = Arena(Reader);
-            Terms.BeginBulkLoad(tail ? from / Block * (long)Block : from + 4L * Block);
+            Terms.BeginBulkLoad(tail ? TermsIn(BlockOf(from), 18) : from + 4L * Block);
             Assert.NotNull(Contiguous(Terms));
             var lines = new List<string>
             {
@@ -99,15 +97,14 @@ public sealed class Round34Slot256ReaderTests
                 "{\"in\":2,\"str\":{\"pre\":0,\"str\":\"x\"}}",
                 "{\"ie\":0,\"sort\":0}",
             };
-            for (int v = 0; v < 45; v++) lines.Add($"{{\"bvar\":{v},\"ie\":{v + 1}}}");
-            for (int ie = 46; ie < Seeds; ie++) lines.Add(App(ie, ie % 45 + 1, ie * 7 % 45));
+            for (int v = 0; v < 75; v++) lines.Add($"{{\"bvar\":{v},\"ie\":{v + 1}}}");
+            for (int ie = 76; ie < Seeds; ie++) lines.Add(App(ie, ie % 75 + 1, ie * 7 % 75));
             foreach (string line in lines)
             {
                 Line(Reader)++;
                 ParseLine(Reader, Encoding.UTF8.GetBytes(line));
             }
             Assert.Equal(Seeds, Terms.Count);
-            if (pack) Pack(Terms, 0);
             Back();
         }
 
@@ -157,8 +154,8 @@ public sealed class Round34Slot256ReaderTests
         Assert.Equal(general.Terms.Count, direct.Terms.Count);
         for (uint i = (uint)general.From; i < (uint)general.Terms.Count; i++)
         {
-            var id = new ExprId(i);
-            Assert.Equal(LetNames(general.Terms).GetValueOrDefault(i), LetNames(direct.Terms).GetValueOrDefault(i));
+            var id = Nth(i);
+            Assert.Equal(LetNames(general.Terms).GetValueOrDefault(id.Value), LetNames(direct.Terms).GetValueOrDefault(id.Value));
             if (!general.Terms[id].Equals(direct.Terms[id]) || general.Terms.SupportMask(id) != direct.Terms.SupportMask(id))
                 Assert.Fail($"Term {i}: {general.Terms[id]} / {direct.Terms[id]}, "
                     + $"{general.Terms.SupportMask(id):x8} / {direct.Terms.SupportMask(id):x8}");
@@ -193,29 +190,35 @@ public sealed class Round34Slot256ReaderTests
 
     [Theory]
     // Over the change from eight digits to nine, and over the start of a block.
-    [InlineData(Hundred - 1500, false, false)]
-    [InlineData(Hundred - 1500, false, true)]
-    [InlineData(Hundred - 1500, true, false)]
-    [InlineData(Hundred - 1500, true, true)]
-    [InlineData(382 * Block - 1500, false, false)]
-    [InlineData(382 * Block + 7, true, true)]
-    [InlineData(200_000_000 - 1500, false, true)]
-    public void Terms_past_a_hundred_million_are_those_of_the_general_reader(int from, bool tail, bool pack)
+    [InlineData(Hundred - 1500, false)]
+    [InlineData(Hundred - 1500, true)]
+    [InlineData(382 * Block - 1500, false)]
+    [InlineData(382 * Block + 7, true)]
+    [InlineData(200_000_000 - 1500, false)]
+    public void Terms_past_a_hundred_million_are_those_of_the_general_reader(int from, bool tail)
     {
         if (!Room) return;
-        var general = new Far(from, direct: false, tail, pack);
-        var direct = new Far(from, direct: true, tail, pack);
+        var general = new Far(from, direct: false, tail);
+        var direct = new Far(from, direct: true, tail);
         for (int seed = 1; seed <= 4; seed++) Assert.True(Same(general, direct, Bytes(Mixed(from, 6000, seed))));
     }
 
     // One id of each width that is a term, with the seeds' terms at the places between.
     private static readonly int[] OfWidth = [0, 7, 42, 123, 4321, 54321, 654321, 7654321, 87654321, Hundred + 5];
 
+    // A variable at another place. A leaf holds its own id.
+    private static Node At(in Node variable, int id)
+    {
+        Assert.Equal(ExprKind.BVar, variable.Tag);
+        return new(variable.Tag, variable.Binder, variable.Flags, variable.LooseBVars, variable.Reads, variable.A, variable.B, Nth(id).Value);
+    }
+
     private static void Fill(Far far)
     {
-        Node[] terms = Contiguous(far.Terms)!;
-        for (int width = 4; width <= 8; width++) terms[OfWidth[width]] = terms[width * 2];
-        for (int i = 0; i < 10; i++) terms[Hundred + i] = terms[i + 1];
+        TermUnit[] terms = Contiguous(far.Terms)!;
+        ref Node Term(int id) => ref TermNodes.At(terms, Nth(id).Value);
+        for (int width = 4; width <= 8; width++) Term(OfWidth[width]) = At(Term(width * 2), OfWidth[width]);
+        for (int i = 0; i < 10; i++) Term(Hundred + i) = At(Term(i + 1), Hundred + i);
     }
 
     // Names of up to eight digits, all of them the anonymous one but the first few.
@@ -303,7 +306,7 @@ public sealed class Round34Slot256ReaderTests
         var general = new Far(from, direct: false, tail);
         var direct = new Far(from, direct: true, tail);
         var lines = new List<string>();
-        for (int ie = from; ie < at; ie++) lines.Add(App(ie, ie % 45 + 1, ie * 7L % 45));
+        for (int ie = from; ie < at; ie++) lines.Add(App(ie, ie % 75 + 1, ie * 7L % 75));
         lines.Add(shape switch
         {
             0 => App(at, at - 1, at - 7),
@@ -354,7 +357,7 @@ public sealed class Round34Slot256ReaderTests
     [InlineData("300000000")]
     [InlineData("400000000")] // a first digit that the run does not read
     [InlineData("500000001")]
-    [InlineData("858993460")] // five times this is 4 more than 2^32
+    [InlineData("858993460")] // five times this, once kept in 32 bits, is 4 more than 2^32
     [InlineData("899999999")]
     [InlineData("999999999")]
     [InlineData("000000001")]
@@ -382,7 +385,7 @@ public sealed class Round34Slot256ReaderTests
         foreach (string line in bad)
         {
             var lines = new List<string>();
-            for (int ie = from; ie < at; ie++) lines.Add(App(ie, ie % 45 + 1, ie * 7L % 45));
+            for (int ie = from; ie < at; ie++) lines.Add(App(ie, ie % 75 + 1, ie * 7L % 75));
             lines.Add(line);
             for (int ie = at + 1; ie < at + 12; ie++) lines.Add(App(ie, 2, 3));
             Assert.False(Same(general, direct, Bytes(lines)));
@@ -399,14 +402,13 @@ public sealed class Round34Slot256ReaderTests
             var far = new Far(Block + 1, direct);
             Array.Resize(ref Blocks(far.Terms), 4096);
             Array.Resize(ref FreeVariableBlocks(far.Terms), 4096);
-            Array.Resize(ref SupportBlocks(far.Terms), 4096);
-            Blocks(far.Terms)[from / Block] = new Node[Block];
+            Blocks(far.Terms)[BlockOf(from)] = new TermUnit[BlockBytes(18) / TermNodes.UnitBytes];
             return far;
         }
 
         Far general = At(false), direct = At(true);
         byte[] text = Bytes(Mixed(from, 1500, 5));
-        Assert.Equal(from / Block, (from + 1500) / Block);
+        Assert.Equal(BlockOf(from), BlockOf(from + 1500));
         foreach (Far far in new[] { general, direct })
         {
             typeof(Far).GetField(nameof(Far.From), BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(far, from);
@@ -467,11 +469,11 @@ public sealed class Round34Slot256ReaderTests
         Assert.Equal(terms, general.Exprs.Count);
         for (uint i = 0; i < (uint)terms; i++)
         {
-            var id = new ExprId(i);
+            var id = Nth(i);
             if (!general.Exprs[id].Equals(direct.Exprs[id]) || general.Exprs.SupportMask(id) != direct.Exprs.SupportMask(id))
                 Assert.Fail($"Term {i}: {general.Exprs[id]} / {direct.Exprs[id]}");
         }
-        Assert.Equal(terms / Block * Block, direct.Exprs.LoadedNodes.Length);
+        Assert.Equal(TermsIn(BlockOf(terms), 18), direct.Exprs.LoadedCount);
     }
 
     private sealed class Failing(byte[] bytes, long failFrom) : MemoryStream(bytes)

@@ -10,7 +10,7 @@ namespace Diesis.Cli.Compare;
 /// Text from an export made safe to print: whatever could move the cursor, colour the terminal,
 /// start a line or reorder the line it is on is written as <c>\u{HEX}</c>.
 /// </summary>
-internal static class SafeText
+public static class SafeText
 {
     public static string Of(string text)
     {

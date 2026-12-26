@@ -6,6 +6,7 @@ using System;
 using System.Collections.Generic;
 using System.Numerics;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -106,7 +107,7 @@ public sealed class ValueStoreInternAndEnvTests
         while (store.ValueCount < limit - 1)
             store.MkMVar((uint)store.ValueCount);
         uint last = store.InternApp3(head, a, b, a, headClosed: true);
-        Assert.Equal((uint)limit - 1, last);
+        Assert.Equal((uint)(limit - 1) * ValNodes.Step, last);
         int used = store.SpinePoolCount;
         Assert.Throws<BudgetExceededException>(() => store.MkApp(head, [a, b, b]));
         Assert.Equal(limit, store.ValueCount);
@@ -502,7 +503,7 @@ public sealed class ValueStoreInternAndEnvTests
         uint n0 = store.MkNatSmall(0);
         uint n63 = store.MkNatSmall(63);
         uint n64 = store.MkNatSmall(64);
-        store.PutEvalClosed(new ExprId(7), ValueStore.EmptySub, a2);
+        store.PutEvalClosed(Nth(7), ValueStore.EmptySub, a2);
 
         for (int i = 0; i < 1_000; i++)
         {
@@ -523,7 +524,7 @@ public sealed class ValueStoreInternAndEnvTests
         Reset();
 
         // EvalClosed must not return stale value from Round 1.
-        Assert.False(store.TryGetEvalClosed(new ExprId(7), ValueStore.EmptySub, out _));
+        Assert.False(store.TryGetEvalClosed(Nth(7), ValueStore.EmptySub, out _));
 
         // Round 2: insert in a completely different order so fresh IDs differ from Round 1.
         // If any stale epoch entry survived, it would return an out-of-range or mismatched Node!
@@ -542,7 +543,7 @@ public sealed class ValueStoreInternAndEnvTests
         uint[] fresh = [r2n63, r2n64, r2n0, r2c2, r2c1, r2fc, r2a1, r2a2, r2a3, r2loc];
         foreach (uint id in fresh)
         {
-            Assert.True(id > 0 && id < (uint)store.ValueCount);
+            Assert.True(id > 0 && id < (uint)store.NextValue);
             Assert.Equal(0u, store.Memos[id].Whnf);
             if (id != r2loc)
                 Assert.Equal(0u, store.Memos[id].Type);
@@ -578,7 +579,7 @@ public sealed class ValueStoreInternAndEnvTests
 
         for (int i = 0; i < closureCount; i++)
         {
-            var expr = new ExprId((uint)(i + 1));
+            var expr = Nth(i + 1);
             uint env = (i & 1) == 0 ? (uint)(i + 1) : ((uint)(i + 1) | ValueStore.CaptureTag);
             uint sub = (uint)(i % 5);
             keys[i] = (expr, env, sub);
@@ -619,7 +620,7 @@ public sealed class ValueStoreInternAndEnvTests
         var first = keys[0];
         Assert.Equal(0, store.FindClosure(first.Expr, first.Env, first.Sub, out uint b0));
         int freshId = store.AddClosure(first.Expr, first.Env, first.Sub, b0);
-        Assert.Equal(1, freshId);
+        Assert.Equal(Closures.Step, freshId);
         Assert.Equal(0u, store.Graph[freshId].Value);
         Assert.Equal(0u, store.Graph[freshId].CheckedType);
     }

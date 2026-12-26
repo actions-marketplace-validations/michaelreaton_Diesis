@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -58,12 +59,12 @@ public sealed class Round30Slot230DeclarationTests
         public void Finish(bool oneArray)
         {
             int last = Arena.Count;
-            do V(0); while ((Arena.Count & 255) != 0);
+            do V(0); while (!Arena.FillsBlocks());
             Arena.EndBulkLoad();
             if (oneArray)
             {
                 Assert.True(Arena.CompactLoadedBlocks());
-                Assert.True(Arena.LoadedNodes.Length >= last);
+                Assert.True(Arena.LoadedCount >= last);
             }
             Tc = new TypeChecker(Env, Arena) { UseValueChecker = true };
         }
@@ -311,11 +312,11 @@ public sealed class Round30Slot230DeclarationTests
                 ExprId id = arena.AppendAppBulk(a.Id, b.Id);
                 expected.Add(a.Mask | b.Mask);
                 recent.Add((id, a.Mask | b.Mask));
-            } while ((arena.Count & 255) != 0);
+            } while (!arena.FillsBlocks());
         }
         arena.EndBulkLoad();
         Assert.Equal(expected.Count, arena.Count);
         for (int i = 0; i < expected.Count; i++)
-            Assert.Equal(expected[i], arena.SupportMask(new ExprId((uint)i)));
+            Assert.Equal(expected[i], arena.SupportMask(Nth(i)));
     }
 }

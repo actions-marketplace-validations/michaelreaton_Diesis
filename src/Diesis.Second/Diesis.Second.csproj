@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The second kernel: a small, plain checker for whole export files, written from Lean's own
+    source (src/kernel, Lean/Replay.lean, Lean/Level.lean, LeanExport) and from nothing else.
+
+    It references no other project of this repository, on purpose. A mistake in Diesis.Core or
+    Diesis.Load can only be noticed here if nothing of theirs is used here. Read docs/second.md
+    before changing that.
+  -->
+
+  <PropertyGroup>
+    <RootNamespace>Diesis.Second</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+
+</Project>

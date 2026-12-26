@@ -16,7 +16,7 @@ public sealed partial class TypeChecker
     /// definitional structure eta to them. Keeping both facts in one record preserves projection
     /// typing and reduction without allowing the two registries to drift apart.
     /// </remarks>
-    private readonly Dictionary<int, StructureInfo> _structures = [];
+    private readonly RecordsByName<StructureInfo> _structures;
     private PackedStructEntry[]?[] _structPages = new PackedStructEntry[64][];
 
     private readonly struct PackedStructEntry(NameId constructor, byte flags)
@@ -95,7 +95,7 @@ public sealed partial class TypeChecker
                 $"this quotient constant has {levelCount} universe parameter(s), not {levelParams.Length}");
 
         // Lean adds the four at once, after it has looked at `Eq` and at all four names.
-        RequireFreeQuotNames(names);
+        RequireFreeQuotNames(names.Quot, names.Mk, names.Lift, names.Ind);
         if (_env.Contains(names.Eq)) RequireEquality(names);
 
         // Each constant is stated in terms of the ones before it, and those must be the
@@ -189,22 +189,28 @@ public sealed partial class TypeChecker
 
     /// <summary>
     /// What <see cref="AddQuot"/> asks of the constants around the quotient ones, asked once more
-    /// when the whole file has been read: a file may declare them after. It asks nothing if no
-    /// quotient constant was admitted.
+    /// when the whole file has been read: a file may declare them after. If no quotient constant was
+    /// admitted, only their names matter: up to 4.37 Lean's program looks for <c>Quot.mk</c>, <c>Quot.lift</c>
+    /// and <c>Quot.ind</c> among the constants the kernel made (LeanChecker.lean, checkExport), and so
+    /// a file cannot give them to anything else. <c>Quot</c> by itself it may use.
     /// </summary>
     public void CheckQuotients(QuotNames names)
     {
         ArgumentNullException.ThrowIfNull(names);
-        if (!IsQuot(names.Quot) && !IsQuot(names.Mk) && !IsQuot(names.Lift) && !IsQuot(names.Ind)) return;
-        RequireFreeQuotNames(names);
+        if (!IsQuot(names.Quot) && !IsQuot(names.Mk) && !IsQuot(names.Lift) && !IsQuot(names.Ind))
+        {
+            if (!LeanProfile.Renovated) RequireFreeQuotNames(names.Mk, names.Lift, names.Ind);
+            return;
+        }
+        RequireFreeQuotNames(names.Quot, names.Mk, names.Lift, names.Ind);
         RequireEquality(names);
     }
 
     private bool IsQuot(NameId name) => _env.Contains(name) && _env.Get(name).Kind == ConstantKind.Quot;
 
-    private void RequireFreeQuotNames(QuotNames names)
+    private void RequireFreeQuotNames(params ReadOnlySpan<NameId> names)
     {
-        foreach (NameId name in (ReadOnlySpan<NameId>)[names.Quot, names.Mk, names.Lift, names.Ind])
+        foreach (NameId name in names)
             if (_env.Contains(name) && !IsQuot(name))
                 throw new TypeCheckException("the name of a quotient constant belongs to another declaration");
     }
@@ -224,28 +230,31 @@ public sealed partial class TypeChecker
 
     /// <summary>
     /// Requires <c>Eq</c> to be the equality the quotient rule assumes: an inductive family
-    /// <c>{α : Sort u} → α → α → Prop</c> whose only constructor is
-    /// <c>refl : {α : Sort u} → (a : α) → Eq a a</c>.
+    /// <c>{α : Sort u} → α → α → Prop</c> with one constructor, of the type
+    /// <c>{α : Sort u} → (a : α) → Eq a a</c>. Lean asks nothing about the constructor's name.
     /// </summary>
     private void RequireEquality(QuotNames names)
     {
         const string NotEquality = "the quotient constants need Eq to be the equality type, and it is not";
 
-        if (!_env.Contains(names.Eq) || !_env.Contains(names.EqRefl))
+        if (!_env.Contains(names.Eq))
             throw new TypeCheckException(NotEquality);
 
         ConstantInfo eq = _env.Get(names.Eq);
-        ConstantInfo refl = _env.Get(names.EqRefl);
-        if (eq.Kind != ConstantKind.Inductive || eq.LevelParams.Length != 1
-            || refl.Kind != ConstantKind.Constructor
-            || !_ctorMeta.TryGetValue(names.EqRefl.Value, out ConstructorMeta? meta)
-            || meta.InductiveName != names.Eq)
+        int constructors = 0, constructor = 0;
+        for (RecordsByName<ConstructorMeta>? records = _ctorMeta; records is not null; records = records.Below)
+        {
+            foreach ((int name, ConstructorMeta ctor) in records.Own)
+            {
+                if (ctor.InductiveName != names.Eq) continue;
+                constructors++;
+                constructor = name;
+            }
+        }
+        if (eq.Kind != ConstantKind.Inductive || eq.LevelParams.Length != 1 || constructors != 1)
             throw new TypeCheckException(NotEquality);
-
-        int constructors = 0;
-        foreach (ConstructorMeta ctor in _ctorMeta.Values)
-            if (ctor.InductiveName == names.Eq) constructors++;
-        if (constructors != 1)
+        ConstantInfo refl = _env.Get(new NameId(constructor));
+        if (refl.Kind != ConstantKind.Constructor)
             throw new TypeCheckException(NotEquality);
 
         NameId none = NameId.Anonymous;
@@ -284,6 +293,13 @@ public sealed partial class TypeChecker
     {
         int raw = inductiveName.Value;
         _structures[raw] = new StructureInfo(ctorName, supportsEta);
+        if (_branchOf is not null)
+        {
+            if (raw >> MetaPageShift is var own && (uint)own < (uint)_structPages.Length)
+                OwnPage(ref _structPages, _branchOf._structPages, own)[raw & (int)MetaPageMask] =
+                    new PackedStructEntry(ctorName, (byte)(PackedStructEntry.PresentBit | (supportsEta ? PackedStructEntry.EtaBit : 0)));
+            return;
+        }
         int curCapacity = _structPages.Length << MetaPageShift;
         if (DenseTableTakes(raw, curCapacity))
         {
@@ -295,7 +311,7 @@ public sealed partial class TypeChecker
                 while (nextPages <= page) nextPages <<= 1;
                 Array.Resize(ref _structPages, nextPages);
                 int after = nextPages << MetaPageShift;
-                foreach (KeyValuePair<int, StructureInfo> entry in _structures)
+                foreach (KeyValuePair<int, StructureInfo> entry in _structures.Own)
                 {
                     if (entry.Key >= before && entry.Key < after)
                     {
@@ -397,8 +413,11 @@ public sealed partial class TypeChecker
         get
         {
             int count = 0;
-            foreach (StructureInfo info in _structures.Values)
-                if (info.SupportsEta) count++;
+            for (RecordsByName<StructureInfo>? records = _structures; records is not null; records = records.Below)
+            {
+                foreach ((_, StructureInfo info) in records.Own)
+                    if (info.SupportsEta) count++;
+            }
             return count;
         }
     }

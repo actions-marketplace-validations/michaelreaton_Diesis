@@ -33,6 +33,7 @@ public sealed class Round31LevelReadTests
             Levels = new LevelArena();
             Exprs = new ExprArena(Levels);
             Checker = new ValueChecker(new TypeChecker(new Env(), Exprs), new Env(), Exprs, Levels, Store);
+            Store = Checker; // It has taken over what the store held.
             Type type = typeof(ValueChecker);
             One = type.GetMethod("EvalLevelSlow", Hidden)!.CreateDelegate<Func<LevelId, uint, LevelId>>(Checker);
             List = type.GetMethod("SubstituteList", Hidden)!.CreateDelegate<Func<uint, uint, uint>>(Checker);

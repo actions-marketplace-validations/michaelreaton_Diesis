@@ -271,6 +271,25 @@ public sealed partial class LevelArena
         return n.Kind == LevelKind.Param;
     }
 
+    // The same for a level of the shared part, with one test for the level and its operand,
+    // whose id is smaller. False says nothing about any other level.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal bool TryGetEarlyParam(LevelId l, out int nameValue, out bool isSucc)
+    {
+        isSucc = false;
+        nameValue = 0;
+        if ((uint)l.Value >= (uint)_lowCount) return false;
+        ref LNode low = ref Table.AtField(in _low, 0);
+        ref readonly LNode n = ref System.Runtime.CompilerServices.Unsafe.Add(ref low, (nint)(uint)l.Value);
+        if (n.Kind == LevelKind.Succ)
+        {
+            isSucc = true;
+            n = ref System.Runtime.CompilerServices.Unsafe.Add(ref low, (nint)(uint)n.A);
+        }
+        nameValue = n.A;
+        return n.Kind == LevelKind.Param;
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal bool TryGetParamOrSuccParam(LevelId l, out int nameValue, out bool isSucc)
     {
@@ -301,7 +320,7 @@ public sealed partial class LevelArena
     internal bool IsEarlySuccOf(LevelId l, LevelId inner)
     {
         if ((uint)l.Value >= (uint)_lowCount) return false;
-        ref readonly LNode n = ref Table.At(_low, (nint)(uint)l.Value);
+        ref readonly LNode n = ref Table.AtField(in _low, (nint)(uint)l.Value);
         return n.Kind == LevelKind.Succ && n.A == inner.Value;
     }
 
@@ -312,7 +331,7 @@ public sealed partial class LevelArena
         if ((uint)v < (uint)_lowCount)
         {
             ref readonly LNode n = ref System.Runtime.CompilerServices.Unsafe.Add(
-                ref System.Runtime.InteropServices.MemoryMarshal.GetArrayDataReference(_low), (nint)(uint)v);
+                ref Table.First(in _low), (nint)(uint)v);
             return n.Kind == LevelKind.Succ && n.A == inner.Value;
         }
         ref readonly LNode nf = ref CheckedNodeRef(l);

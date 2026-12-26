@@ -9,6 +9,7 @@ using System.Linq;
 using System.Text;
 using Diesis.Load;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -19,19 +20,19 @@ namespace Diesis.Tests;
 /// </summary>
 public sealed class Round38Slot291Tests
 {
-    private const uint Far = 1u << 31;
+    private const ulong Far = PlainNodes.Far;
 
-    private static uint[] Supports(ReadOnlySpan<Node> terms)
+    private static ulong[] Supports(ReadOnlySpan<Node> terms)
     {
-        var of = new uint[terms.Length];
+        var of = new ulong[terms.Length];
         for (int id = 0; id < terms.Length; id++)
         {
             Node n = terms[id];
             uint body = n.Tag switch { ExprKind.Lam or ExprKind.ForallE => n.B, ExprKind.LetE => n.C, _ => 0 };
-            uint under = terms[(int)body].LooseBVars <= 1 ? 0 : ((of[body] & ~Far) >> 1) | (of[body] & Far);
+            ulong under = terms[(int)body].LooseBVars <= 1 ? 0 : ((of[body] & ~Far) >> 1) | (of[body] & Far);
             of[id] = n.Tag switch
             {
-                ExprKind.BVar => n.A < 31 ? 1u << (int)n.A : Far,
+                ExprKind.BVar => n.A < 63 ? 1UL << (int)n.A : Far,
                 ExprKind.App => of[n.A] | of[n.B],
                 ExprKind.Lam or ExprKind.ForallE => of[n.A] | under,
                 ExprKind.LetE => of[n.A] | of[n.B] | under,
@@ -44,33 +45,33 @@ public sealed class Round38Slot291Tests
 
     // Each part by its name and the ranks of its variables among those of the whole, in a
     // dictionary: no hash of ours, no slots and no limit.
-    // With names for the wide terms, a binder that hides such a body has its own name.
-    private static ulong[] Plain(ReadOnlySpan<Node> terms, bool wideNames = true)
+    // With names for the far terms, a binder that hides such a body has its own name.
+    private static uint[] Plain(ReadOnlySpan<Node> terms)
     {
-        uint[] supports = Supports(terms);
-        var words = new ulong[terms.Length];
+        ulong[] supports = Supports(terms);
+        var numbers = new uint[terms.Length];
         var first = new Dictionary<(ExprKind, BinderInfo, uint, uint, string, string), int>();
         for (int id = 0; id < terms.Length; id++)
         {
             Node n = terms[id];
-            uint own = supports[id];
+            ulong own = supports[id];
             string Ranks(uint part, bool body)
             {
-                var text = new StringBuilder().Append((uint)words[part] & ShapeNumbers.Name).Append(':');
+                var text = new StringBuilder().Append(numbers[part] & ShapeNumbers.Name).Append(':');
                 int rank = 0;
                 if (body && (supports[part] & 1) != 0) text.Append("own,");
-                for (int v = 0; v < 31; v++)
+                for (int v = 0; v < 63; v++)
                 {
                     if ((own >> v & 1) == 0) continue;
                     int inside = body ? v + 1 : v;
-                    if (inside < 31 && (supports[part] >> inside & 1) != 0) text.Append(rank).Append(',');
+                    if (inside < 63 && (supports[part] >> inside & 1) != 0) text.Append(rank).Append(',');
                     rank++;
                 }
                 return text.ToString();
             }
             uint name = (uint)id;
-            if (n.Tag == ExprKind.BVar && n.A < 31) name = ShapeNumbers.Name;
-            else if (wideNames && n.Tag is ExprKind.Lam or ExprKind.ForallE && supports[n.B] >= Far) { }
+            if (n.Tag == ExprKind.BVar && n.A < 63) name = ShapeNumbers.BareVar;
+            else if (n.Tag is ExprKind.Lam or ExprKind.ForallE && supports[n.B] >= Far) { }
             else if ((own & Far) == 0 && (n.Tag == ExprKind.App || (own != 0 && n.Tag is ExprKind.Lam or ExprKind.ForallE or ExprKind.Proj && own != 0)))
             {
                 var key = n.Tag switch
@@ -82,33 +83,19 @@ public sealed class Round38Slot291Tests
                 if (!first.TryAdd(key, id))
                 {
                     name = (uint)first[key];
-                    words[name] |= ShapeNumbers.Repeated;
+                    numbers[name] |= ShapeNumbers.Repeated;
                 }
             }
-            words[id] = ((ulong)own << 32) | name;
+            numbers[id] = name;
         }
-        return words;
+        return numbers;
     }
 
     private static uint Add(List<Node> terms, ExprKind kind, uint a, uint b = 0, uint c = 0, BinderInfo binder = BinderInfo.Default)
-    {
-        uint Of(uint part) => terms[(int)part].LooseBVars;
-        uint Under(uint part) => Math.Max(Of(part), 1) - 1;
-        uint loose = kind switch
-        {
-            ExprKind.BVar => a + 1,
-            ExprKind.App => Math.Max(Of(a), Of(b)),
-            ExprKind.Lam or ExprKind.ForallE => Math.Max(Of(a), Under(b)),
-            ExprKind.LetE => Math.Max(Math.Max(Of(a), Of(b)), Under(c)),
-            ExprKind.Proj => Of(c),
-            _ => 0,
-        };
-        terms.Add(new Node(kind, binder, default, loose, a, b, c));
-        return (uint)terms.Count - 1;
-    }
+        => PlainNodes.Add(terms, kind, a, b, c, binder);
 
     // Many terms share their parts, by name, which have parents of every kind, closed ones and ones
-    // with a variable past the thirtieth among them.
+    // with a variable past the 63rd among them.
     private static Node[] Random(int seed, int count, int width, int near)
     {
         var random = new Random(seed);
@@ -136,16 +123,16 @@ public sealed class Round38Slot291Tests
         return [.. terms];
     }
 
-    // The names given. What is said about the terms past the thirtieth variable is compared with an
+    // The names given. What is said about the terms past the 63rd variable is compared with an
     // account of its own, and then left out.
-    private static ulong[] Named(Node[] terms, int slots = 0)
+    private static uint[] Named(Node[] terms, int slots = 0)
     {
         if (slots == 0) slots = ShapeNumbers.SlotsFor(terms.Length);
-        ulong[] numbers = ShapeNumbers.Number(terms, [], 0, slots, out ShapeNumbers.WideNames wide);
-        return new WideWords(terms).Near(numbers, wide, named: slots >= terms.Length);
+        uint[] numbers = Number(terms, slots, out ShapeNumbers.WideNames wide);
+        return new WideWords(terms).Near(numbers, wide);
     }
 
-    private static void Same(ulong[] expected, ulong[] found, ReadOnlySpan<Node> terms)
+    private static void Same(uint[] expected, uint[] found, ReadOnlySpan<Node> terms)
     {
         Assert.Equal(expected.Length, found.Length);
         for (int id = 0; id < expected.Length; id++)
@@ -160,12 +147,16 @@ public sealed class Round38Slot291Tests
     [InlineData(5, 31, 60)]
     [InlineData(6, 33, 5)]
     [InlineData(7, 40, 200)]
+    [InlineData(8, 62, 8)]
+    [InlineData(9, 63, 60)]
+    [InlineData(10, 65, 5)]
+    [InlineData(11, 80, 200)]
     public void The_places_name_what_a_dictionary_does(int seed, int width, int near)
     {
         Node[] terms = Random(seed, 12_000, width, near);
-        ulong[] expected = Plain(terms);
+        uint[] expected = Plain(terms);
         Assert.True(Enumerable.Range(0, terms.Length).Count(id => (expected[id] & ShapeNumbers.Name) != (uint)id) > 500);
-        // With as many slots as terms or more, and with fewer, where only the hash is used.
+        // With as many slots as terms or more.
         Same(expected, Named(terms), terms);
         Same(expected, Named(terms, 1 << 17), terms);
     }
@@ -180,10 +171,10 @@ public sealed class Round38Slot291Tests
         {
             var terms = new List<Node>();
             Add(terms, ExprKind.Const, 1);
-            for (uint i = 0; i < 40; i++) Add(terms, ExprKind.BVar, i);
-            uint one = Add(terms, ExprKind.App, 0, 1), two = Add(terms, ExprKind.App, 0, 2), wide = Add(terms, ExprKind.App, 0, 38);
+            for (uint i = 0; i < 72; i++) Add(terms, ExprKind.BVar, i);
+            uint one = Add(terms, ExprKind.App, 0, 1), two = Add(terms, ExprKind.App, 0, 2), wide = Add(terms, ExprKind.App, 0, 70);
             uint closed = Add(terms, ExprKind.Lam, 0, 0);
-            uint[] parts = [0, 1, 2, 3, 36, 38, one, two, wide, closed];
+            uint[] parts = [0, 1, 2, 3, 38, 68, 70, one, two, wide, closed];
             for (int i = 0; i < 60; i++)
             {
                 uint a = parts[random.Next(parts.Length)], b = random.Next(2) == 0 ? one : closed;
@@ -271,7 +262,7 @@ public sealed class Round38Slot291Tests
     [InlineData(2)]
     public void Few_terms_or_none_are_numbered(int count)
     {
-        Node[] terms = [.. new[] { new Node(ExprKind.Const, BinderInfo.Default, default, 0, 1, 0, 0), new Node(ExprKind.App, BinderInfo.Default, default, 0, 0, 0, 0) }.Take(count)];
+        Node[] terms = [.. new[] { PlainNodes.Leaf(ExprKind.Const, 1), PlainNodes.Leaf(ExprKind.App, 0) }.Take(count)];
         Same(Plain(terms), Named(terms), terms);
         if (count > 0) Same(Plain(terms), Named(terms, 1), terms);
     }
@@ -310,7 +301,7 @@ public sealed class Round38Slot291Tests
             Assert.Equal(a.Count, b.Count);
             for (uint i = 0; i < (uint)a.Count; i++)
             {
-                var id = new ExprId(i);
+                var id = Nth(i);
                 Node x = a[id], y = b[id];
                 if (!x.Equals(y)) Assert.Fail($"{i}: {x.Tag} {x.A} {x.B} {x.C} {x.Flags} and {y.Tag} {y.A} {y.B} {y.C} {y.Flags}");
                 if (a.SupportMask(id) != b.SupportMask(id)) Assert.Fail($"{i}: {a.SupportMask(id):x} and {b.SupportMask(id):x}");
@@ -366,24 +357,25 @@ public sealed class Round38Slot291Tests
         }
         Finish(lines, id);
         ExportFile file = Same(lines, chunk)!;
-        Assert.True(Enumerable.Range(0, file.Exprs.Count).Count(i => file.Exprs[new ExprId((uint)i)].Tag == ExprKind.LetE) > 200);
+        Assert.True(Enumerable.Range(0, file.Exprs.Count).Count(i => file.Exprs[Nth(i)].Tag == ExprKind.LetE) > 200);
     }
 
-    // A variable past the thirtieth that is bound deep inside a body is none of the let's.
+    // A variable past the 63rd that is bound deep inside a body is none of the let's.
     [Fact]
     public void A_let_over_a_far_variable_that_is_bound_has_no_variable()
     {
         List<string> lines = Start();
         int id = 41;
-        lines.Add(Lam(id++, 36, 0));
-        for (int i = 1; i < 35; i++, id++) lines.Add(Lam(id, id - 1, 0));
+        lines.Add($$$"""{"bvar":70,"ie":{{{id++}}}}""");
+        for (int i = 0; i < 70; i++, id++) lines.Add(Lam(id, id - 1, 0));
         int let = id;
         lines.Add(Let(id, id - 1, 7, 0, 0));
         Finish(lines, ++id);
         ExprArena a = Same(lines)!.Exprs;
-        Assert.Equal(1u, a[new ExprId((uint)let - 1)].LooseBVars);
-        Assert.NotEqual(0u, a.SupportMask(new ExprId((uint)let - 1)) & Far);
-        Assert.Equal(0u, a.SupportMask(new ExprId((uint)let)));
+        Assert.Equal(1u, a[Nth((uint)let - 1)].LooseBVars);
+        Assert.Equal(Far, a[Nth((uint)let - 1)].Reads & Far);
+        Assert.Equal(0UL, a[Nth(let)].Reads);
+        Assert.Equal(0u, a.SupportMask(Nth(let)));
     }
 
     // At each place in ten, where the index gets another digit too.
@@ -531,7 +523,7 @@ public sealed class Round38Slot291Tests
         long before = Run(Encoding.Latin1.GetBytes(string.Join('\n', lines) + "\n"), true, false, 1 << 20).Direct;
         lines.Add("{\"ie\":41,\"strVal\":\"a\\n\\u2200\"}");
         var after = Run(Encoding.Latin1.GetBytes(string.Join('\n', lines) + "\n"), true, false, 1 << 20);
-        Assert.Equal(LiteralValue.OfString("a\n\u2200"), after.File!.Exprs.Literal(new ExprId(41)));
+        Assert.Equal(LiteralValue.OfString("a\n\u2200"), after.File!.Exprs.Literal(Nth(41)));
         Assert.Equal(before + 1, after.Direct);
     }
 
@@ -574,13 +566,13 @@ public sealed class Round38Slot291Tests
                     // Mostly what is declared by then, now and then what comes later or never.
                     int near = Math.Min(count, i / 3);
                     NameId name = names[random.Next(60) == 0 ? random.Next(names.Length) : random.Next(Math.Max(near, 1))];
-                    var part = new ExprId((uint)random.Next(k.Arena.Count));
+                    var part = Nth((uint)random.Next(k.Arena.Count));
                     chosen.Add(random.Next(5) switch
                     {
                         0 or 1 => k.Arena.Const(name, []),
                         2 => k.Arena.Proj(name, (uint)random.Next(3), part),
                         3 => k.Arena.BVar((uint)random.Next(5)),
-                        _ => k.Arena.App(part, new ExprId((uint)random.Next(k.Arena.Count))),
+                        _ => k.Arena.App(part, Nth((uint)random.Next(k.Arena.Count))),
                     });
                 }
             }
@@ -591,8 +583,8 @@ public sealed class Round38Slot291Tests
             Terms(3, loaded);
             k.Arena.EndBulkLoad();
             int covered = k.Arena.Count;
-            Assert.Equal((uint)covered, k.Arena.NamingTerms(out _, out ReadOnlySpan<uint> noted));
-            Assert.Equal(Enumerable.Range(0, covered).Where(i => k.Arena[new ExprId((uint)i)].Tag == ExprKind.Proj).Select(i => (uint)i), noted.ToArray());
+            Assert.Equal((uint)k.Arena.End, k.Arena.NamingTerms(out _, out ReadOnlySpan<uint> noted));
+            Assert.Equal(Enumerable.Range(0, covered).Where(i => k.Arena[Nth(i)].Tag == ExprKind.Proj).Select(i => Nth(i).Value), noted.ToArray());
             projections += noted.Length;
             if (random.Next(3) == 0) Terms(loaded, 3 * count);
             var last = new uint[count];
@@ -601,7 +593,7 @@ public sealed class Round38Slot291Tests
                 ExprId t = random.Next(4) == 0 ? type : chosen[Math.Min(random.Next(3 * i, 3 * i + 3), chosen.Count - 1)];
                 ExprId? v = random.Next(3) == 0 ? chosen[Math.Min(3 * i, chosen.Count - 1)] : null;
                 k.Tc.Register(v is null ? ConstantKind.Axiom : ConstantKind.Definition, names[i], [], t, v);
-                last[i] = Math.Max(t.Value, v.GetValueOrDefault().Value);
+                last[i] = (uint)Math.Max(ExprArena.IndexOf(t), ExprArena.IndexOf(v.GetValueOrDefault()));
             }
             bool expected = true, missing = false;
             uint reached = 0;
@@ -610,7 +602,7 @@ public sealed class Round38Slot291Tests
                 reached = Math.Max(reached, last[i]);
                 for (uint id = 0; id <= reached; id++)
                 {
-                    Node term = k.Arena[new ExprId(id)];
+                    Node term = k.Arena[Nth(id)];
                     if (term.Tag is not (ExprKind.Const or ExprKind.Proj)) continue;
                     int place = Array.IndexOf(names, new NameId((int)term.A));
                     if (place == count) missing = true;
@@ -659,7 +651,7 @@ public sealed class Round38Slot291Tests
         var expected = new List<uint>();
         for (int id = 1; id < 3_000; id++)
         {
-            if (id % 7 == 0) expected.Add((uint)id);
+            if (id % 7 == 0) expected.Add(Nth(id).Value);
             text.Append(id % 7 == 0
                 ? $$$"""{"ie":{{{id}}},"proj":{"idx":{{{id % 3}}},"struct":{{{id - 1}}},"typeName":1}}"""
                 : $$$"""{"app":{"arg":0,"fn":{{{id - 1}}}},"ie":{{{id}}}}""").Append('\n');
@@ -667,7 +659,7 @@ public sealed class Round38Slot291Tests
         string all = spaced ? text.ToString().Replace("\":", "\": ", StringComparison.Ordinal) : text.ToString();
         ExprArena a = new ExportReader(new ExportReaderOptions { InternLoadedNodes = false, DecodeAhead = ahead })
             .Read(new MemoryStream(Encoding.UTF8.GetBytes(all))).Exprs;
-        Assert.Equal((uint)a.Count, a.NamingTerms(out ReadOnlySpan<uint> constants, out ReadOnlySpan<uint> projections));
+        Assert.Equal((uint)a.End, a.NamingTerms(out ReadOnlySpan<uint> constants, out ReadOnlySpan<uint> projections));
         Assert.Equal(expected, projections.ToArray());
         Assert.Equal(1, constants.ToArray().Count(c => c != 0));
     }
@@ -681,16 +673,16 @@ public sealed class Round38Slot291Tests
         Assert.Equal(0u, a.NamingTerms(out _, out _));
         a.BeginBulkLoad();
         a.BVar(0);
-        a.Proj(f, 0, new ExprId(0));
+        a.Proj(f, 0, Nth(0));
         Assert.Equal(0u, a.NamingTerms(out _, out _));
         a.EndBulkLoad();
         ExprArena.ArenaMark loaded = a.Mark();
-        a.App(new ExprId(1), new ExprId(0));
+        a.App(Nth(1), Nth(0));
         a.RollbackTo(loaded);
-        Assert.Equal(2u, a.NamingTerms(out _, out ReadOnlySpan<uint> projections));
-        Assert.Equal([1u], projections.ToArray());
+        Assert.Equal(Nth(2).Value, a.NamingTerms(out _, out ReadOnlySpan<uint> projections));
+        Assert.Equal([Nth(1).Value], projections.ToArray());
         a.RollbackTo(loaded with { Nodes = 1 });
-        a.Proj(f, 1, new ExprId(0));
+        a.Proj(f, 1, Nth(0));
         Assert.Equal(0u, a.NamingTerms(out _, out projections));
         Assert.Equal(0, projections.Length);
     }

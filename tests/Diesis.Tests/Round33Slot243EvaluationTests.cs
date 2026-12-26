@@ -73,7 +73,7 @@ public sealed class Round33EvaluationTests
     }
 
 #if DIESIS_V5
-    private static object? Read(object owner, string name) => owner.GetType().GetField(name, Hidden)!.GetValue(owner);
+    private static object? Read(object owner, string name) => (owner.GetType().GetField(name, Hidden) ?? typeof(ValueStore).GetField(name, Hidden))!.GetValue(owner);
 
     private sealed class Rig
     {
@@ -90,6 +90,7 @@ public sealed class Round33EvaluationTests
         {
             Exprs = new ExprArena(Levels);
             Checker = new ValueChecker(new TypeChecker(new Env(), Exprs), new Env(), Exprs, Levels, Store);
+            Store = Checker; // It has taken over what the store held.
             Type type = typeof(ValueChecker);
             Eval = type.GetMethod("Eval", Hidden)!.CreateDelegate<Func<ExprId, uint, uint, uint>>(Checker);
             Wide = type.GetMethod("GetWide1Support", Hidden)!.CreateDelegate<Func<ExprId, ulong>>(Checker);

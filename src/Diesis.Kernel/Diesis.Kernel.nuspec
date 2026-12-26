@@ -33,5 +33,6 @@
     <file src="$output$Diesis.Core.dll" target="runtimes/any/lib/$framework$/" />
     <file src="$output$Diesis.Load.dll" target="runtimes/any/lib/$framework$/" />
     <file src="$output$Diesis.Ref.dll" target="runtimes/any/lib/$framework$/" />
+    <file src="$output$Diesis.Second.dll" target="runtimes/any/lib/$framework$/" />
   </files>
 </package>

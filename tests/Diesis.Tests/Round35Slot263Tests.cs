@@ -7,6 +7,7 @@ using System.Linq;
 using System.Reflection;
 using Diesis.Load;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -179,13 +180,13 @@ public sealed class Round35RevLambdaTests
         var tc = new TypeChecker(new Env(), file.Exprs) { UseValueChecker = true };
         NameId N(string s) => file.Names.FromParts(s);
         foreach (var (name, ty) in new[] { ("B", type), ("g", gType), ("E", eType), ("r", rType), ("F", fType) })
-            tc.AddDeclaration(ConstantKind.Axiom, N(name), [], new ExprId((uint)ty), null);
+            tc.AddDeclaration(ConstantKind.Axiom, N(name), [], Nth(ty), null);
         for (int round = 0; round < 3; round++)
             for (int k = 0; k < cases.Count; k++)
             {
                 var (ty, value, good) = cases[(k * 7 + round) % cases.Count];
                 Exception? thrown = Record.Exception(() => tc.AddDeclaration(
-                    ConstantKind.Definition, N($"d{round}_{k}"), [], new ExprId((uint)ty), new ExprId((uint)value)));
+                    ConstantKind.Definition, N($"d{round}_{k}"), [], Nth(ty), Nth(value)));
                 Assert.True(good ? thrown is null : thrown is TypeCheckException, $"case {k}, good={good}: {thrown}");
             }
         // The functions came from the table, or this test shows nothing.
@@ -224,9 +225,10 @@ public sealed class Round35RevLambdaTests
                 made.Add((_t.Lam("x", _b, body), v));
             }
             File = Numbered(_t.Load());
-            foreach (var (term, v) in made) Terms.Add((new ExprId((uint)term), v));
+            foreach (var (term, v) in made) Terms.Add((Nth(term), v));
             Store = new ValueStore();
             Checker = new ValueChecker(new TypeChecker(new Env(), File.Exprs), new Env(), File.Exprs, File.Levels, Store);
+            Store = Checker; // It has taken over what the store held.
             Method<Action>("SyncShapeLoaded")();
             Eval = Method<Function>("EvalRevLambda");
             Slow = Method<Function>("EvalRevLambdaSlow");
@@ -358,9 +360,9 @@ public sealed class Round35RevLambdaTests
             if (differs.Length == 0)
             {
                 // A scratch store has numbers of its own, and a term may name a variable of the scope.
-                r.Set("_scratchDepth", 1);
+                CheckerWays.EnterScratch(r.Checker, 1);
                 Assert.Equal(function, r.Eval(term, registers, ValueStore.EmptySub, false));
-                r.Set("_scratchDepth", 0);
+                CheckerWays.EnterScratch(r.Checker, -1);
                 Assert.NotEqual(function + 1, r.Eval(term, registers, ValueStore.EmptySub, true));
                 continue;
             }

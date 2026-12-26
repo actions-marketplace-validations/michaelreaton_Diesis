@@ -44,7 +44,7 @@ public sealed class Round28EnvironmentPlanTests
             Eval = typeof(ValueChecker).GetMethod("Eval", BindingFlags.Instance | BindingFlags.NonPublic,
                 [typeof(ExprId), typeof(uint), typeof(uint)])!.CreateDelegate<Evaluate>(Checker);
             // A session sets the step limit. These calls enter below it.
-            typeof(ValueChecker).GetField("_burnLimit", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(Checker, long.MaxValue);
+            new CheckerMember("_burnLimit").SetValue(Checker, long.MaxValue);
         }
 
         internal ExprId C(string name) => Arena.Const(Names.FromParts(name), ReadOnlySpan<LevelId>.Empty);
@@ -224,8 +224,9 @@ public sealed class Round28EnvironmentPlanTests
             .SetValue(f.Checker, f.Checker.TraverseStepsThisDeclaration + steps);
         Allow(ordinary);
         Run(Hot);
+        CheckerWays.CompareTraverseCeiling(f.Checker);
         Allow(ordinary - 1);
-        Assert.Throws<BudgetExceededException>(() => Run(Hot + 1));
+        Assert.Throws<BudgetExceededException>(() => { Run(Hot + 1); CheckerWays.CompareTraverseCeiling(f.Checker); });
     }
 
     [Fact]

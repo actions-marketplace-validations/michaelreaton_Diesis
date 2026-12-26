@@ -94,7 +94,7 @@ public sealed class Round35FullReductionTests
     {
         internal World W { get; } = new();
         internal ValueChecker Checker { get; }
-        internal ValueStore Store => (ValueStore)Field("_store").GetValue(Checker)!;
+        internal ValueStore Store => Checker;
         internal Array Table => (Array)Field("_chainEnds").GetValue(Checker)!;
 
         internal Bench()
@@ -154,12 +154,12 @@ public sealed class Round35FullReductionTests
         Assert.True(b.Kept > before);
         b.PutEverywhere(b.Eval(w.App(w.C("k"), w.Atom(3))));
         Assert.Equal(b.Eval(w.K(3, 0, 1)), b.Whnf(w.Call("same", 1, 0, 1))); // The entry is the one consulted.
-        Bench.Field("_scratchDepth").SetValue(b.Checker, 1);
+        CheckerWays.EnterScratch(b.Checker, 1);
         Assert.Equal(b.Eval(w.K(1, 0, 2)), b.Whnf(w.Call("same", 1, 0, 2)));
         int kept = b.Kept;
         Assert.Equal(b.Eval(w.K(2, 0, 2)), b.Whnf(w.Call("same", 2, 0, 2)));
         Assert.Equal(kept, b.Kept);
-        Bench.Field("_scratchDepth").SetValue(b.Checker, 0);
+        CheckerWays.EnterScratch(b.Checker, -1);
     }
 
     // The function at the end writes the record down, so the wanted field comes without the record.

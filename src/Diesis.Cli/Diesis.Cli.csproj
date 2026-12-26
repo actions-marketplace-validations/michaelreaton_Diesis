@@ -11,13 +11,13 @@
     <OutputType>Exe</OutputType>
     <RootNamespace>Diesis.Cli</RootNamespace>
     <AssemblyName>diesis</AssemblyName>
+    <!-- The kernel of 4.36.0 comes with the tool for all versions, src/Diesis.Tool. The others are tools of their own as well. -->
     <IsPackable>true</IsPackable>
+    <IsPackable Condition="'$(LeanVersion)' == '4.36.0'">false</IsPackable>
     <PackAsTool>true</PackAsTool>
     <Version>1.7.3</Version>
     <PackageId>Diesis.Lean.$(LeanVersion)</PackageId>
     <ToolCommandName>diesis-$(LeanVersion)</ToolCommandName>
-    <PackageId Condition="'$(LeanVersion)' == '4.36.0'">Diesis</PackageId>
-    <ToolCommandName Condition="'$(LeanVersion)' == '4.36.0'">diesis</ToolCommandName>
     <Authors>Diesis contributors</Authors>
     <Description>Verify Lean $(LeanVersion) proofs with an independent kernel written in C#. Run $(ToolCommandName) to check exports from the matching Lean toolchain, from a single theorem's dependencies to all of Mathlib. Pin the exact theorem statement with SHA-256, audit its axioms and get a JSON verdict for CI or AI proof agents. A .NET 11 command-line tool.</Description>
     <PackageTags>Lean;Lean4;Mathlib;lean4export;proof-checker;proof-verification;theorem-proving;formal-verification;axioms;dotnet-tool;CI;AI-agents</PackageTags>
@@ -49,9 +49,15 @@
     on a busy machine the threads that waited for each other took far more. 256 MB saved no more
     than 64 MB. This is a budget and no bound on what can be checked: reaching it starts a
     collection. The native build takes the size to begin with from its options, in hexadecimal.
+
+    At most eight heaps. The runtime makes one for each processor, and each has a thread that spins
+    while it waits for the others: on a full machine with 32 processors the one collection in the
+    check of a tiny file took more than 30 seconds, and with eight heaps less than one. With fewer
+    processors there are fewer heaps; more than eight workers share them.
   -->
   <ItemGroup>
     <RuntimeHostConfigurationOption Include="System.GC.Gen0MaxBudget" Value="67108864" />
+    <RuntimeHostConfigurationOption Include="System.GC.HeapCount" Value="8" />
     <IlcArg Include="--runtimeopt:GCgen0size=4000000" />
   </ItemGroup>
 
@@ -68,6 +74,7 @@
     <ProjectReference Include="..\Diesis.Core\Diesis.Core.csproj" />
     <ProjectReference Include="..\Diesis.Load\Diesis.Load.csproj" />
     <ProjectReference Include="..\Diesis.Ref\Diesis.Ref.csproj" />
+    <ProjectReference Include="..\Diesis.Second\Diesis.Second.csproj" />
   </ItemGroup>
 
   <!--
@@ -89,8 +96,21 @@
     Counts of a method that has changed since mislead it. That changes no result, but one
     changed reader method cost 1.9%, more than the profile gains. So write the file anew as
     the last step after hot code has changed, or build with -p:DiesisNativeProfile=false.
+    arena-native.sh says when the profile is of other source.
     JitExtDefaultPolicyProfScale: how much a frequent call raises the chance to be inlined.
+
+    The compiler runs again only if a file it knows as input is newer, and the profile is none
+    of them: a changed one would be left out in silence. Its response file is one of them. So
+    the profile's hash goes there, as a comment.
   -->
+  <Target Name="NameNativeProfile" BeforeTargets="WriteIlcRspFileForCompilation" Condition="'@(MibcFile)' != ''">
+    <GetFileHash Files="@(MibcFile)">
+      <Output TaskParameter="Items" ItemName="HashedMibcFile" />
+    </GetFileHash>
+    <ItemGroup>
+      <IlcArg Include="@(HashedMibcFile->'#profile:%(FileHash)')" />
+    </ItemGroup>
+  </Target>
   <ItemGroup Condition="'$(PublishAot)' == 'true' and '$(OptimizationPreference)' == 'Speed' and '$(DiesisNativeProfile)' != 'false'">
     <MibcFile Include="$(MSBuildThisFileDirectory)Native/diesis.mibc" />
     <IlcArg Include="--codegenopt:JitExtDefaultPolicyProfScale=C8" />

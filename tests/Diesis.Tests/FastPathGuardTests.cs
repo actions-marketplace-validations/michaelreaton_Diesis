@@ -13,6 +13,7 @@ using System.Text;
 using Diesis.Load;
 #endif
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -259,7 +260,7 @@ public sealed class FastPathGuardTests
         ExprId f2 = w.C("F2");
         uint targetBucket = dom1.Value & 8191u;
         ExprId pad = a;
-        while (((uint)w.A.Count & 8191u) != targetBucket)
+        while (((uint)w.A.End & 8191u) != targetBucket)
             pad = w.A.App(f2, pad);
         ExprId dom2 = w.A.App(f2, wrapB0);
         Assert.Equal(targetBucket, dom2.Value & 8191u);
@@ -429,7 +430,7 @@ public sealed class FastPathGuardTests
         const BindingFlags Hidden = BindingFlags.Instance | BindingFlags.NonPublic;
         var lines = new List<string>
         {
-            """{"meta":{"format":{"version":"3.2.0"}}}""",
+            "{\"meta\":{\"format\":{\"version\":\"" + LeanProfile.ExportVersion + "\"}}}",
             """{"in":1,"str":{"pre":0,"str":"f"}}""",
             """{"in":2,"str":{"pre":0,"str":"T"}}""",
             """{"in":3,"str":{"pre":0,"str":"x"}}""",
@@ -444,16 +445,16 @@ public sealed class FastPathGuardTests
         int f = Line("""{"const":{"name":1,"us":[]},"ie":@}""");
         int ty = Line("""{"const":{"name":2,"us":[]},"ie":@}""");
         int b1 = Line("""{"bvar":1,"ie":@}""");
-        int b35 = Line("""{"bvar":35,"ie":@}""");
-        int b36 = Line("""{"bvar":36,"ie":@}""");
+        int b63 = Line("""{"bvar":63,"ie":@}""");
+        int b64 = Line("""{"bvar":64,"ie":@}""");
 
-        // Representative lambda: reads low loose var 0 (BVar 1) and high loose var 34 (BVar 35).
+        // Representative lambda: reads low loose var 0 (BVar 1) and high loose var 62 (BVar 63).
         int repApp1 = Line($$$"""{"app":{"arg":{{{b1}}},"fn":{{{f}}}},"ie":@}""");
-        int repBody = Line($$$"""{"app":{"arg":{{{b35}}},"fn":{{{repApp1}}}},"ie":@}""");
+        int repBody = Line($$$"""{"app":{"arg":{{{b63}}},"fn":{{{repApp1}}}},"ie":@}""");
         int repLam = Line($$$"""{"ie":@,"lam":{"binderInfo":"default","body":{{{repBody}}},"name":3,"type":{{{ty}}}}}""");
 
-        // Copy lambda: structurally identical, reading loose var 0 (BVar 1) and loose var 35 (BVar 36).
-        int copyBody = Line($$$"""{"app":{"arg":{{{b36}}},"fn":{{{repApp1}}}},"ie":@}""");
+        // Copy lambda: structurally identical, reading loose var 0 (BVar 1) and loose var 63 (BVar 64).
+        int copyBody = Line($$$"""{"app":{"arg":{{{b64}}},"fn":{{{repApp1}}}},"ie":@}""");
         int copyLam = Line($$$"""{"ie":@,"lam":{"binderInfo":"default","body":{{{copyBody}}},"name":3,"type":{{{ty}}}}}""");
         // One full arena block (1 << 18) populates ExprArena.LoadedNodes for ShapeNumbers.
         for (int i = 0; i < 1 << 18; i++) Line("""{"bvar":0,"ie":@}""");
@@ -466,6 +467,7 @@ public sealed class FastPathGuardTests
 
         var store = new ValueStore();
         var checker = new ValueChecker(new TypeChecker(new Env(), file.Exprs), new Env(), file.Exprs, file.Levels, store);
+        store = checker; // It has taken over what the store held.
         store.Shapes = checker;
         T Method<T>(string name) where T : Delegate => typeof(ValueChecker).GetMethod(name, Hidden)!.CreateDelegate<T>(checker);
         void Set(string name, object value) => typeof(ValueChecker).GetField(name, Hidden)!.SetValue(checker, value);
@@ -475,20 +477,20 @@ public sealed class FastPathGuardTests
         Set("_fuelGranted", long.MaxValue / 2);
         Method<Action>("RefreshBurnLimit")();
 
-        uint[] regs = new uint[40];
+        uint[] regs = new uint[80];
         for (int i = 0; i < regs.Length; i++)
             regs[i] = store.MkConstMono(new NameId(5000 + i));
 
         var eval = Method<EvalRevDelegate>("EvalRev");
         var nextEpoch = Method<Func<uint>>("NextRevEpoch");
-        uint repVal = eval(new ExprId((uint)repLam), regs, ValueStore.EmptySub, nextEpoch());
-        uint copyVal = eval(new ExprId((uint)copyLam), regs, ValueStore.EmptySub, nextEpoch());
+        uint repVal = eval(Nth(repLam), regs, ValueStore.EmptySub, nextEpoch());
+        uint copyVal = eval(Nth(copyLam), regs, ValueStore.EmptySub, nextEpoch());
         ref readonly ValNode lamNode = ref store.Nodes[copyVal];
         Assert.Equal(ValKind.Lam, lamNode.Kind);
-        // Copy maps to repLam with loose var 0 <- regs[^1] and loose var 34 <- regs[^36].
-        Assert.Equal((uint)repLam, lamNode.A);
+        // Copy maps to repLam with loose var 0 <- regs[^1] and loose var 62 <- regs[^64].
+        Assert.Equal(Nth(repLam).Value, lamNode.A);
         Assert.Equal(regs[^1], store.EnvLookup(lamNode.B, 0));
-        Assert.Equal(regs[^36], store.EnvLookup(lamNode.B, 34));
+        Assert.Equal(regs[^64], store.EnvLookup(lamNode.B, 62));
         Assert.NotEqual(repVal, copyVal);
     }
 

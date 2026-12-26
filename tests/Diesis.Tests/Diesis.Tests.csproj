@@ -17,9 +17,19 @@
     <None Include="..\fixtures\gate\*.ndjson" Link="fixtures\gate\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\fixtures\compare\*.gz" Link="fixtures\compare\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\fixtures\edges\*.gz;..\fixtures\edges\*.txt" Link="fixtures\edges\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\fixtures\second\*.br" Link="fixtures\second\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\fixtures\why\*.gz" Link="fixtures\why\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <!-- A small Lake project as each Lean version compiled it; see fixtures/project/README.md. -->
+    <None Include="..\fixtures\project\*.zip" Link="fixtures\project\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <EmbeddedResource Include="..\fixtures\lean-4.36-builtins.ndjson.gz" LogicalName="lean-4.36-builtins.ndjson.gz" />
     <EmbeddedResource Include="..\fixtures\lean-4.34-builtins.ndjson.gz" LogicalName="lean-4.34-builtins.ndjson.gz" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Files in the form of Lean 4.38, which the readers of the versions before it do not know. -->
+    <Compile Remove="CarrierCallTests.cs" Condition="'$(LeanVersion)' == '4.36.0' or '$(LeanVersion)' == '4.37.0' or '$(LeanVersion)' == '4.37.1'" />
+    <!-- How the tool for all versions finds the version. The rest of it is tested as installed, by scripts/pack-nuget.sh. -->
+    <Compile Include="..\..\src\Diesis.Tool\LeanInUse.cs" Link="LeanInUse.cs" />
   </ItemGroup>
 
   <ItemGroup>
@@ -27,6 +37,8 @@
     <ProjectReference Include="..\..\src\Diesis.Core\Diesis.Core.csproj" />
     <ProjectReference Include="..\..\src\Diesis.Kernel\Diesis.Kernel.csproj" />
     <ProjectReference Include="..\..\src\Diesis.Load\Diesis.Load.csproj" />
+    <ProjectReference Include="..\..\src\Diesis.Second\Diesis.Second.csproj" />
+    <ProjectReference Include="..\..\tools\Diesis.LeanAgreement\Diesis.LeanAgreement.csproj" />
   </ItemGroup>
 
 </Project>

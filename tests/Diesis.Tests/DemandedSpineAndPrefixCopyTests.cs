@@ -59,6 +59,56 @@ public sealed class DemandedSpineAndPrefixCopyTests
             => Tc.AddDeclaration(ConstantKind.Theorem, N(name), Ns(parameters), type, value);
     }
 
+    // Every word of a known prefix is the type of a later argument. Other prefixes of the same
+    // length come between, so a word that is not written holds the type of another one.
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(4)]
+    public void Every_word_of_a_known_prefix_is_read_again(int length)
+    {
+        const int Types = 6, Rounds = 4;
+        var w = new World();
+        ExprId[] types = [.. Enumerable.Range(0, Types).Select(i => w.Axiom("T" + i, w.Type0))];
+        ExprId round = w.Axiom("Round", w.Type0);
+        ExprId both = w.Axiom("both", w.Pi(w.Prop, w.Pi(w.Prop, w.Prop)));
+
+        // g : (A1 ... An : Type) -> A1 -> ... -> An -> Round -> Prop
+        ExprId type = w.Pi(round, w.Prop);
+        for (int i = 0; i < length; i++) type = w.Pi(w.V((uint)length - 1), type);
+        for (int i = 0; i < length; i++) type = w.Pi(w.Type0, type);
+        ExprId g = w.Axiom("g", type);
+
+        ExprId Use(int first, int turn, int wrong = -1)
+        {
+            ExprId use = g;
+            for (int i = 0; i < length; i++) use = w.App(use, types[(first + i) % Types]);
+            for (int i = 0; i < length; i++)
+                use = w.App(use, w.V((uint)(Rounds + Types - 1 - (first + i + (i == wrong ? Types - 1 : 0)) % Types)));
+            return w.App(use, w.V((uint)(Rounds - 1 - turn)));
+        }
+
+        void Check(string name, ExprId last)
+        {
+            ExprId body = last;
+            for (int turn = Rounds - 2; turn >= 0; turn--)
+                for (int first = Types - 1; first >= 0; first--)
+                    body = w.App(both, Use(first, turn), body);
+            ExprId full = w.Prop;
+            for (int i = 0; i < Rounds; i++) (full, body) = (w.Pi(round, full), w.Lam(round, body));
+            for (int i = Types - 1; i >= 0; i--) (full, body) = (w.Pi(types[i], full), w.Lam(types[i], body));
+            w.Define(name, full, body);
+        }
+
+        for (int first = 0; first < Types; first++)
+        {
+            Check("good" + first, Use(first, Rounds - 1));
+            for (int wrong = 0; wrong < length; wrong++)
+                Assert.Throws<TypeCheckException>(() => Check($"bad{first}_{wrong}", Use(first, Rounds - 1, wrong)));
+        }
+    }
+
     [Fact]
     public void Demanded_spine_materialization_handles_mono_poly_partial_exact_and_extra_args()
     {

@@ -270,7 +270,8 @@ public sealed class ReaderTablesTests
                 Assert.Equal(word, Compared(Vector256.Create(entry[..32]), Vector256.Create(entry.Slice(32, 32))));
                 Assert.Equal(word.Length, MemoryMarshal.Read<nint>(entry[80..]));
                 Assert.Equal((byte)kind, entry[64]);
-                Assert.Equal((byte)binder, entry[65]);
+                // The upper half of the second byte of a node.
+                Assert.Equal((byte)((uint)binder << 4), entry[65]);
                 Assert.Equal(new byte[14], entry.Slice(66, 14).ToArray());
             }
         }

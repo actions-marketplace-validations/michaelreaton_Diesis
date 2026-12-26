@@ -5,6 +5,7 @@
 using System;
 using System.Collections.Generic;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -62,10 +63,10 @@ public sealed class CheckedArgumentTests
             {
                 // Only whole blocks are loaded. Fill the last one.
                 int used = Arena.Count;
-                while (Arena.Count % 256 != 0) Arena.BVar(0);
+                while (!Arena.FillsBlocks()) Arena.BVar(0);
                 Arena.EndBulkLoad();
                 Assert.True(Arena.CompactLoadedBlocks());
-                Assert.True(Arena.LoadedNodes.Length >= used);
+                Assert.True(Arena.LoadedCount >= used);
             }
             foreach (var (kind, name, levels, type, value, good) in _pending)
             {

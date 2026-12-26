@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -439,7 +440,7 @@ public abstract class ParallelCheckTestsBase(ValueKernelClassGuard guard) : Dual
         Assert.Equal(tt, two.Forall(f.N("_"), t, t));
 
         ExprId mine = one.App(tt, t);
-        Assert.True(mine.Value >= (uint)count);
+        Assert.True(mine.Value >= Nth(count).Value);
         Assert.Equal(mine, one.App(tt, t));
         Assert.Equal(ExprKind.App, one.Kind(mine));
 
@@ -706,7 +707,7 @@ public abstract class ParallelCheckTestsBase(ValueKernelClassGuard guard) : Dual
         ExprId four = fork.NatLit(4);
         ExprId swapped = fork.Const(f.N("c"), [one, u]);
         ExprId bye = fork.StrLit("bye");
-        Assert.True(four.Value >= (uint)count && swapped.Value >= (uint)count && bye.Value >= (uint)count);
+        Assert.True(four.Value >= Nth(count).Value && swapped.Value >= Nth(count).Value && bye.Value >= Nth(count).Value);
         Assert.Equal(four, fork.NatLit(4));
         Assert.Equal(swapped, fork.Const(f.N("c"), [one, u]));
         Assert.Equal(bye, fork.StrLit("bye"));
@@ -740,7 +741,7 @@ public abstract class ParallelCheckTestsBase(ValueKernelClassGuard guard) : Dual
         // The arena never had any of it.
         Assert.Equal(count, f.Arena.Count);
         Assert.Equal(three, f.Arena.NatLit(3));
-        Assert.Equal((uint)count, f.Arena.NatLit(4).Value);
+        Assert.Equal(Nth(count), f.Arena.NatLit(4));
     }
 
     [Fact]
@@ -816,8 +817,7 @@ public abstract class ParallelCheckTestsBase(ValueKernelClassGuard guard) : Dual
             Mk: f.Names.FromParts("Quot", "mk"),
             Lift: f.Names.FromParts("Quot", "lift"),
             Ind: f.Names.FromParts("Quot", "ind"),
-            Eq: f.N("Eq"),
-            EqRefl: f.Names.FromParts("Eq", "refl"));
+            Eq: f.N("Eq"));
 
         // The stated type is compared with the one type `Quot` has, which unfolds `loop`.
         Assert.Throws<InvalidOperationException>(

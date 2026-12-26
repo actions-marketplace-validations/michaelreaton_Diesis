@@ -7,6 +7,7 @@ using System.IO;
 using System.Text;
 using Diesis.Load;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -85,7 +86,7 @@ public sealed class ReaderBulkSlabTests
         }
         for (uint i = 0; i < (uint)one.Exprs.Count; i++)
         {
-            var id = new ExprId(i);
+            var id = Nth(i);
             ExprKind kind = one.Exprs.Kind(id);
             Assert.Equal(kind, two.Exprs.Kind(id));
             Assert.Equal(one.Exprs.SupportMask(id), two.Exprs.SupportMask(id));
@@ -242,8 +243,8 @@ public sealed class ReaderBulkSlabTests
         for (int i = 0; i < actualNodes; i++)
         {
             uint v = (i & 31) == 31 ? 15u + (uint)(i % 20) : (uint)(i % 11);
-            ExprId id = i < 40 ? a.BVar(v) : a.AppendAppBulk(new ExprId((uint)(i - 1)), new ExprId((uint)(i % 40)));
-            Assert.Equal((uint)i, id.Value);
+            ExprId id = i < 40 ? a.BVar(v) : a.AppendAppBulk(Nth(i - 1), Nth(i % 40));
+            Assert.Equal(Nth(i), id);
         }
         a.EndBulkLoad();
 
@@ -256,7 +257,7 @@ public sealed class ReaderBulkSlabTests
         ExprArena fork = a.Fork(levels.Fork());
         foreach (int idx in new[] { 0, 1, 31, 39, 40, actualNodes / 2, actualNodes - 1 })
         {
-            var id = new ExprId((uint)idx);
+            var id = Nth(idx);
             Assert.Equal(a.Kind(id), fork.Kind(id));
             Assert.Equal(a.SupportMask(id), fork.SupportMask(id));
             Assert.Equal(a.UsesBVar0(id), fork.UsesBVar0(id));
@@ -264,13 +265,13 @@ public sealed class ReaderBulkSlabTests
         a.Thaw();
 
         // Explicit rollback into the loaded prefix restores writable blocks cleanly.
-        int keep = Math.Min(actualNodes, (1 << 18) - 50);
+        int keep = Math.Min(actualNodes, TermsIn(1, 18) - 50);
         if (keep < actualNodes)
         {
             a.RollbackTo(new ExprArena.ArenaMark(keep, 0, 1, 0));
             Assert.Equal(keep, a.Count);
             ExprId added = a.BVar(21);
-            Assert.Equal((uint)keep, added.Value);
+            Assert.Equal(Nth(keep), added);
             Assert.Equal(1u << 21, a.SupportMask(added));
         }
     }
@@ -483,8 +484,8 @@ public sealed class ReaderBulkSlabTests
         ExprArena arena = Run(input, Options(plain: true)).File!.Exprs;
         for (uint i = 8; i < 256; i++)
         {
-            var id = new ExprId(i);
-            Assert.Equal(new ExprId(1), arena.AppHead(id));
+            var id = Nth(i);
+            Assert.Equal(Nth(1), arena.AppHead(id));
             Assert.Equal(BinderInfo.Default, arena[id].Binder);
             Assert.Equal(ExprTraits.HasLevelParam, arena.Flags(id));
             Assert.Equal(general.File!.Exprs[id].Flags, arena[id].Flags);

@@ -6,6 +6,7 @@ using System;
 using System.Collections.Generic;
 using System.Reflection;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -26,16 +27,16 @@ public sealed class DoubledPlacesTests
         uint count = 0;
         while (Places(store, "_evalClosedSlots") < places * 4)
         {
-            store.PutEvalClosed(new ExprId(++count), count % 3, count + 7);
+            store.PutEvalClosed(Nth(++count), count % 3, count + 7);
             Assert.True(count < places * 4);
         }
         for (uint i = 1; i <= count; i++)
         {
-            Assert.True(store.TryGetEvalClosed(new ExprId(i), i % 3, out uint value));
+            Assert.True(store.TryGetEvalClosed(Nth(i), i % 3, out uint value));
             Assert.Equal(i + 7, value);
-            Assert.Equal(i + 7, store.KnownClosed(new ExprId(i), i % 3));
-            Assert.False(store.TryGetEvalClosed(new ExprId(i), i % 3 + 3, out _));
-            Assert.Equal(0u, store.KnownClosed(new ExprId(i), i % 3 + 3));
+            Assert.Equal(i + 7, store.KnownClosed(Nth(i), i % 3));
+            Assert.False(store.TryGetEvalClosed(Nth(i), i % 3 + 3, out _));
+            Assert.Equal(0u, store.KnownClosed(Nth(i), i % 3 + 3));
         }
     }
 
@@ -89,7 +90,7 @@ public sealed class DoubledPlacesTests
         for (uint i = 1; i < 500; i++)
         {
             Array.Clear(slots);
-            var term = new ExprId(i * 7919);
+            var term = Nth(i * 7919);
             store.RememberExactClosure(term, i, (int)i);
             Assert.Equal((int)i, store.ExactClosureFor(term, i));
             Assert.Single(slots, slot => slot.Expr == term.Value && slot.Env == i && slot.Epoch == store.Epoch && slot.Closure == (int)i);

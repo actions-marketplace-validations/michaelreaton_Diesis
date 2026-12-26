@@ -24,6 +24,9 @@ internal class CheckHost
     {
     }
 
+    /// <summary>The command line with another limit for the second kernel.</summary>
+    public CheckHost(double secondLimit) => SecondLimit = secondLimit;
+
     /// <summary>Where the report of the check goes. Read once at the start of each check.</summary>
     public virtual TextWriter Out => Console.Out;
 
@@ -43,6 +46,28 @@ internal class CheckHost
     /// check of the whole file at the path.
     /// </summary>
     public virtual PartialCheck? Part => null;
+
+    /// <summary>The text of the whole export, when it is in memory and not in a file, for a second kernel to read. It must not change.</summary>
+    public virtual (Func<Stream> Open, long Bytes)? WholeText => null;
+
+    /// <summary>How many seconds of processor time a second kernel may take to confirm the verdict.</summary>
+    public double SecondLimit { get; } = SecondOpinion.UsualLimit;
+
+    /// <summary>The processor time of this process, by which a limit is measured. Only the difference between two values means anything.</summary>
+    public virtual TimeSpan ProcessorTime => Environment.CpuUsage.TotalTime;
+
+    /// <summary>The first kernel has its verdict, and the second one begins. Nobody has to wait for that to see the first.</summary>
+    /// <param name="verdict">The verdict of the first kernel.</param>
+    /// <param name="atMost">How long the second one may take, in words.</param>
+    public virtual void First(string verdict, string atMost) => Out.WriteLine($"FIRST     {verdict} (a second kernel looks at it now, {atMost})");
+
+    /// <summary>Whether a second kernel confirmed the verdict, and what it said or why it said nothing.</summary>
+    public virtual void Second(bool confirmed, string said) => Out.WriteLine("SECOND    " + said);
+
+    /// <summary>The second kernel contradicts the first, so the file is declined.</summary>
+    public virtual void Disagreement(string? declaration, string reason)
+    {
+    }
 
     /// <summary>A declaration that was rejected or could not be finished, in file order.</summary>
     public virtual void Problem(string declaration, string reason)

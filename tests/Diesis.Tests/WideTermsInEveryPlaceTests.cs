@@ -14,15 +14,15 @@ namespace Diesis.Tests;
 /// </summary>
 public sealed class WideTermsInEveryPlaceTests
 {
-    private static Node Const => new(ExprKind.Const, BinderInfo.Default, default, 0, 1, 0, 0);
-    private static Node Var(uint v) => new(ExprKind.BVar, BinderInfo.Default, default, v + 1, v, 0, 0);
-    private static Node App(uint loose, int fn, int arg) => new(ExprKind.App, BinderInfo.Default, default, loose, (uint)fn, (uint)arg, 0);
+    private static Node Const => PlainNodes.Leaf(ExprKind.Const, 1);
+    private static Node Var(uint v) => PlainNodes.Variable(v);
+    private static Node App(uint loose, int fn, int arg) => new(ExprKind.App, BinderInfo.Default, default, loose, PlainNodes.Far, (uint)fn, (uint)arg, 0);
 
     private static WideWords Check(Node[] terms)
     {
-        ulong[] words = ShapeNumbers.Number(terms, [], 0, ShapeNumbers.SlotsFor(terms.Length), out ShapeNumbers.WideNames wide);
+        uint[] words = WideWords.Number(terms, out ShapeNumbers.WideNames wide);
         var plain = new WideWords(terms);
-        plain.Near(words, wide, named: true);
+        plain.Near(words, wide);
         return plain;
     }
 
@@ -36,7 +36,7 @@ public sealed class WideTermsInEveryPlaceTests
             {
                 var terms = new Node[length];
                 Array.Fill(terms, Const);
-                terms[place] = Var(40);
+                terms[place] = Var(70);
                 WideWords plain = Check(terms);
                 Assert.Equal((1, 0, 0), (plain.Wide, plain.Unnamed, plain.Full));
             }
@@ -54,8 +54,8 @@ public sealed class WideTermsInEveryPlaceTests
             {
                 var terms = new Node[Length];
                 Array.Fill(terms, Const);
-                (terms[1], terms[2]) = (Var(40), Var(41));
-                (terms[first], terms[second]) = (App(41, 0, 1), App(42, 0, 2));
+                (terms[1], terms[2]) = (Var(70), Var(71));
+                (terms[first], terms[second]) = (App(71, 0, 1), App(72, 0, 2));
                 WideWords plain = Check(terms);
                 Assert.Equal((4, 1, 0), (plain.Wide, plain.Copies, plain.Missed));
             }

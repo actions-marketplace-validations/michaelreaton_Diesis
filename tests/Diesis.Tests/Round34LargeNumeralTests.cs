@@ -189,9 +189,7 @@ public sealed class Round34LargeNumeralTests
     {
         var lean = new Lean(useValueChecker: true);
         Assert.True(lean.Tc.IsDefEq(lean.Lit(0), lean.Lit(0)));
-        var store = (ValueStore)typeof(ValueChecker)
-            .GetField("_store", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .GetValue(lean.Tc.ValueCheckerForTesting)!;
+        var store = (ValueStore)lean.Tc.ValueCheckerForTesting!;
         for (int session = 0; session < 3; session++)
         {
             store.ResetSession(1 << 16);

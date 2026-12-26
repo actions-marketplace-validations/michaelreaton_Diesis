@@ -88,7 +88,7 @@ public sealed class EarlyExitTests
         catch (TargetInvocationException e) when (e.InnerException is not null) { throw e.InnerException; }
     }
 
-    private static FieldInfo Field(string name) => typeof(ValueChecker).GetField(name, Hidden)!;
+    private static CheckerMember Field(string name) => new(name);
 
     // ---- the constant below the binders ----------------------------------
 

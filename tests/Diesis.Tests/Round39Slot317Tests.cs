@@ -227,7 +227,7 @@ public sealed class Round39Slot317Tests
             var env = new Env();
             Checker = new ValueChecker(new TypeChecker(env, Arena) { UseValueChecker = true }, env, Arena, Arena.Levels);
             Eval = typeof(ValueChecker).GetMethod("Eval", Hidden, [typeof(ExprId), typeof(uint), typeof(uint)])!.CreateDelegate<Evaluate>(Checker);
-            typeof(ValueChecker).GetField("_burnLimit", Hidden)!.SetValue(Checker, long.MaxValue);
+            new CheckerMember("_burnLimit").SetValue(Checker, long.MaxValue);
         }
 
         internal ExprId C(string name) => Arena.Const(Names.FromParts(name), []);

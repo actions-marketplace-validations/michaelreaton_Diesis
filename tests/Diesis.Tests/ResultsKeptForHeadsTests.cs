@@ -6,6 +6,7 @@ using System;
 using System.Collections.Generic;
 using System.Reflection;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -89,10 +90,10 @@ public sealed class ResultsKeptForHeadsTests
         {
             if (!_loaded) return;
             int used = A.Count;
-            while (A.Count % 256 != 0) A.BVar(0);
+            while (!A.FillsBlocks()) A.BVar(0);
             A.EndBulkLoad();
             Assert.True(A.CompactLoadedBlocks());
-            Assert.True(A.LoadedNodes.Length >= used);
+            Assert.True(A.LoadedCount >= used);
         }
 
         public void Check()
@@ -160,7 +161,7 @@ public sealed class ResultsKeptForHeadsTests
         var w = new World(loaded: true);
         string head = kind.ToLowerInvariant();
         ExprId first = w.C(head, w.L(0));
-        while ((w.A.Count - (int)first.Value) % Places != 0) w.A.BVar(0);
+        while ((w.A.End - (int)first.Value) % Places != 0) w.A.BVar(0);
         ExprId second = w.C(head, w.L(1));
         Assert.Equal(first.Value % Places, second.Value % Places);
         Assert.NotEqual(first.Value, second.Value);
@@ -190,11 +191,16 @@ public sealed class ResultsKeptForHeadsTests
             // A check sets the limits. Here nothing is checked, so they are set by hand.
             Set("_boundLimit", long.MaxValue / 2);
             Set("_burnLimit", long.MaxValue / 2);
+#if DIESIS_V5
+            // So is the reference to the loaded terms, which every entry renews.
+            Call("SyncShapeLoaded");
+#endif
         }
 
-        private static FieldInfo Field(string name) => typeof(ValueChecker).GetField(name, Hidden)!;
+        private static CheckerMember Field(string name) => new(name);
         public T Get<T>(string name) => (T)Field(name).GetValue(_checker)!;
         public void Set(string name, object value) => Field(name).SetValue(_checker, value);
+        public void EnterScratch() => CheckerWays.EnterScratch(_checker, 1);
         public void Call(string name) => typeof(ValueChecker).GetMethod(name, Hidden, [])!.Invoke(_checker, null);
 
         public uint SortAsked(ExprId head, int level)
@@ -262,7 +268,7 @@ public sealed class ResultsKeptForHeadsTests
         ExprId head = w.C("sort", w.L(0));
         w.Load();
         var table = new Table(w);
-        table.Set("_scratchDepth", 1);
+        table.EnterScratch();
         uint one = table.SortAsked(head, 1);
         Assert.Equal((0UL, 0u), table[head]);
         table[head] = (table.KeyOf(head), one + 1);

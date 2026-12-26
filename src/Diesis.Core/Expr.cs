@@ -63,21 +63,18 @@ public enum ExprTraits : ushort
     HasMVar = 1 << 1,
     HasLevelParam = 1 << 2,
     HasLevelMVar = 1 << 3,
-
-    // Internal bits 4..15 stored inline in Node.Flags (never exposed by ExprArena.Flags):
-    // bits 4..14 record exact loose-bvar presence for BVar(0)..BVar(10) (with bit 4 also set
-    // conservatively when SupportWideBit is active); bit 15 (InlineSupportOverflow) is set iff
-    // any BVar(>= 11) occurs loose so SupportMask must read _supportBlocks.
     PublicMask = HasFVar | HasMVar | HasLevelParam | HasLevelMVar,
-    InlineUsesBVar0 = 1 << 4,
-    InlineSupportOverflow = 1 << 15,
 }
 
-/// <summary>Index into an <see cref="ExprArena"/>.</summary>
+/// <summary>The number of a term of an <see cref="ExprArena"/>, which alone gives them out.</summary>
+/// <remarks>
+/// A later term has a higher number, but the next one need not be one higher: see
+/// <see cref="ExprArena.IndexOf"/> for the place among all terms.
+/// </remarks>
 public readonly record struct ExprId(uint Value);
 
 /// <summary>
-/// One term node. Exactly 20 bytes and free of managed references.
+/// One term node. Exactly 24 bytes and free of managed references.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -91,30 +88,70 @@ public readonly record struct ExprId(uint Value);
 /// by index. <see cref="Unmanaged.RequireUnmanaged{T}"/> enforces this at compile time.
 /// </para>
 /// </remarks>
-[StructLayout(LayoutKind.Sequential, Pack = 4)]
+[StructLayout(LayoutKind.Sequential, Pack = 8)]
 public readonly struct Node
 {
     public readonly ExprKind Tag;
-    public readonly BinderInfo Binder;
-    public readonly ExprTraits Flags;
+
+    // The traits in the low four bits, the binder annotation in the two above. A pair of kind and
+    // annotation is compared as one 16-bit word, so nothing else may be kept here.
+    private readonly byte _rest;
+
+    // LooseBVars, or Most where that is more than fits.
+    private readonly ushort _loose;
+
+    /// <summary>See <see cref="ExprKind"/>. A leaf holds its own id here, as an application does its head.</summary>
+    public readonly uint C;
+
+    // One bit for each loose variable below 63: a set bit k says that BVar(k) occurs loose. The last
+    // bit says that a later one does, or did before binders brought it near: it goes only when the term
+    // is closed. While it is set the others may miss such a variable. Where LooseBVars does not fit in
+    // its own bits it is in bits 31 to 62, and the first 31 are zero.
+    internal readonly ulong Reads;
+
+    public readonly uint A;
+    public readonly uint B;
+
+    /// <summary>In <see cref="Reads"/>: a variable after the 63rd may occur loose. The others may not be all.</summary>
+    internal const ulong Far = 1UL << 63;
+
+    // The least LooseBVars that is not kept in 16 bits.
+    internal const uint Most = ushort.MaxValue;
+
+    public BinderInfo Binder => (BinderInfo)(_rest >> 4);
+
+    public ExprTraits Flags => (ExprTraits)(_rest & 15);
 
     /// <summary>One past the largest loose de Bruijn index, or 0 when the term is closed.</summary>
     /// <remarks>
     /// The most valuable cached field in the arena: it lets substitution stop descending
     /// into closed subterms, which is the single biggest win in the hottest operation.
     /// </remarks>
-    public readonly uint LooseBVars;
+    public uint LooseBVars => _loose != Most ? _loose : (uint)(Reads >> 31);
 
-    public readonly uint A;
-    public readonly uint B;
-    public readonly uint C;
+    /// <summary>
+    /// <see cref="LooseBVars"/>, or <see cref="Most"/> for more. Exact in a term without
+    /// <see cref="Far"/>, and cheaper wherever the number is compared with a small one. No plan
+    /// is made for a term with so many variables, so whatever runs one may use it, too.
+    /// </summary>
+    internal uint Loose => _loose;
 
-    public Node(ExprKind tag, BinderInfo binder, ExprTraits flags, uint looseBVars, uint a, uint b, uint c)
+    /// <summary>As <see cref="ExprArena.SupportMask"/>.</summary>
+    internal uint Support => ((uint)Reads & ~ExprArena.SupportWideBit) | ((Reads >> 31) != 0 ? ExprArena.SupportWideBit : 0u);
+
+    // Reads of a term in which this one is the body of a binder. A body without any but its own
+    // variable adds nothing, whatever lies deep inside it.
+    internal ulong ReadsUnder => _loose <= 1 ? 0 : _loose == Most ? Far : ((Reads & ~Far) >> 1) | (Reads & Far);
+
+    /// <summary>
+    /// The reads are those of the parts together, see <see cref="ReadsUnder"/> for a body.
+    /// </summary>
+    internal Node(ExprKind tag, BinderInfo binder, ExprTraits flags, uint looseBVars, ulong reads, uint a, uint b, uint c)
     {
         Tag = tag;
-        Binder = binder;
-        Flags = flags;
-        LooseBVars = looseBVars;
+        _rest = (byte)(((uint)flags & 15) | ((uint)binder << 4));
+        _loose = (ushort)Math.Min(looseBVars, Most);
+        Reads = looseBVars < Most ? reads : Far | ((ulong)looseBVars << 31);
         A = a;
         B = b;
         C = c;

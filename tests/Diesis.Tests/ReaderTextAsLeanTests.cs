@@ -32,7 +32,7 @@ public sealed class ReaderTextAsLeanTests
         .Replace("FORMAT", LeanProfile.ExportVersion).Replace("HASH", LeanProfile.GitHash).Replace("VERSION", LeanProfile.Version);
 
     // What it is, the text after the header, and whether the readers of 4.36 and 4.37, and of 4.38, take it.
-    private static readonly (string What, string Text, bool Old, bool New)[] Texts =
+    internal static readonly (string What, string Text, bool Old, bool New)[] Texts =
     [
         ("plain", Lines(Name, Sort, Axiom), true, true),
         ("no last newline", Lines(Name, Sort, Axiom)[..^1], true, true),
@@ -119,6 +119,17 @@ public sealed class ReaderTextAsLeanTests
         ("own number 1e00", Numbered("1e00", "1"), true, false),
         ("own number 1e1, used as 10", Numbered("1e1", "10"), true, false),
         ("own number 1.5e1, used as 15", Numbered("1.5e1", "15"), true, false),
+        ("own number 1e-0", Numbered("1e-0", "1"), true, false),
+        ("own number 100e-2", Numbered("100e-2", "1"), false, false),
+        ("own number 0.10e2, used as 10", Numbered("0.10e2", "10"), true, false),
+        ("used under 0.1e1", Numbered("1", "0.1e1"), true, false),
+        ("variable 1e0", Lines(Name, Sort, """{"bvar":1e0,"ie":1}""", Axiom), true, false),
+        ("variable 10e-1", Lines(Name, Sort, """{"bvar":10e-1,"ie":1}""", Axiom), false, false),
+        ("universes [0e0,0]", Lines(Name, Sort, """{"il":1,"max":[0e0,0]}""", Axiom), true, false),
+        ("universes [0.0,0]", Lines(Name, Sort, """{"il":1,"max":[0.0,0]}""", Axiom), false, false),
+        ("constant with us [0e0]", Lines(Name, Sort, """{"const":{"name":1,"us":[0e0]},"ie":1}""", Axiom), true, false),
+        ("height 0e0", Lines(Name, Sort, Term, Def.Replace("\"regular\":0", "\"regular\":0e0")), true, false),
+        ("height 0.0", Lines(Name, Sort, Term, Def.Replace("\"regular\":0", "\"regular\":0.0")), false, false),
         ("own number 2^31-1, used", Numbered("2147483647", "2147483647"), true, false),
 
         ("field 2147483647", Lines(Name, Sort, """{"ie":1,"proj":{"idx":2147483647,"struct":0,"typeName":1}}""", Axiom), true, true),
@@ -151,6 +162,15 @@ public sealed class ReaderTextAsLeanTests
         // The data of an annotation.
         ("data {\"x\":1.5}", Data("{\"x\":1.5}"), true, false),
         ("data {\"x\":1e0}", Data("{\"x\":1e0}"), true, false),
+        ("data {\"x\":-1.5E+2}", Data("{\"x\":-1.5E+2}"), true, false),
+        ("data {\"x\":1e-100001}", Data("{\"x\":1e-100001}"), true, false),
+        ("data {\"x\":1e100001}", Data("{\"x\":1e100001}"), false, false),
+        ("data {\"x\":-0.5E+0000100001}", Data("{\"x\":-0.5E+0000100001}"), false, false),
+        ("data {\"x\":0e4294967296}", Data("{\"x\":0e4294967296}"), false, false),
+        ("data {\"x\":0e00100000}", Data("{\"x\":0e00100000}"), true, false),
+        ("data {\"x\":[[],{\"y\":[1,1e100001]}]}", Data("{\"x\":[[],{\"y\":[1,1e100001]}]}"), false, false),
+        ("annotation, another member", Annotated("""{"data":{},"expr":0,"x":[1.5,{"y":"\ud800"}]}"""), true, false),
+        ("annotation, another member 1e100001", Annotated("""{"data":{},"expr":0,"x":1e100001}"""), false, false),
         ("data {\"x\":-1}", Data("{\"x\":-1}"), true, true),
         ("data {\"x\":-0}", Data("{\"x\":-0}"), true, true),
         ("data {\"x\":01}", Data("{\"x\":01}"), false, false),
@@ -241,6 +261,32 @@ public sealed class ReaderTextAsLeanTests
         ExportFormatException error = Assert.Throws<ExportFormatException>(
             () => new ExportReader(new ExportReaderOptions { RequireMatchingToolchain = true, RequireSequentialIndices = false }).Read(new MemoryStream(Encoding.UTF8.GetBytes(Own + "\n" + Numbered(number, number)))));
         Assert.Equal(LeanProfile.Renovated ? CheckExport.ExitRejected : CheckExport.ExitDeclined, CheckExport.ReportUnreadable(error, TextWriter.Null));
+    }
+
+    /// <summary>What the first line says besides. Lean 4.38 reads it all and uses nothing, 4.36 and 4.37 do not look at it.</summary>
+    [Theory]
+    [InlineData("\"y\"", true)]
+    [InlineData("-1", true)]
+    [InlineData("null", true)]
+    [InlineData("{\"a\":1,\"a\":1}", true)]
+    [InlineData("1e0", false)]
+    [InlineData("1.5", false)]
+    [InlineData("1e100001", false)]
+    [InlineData("[{\"a\":[1e100001]}]", false)]
+    [InlineData("\"\\ud800\"", false)]
+    [InlineData("{\"\\ud800\":1}", false)]
+    public void Another_member_of_the_first_line_is_read_or_not_as_by_Lean(string value, bool renovated)
+    {
+        bool taken = renovated || !LeanProfile.Renovated;
+        foreach (string first in new[] { Own[..^2] + ",\"x\":" + value + "}}", Own.Replace("{\"exporter\":{", "{\"exporter\":{\"x\":" + value + ",", StringComparison.Ordinal) })
+        {
+            string text = first + "\n" + Lines(Name, Sort, Axiom);
+            Expect(taken, text);
+
+            // Where the second kernel cannot read the line, the verdict of the first one stands.
+            Second.SecondVerdict second = Second.SecondKernel.Check(new MemoryStream(Encoding.UTF8.GetBytes(text))).Verdict;
+            Assert.NotEqual(taken ? Second.SecondVerdict.Rejected : Second.SecondVerdict.Accepted, second);
+        }
     }
 
     [Theory]

@@ -42,7 +42,7 @@ Two such policy decisions exist, and both are written down where they take effec
 
 - **`AnalysisLevel` is `latest-recommended`, not `latest-all`.** `latest-all` enables CA1028, which
   asks that every enum be backed by `Int32`. `BinderInfo`, `ExprKind` and `ExprTraits` are
-  deliberately `byte` and `ushort` so that `Node` is exactly twenty bytes and pointer-free — the
+  deliberately `byte` and `ushort` so that `Node` is exactly twenty-four bytes and pointer-free — the
   property the arena design rests on, and one `ExprArenaTests` asserts. Obeying that rule would
   break the kernel; silencing it would be the suppression this rule forbids. So the set is chosen
   instead, in `Directory.Build.props`.
@@ -137,6 +137,23 @@ asserts that last one about itself.
 
 New rules in the kernel arrive with calibration cases, and each case is validated by reintroducing
 the bug it exists for and confirming the set goes red.
+
+## Before a release: look for files on which we and Lean disagree
+
+`tools/Diesis.LeanAgreement` makes thousands of small odd files and asks both the shipped program and an installed Lean
+about each. Run it for every supported version of Lean, with the program that is about to be released:
+
+```bash
+dotnet run -c Release --project tools/Diesis.LeanAgreement -- --checker PATH/diesis --lean 4.37.1 --minutes 10
+```
+
+Its last line says what is new, and the exit status is 1 if anything is. A file that we accept and Lean refuses stops
+the release. A difference that is on purpose gets a line in `known-differences.tsv` with the reason. What it does, and
+where Lean's word does not count, is in [its README](tools/Diesis.LeanAgreement/README.md).
+
+After the last change of a `.cs` file run `scripts/arena-profile.sh EXPORT...` and commit both files that it writes.
+`scripts/arena-profile.sh --check` has to pass before the tag. An old compiler profile changes no answer, but it can cost
+more than it gains.
 
 ## Everything else
 

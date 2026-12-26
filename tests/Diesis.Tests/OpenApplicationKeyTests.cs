@@ -10,6 +10,7 @@ using System.Reflection;
 using System.Text;
 using Diesis.Load;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -28,7 +29,7 @@ public sealed class OpenApplicationKeyTests
 
     private static string Written(ExprArena a, uint term, uint[] registers)
     {
-        Node n = a[new ExprId(term)];
+        Node n = a.PlacedTerm(Nth(term));
         return n.Tag switch
         {
             ExprKind.BVar => $"v{registers[registers.Length - 1 - (int)n.A]}",
@@ -46,9 +47,10 @@ public sealed class OpenApplicationKeyTests
     }
 
     // The way for applications and the way for every term, of a checker with these numbers for its terms.
-    private static (Demand, Open) Ways(ExportFile file, ValueStore store, ulong[] numbers, object wide)
+    private static (Demand, Open) Ways(ExportFile file, ref ValueStore store, uint[] numbers, object wide)
     {
         var checker = new ValueChecker(new TypeChecker(new Env(), file.Exprs), new Env(), file.Exprs, file.Levels, store);
+        store = checker; // It has taken over what the store held.
         T Method<T>(string name) where T : Delegate => typeof(ValueChecker).GetMethod(name, Hidden)!.CreateDelegate<T>(checker);
         void Set(string name, object value) => typeof(ValueChecker).GetField(name, Hidden)!.SetValue(checker, value);
         Method<Action>("SyncShapeLoaded")();
@@ -82,11 +84,11 @@ public sealed class OpenApplicationKeyTests
             foreach ((int one, int other) in new[] { (two, otherTwo), (three, otherThree) })
             {
                 var store = new ValueStore();
-                (Demand demand, Open open) = Ways(file, store, [], ShapeNumbers.WideNames.None);
+                (Demand demand, Open open) = Ways(file, ref store, [], ShapeNumbers.WideNames.None);
                 uint x = store.MkConstMono(new NameId(1000)), y = store.MkConstMono(new NameId(1001)), z = store.MkConstMono(new NameId(1002));
                 uint env = store.EnvFrame([x, y, z, x, y, z]);
-                var a = new ExprId((uint)(farFirst ? other : one));
-                var b = new ExprId((uint)(farFirst ? one : other));
+                var a = Nth(farFirst ? other : one);
+                var b = Nth(farFirst ? one : other);
                 int first = demand(a, in file.Exprs[a], env), second = demand(b, in file.Exprs[b], env);
                 Assert.NotEqual(first, second);
                 Assert.Equal(first, demand(a, in file.Exprs[a], env));
@@ -126,7 +128,7 @@ public sealed class OpenApplicationKeyTests
         ExportFile file = Read(lines);
         if (names != 0) WideWords.Give(file.Exprs, named: names == 2);
         var store = new ValueStore();
-        (Demand demand, Open open) = Ways(file, store, file.Exprs.LoadedShapes, file.Exprs.LoadedWideShapes);
+        (Demand demand, Open open) = Ways(file, ref store, file.Exprs.LoadedShapes, file.Exprs.LoadedWideShapes);
         var entries = new Dictionary<int, string>();
         int met = 0;
         for (int seed = 0; seed < 5; seed++)
@@ -136,7 +138,7 @@ public sealed class OpenApplicationKeyTests
             uint env = store.EnvFrame(registers.AsEnumerable().Reverse().ToArray());
             foreach (int term in seed % 2 == 0 ? terms : terms.AsEnumerable().Reverse())
             {
-                var expr = new ExprId((uint)term);
+                var expr = Nth(term);
                 string says = Written(file.Exprs, (uint)term, registers);
                 bool openFirst = (term + seed) % 3 == 0;
                 int other = openFirst ? open(expr, env, ValueStore.EmptySub, true) : 0;

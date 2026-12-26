@@ -84,6 +84,13 @@ session goes back it has been found before that every declaration names earlier 
 notes is still built for the tests, where it compares them at each reuse. In 72 pairs of runs with eight workers the processor time was 0.9%
 lower, with a 95% interval of 0.0 to 1.7%. No change of the wall time could be shown, and the peak memory was the same.
 
+**Variables of a term in its own node, 1.4%.** Which loose variables a term reads was kept in two places: the first eleven in the
+flags of its node, the first 31 in a list beside the nodes, and any later ones as one bit. A node now has a word for the first 63 and one
+bit for the rest, so the reader writes a term in two steps where it took five, and the kernel reads one place. Few terms reach
+past the 63rd variable: those that need the longer way when copies get their name are far fewer. The name takes four bytes where
+name and list took eight, and a node has 24 where it had 20, so a term takes as much memory as before. One thread names the terms where there were two.
+Time was not measured.
+
 **Questions before a comparison, 0.46%.** Before two values are compared in full, cheap questions can settle the answer:
 whether the pair failed before, whether two chains of projections meet, whether the arguments are of different families.
 Each question was left out in turn and the run counted. Nearly all of them save far more than they cost: without the memory of failed
@@ -198,6 +205,85 @@ These four ask the same questions in the same order as before, and keep no resul
 showed values that were worked out and then not used: the place of a binder whose domain does not read it, the levels of a head
 that has none, the register of an argument before its kind is known. They are now worked out where they are read. No comparison
 is added, left out or moved.
+
+**Variables that nothing names, 0.12%.** To check the body of a binder the kernel makes a variable of the binder's type. If neither the
+body nor the type expected of it names that variable, as in `fun _ : A => b`, it is no longer made, and the body is checked once for all
+types such a binder can have. The binder's own type is checked and compared as before. The gain is 0.30% on `Init` and
+0.08% on the first 100,000 declarations of Mathlib. Time was not measured. The idea it came from, to make every value only when somebody
+looks at it, has little to give: work done only for values that nobody uses is 0.6 to 0.7% of a run.
+
+**Written out, not matched first, 0.29%.** The type of an argument, and the domains and the result of a function in such a place, are
+compared with the type that is written there. Where that type had no prepared pattern, or the argument was a function, the kernel used
+to walk through the text beside the value to see whether they fit, and wrote the text out only if they did not. The walk reads what
+writing out reads, and values already seen are found again by their number, so the walk cost more than it saved. The type is now
+written out at once and compared by number, then by the ordinary comparison. None is left out. The gain is 0.26% on `Init` and 0.29% on the first
+100,000 declarations of Mathlib. Time was not measured.
+
+The last three places that matched such a text in place followed: the arguments of a call without a plan, a wrapper around a type
+without a pattern, and a function whose type is already known. This changes Mathlib by less than 0.01%. It removes 160 lines
+of the kernel.
+
+**A pattern later, 0.11%.** An application in the type of an argument gets a pattern of its own when it has been met often enough.
+Now that a type without one costs less, it is made at the 14th use and not at the fourth. The gain is 0.06% on `Init` and
+0.13% on the first 100,000 declarations of Mathlib. From about the 18th use on, all three files cost more again. Time was not measured.
+
+**The checker is its own store, 1.72%.** Each worker had two objects that live as long as it does: the checker and the store of its values.
+Nearly every step loaded the address of the second one from the first, and a method that needed both kept both in registers. Now the checker
+is a store itself, so there is one address. It also reads a loaded term through a reference of its own and no longer through the object that
+holds all terms. A long reduction of a closed term runs in a small store of its own. For that the checker exchanges all its contents with the
+small store and exchanges them back at the end, after an error too. No step of the check changes. On Mathlib with one worker the count fell
+from 102.15 to 100.39 billion. The idea to give the checker's state a fixed place comes from [lojok](https://github.com/pmatos/lojok) (MIT), which reads it
+without an address in a register. Static fields would do the same in .NET, but reading one costs more there than the address (computed from branch records, not built).
+
+**Numbers that need no shift, 0.8%.** The number of a value was its place in the table. A value has 32 bytes, and an address on
+x86-64 can scale a number by eight at most, so nearly every access began with a shift. The number now counts the words of eight bytes
+before the value, so it goes into the address as it is. One number still names one value, and no answer changes. A session can hold 15
+values fewer than before, of 536 million. Time was not measured.
+
+**Arrays without a null test, 1.21%.** .NET tests an array for null before it takes the place of its first element, unless it knows
+that the array is there. It never knows that of a field. The kernel's tables are fields that a constructor sets and that are never
+null. In the native programs that are published, one helper (`Table.First`) now reads such a field as a reference to a place and adds
+the sixteen bytes to the first element. Before it reads a file, the program compares that distance for every type of element, and
+stops if it is wrong. A test finds these fields in the compiled kernel and goes through them after every way in which they change.
+The managed build and the library keep the plain form.
+
+**A full table is left by a jump, 0.28%.** The methods that add a value, a local, a constant, a frame or a binding kept what they
+needed over the one call that makes a full table larger. That call is rare, but .NET saves the registers for it at every entry. They
+now ask first whether something is full, and leave by a jump to a cold method that makes room and starts them again. All entries get
+the numbers they had.
+
+**Arguments in one block, 0.27%.** An application of a constant takes its arguments from the frame of the method that checks it,
+where eight words can always be read. So up to eight arguments are hashed in pairs, and compared and stored as one block. What stands
+behind them never counts.
+
+**The frequent way calls nothing, 0.35%.** For the same reason as with full tables, more methods now settle the frequent case first,
+without a call, and leave by a jump for anything rare: a closed prefix resolved under the same parameters, a sort at a parameter or its
+successor, an argument appended to a short application, the inner maximum of two early levels, and a constant that one read finds.
+
+The four together are 2.09% on Mathlib (102,157 to 100,020 million instructions, one worker) and 2.11% on its first 100,000
+declarations. No comparison is left out and no answer changes. Memory stays the same. Time was not measured.
+
+### A new compiler profile
+
+The native build for the Arena reads counts of a training run. Those of 1.7.0 no longer fitted the
+code and made it dearer than none at all. Counted exactly on one worker, native build, before the
+last changes of this version:
+
+| Compiler profile | Mathlib | First 100,000 declarations |
+| --- | ---: | ---: |
+| None | 95.20 billion | 10.02 billion |
+| Of 1.7.0 | 95.82 billion | 10.08 billion |
+| Recorded again | 94.11 billion | 9.89 billion |
+| Recorded again, other methods left out | 93.35 billion | 9.82 billion |
+
+The last row is used: 2.6% fewer instructions than with the old counts. No gain in time could be
+shown. In nine runs in turns on Mathlib with eight workers the first three rows were level, and a
+difference of 1 to 2% would not have been seen. The last row was not timed.
+
+**Tried and dropped.** A build for processors with AVX-512, whose lookup of terms with their
+captured values takes up to sixteen values at a time (idea from lojok, github.com/pmatos/lojok,
+MIT), needed 0.9% fewer instructions on Mathlib and more time. On a Xeon Gold 6130 it ran at 2.4 in
+place of 2.65 GHz and took 6 to 8% more processor time in two runs of each on one worker.
 
 ## Diesis 1.7.0
 

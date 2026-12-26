@@ -5,6 +5,7 @@
 using System;
 using System.Collections.Generic;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -121,7 +122,7 @@ public sealed class SpineSharingTests
         {
             uint f = store.MkConstMono(new NameId(10));
             uint a = store.MkNatSmall(1), b = store.MkNatSmall(2), c = store.MkNatSmall(3);
-            uint lam = store.MkLam(new ExprId(5), 0, 0, false);
+            uint lam = store.MkLam(Nth(5), 0, 0, false);
             uint[] values =
             [
                 f, a, lam,

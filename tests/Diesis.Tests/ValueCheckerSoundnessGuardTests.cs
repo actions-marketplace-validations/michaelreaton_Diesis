@@ -993,7 +993,7 @@ public abstract class ValueCheckerSoundnessGuardTestsBase(ValueKernelClassGuard 
         Assert.Throws<TypeCheckException>(() =>
             b.Tc.AddDeclaration(ConstantKind.Definition, b.N("badTypeInType"), [], b.Type0, b.Type0));
 
-        // MatchesValRev near-miss guards:
+        // An argument whose type almost fits:
         // (a) Const head with polymorphic dependent domain UTag.{u} given value of UTag.{v}
         b.Tc.AddDeclaration(ConstantKind.Axiom, b.N("UTag"), [u], b.Type0, null);
         b.Tc.AddDeclaration(ConstantKind.Axiom, b.N("takeUTag"), [u], b.Arrow(b.C("UTag", lu), b.C("Nat")), null);

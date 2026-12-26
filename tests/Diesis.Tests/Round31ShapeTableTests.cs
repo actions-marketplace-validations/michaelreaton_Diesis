@@ -10,6 +10,7 @@ using System.Reflection;
 using System.Text;
 using Diesis.Load;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -151,7 +152,7 @@ public sealed class Round31ShapeTableTests
     }
 
     private static uint Describe(ValueChecker checker, ExportFile file, int expr)
-        => ((ExprId)Call(checker, "ShapeOfFirst", new ExprId((uint)expr), file.Exprs[new ExprId((uint)expr)])!).Value;
+        => Place(((ExprId)Call(checker, "ShapeOfFirst", Nth(expr), file.Exprs[Nth(expr)])!).Value);
 
     [Theory]
     [InlineData(1, 6)]
@@ -217,18 +218,19 @@ public sealed class Round31ShapeTableTests
         int joined = 0, apart = 0;
         foreach (var (at, own) in entries)
         {
-            int i = terms.FindIndex(o => o.Id == (int)(uint)rep.GetValue(own)!);
+            int i = terms.FindIndex(o => o.Id == (int)Place((uint)rep.GetValue(own)!));
             if (i < 0) continue;
             foreach (var (_, other) in entries)
             {
-                int j = terms.FindIndex(o => o.Id == (int)(uint)rep.GetValue(other)!);
+                int j = terms.FindIndex(o => o.Id == (int)Place((uint)rep.GetValue(other)!));
                 if (j < 0) continue;
                 object forged = other;
                 hash.SetValue(forged, hash.GetValue(own));
                 table.SetValue(forged, at);
-                object slot = memo.GetValue(terms[i].Id & (memo.Length - 1))!;
+                int place = (int)Nth(terms[i].Id).Value & (memo.Length - 1);
+                object slot = memo.GetValue(place)!;
                 owner.SetValue(slot, uint.MaxValue);
-                memo.SetValue(slot, terms[i].Id & (memo.Length - 1));
+                memo.SetValue(slot, place);
                 uint found = Describe(checker, file, terms[i].Id);
                 Assert.True(found == (uint)terms[i].Id || Terms.Reference(terms.Find(o => o.Id == (int)found)!) == texts[i],
                     $"{texts[i]} and {texts[j]}");
@@ -279,7 +281,7 @@ public sealed class Round31ShapeTableTests
             checker.RebindForNextRound(new TypeChecker(new Env(), file.Exprs) { UseValueChecker = true }, file.Exprs, new LevelArena());
             Call(checker, "SyncShapeLoaded");
         }
-        Assert.Equal(ExprKind.BVar, file.Exprs[new ExprId(0)].Tag);
+        Assert.Equal(ExprKind.BVar, file.Exprs[Nth(0)].Tag);
         Assert.Equal(7u, Describe(checker, file, 7));
         Assert.Equal(9u, Describe(checker, file, 9));
     }
@@ -426,7 +428,7 @@ public sealed class Round31ShapeTableTests
 
         ExportFile file = t.Load();
         ValueChecker checker = Checker(file);
-        var store = (ValueStore)Field("_store").GetValue(checker)!;
+        ValueStore store = checker;
         FieldInfo table = typeof(ValueStore).GetField("_copiedLambdaSlots", Hidden)!;
         table.SetValue(store, Array.CreateInstance(table.FieldType.GetElementType()!, slots));
         int copies = 0;
@@ -447,12 +449,13 @@ public sealed class Round31ShapeTableTests
                 for (int repeat = 0; repeat < 2; repeat++)
                     foreach (var (id, at) in functions)
                     {
-                        var fn = new ExprId((uint)id);
+                        var fn = Nth(id);
                         uint value = store.MkLam(fn, (uint)Call(checker, "TrimEnv", env, fn)!, ValueStore.EmptySub, false);
                         ValNode node = store.Nodes[value];
                         Assert.Equal(ValKind.Lam, node.Kind);
-                        if (node.A != (uint)id) copies++;
-                        int[] own = functions.Find(f => f.Id == (int)node.A).At;
+                        uint named = Place(node.A);
+                        if (named != (uint)id) copies++;
+                        int[] own = functions.Find(f => f.Id == (int)named).At;
                         for (int k = 0; k < 3; k++)
                         {
                             Assert.True(store.TryEnvLookup(node.B, (uint)own[k], out uint held));
@@ -504,7 +507,7 @@ public sealed class Round31ShapeTableTests
 
         ExportFile file = t.Load();
         ValueChecker checker = Checker(file);
-        var store = (ValueStore)Field("_store").GetValue(checker)!;
+        ValueStore store = checker;
         int shared = 0;
         var known = new Dictionary<string, uint>();
         for (int round = 0; round < 60; round++)
@@ -517,19 +520,20 @@ public sealed class Round31ShapeTableTests
             for (int k = pushes; k-- > 0;) env = store.EnvPush(env, values[k]);
             foreach (var (id, at) in functions)
             {
-                var fn = new ExprId((uint)id);
+                var fn = Nth(id);
                 uint value = store.MkLam(fn, (uint)Call(checker, "TrimEnv", env, fn)!, ValueStore.EmptySub, false);
                 ValNode node = store.Nodes[value];
                 Assert.Equal(ValKind.Lam, node.Kind);
-                int[] own = functions.Find(f => f.Id == (int)node.A).At;
+                uint named = Place(node.A);
+                int[] own = functions.Find(f => f.Id == (int)named).At;
                 for (int k = 0; k < count; k++)
                 {
                     Assert.True(store.TryEnvLookup(node.B, (uint)own[k], out uint held));
                     Assert.Equal(values[at[k]], held);
                 }
-                if (at[^1] > 62) { Assert.Equal((uint)id, node.A); continue; }
-                Assert.Equal((uint)functions[0].Id, node.A);
-                if (node.A != (uint)id) shared++;
+                if (at[^1] > 62) { Assert.Equal((uint)id, named); continue; }
+                Assert.Equal((uint)functions[0].Id, named);
+                if (named != (uint)id) shared++;
                 string key = string.Join(' ', Array.ConvertAll(at, v => values[v]));
                 if (!known.TryAdd(key, value)) Assert.Equal(known[key], value);
             }
@@ -548,20 +552,20 @@ public sealed class Round31ShapeTableTests
         int copy = t.Lam(x, b, t.App(t.App(g, t.Var(2)), t.Var(0))).Id;
         ExportFile file = t.Load();
         ValueChecker checker = Checker(file);
-        var store = (ValueStore)Field("_store").GetValue(checker)!;
+        ValueStore store = checker;
         FieldInfo table = typeof(ValueStore).GetField("_copiedLambdaSlots", Hidden)!;
         table.SetValue(store, Array.CreateInstance(table.FieldType.GetElementType()!, 1));
         uint a = store.MkMVar(1), c = store.MkMVar(2);
         uint one = store.EnvFrame([a]), two = store.EnvFrame([ValueStore.DummyVal, a]), other = store.EnvFrame([ValueStore.DummyVal, c]);
-        uint plain = store.MkLam(new ExprId((uint)first), one, 0, false);
-        Assert.Equal(plain, store.MkLam(new ExprId((uint)copy), two, 0, false));
-        uint under = store.MkLam(new ExprId((uint)copy), two, 1, false);
+        uint plain = store.MkLam(Nth(first), one, 0, false);
+        Assert.Equal(plain, store.MkLam(Nth(copy), two, 0, false));
+        uint under = store.MkLam(Nth(copy), two, 1, false);
         Assert.NotEqual(plain, under);
         Assert.Equal(1u, store.Nodes[under].C);
-        Assert.Equal(plain, store.MkLam(new ExprId((uint)copy), two, 0, false));
-        Assert.NotEqual(plain, store.MkLam(new ExprId((uint)copy), other, 0, false));
-        Assert.Equal(under, store.MkLam(new ExprId((uint)copy), two, 1, false));
-        Assert.Equal(under, store.MkLam(new ExprId((uint)first), one, 1, false));
+        Assert.Equal(plain, store.MkLam(Nth(copy), two, 0, false));
+        Assert.NotEqual(plain, store.MkLam(Nth(copy), other, 0, false));
+        Assert.Equal(under, store.MkLam(Nth(copy), two, 1, false));
+        Assert.Equal(under, store.MkLam(Nth(first), one, 1, false));
     }
 
     // Values are compared eight at a time. All keys lie in one bucket here, so

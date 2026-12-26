@@ -79,6 +79,7 @@ internal sealed class TermDifference(ExportSide old, ExportSide @new, int width)
                     Part(o.BindingBody(before), n.BindingBody(after), body: true);
                     break;
                 case ExprKind.LetE:
+                    if (o.IsByteArrayLit(before) != n.IsByteArrayLit(after)) return moved;
                     Part(o.LetType(before), n.LetType(after));
                     Part(o.LetValue(before), n.LetValue(after));
                     Part(o.LetBody(before), n.LetBody(after), body: true);

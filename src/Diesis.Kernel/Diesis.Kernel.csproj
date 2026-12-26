@@ -29,6 +29,7 @@
     <ProjectReference Include="..\Diesis.Core\Diesis.Core.csproj" />
     <ProjectReference Include="..\Diesis.Load\Diesis.Load.csproj" />
     <ProjectReference Include="..\Diesis.Ref\Diesis.Ref.csproj" />
+    <ProjectReference Include="..\Diesis.Second\Diesis.Second.csproj" />
   </ItemGroup>
 
   <Target Name="SetNuspecProperties" DependsOnTargets="InitializeSourceControlInformation">

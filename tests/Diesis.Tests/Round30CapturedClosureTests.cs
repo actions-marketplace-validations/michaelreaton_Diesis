@@ -8,6 +8,7 @@ using System.IO;
 using System.Text;
 using Diesis.Load;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -134,8 +135,8 @@ public abstract class Round30CapturedClosureTestsBase(ValueKernelClassGuard guar
             var tc = new TypeChecker(new Env(), file.Exprs) { UseValueChecker = valueKernel };
             var none = Array.Empty<NameId>();
             foreach (var (name, type) in names)
-                tc.AddDeclaration(ConstantKind.Axiom, file.Names.FromParts(name), none, new ExprId((uint)type), null);
-            tc.AddDeclaration(ConstantKind.Axiom, file.Names.FromParts("u"), [file.Names.FromParts("l")], new ExprId((uint)_uType), null);
+                tc.AddDeclaration(ConstantKind.Axiom, file.Names.FromParts(name), none, Nth(type), null);
+            tc.AddDeclaration(ConstantKind.Axiom, file.Names.FromParts("u"), [file.Names.FromParts("l")], Nth(_uType), null);
             for (int round = 0; round < 2; round++)
             {
                 int i = 0;
@@ -143,7 +144,7 @@ public abstract class Round30CapturedClosureTestsBase(ValueKernelClassGuard guar
                 {
                     NameId name = file.Names.FromParts($"d{round}_{i++}");
                     Exception? thrown = Record.Exception(() =>
-                        tc.AddDeclaration(ConstantKind.Definition, name, none, new ExprId((uint)type), new ExprId((uint)value)));
+                        tc.AddDeclaration(ConstantKind.Definition, name, none, Nth(type), Nth(value)));
                     Assert.True(good ? thrown is null : thrown is TypeCheckException, $"{what}, good={good}: {thrown}");
                 }
             }
@@ -549,8 +550,8 @@ public sealed class Round30CapturedClosureStoreTests
     {
         var store = new ValueStore(initialCapacity: 2_048);
         const uint N = 60_000;
-        for (uint expr = 1; expr <= N; expr++) Assert.Equal((int)expr, Demand(store, expr, true, 10, 11, 12));
-        for (uint expr = 1; expr <= N; expr++) Assert.Equal((int)expr, Demand(store, expr, false, 10, 11, 12));
+        for (uint expr = 1; expr <= N; expr++) Assert.Equal((int)expr * Closures.Step, Demand(store, expr, true, 10, 11, 12));
+        for (uint expr = 1; expr <= N; expr++) Assert.Equal((int)expr * Closures.Step, Demand(store, expr, false, 10, 11, 12));
         Assert.Equal(0, Demand(store, N + 1, false, 10, 11, 12));
     }
 
@@ -571,15 +572,15 @@ public sealed class Round30CapturedClosureStoreTests
                 uint v = (uint)i;
                 Assert.Equal(0, Demand(store, 5, false, v, 1, v + 1));
                 ids[i] = Demand(store, 5, true, v, 1, v + 1);
-                plain[i] = store.FindOrAddClosure(new ExprId(5), v + 1, 0, ref recent);
-                Assert.Equal(2 * i + 1, ids[i]);
-                Assert.Equal(2 * i + 2, plain[i]);
+                plain[i] = store.FindOrAddClosure(Nth(5), v + 1, 0, ref recent);
+                Assert.Equal((2 * i + 1) * Closures.Step, ids[i]);
+                Assert.Equal((2 * i + 2) * Closures.Step, plain[i]);
             }
             for (int i = 0; i < N; i++)
             {
                 uint v = (uint)i;
                 Assert.Equal(ids[i], Demand(store, 5, true, v, 1, v + 1));
-                Assert.Equal(plain[i], store.FindOrAddClosure(new ExprId(5), v + 1, 0, ref recent));
+                Assert.Equal(plain[i], store.FindOrAddClosure(Nth(5), v + 1, 0, ref recent));
                 Assert.Equal(0, Demand(store, 5, false, v, 2, v + 1));
             }
             // Retain the storage once and release it once.
@@ -613,13 +614,13 @@ public sealed class Round30CapturedClosureStoreTests
         store.Envs[Frame] = new EnvNode { Meta = EnvNode.FrameBit, A = (uint)start, B = 10 };
         uint[] at = [0, 3, 4, 9, 28, 40];
         for (int i = 0; i < at.Length; i++) store.EnvPool[start + 100 + 2 * i] = at[i];
-        store.Envs[Frame + 1] = new EnvNode
+        store.Envs[Frame + EnvNodes.Step] = new EnvNode
         {
             Meta = EnvNode.FrameBit | EnvNode.SparseBit | (((1u << 0) | (1u << 3) | (1u << 4) | (1u << 9) | (1u << 28)) << EnvNode.SparseShift),
             A = (uint)start + 100, B = (uint)at.Length,
         };
-        int next = Frame + 2;
-        foreach (uint bottom in new uint[] { ValueStore.EmptyEnv, Frame, Frame + 1 })
+        int next = Frame + 2 * EnvNodes.Step;
+        foreach (uint bottom in new uint[] { ValueStore.EmptyEnv, Frame, Frame + EnvNodes.Step })
         {
             uint env = bottom;
             for (int depth = 0; depth < 70; depth++)
@@ -628,7 +629,7 @@ public sealed class Round30CapturedClosureStoreTests
                 {
                     ulong support = 0;
                     for (int n = random.Next(1, 6); n > 0; n--) support |= 1UL << random.Next(Math.Min(64, depth + 12));
-                    if (trial == 0 && bottom == Frame + 1) support = 1UL << (depth + 40 & 63);
+                    if (trial == 0 && bottom == Frame + EnvNodes.Step) support = 1UL << (depth + 40 & 63);
                     var values = new List<uint>();
                     bool complete = true;
                     for (int i = 0; i < 64; i++)
@@ -642,7 +643,8 @@ public sealed class Round30CapturedClosureStoreTests
                     if (complete) Assert.Equal(id, store.FindOrAddCaptured(77, Pushed(store, values), (1UL << values.Count) - 1, create: false));
                 }
                 store.Envs[next] = new EnvNode { A = env, B = (uint)random.Next(1 << 20) };
-                env = (uint)next++;
+                env = (uint)next;
+                next += EnvNodes.Step;
             }
         }
     }
@@ -651,8 +653,8 @@ public sealed class Round30CapturedClosureStoreTests
     {
         int start = store.EnvPool.Length - values.Count;
         values.CopyTo(store.EnvPool, start);
-        store.Envs[Frame - 1] = new EnvNode { Meta = EnvNode.FrameBit, A = (uint)start, B = (uint)values.Count };
-        return Frame - 1;
+        store.Envs[Frame - EnvNodes.Step] = new EnvNode { Meta = EnvNode.FrameBit, A = (uint)start, B = (uint)values.Count };
+        return Frame - EnvNodes.Step;
     }
 
     private const System.Reflection.BindingFlags Hidden = System.Reflection.BindingFlags.Instance
@@ -698,6 +700,7 @@ public sealed class Round30CapturedClosureStoreTests
         var store = new ValueStore();
         var tc = new TypeChecker(new Env(), file.Exprs) { UseValueChecker = true };
         ValueChecker checker = new(tc, new Env(), file.Exprs, new LevelArena(), reuseStore: store);
+        store = checker; // It has taken over what the store held.
         Call(checker, "SyncShapeLoaded");
         var known = new Dictionary<uint, string>();
         int copies = 0;
@@ -712,12 +715,13 @@ public sealed class Round30CapturedClosureStoreTests
                     slots[k] = store.MkMVar((uint)random.Next(1, 4));
                     env = store.EnvPush(env, slots[k]);
                 }
-                var fn = new ExprId((uint)id);
+                var fn = Nth(id);
                 uint value = store.MkLam(fn, (uint)Call(checker, "TrimEnv", env, fn)!, ValueStore.EmptySub, false);
 
                 ValNode node = store.Nodes[value];
                 Assert.Equal(ValKind.Lam, node.Kind);
-                int[] own = functions.Find(f => f.Id == (int)node.A).At;
+                uint named = Place(node.A);
+                int[] own = functions.Find(f => f.Id == (int)named).At;
                 Assert.Equal(at.Length, own.Length);
                 var key = new StringBuilder();
                 for (int k = 0; k < at.Length; k++)
@@ -727,7 +731,7 @@ public sealed class Round30CapturedClosureStoreTests
                     // Equal neighbours name one variable, which is part of the shape.
                     key.Append(k > 0 && at[k] == at[k - 1] ? '=' : ',').Append(held);
                 }
-                if (node.A != (uint)id) copies++;
+                if (named != (uint)id) copies++;
                 // Sharing may be missed, but one value never stands for two keys.
                 if (known.TryGetValue(value, out string? first)) Assert.Equal(first, key.ToString());
                 else known.Add(value, key.ToString());
@@ -758,7 +762,7 @@ public sealed class Round30CapturedClosureStoreTests
         var (file, warm, outer) = Export("g");
         var tc = new TypeChecker(new Env(), file.Exprs) { UseValueChecker = true };
         ValueChecker checker = new(tc, new Env(), file.Exprs, new LevelArena());
-        uint Describe(uint expr) => ((ExprId)Call(checker, "ShapeOfFirst", new ExprId(expr), file.Exprs[new ExprId(expr)])!).Value;
+        uint Describe(uint expr) => Place(((ExprId)Call(checker, "ShapeOfFirst", Nth(expr), file.Exprs[Nth(expr)])!).Value);
         Call(checker, "SyncShapeLoaded");
         Assert.Equal(warm, Describe(warm));
 

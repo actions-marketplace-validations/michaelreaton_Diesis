@@ -6,6 +6,7 @@ using System;
 using System.Collections.Generic;
 using System.Reflection;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -97,10 +98,10 @@ public sealed class Round31FieldReadTests
             if (_loaded)
             {
                 int used = A.Count;
-                while (A.Count % 256 != 0) A.BVar(0);
+                while (!A.FillsBlocks()) A.BVar(0);
                 A.EndBulkLoad();
                 Assert.True(A.CompactLoadedBlocks());
-                Assert.True(A.LoadedNodes.Length >= used);
+                Assert.True(A.LoadedCount >= used);
             }
             _loading = false;
             foreach (Action declaration in _afterLoad) declaration();
@@ -382,8 +383,41 @@ public sealed class Round31FieldReadTests
         f.Run();
     }
 
-    // A first read builds no record. A second one reduces the value in full and remembers it,
-    // so nothing is stepped through more than twice.
+    // A call is stepped through for a few fields, each on its own. Then it is reduced in full once
+    // and remembered, so the work does not grow with the number of its fields.
+    [Fact]
+    public void A_call_read_for_many_fields_is_built_after_eight_of_them()
+    {
+        Fixture f = Records();
+        const int Fields = 12;
+        ExprId make = f.C("S"), record = f.C("mkS"), entry = f.V(0);
+        for (int i = 0; i < Fields; i++)
+        {
+            make = f.Pi(f.T, make);
+            record = f.App(record, entry);
+            entry = f.App(f.C("f"), entry);
+        }
+        f.Structure("S", Fields, make);
+        f.Def("series", f.Pi(f.T, f.C("S")), f.Lam(f.T, record));
+        Assert.True(f.Tc.IsDefEq(f.C("a"), f.C("a")));
+        const BindingFlags Hidden = BindingFlags.Instance | BindingFlags.NonPublic;
+        ValueChecker checker = f.Values;
+        ValueStore store = checker;
+        MethodInfo read = typeof(ValueChecker).GetMethod("ReadField", Hidden)!;
+        uint call = store.MkApp1(store.MkConst(f.N("series"), ValueStore.EmptyLevelList), store.MkConst(f.N("a"), ValueStore.EmptyLevelList));
+        uint expected = store.MkConst(f.N("a"), ValueStore.EmptyLevelList), function = store.MkConst(f.N("f"), ValueStore.EmptyLevelList);
+        for (uint field = 0; field < Fields; field++)
+        {
+            object?[] args = [call, f.N("S"), field, null];
+            Assert.True((bool)read.Invoke(checker, args)!);
+            Assert.Equal(expected, (uint)args[3]!);
+            Assert.Equal(field >= 8, store.Memos[call].Whnf != 0);
+            expected = store.MkApp1(function, expected);
+        }
+    }
+
+    // A first read of a constant builds no record. A second one reduces the value in full and
+    // remembers it, since all its uses share it.
     [Fact]
     public void The_second_read_of_a_value_remembers_its_record()
     {
@@ -392,7 +426,7 @@ public sealed class Round31FieldReadTests
         Assert.True(f.Tc.IsDefEq(f.C("a"), f.C("a")));
         const BindingFlags Hidden = BindingFlags.Instance | BindingFlags.NonPublic;
         ValueChecker checker = f.Values;
-        var store = (ValueStore)typeof(ValueChecker).GetField("_store", Hidden)!.GetValue(checker)!;
+        ValueStore store = checker;
         MethodInfo read = typeof(ValueChecker).GetMethod("ReadField", Hidden)!;
         uint value = store.MkConst(f.N("r"), ValueStore.EmptyLevelList);
         uint Read(uint field)
@@ -419,7 +453,7 @@ public sealed class Round31FieldReadTests
         f.Def("sAlias", f.C("W"), f.C("s"));
         Assert.True(f.Tc.IsDefEq(f.C("a"), f.C("a")));
         const BindingFlags Hidden = BindingFlags.Instance | BindingFlags.NonPublic;
-        var store = (ValueStore)typeof(ValueChecker).GetField("_store", Hidden)!.GetValue(f.Values)!;
+        ValueStore store = f.Values;
         uint alias = store.MkConst(f.N("sAlias"), ValueStore.EmptyLevelList);
         uint record = store.MkApp(store.MkConst(f.N("firstR"), ValueStore.EmptyLevelList), [alias, alias]);
         object?[] args = [record, f.N("R"), 0u, null];

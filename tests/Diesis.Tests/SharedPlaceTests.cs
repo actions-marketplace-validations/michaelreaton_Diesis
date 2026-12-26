@@ -18,16 +18,16 @@ public sealed class SharedPlaceTests
 
     private delegate uint Evaluator(ExprId term, ReadOnlySpan<uint> registers, uint sub, uint epoch);
 
-    private static uint Constant(string name)
-        => Convert.ToUInt32(typeof(ValueChecker).GetField(name, BindingFlags.Static | BindingFlags.NonPublic)!.GetRawConstantValue(),
-            System.Globalization.CultureInfo.InvariantCulture);
+    // A term has the place of its number in a table whose length is a power of two.
+    private static uint Places(ValueChecker checker, string table)
+        => (uint)((Array)typeof(ValueChecker).GetField(table, Hidden)!.GetValue(checker)!).Length;
 
     [Theory]
-    [InlineData("RevMemoMask", true, false)]
-    [InlineData("RevMemoMask", true, true)]
-    [InlineData("ProgramMask", false, false)]
-    [InlineData("ProgramMask", false, true)]
-    public void Terms_with_one_place_keep_their_own_values(string mask, bool oneCall, bool nested)
+    [InlineData("_revMemo", true, false)]
+    [InlineData("_revMemo", true, true)]
+    [InlineData("_programs", false, false)]
+    [InlineData("_programs", false, true)]
+    public void Terms_with_one_place_keep_their_own_values(string table, bool oneCall, bool nested)
     {
         var names = new NameTable();
         var levels = new LevelArena();
@@ -57,9 +57,9 @@ public sealed class SharedPlaceTests
         ExprId x = arena.BVar(0), y = arena.BVar(1);
         ExprId head = arena.App(g, nested ? arena.App(f, y) : y);
         ExprId one = Term(x, y);
-        uint wanted = one.Value + Constant(mask) + 1;
+        uint wanted = one.Value + Places(checker.ValueCheckerForTesting!, table) * TermNodes.Step;
         ExprId filler = C("a1");
-        while (filler.Value + 1 < wanted) filler = arena.App(f, filler);
+        while (filler.Value + TermNodes.Step < wanted) filler = arena.App(f, filler);
         ExprId two = arena.App(head, x);
         Assert.Equal(wanted, two.Value);
 

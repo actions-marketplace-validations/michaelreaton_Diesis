@@ -7,6 +7,7 @@ using System.IO;
 using System.Text;
 using Diesis.Load;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -274,7 +275,7 @@ public sealed class ReaderPlainRecordTests
             Assert.Equal(general.Names.Format(new NameId(i)), direct.Names.Format(new NameId(i)));
         for (uint i = 0; i < (uint)general.Exprs.Count; i++)
         {
-            var id = new ExprId(i);
+            var id = Nth(i);
             Assert.Equal(general.Exprs.Kind(id), direct.Exprs.Kind(id));
             Assert.Null(CheckExportDifference(general.Exprs, direct.Exprs, id));
         }

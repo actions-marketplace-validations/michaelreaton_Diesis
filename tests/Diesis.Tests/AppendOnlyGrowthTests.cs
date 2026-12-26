@@ -4,6 +4,7 @@
 #if DIESIS_V5
 using System;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -91,7 +92,7 @@ public sealed class AppendOnlyGrowthTests
         int[] ids = new int[count];
         for (int i = 0; i < count; i++)
         {
-            var expr = new ExprId((uint)(i % 997));
+            var expr = Nth(i % 997);
             uint env = (uint)(i / 997 + 1);
             Assert.Equal(0, store.FindClosure(expr, env, 0, out uint bucket));
             ids[i] = store.AddClosure(expr, env, 0, bucket);
@@ -103,7 +104,7 @@ public sealed class AppendOnlyGrowthTests
         Assert.True(store.Graph.Length > count);
         for (int i = 0; i < count; i++)
         {
-            var expr = new ExprId((uint)(i % 997));
+            var expr = Nth(i % 997);
             uint env = (uint)(i / 997 + 1);
             Assert.Equal(ids[i], store.FindClosure(expr, env, 0, out _));
         }
@@ -125,7 +126,7 @@ public sealed class AppendOnlyGrowthTests
     [Fact]
     public void Compacted_blocks_hold_every_loaded_node_over_a_dirty_pinned_heap()
     {
-        // Large enough for the pinned path: 300,000 nodes of 20 bytes.
+        // Large enough for the pinned path: 300,000 nodes of 24 bytes.
         DirtyHeap(32 << 20);
         var a = new ExprArena(new LevelArena(), blockShift: 12);
         a.BeginBulkLoad();
@@ -135,7 +136,7 @@ public sealed class AppendOnlyGrowthTests
         Assert.True(a.CompactLoadedBlocks());
         for (uint i = 0; i < count; i++)
         {
-            var id = new ExprId(i);
+            var id = Nth(i);
             Assert.Equal(ExprKind.BVar, a.Kind(id));
             Assert.Equal(i % 4_093, a.BVarIndex(id));
         }

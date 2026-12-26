@@ -19,6 +19,9 @@
     <DefineConstants Condition="'$(LeanVersion)' == '4.38.0-rc1'">$(DefineConstants);LEAN_438_RC1</DefineConstants>
     <!-- Steers inlining only (NativeCode.cs). -->
     <DefineConstants Condition="'$(PublishAot)' == 'true'">$(DefineConstants);DIESIS_NATIVE</DefineConstants>
+    <!-- Reads arrays without a null test (Table.First). Only in the native programs, which carry their runtime with them. -->
+    <DiesisBareArrays Condition="'$(DiesisBareArrays)' == '' and '$(PublishAot)' == 'true'">true</DiesisBareArrays>
+    <DefineConstants Condition="'$(DiesisBareArrays)' == 'true' and '$(DiesisV5)' == 'true'">$(DefineConstants);DIESIS_BARE_ARRAYS</DefineConstants>
     <RootNamespace>Diesis</RootNamespace>
     <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
   </PropertyGroup>

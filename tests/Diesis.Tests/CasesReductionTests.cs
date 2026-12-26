@@ -115,7 +115,7 @@ public sealed class CasesReductionTests
         uint Delta(string name)
         {
             uint head = store.MkConstMono(f.N(name));
-            for (uint i = 0; i < store.ValueCount; i++)
+            for (uint i = 0; i < store.NextValue; i += ValNodes.Step)
                 if (store.Nodes[i].Kind == ValKind.NeuApp && store.Nodes[i].A == head)
                     return store.Memos[i].DeltaOrDomain;
             throw new InvalidOperationException("Expected a saturated application of " + name);

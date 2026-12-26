@@ -4,6 +4,7 @@
 using System;
 using System.Linq;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -260,7 +261,7 @@ public sealed class ClosedCacheUniverseAndFieldReadTests
         // 1. Loaded arrow domain BVar -> BVar (CompileOtherDom loaded path):
         // h : (A B : Type 0) -> (A -> B) -> B  (built and compacted into LoadedNodes).
         ExprId hType = w.Pi(w.Type0, w.Pi(w.Type0, w.Pi(w.Pi(w.V(1), w.V(1)), w.V(1))));
-        while (w.A.Count % 256 != 0) w.A.BVar(0);
+        while (!w.A.FillsBlocks()) w.A.BVar(0);
         w.A.EndBulkLoad();
         Assert.True(w.A.CompactLoadedBlocks());
         Assert.True(hType.Value < (uint)w.A.LoadedNodes.Length);

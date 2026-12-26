@@ -6,6 +6,7 @@ using System;
 using System.Reflection;
 using Diesis.Load;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -31,6 +32,7 @@ public sealed class Round31MissingRegisterTests
         ExportFile file = t.Load();
         var store = new ValueStore();
         var checker = new ValueChecker(new TypeChecker(new Env(), file.Exprs), new Env(), file.Exprs, file.Levels, store);
+        store = checker; // It has taken over what the store held.
         var eval = typeof(ValueChecker).GetMethod("EvalRev", Hidden)!.CreateDelegate<Evaluate>(checker);
         var next = typeof(ValueChecker).GetMethod("NextRevEpoch", Hidden)!.CreateDelegate<Func<uint>>(checker);
         typeof(ValueChecker).GetMethod("SyncShapeLoaded", Hidden)!.Invoke(checker, null);
@@ -38,8 +40,8 @@ public sealed class Round31MissingRegisterTests
         uint value = store.MkApp(f, [store.MkApp(f, [a, f]), store.MkApp(f, [f, a])]);
         for (int i = 0; i < 6; i++)
         {
-            Assert.Throws<TypeCheckException>(() => eval(new ExprId((uint)term), [a, a], ValueStore.EmptySub, next()));
-            Assert.Equal(value, eval(new ExprId((uint)term), [f, a, a], ValueStore.EmptySub, next()));
+            Assert.Throws<TypeCheckException>(() => eval(Nth(term), [a, a], ValueStore.EmptySub, next()));
+            Assert.Equal(value, eval(Nth(term), [f, a, a], ValueStore.EmptySub, next()));
         }
     }
 }

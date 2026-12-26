@@ -203,7 +203,7 @@ public sealed class ShortWaysAgreeTests
         uint size = (uint)Table(checker.StoreForTesting, "_checkedExprSlots").Length;
         (ExprId toT, ExprId a) = (w.C("toT"), w.C("a"));
         ExprId x = w.App(w.C("toS"), a), filler = w.T;
-        do filler = w.App(filler, w.T); while (((uint)filler.Value + 1) % size != (uint)x.Value % size);
+        do filler = w.App(filler, w.T); while (((uint)filler.Value + TermNodes.Step) % size != (uint)x.Value % size);
         ExprId y = w.App(toT, a);
         Assert.Equal((uint)x.Value % size, (uint)y.Value % size);
         int order = 100;
@@ -236,7 +236,7 @@ public sealed class ShortWaysAgreeTests
         ValueChecker checker = w.Another();
         uint size = (uint)((Array)typeof(ValueChecker).GetField("_closedPrefixes", Hidden)!.GetValue(checker)!).Length;
         ExprId f = w.App(w.C("f"), a, a), g = w.App(w.C("g"), a), filler = w.T;
-        do filler = w.App(filler, w.T); while (((uint)filler.Value + 1) % size != (uint)f.Value % size);
+        do filler = w.App(filler, w.T); while (((uint)filler.Value + TermNodes.Step) % size != (uint)f.Value % size);
         g = w.App(g, a);
         Assert.Equal((uint)f.Value % size, (uint)g.Value % size);
         int order = 100;

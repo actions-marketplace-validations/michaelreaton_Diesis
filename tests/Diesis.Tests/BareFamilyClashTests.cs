@@ -113,7 +113,7 @@ public sealed class BareFamilyClashTests
         return m.Invoke(checker, args);
     }
 
-    private static FieldInfo Field(string name) => typeof(ValueChecker).GetField(name, Hidden)!;
+    private static CheckerMember Field(string name) => new(name);
 
     private static int FirstOther(ValueChecker checker, uint t, uint s, int start = 0)
         => (int)Run(checker, "FirstOtherConstants", [typeof(uint), typeof(uint), typeof(int)], t, s, start)!;

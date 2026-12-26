@@ -318,4 +318,4 @@ public enum QuotConstant : byte
 /// The fixed names of the quotient constants and of the equality they are stated with,
 /// supplied by the caller because the kernel carries no name table.
 /// </summary>
-public sealed record QuotNames(NameId Quot, NameId Mk, NameId Lift, NameId Ind, NameId Eq, NameId EqRefl);
+public sealed record QuotNames(NameId Quot, NameId Mk, NameId Lift, NameId Ind, NameId Eq);

@@ -162,12 +162,12 @@ public sealed class Round38Slot296Tests
             Fill(0);
             Between = Arena.Mark();
             Assert.True(Arena.Count < programs);
-            while (Arena.Count < Applications[0].Value - Places + (uint)programs) Arena.NatLit((ulong)Arena.Count);
+            while (Arena.End < Applications[0].Value + (programs - Places) * TermNodes.Step) Arena.NatLit((ulong)Arena.Count);
             Fill(1);
             // Code is kept only for terms below the last mark.
             Arena.Mark();
             for (int i = 0; i < Applications.Count / 2; i++)
-                Assert.Equal(Applications[i].Value + (uint)programs, Applications[i + Applications.Count / 2].Value);
+                Assert.Equal(Applications[i].Value + (uint)programs * TermNodes.Step, Applications[i + Applications.Count / 2].Value);
             for (int i = 0; i < Functions.Count / 2; i++)
                 Assert.Equal(0u, (Functions[i + Functions.Count / 2].Value - Functions[i].Value) & (uint)(calls - 1));
         }
@@ -254,7 +254,7 @@ public sealed class Round38Slot296Tests
         // Other terms now have the numbers of those that went.
         var other = new List<ExprId>();
         for (int i = 0; i < half; i++) t.Arena.Const(N("later" + i), []);
-        while (t.Arena.Count < limit) t.Arena.NatLit((ulong)t.Arena.Count);
+        while (t.Arena.End < limit) t.Arena.NatLit((ulong)t.Arena.Count);
         for (int i = 0; i < 2 * half; i++)
             other.Add(t.Arena.App(t.Arena.Const(N("later" + i % half), []), t.Arena.BVar((uint)((i / half * 3 + i) % 24))));
         Assert.Contains(other, e => t.Applications.Contains(e));

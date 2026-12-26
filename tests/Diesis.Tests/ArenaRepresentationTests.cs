@@ -167,10 +167,11 @@ public sealed class ArenaRepresentationTests
         for (uint i = 0; i < 1000; i++)
         {
             ExprId bound = arena.BVar(i % 40);
-            uint support = i % 40 < 31 ? 1u << (int)(i % 40) : ExprArena.SupportWideBit;
             bool withFree = i % 97 == 0;
             ExprId term = arena.Lam(x, sort, arena.App(withFree ? free : sort, bound));
-            uint under = ((support & ~ExprArena.SupportWideBit) >> 1) | (support & ExprArena.SupportWideBit);
+            // Under the binder each variable is one less, and only the 32nd and later ones share a bit.
+            uint own = i % 40;
+            uint under = own == 0 ? 0 : own <= 31 ? 1u << (int)(own - 1) : ExprArena.SupportWideBit;
             made.Add((term, withFree ? 8u : 0u, under));
         }
 

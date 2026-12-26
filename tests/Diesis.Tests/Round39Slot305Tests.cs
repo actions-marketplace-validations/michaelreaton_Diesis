@@ -4,6 +4,7 @@
 using System;
 using System.Reflection;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -51,7 +52,7 @@ public sealed class Round39Slot305Tests
             ];
             if (loaded)
             {
-                while (_arena.Count % 256 != 0) V(0);
+                while (!_arena.FillsBlocks()) V(0);
                 _arena.EndBulkLoad();
                 Assert.True(_arena.CompactLoadedBlocks());
             }

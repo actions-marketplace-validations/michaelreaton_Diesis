@@ -71,7 +71,7 @@ public sealed class Round39FirstJudgmentTests
         public void PadTo(uint slot)
         {
             ExprId pad = Arena.App(D, Arena.NatLit(1_000_000UL + _pads++));
-            while ((uint)Arena.Count % Slots != slot) pad = Arena.App(pad, D);
+            while ((uint)Arena.End % Slots != slot) pad = Arena.App(pad, D);
         }
 
         public bool Holds(ExprId outer, ExprId inner, ExprId result, ExprId body, int below = int.MaxValue, params NameId[] lparams)
@@ -84,9 +84,9 @@ public sealed class Round39FirstJudgmentTests
             return thrown is null;
         }
 
-        private static T Get<T>(object from, string field) => (T)from.GetType().GetField(field, Hidden)!.GetValue(from)!;
+        private static T Get<T>(object from, string field) => (T)(from.GetType().GetField(field, Hidden) ?? typeof(ValueStore).GetField(field, Hidden))!.GetValue(from)!;
         public void Set(string field, object value) => typeof(ValueChecker).GetField(field, Hidden)!.SetValue(Checker, value);
-        public int Closures => Get<int>(Checker.StoreForTesting, "_graphCount");
+        public int Closures => Get<int>(Checker.StoreForTesting, "_lastClosure");
 
         public (uint Expr, uint Type, int Order) Slot(ExprId term)
         {

@@ -6,13 +6,14 @@ using System.IO;
 using System.Text;
 using Diesis.Load;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
 /// <summary>
 /// Targeted regression tests covering Round 22 optimizations:
 /// - ExprArena oversized contiguous bulk-load (whole blocks only), rollback, fork LevelList,
-///   and AVX2 MoveMask/TrailingZeroCount PackSupportBlock parity with scalar fallback
+///   and the masks of the terms in completed blocks
 /// - ExportReader ConsumeAppRunFast / WriteAppOverflow / ConsumeBinderRunFast / ConsumeNameRun fast paths
 ///   plus malformed input rejection
 /// - EvalNeutral arities 1..10 (split EvalNeutral5..8 + EvalNeutralSpine) and ExecTelePlan small/large temp buffers
@@ -66,8 +67,7 @@ public abstract class Round22ReaderTestsBase(ValueKernelClassGuard guard) : Dual
         Assert.Single(ownLvls.ToArray());
         Assert.Equal(u1, ownLvls[0]);
 
-        // Verify PackSupportBlock immediately compacts completed blocks across all 32 bit positions
-        // (matching both AVX2 MoveMask+TZCNT and scalar fallback paths).
+        // Every term of a completed block keeps its mask, at all 32 positions.
         var packLevels = new LevelArena();
         var packArena = new ExprArena(packLevels, blockShift: 8);
         packArena.BeginBulkLoad();
@@ -81,9 +81,8 @@ public abstract class Round22ReaderTestsBase(ValueKernelClassGuard guard) : Dual
             packArena.BVar(v);
         }
         packArena.EndBulkLoad();
-        Assert.True(packArena.SupportBlockBytes < 2 * 256 * sizeof(uint));
         for (int i = 0; i < expectedMasks.Length; i++)
-            Assert.Equal(expectedMasks[i], packArena.SupportMask(new ExprId((uint)i)));
+            Assert.Equal(expectedMasks[i], packArena.SupportMask(Nth(i)));
     }
 
     [Fact]
@@ -111,9 +110,9 @@ public abstract class Round22ReaderTestsBase(ValueKernelClassGuard guard) : Dual
         using var ms = new MemoryStream(Encoding.UTF8.GetBytes(sb.ToString()));
         var loaded = new ExportReader(new ExportReaderOptions { InternLoadedNodes = false }).Read(ms);
         Assert.Equal(9, loaded.Exprs.Count);
-        Assert.Equal(1u << 14 | 1u, loaded.Exprs.SupportMask(new ExprId(6)));
-        Assert.Equal(1u << 13, loaded.Exprs.SupportMask(new ExprId(7)));
-        Assert.Equal(1u << 13, loaded.Exprs.SupportMask(new ExprId(8)));
+        Assert.Equal(1u << 14 | 1u, loaded.Exprs.SupportMask(Nth(6)));
+        Assert.Equal(1u << 13, loaded.Exprs.SupportMask(Nth(7)));
+        Assert.Equal(1u << 13, loaded.Exprs.SupportMask(Nth(8)));
 
         // Malformed input: forward reference in canonical app line must be rejected.
         string badForward = sb.ToString() + "{\"app\":{\"arg\":99,\"fn\":2},\"ie\":9}\n";

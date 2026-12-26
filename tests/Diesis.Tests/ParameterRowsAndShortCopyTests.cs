@@ -265,13 +265,19 @@ public sealed class ParameterRowsAndShortCopyTests
         var arena = new ExprArena(new LevelArena());
         var env = new Env();
         var owner = new TypeChecker(env, arena);
-        var store = new ValueStore();
-        ValueChecker first = new(owner, env, arena, arena.Levels, reuseStore: store), second = new(owner, env, arena, arena.Levels, reuseStore: store);
+        var held = new ValueStore();
         MethodInfo sync = typeof(ValueChecker).GetMethod("SyncShapeLoaded", Hidden)!;
-        foreach (ValueChecker checker in new[] { first, first, second, second, first })
+        for (int hands = 0; hands < 3; hands++)
         {
-            sync.Invoke(checker, null);
-            Assert.Same(checker, store.Shapes);
+            // It holds what the one before held, whose shapes these were.
+            ValueChecker checker = new(owner, env, arena, arena.Levels, reuseStore: held);
+            Assert.NotSame(checker, checker.Shapes);
+            for (int entry = 0; entry < 2; entry++)
+            {
+                sync.Invoke(checker, null);
+                Assert.Same(checker, checker.Shapes);
+            }
+            held = checker.DetachStore();
         }
     }
 
@@ -355,7 +361,7 @@ public sealed class ParameterRowsAndShortCopyTests
                 bool fits = length <= 16 && end < 128;
                 if (fits) line.AsSpan(before + 1, length).CopyTo(want);
                 var reader = new ExportReader();
-                var made = new Node(ExprKind.Const, BinderInfo.Default, default, 0, 5, 6, 7);
+                var made = new Node(ExprKind.Const, BinderInfo.Default, default, 0, 0, 5, 6, 7);
                 learn(reader, ref line[0], in made);
                 byte[] texts = MemoryMarshal.AsBytes(Texts(kept, reader)).ToArray();
                 byte[][] entries = [.. texts.Chunk(32).Where(e => e.Any(b => b != 0))];

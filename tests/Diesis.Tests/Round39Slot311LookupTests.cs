@@ -106,8 +106,8 @@ public sealed class Round39Slot311LookupTests
         public uint Eval(ExprId e)
             => (uint)Call("Eval", [typeof(ExprId), typeof(uint), typeof(uint)], e, ValueStore.EmptyEnv, ValueStore.EmptySub)!;
         public uint Reduce(uint value) => (uint)Call("Whnf", [typeof(uint)], value)!;
-        public object Get(string field) => typeof(ValueChecker).GetField(field, Hidden)!.GetValue(Checker)!;
-        public void Set(string field, object? value) => typeof(ValueChecker).GetField(field, Hidden)!.SetValue(Checker, value);
+        public object Get(string field) => new CheckerMember(field).GetValue(Checker)!;
+        public void Set(string field, object? value) => new CheckerMember(field).SetValue(Checker, value);
 
         // Starts looking again, with one constant that must not be read.
         public void Hide(string? name)

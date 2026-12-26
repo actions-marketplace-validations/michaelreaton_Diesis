@@ -13,6 +13,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using Diesis.Load;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -68,19 +69,20 @@ public sealed class Round38Slot294Tests
                 }
             int doubled = Expr("""{"bvar":0,"ie":@}""");
             for (int i = 0; i < 60; i++) doubled = App(App(g, doubled), doubled);
-            Doubled = new ExprId((uint)doubled);
+            Doubled = Nth(doubled);
             var text = new StringBuilder();
             foreach (string line in _lines) text.Append(line).Append('\n');
             // Only a file of some size keeps its terms in the loaded array.
             for (int i = 0, next = _ids.Count; i < 1 << 18; i++) text.Append("{\"bvar\":0,\"ie\":").Append(next++).Append("}\n");
             File = Numbered(new ExportReader(new ExportReaderOptions { InternLoadedNodes = false, DecodeAhead = false })
                 .Read(new MemoryStream(Encoding.UTF8.GetBytes(text.ToString()))));
-            foreach (var (term, v, levels) in made) Terms.Add(new Term(new ExprId((uint)term), v, levels));
+            foreach (var (term, v, levels) in made) Terms.Add(new Term(Nth(term), v, levels));
             Store = new ValueStore();
             Checker = new ValueChecker(new TypeChecker(new Env(), File.Exprs), new Env(), File.Exprs, File.Levels, Store);
+            Store = Checker; // It has taken over what the store held.
             Method<Action>("SyncShapeLoaded")();
             // A short session has no numbers. These tests are about the ones of a large file.
-            Set("_shapeNumbers", ShapeNumbers.Number(File.Exprs.LoadedNodes));
+            Set("_shapeNumbers", ShapeNumbers.Number(File.Exprs.LoadedNodes, ShapeNumbers.SlotsFor(File.Exprs.LoadedCount), out _));
             Set("_wideNames", File.Exprs.LoadedWideShapes);
             // Steps are granted by a check, and there is none here.
             Set("_fuelGranted", long.MaxValue / 2);
@@ -170,8 +172,8 @@ public sealed class Round38Slot294Tests
         // The place of a term without parameters, worked out again from its key.
         internal int Place(Term term, uint[] registers)
         {
-            ulong number = ((ulong[])Get("_shapeNumbers"))[term.Id.Value];
-            uint rep = (uint)number & ShapeNumbers.Name;
+            uint number = ((uint[])Get("_shapeNumbers"))[term.Id.Value];
+            uint rep = number & ShapeNumbers.Name;
             uint[] values = [.. term.Variables.Distinct().Order().Select(v => registers[registers.Length - 1 - v])];
             if (values.Length <= 4)
             {
@@ -284,9 +286,9 @@ public sealed class Round38Slot294Tests
             r.Entry(wide, place)[^1] = other;
             Assert.Equal(other, r.Eval(term, registers));
             // A scratch store has numbers of its own.
-            r.Set("_scratchDepth", 1);
+            CheckerWays.EnterScratch(r.Checker, 1);
             Assert.Equal(value, r.Eval(term, registers));
-            r.Set("_scratchDepth", 0);
+            CheckerWays.EnterScratch(r.Checker, -1);
             uint[] entry = r.Entry(wide, place).ToArray();
             Assert.Equal(other, entry[^1]);
             for (int word = 0; word < entry.Length - 1; word++)
@@ -332,19 +334,24 @@ public sealed class Round38Slot294Tests
         var r = new Rig();
         int marks = 0;
         long none = (long)r.Get("_maxTraverseSteps");
-        for (int steps = 0; steps < 60; steps++)
+        var fuel = new CheckerMember("_fuel");
+        for (int steps = 0; steps < 120; steps++)
         {
             uint[] registers = r.Registers(steps);
             foreach (Term term in r.Terms)
             {
-                r.Set("_maxTraverseSteps", (long)r.Get("_traverseSteps") + steps);
+                // Half of the time the ceiling of nodes ends it, half of the time the allowance of steps.
+                bool nodes = steps % 2 == 0;
+                if (nodes) r.Set("_maxTraverseSteps", (long)r.Get("_traverseSteps") + steps / 2);
+                fuel.SetValue(r.Checker, nodes ? TypeChecker.NoLimit : (long)(steps / 2));
                 uint value = 0;
                 Exception? thrown = Record.Exception(() => { value = r.Eval(term, registers); });
                 r.Set("_maxTraverseSteps", none);
+                fuel.SetValue(r.Checker, TypeChecker.NoLimit);
                 Assert.True(thrown is null or BudgetExceededException, $"{thrown}");
                 if (thrown is null) Assert.Equal(r.Written(term, registers), value);
                 else foreach (bool wide in new[] { false, true })
-                    if (steps < 3) marks += r.Kept(wide).Count(i => (int)r.Entry(wide, i)[^1] < 0);
+                    if (steps < 6) marks += r.Kept(wide).Count(i => (int)r.Entry(wide, i)[^1] < 0);
                 Assert.Equal(r.Written(term, registers), r.Eval(term, registers));
             }
         }
@@ -546,14 +553,14 @@ public sealed class Round38Slot294Tests
         var tc = new TypeChecker(new Env(), file.Exprs) { UseValueChecker = true };
         NameId N(string s) => file.Names.FromParts(s);
         foreach (var (name, ty) in new[] { ("B", type), ("g", gType), ("E", eType), ("r", rType), ("F", fType) })
-            tc.AddDeclaration(ConstantKind.Axiom, N(name), [], new ExprId((uint)ty), null);
-        tc.AddDeclaration(ConstantKind.Definition, N("K"), [], new ExprId((uint)kType), new ExprId((uint)kValue));
+            tc.AddDeclaration(ConstantKind.Axiom, N(name), [], Nth(ty), null);
+        tc.AddDeclaration(ConstantKind.Definition, N("K"), [], Nth(kType), Nth(kValue));
         for (int round = 0; round < 3; round++)
             for (int i = 0; i < cases.Count; i++)
             {
                 var (ty, value, good) = cases[(i * 5 + round) % cases.Count];
                 Exception? thrown = Record.Exception(() => tc.AddDeclaration(
-                    ConstantKind.Definition, N($"d{round}_{i}"), [], new ExprId((uint)ty), new ExprId((uint)value)));
+                    ConstantKind.Definition, N($"d{round}_{i}"), [], Nth(ty), Nth(value)));
                 Assert.True(good ? thrown is null : thrown is TypeCheckException, $"case {i}, good={good}: {thrown}");
             }
     }

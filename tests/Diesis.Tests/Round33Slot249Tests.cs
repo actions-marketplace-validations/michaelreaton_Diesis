@@ -11,6 +11,7 @@ using System.Reflection;
 using System.Text;
 using Diesis.Load;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -93,7 +94,7 @@ public sealed class Round33Slot249Tests
 
     private static string Walk(ExprArena a, uint id, int depth, Func<int, int, string> variable)
     {
-        Node n = a[new ExprId(id)];
+        Node n = a.PlacedTerm(Nth(id));
         string At(uint part, int more = 0) => Walk(a, part, depth + more, variable);
         return n.Tag switch
         {
@@ -148,44 +149,48 @@ public sealed class Round33Slot249Tests
     [InlineData(6, 40, 64)]
     [InlineData(7, 50, 0)]
     [InlineData(8, 12, 128)]
+    [InlineData(9, 63, 0)]
+    [InlineData(10, 72, 0)]
+    [InlineData(11, 82, 0)]
+    [InlineData(12, 72, 64)]
     public void A_name_is_a_copy_and_a_support_is_exact(int seed, int width, int slots)
     {
-        Export t = Random(seed, 3_000, width);
+        Export t = Random(seed, width > 63 ? 6_000 : 3_000, width);
         ExprArena a = t.Load(1).Exprs;
-        ulong[] numbers = ShapeNumbers.Number(a.LoadedNodes, [], 0, slots != 0 ? slots : ShapeNumbers.SlotsFor(a.LoadedNodes.Length), out ShapeNumbers.WideNames wide);
-        Assert.Equal(a.LoadedNodes.Length, numbers.Length);
+        uint[] numbers = Number(a.PlacedTerms(), slots != 0 ? slots : ShapeNumbers.SlotsFor(a.LoadedCount), out ShapeNumbers.WideNames wide);
+        Assert.Equal(a.LoadedCount, numbers.Length);
         var named = new HashSet<uint>();
-        int copies = 0, known = 0, unknown = 0, wideCopies = 0;
+        int copies = 0, known = 0, far = 0, farCopies = 0;
         for (uint id = 0; id < (uint)t.Terms; id++)
         {
-            ulong word = numbers[id];
+            uint number = numbers[id];
             SortedSet<int> loose = Loose(a, id);
-            if ((long)word < 0)
+            if ((number & ShapeNumbers.Named) != 0)
             {
-                unknown++;
-                Assert.True(width >= 31, $"{id} reads no far variable");
-                // With fewer slots than terms nothing more is claimed.
-                if (slots != 0) { Assert.Equal(id, (uint)word & ShapeNumbers.Name); continue; }
-                Assert.NotEqual(0u, (uint)word & ShapeNumbers.Named);
-                ShapeNumbers.WideName entry = wide.Entries[(uint)word & (ShapeNumbers.Named - 1)];
-                Assert.Equal(loose.Aggregate(0UL, (bits, v) => bits | 1UL << v), entry.Support);
-                if (a[new ExprId(id)].Tag == ExprKind.BVar) { Assert.Equal(ShapeNumbers.Name, entry.Name); continue; }
+                far++;
+                Assert.True(width > 63, $"{id} reads no far variable");
+                ShapeNumbers.WideName entry = wide.Entries[number & (ShapeNumbers.Named - 1)];
+                var words = new ulong[2];
+                foreach (int v in loose) words[v >> 6] |= 1UL << (v & 63);
+                if (entry.Support == ulong.MaxValue) Assert.Equal(words, wide.Far.AsSpan((int)entry.Far, 2).ToArray());
+                else Assert.Equal(words, new[] { entry.Support, 0UL });
+                if (a[Nth(id)].Tag == ExprKind.BVar) { Assert.Equal(ShapeNumbers.BareVar, entry.Name); continue; }
                 Assert.True(entry.Name <= id);
                 if (entry.Name == id) continue;
-                wideCopies++;
+                farCopies++;
                 named.Add(entry.Name);
-                Assert.NotEqual(0u, (uint)word & ShapeNumbers.Repeated);
+                Assert.NotEqual(0u, number & ShapeNumbers.Repeated);
                 Assert.Equal(Copy(a, id), Copy(a, entry.Name));
                 continue;
             }
             known++;
-            Assert.Equal(loose.Aggregate(0u, (bits, v) => bits | 1u << v), (uint)(word >> 32));
-            if (a[new ExprId(id)].Tag == ExprKind.BVar)
+            Assert.Equal(loose.Aggregate(0UL, (bits, v) => bits | 1UL << v), a[Nth(id)].Reads);
+            if (a[Nth(id)].Tag == ExprKind.BVar)
             {
-                Assert.Equal(ShapeNumbers.Name, (uint)word);
+                Assert.Equal(ShapeNumbers.BareVar, number);
                 continue;
             }
-            uint rep = (uint)word & ShapeNumbers.Name;
+            uint rep = number & ShapeNumbers.Name;
             Assert.True(rep <= id);
             if (rep == id) continue;
             copies++;
@@ -194,18 +199,18 @@ public sealed class Round33Slot249Tests
             Assert.Equal(Copy(a, id), Copy(a, rep));
         }
         for (uint id = 0; id < (uint)t.Terms; id++)
-            if (a[new ExprId(id)].Tag != ExprKind.BVar)
-                Assert.Equal(named.Contains(id) || (slots == 0 && (long)numbers[id] < 0 && wide.Entries[(uint)numbers[id] & (ShapeNumbers.Named - 1)].Name != id), ((uint)numbers[id] & ShapeNumbers.Repeated) != 0);
+            if (a[Nth(id)].Tag != ExprKind.BVar)
+                Assert.Equal(named.Contains(id) || ((numbers[id] & ShapeNumbers.Named) != 0 && wide.Entries[numbers[id] & (ShapeNumbers.Named - 1)].Name != id), (numbers[id] & ShapeNumbers.Repeated) != 0);
         Assert.True(known > 300, $"{known} known");
-        if (width > 31) Assert.True(unknown > 100, $"{unknown} unknown");
-        if (width > 31 && slots == 0) Assert.True(wideCopies > 100, $"{wideCopies} wide copies");
-        if (slots == 0 && width <= 31) Assert.True(copies > 100, $"{copies} copies");
+        if (width > 63) Assert.True(far > 100, $"{far} far");
+        if (width > 63 && slots == 0) Assert.True(farCopies > 100, $"{farCopies} far copies");
+        if (slots == 0 && width <= 63) Assert.True(copies > 100, $"{copies} copies");
     }
 
     // Applications of the same two representatives, whose variables overlap in different places,
-    // chosen so that all 32 bits of their hashes agree. Only the comparison of the terms is left.
+    // among them some that a hash of 32 bits does not tell apart. The comparison of the terms does.
     [Fact]
-    public void Two_applications_with_one_hash_stay_apart()
+    public void Two_applications_of_the_same_parts_stay_apart()
     {
         const int Each = 14, All = 20;
         var t = new Export();
@@ -232,11 +237,11 @@ public sealed class Round33Slot249Tests
         }
         Assert.True(pairs.Count >= 5, $"{pairs.Count} pairs");
         var made = pairs.Select(p => (t.App(Over(g, p.One.F), Over(h, p.One.A)), t.App(Over(g, p.Two.F), Over(h, p.Two.A)))).ToList();
-        ulong[] numbers = ShapeNumbers.Number(t.Load(1).Exprs.LoadedNodes);
+        uint[] numbers = WideWords.Number(t.Load(1).Exprs.PlacedTerms());
         foreach (var (one, two) in made)
         {
-            Assert.Equal((((1UL << All) - 1) << 32) | (uint)one, numbers[one]);
-            Assert.Equal((((1UL << All) - 1) << 32) | (uint)two, numbers[two]);
+            Assert.Equal((uint)one, numbers[one]);
+            Assert.Equal((uint)two, numbers[two]);
         }
     }
 
@@ -250,30 +255,30 @@ public sealed class Round33Slot249Tests
         for (int a = 0; a < 6; a++)
             for (int b = 0; b < 6; b++)
                 ids.Add((t.App(g, t.Var(a), t.Var(b)), t.App(g, t.Var(a + 3), t.Var(b + 3))));
-        ulong[] numbers = ShapeNumbers.Number(t.Load(1).Exprs.LoadedNodes);
-        foreach (var (first, second) in ids) Assert.Equal((uint)numbers[first] & ShapeNumbers.Name, (uint)numbers[second] & ShapeNumbers.Name);
-        Assert.Equal(3, ids.Select(p => (uint)numbers[p.First] & ShapeNumbers.Name).Distinct().Count());
+        uint[] numbers = WideWords.Number(t.Load(1).Exprs.PlacedTerms());
+        foreach (var (first, second) in ids) Assert.Equal(numbers[first] & ShapeNumbers.Name, numbers[second] & ShapeNumbers.Name);
+        Assert.Equal(3, ids.Select(p => numbers[p.First] & ShapeNumbers.Name).Distinct().Count());
     }
 
-    // Variable 30 is the last with a bit. One past it makes nothing known, also
-    // below a binder that brings it back into reach, and in every parent.
+    // Variable 62 is the last with a bit. One past it sends a term to the other table, also
+    // below a binder that brings it back into reach, and every parent.
     [Fact]
-    public void Nothing_is_claimed_past_the_last_bit()
+    public void The_last_bit_stands_for_all_later_variables()
     {
         var t = new Export();
         int g = t.Const("g"), b = t.Const("B");
-        int last = t.App(g, t.Var(30)), far = t.App(g, t.Var(31));
+        int last = t.App(g, t.Var(62)), far = t.App(g, t.Var(63));
         int under = t.Lam(b, far), above = t.App(g, under, t.Var(0)), let = t.Let(b, far, t.Var(0)), field = t.Proj("S", 0, far);
         int closed = t.Lam(b, t.App(g, t.Var(0))), inner = t.Lam(b, last);
-        ulong[] numbers = ShapeNumbers.Number(t.Load(1).Exprs.LoadedNodes);
+        uint[] numbers = WideWords.Number(t.Load(1).Exprs.PlacedTerms());
         // The body of the closed one is a copy of this.
-        Assert.Equal((1UL << 62) | ShapeNumbers.Repeated | (uint)last, numbers[last]);
-        Assert.Equal((1UL << 61) | (uint)inner, numbers[inner]);
-        Assert.Equal((ulong)closed, numbers[closed]);
-        foreach (int id in new[] { t.Var(31), far, under, above, let, field }) Assert.True((long)numbers[id] < 0, $"{id}");
+        Assert.Equal(ShapeNumbers.Repeated | (uint)last, numbers[last]);
+        Assert.Equal((uint)inner, numbers[inner]);
+        Assert.Equal((uint)closed, numbers[closed]);
+        foreach (int id in new[] { t.Var(63), far, under, above, let, field }) Assert.True((numbers[id] & ShapeNumbers.Named) != 0, $"{id}");
     }
 
-    private static ulong[] Kept(ExprArena a) => a.LoadedShapes;
+    private static uint[] Kept(ExprArena a) => a.LoadedShapes;
 
     [Fact]
     public void Only_a_large_file_is_numbered_and_a_fork_shares_the_words()
@@ -281,7 +286,7 @@ public sealed class Round33Slot249Tests
         Assert.Empty(Kept(Random(1, 100, 6).Load(1).Exprs));
         ExprArena a = Random(1, 100, 6).Load().Exprs;
         Assert.Equal(a.LoadedNodes.Length, Kept(a).Length);
-        Assert.True(a.RetainedBytes.LevelSideTableBytes >= 8L * a.LoadedNodes.Length);
+        Assert.True(a.RetainedBytes.LevelSideTableBytes >= 4L * a.LoadedNodes.Length);
         a.Mark();
         a.Freeze();
         Assert.Same(Kept(a), Kept(a.Fork(a.Levels.Fork())));
@@ -303,9 +308,9 @@ public sealed class Round33Slot249Tests
         Assert.Equal(before, a.RetainedBytes);
         Assert.Empty(Kept(a));
         Assert.True(a.NumberLoadedTerms());
-        ulong[] words = Kept(a);
-        Assert.Equal(Terms, words.Length);
-        ArenaRetention after = before with { LevelSideTableBytes = before.LevelSideTableBytes + 8L * Terms };
+        uint[] words = Kept(a);
+        Assert.Equal(Terms * TermNodes.Step, words.Length);
+        ArenaRetention after = before with { LevelSideTableBytes = before.LevelSideTableBytes + 4L * Terms * TermNodes.Step };
         Assert.Equal(after, a.RetainedBytes);
         Assert.False(a.NumberLoadedTerms());
         Assert.Same(words, Kept(a));
@@ -328,10 +333,10 @@ public sealed class Round33Slot249Tests
         text.Append("{\"const\":{\"name\":1,\"us\":[]},\"ie\":0}\n");
         for (int id = 1; id < terms; id++)
         {
-            if (id <= 34) text.Append("{\"bvar\":").Append(id - 1);
+            if (id <= 66) text.Append("{\"bvar\":").Append(id - 1);
             else
             {
-                int one = random.Next(3) == 0 ? random.Next(35) : id - 1 - random.Next(Math.Min(id, 200));
+                int one = random.Next(3) == 0 ? random.Next(67) : id - 1 - random.Next(Math.Min(id, 200));
                 int two = random.Next(2) == 0 ? random.Next(9) : random.Next(id);
                 if (random.Next(6) == 0)
                     text.Append("{\"ie\":").Append(id).Append(",\"lam\":{\"binderInfo\":\"default\",\"body\":").Append(one)
@@ -355,19 +360,19 @@ public sealed class Round33Slot249Tests
     {
         byte[] text = Large(seed, terms, padding);
         ExprArena alone = ReadLarge(text, false).Exprs;
-        ulong[] expected = Kept(alone);
-        Assert.Equal(alone.LoadedNodes.Length, expected.Length);
-        Assert.Contains(expected, word => (long)word < 0);
+        uint[] expected = PlacedNames(Kept(alone));
+        Assert.Equal(alone.LoadedCount, expected.Length);
+        Assert.Contains(expected, word => (word & ShapeNumbers.Named) != 0);
         Assert.True(expected.Where((word, id) => (word & ShapeNumbers.Name) != (uint)id).Count() > 1000);
         for (int i = 0; i < 3; i++)
         {
             ExprArena a = ReadLarge(text, true).Exprs;
             Assert.True(a.LoadedNodes.AsSpan().SequenceEqual(alone.LoadedNodes));
-            ulong[] words = Kept(a);
+            uint[] words = PlacedNames(Kept(a));
             Assert.True(words.AsSpan(0, expected.Length).SequenceEqual(expected));
-            Assert.All(words.Skip(expected.Length), word => Assert.Equal(ShapeNumbers.Unknown, word));
+            Assert.All(words.Skip(expected.Length), word => Assert.Equal(ShapeNumbers.Named, word));
             Assert.InRange(words.Length, expected.Length, expected.Length / 8 * 9);
-            Assert.Equal(8L * (words.Length - expected.Length), a.RetainedBytes.LevelSideTableBytes - alone.RetainedBytes.LevelSideTableBytes);
+            Assert.Equal(4L * (Kept(a).Length - Kept(alone).Length), a.RetainedBytes.LevelSideTableBytes - alone.RetainedBytes.LevelSideTableBytes);
         }
     }
 
@@ -404,7 +409,7 @@ public sealed class Round33Slot249Tests
             for (uint i = (uint)a.Count; i < count; i++)
             {
                 if (i < 32) a.BVar(i);
-                else a.AppendAppBulk(new ExprId(i % 31), new ExprId(i - 1 - i % 17));
+                else a.AppendAppBulk(Nth(i % 31), Nth(i - 1 - i % 17));
             }
         }
         Fill(Terms - 5);
@@ -413,22 +418,26 @@ public sealed class Round33Slot249Tests
             a.RollbackTo(new ExprArena.ArenaMark(1000, 0, 1, 0));
             Assert.False(thread.IsAlive);
             Assert.Null(Field(a, "_follower"));
-            for (int i = 0; i < 1000; i++) a.App(new ExprId(3), new ExprId((uint)i % 7));
+            for (int i = 0; i < 1000; i++) a.App(Nth(3), Nth((uint)i % 7));
             Fill(Terms - 5);
         }
         else
         {
             // Every whole block has been reported to it.
-            Assert.Equal(2 << 18, (int)Field(follower, "_complete")!);
-            System.Threading.SpinWait.SpinUntil(() => (int)Field(follower, "_numbered")! == 2 << 18, 60_000);
-            Assert.Equal(2 << 18, (int)Field(follower, "_numbered")!);
+            int whole = TermNodes.From(a.End >> (18 + TermNodes.BlockShift) << (18 + TermNodes.BlockShift));
+            Assert.True(whole >= 2 << 18);
+            Assert.Equal(whole, (int)Field(follower, "_complete")!);
+            // It takes 2^15 terms at a time and leaves the rest for the end.
+            int portions = whole / (TermNodes.Step << 15) * (TermNodes.Step << 15);
+            System.Threading.SpinWait.SpinUntil(() => (int)Field(follower, "_numbered")! == portions, 60_000);
+            Assert.Equal(portions, (int)Field(follower, "_numbered")!);
         }
         a.EndBulkLoad();
         Assert.False(thread.IsAlive);
         Assert.True(a.CompactLoadedBlocks());
         Assert.True(a.NumberLoadedTerms());
         Assert.Null(Field(a, "_follower"));
-        Assert.True(Kept(a).AsSpan(0, a.LoadedNodes.Length).SequenceEqual(ShapeNumbers.Number(a.LoadedNodes, ShapeNumbers.SlotsFor(Terms))));
+        Assert.True(PlacedNames(Kept(a)).AsSpan(0, a.LoadedCount).SequenceEqual(PlacedNames(ShapeNumbers.Number(a.LoadedNodes, ShapeNumbers.SlotsFor(Terms), out _))));
     }
 
     // A term taken back may be followed by another with its id. A term made after
@@ -437,14 +446,14 @@ public sealed class Round33Slot249Tests
     public void Words_go_with_the_first_loaded_term_taken_back()
     {
         ExprArena a = Random(1, 100, 6).Load().Exprs;
-        ulong[] words = Kept(a);
+        uint[] words = Kept(a);
         ExprArena.ArenaMark all = a.Mark();
-        a.App(new ExprId(0), new ExprId(1));
+        a.App(Nth(0), Nth(1));
         a.RollbackTo(all);
         Assert.Same(words, Kept(a));
-        a.RollbackTo(all with { Nodes = a.LoadedNodes.Length });
+        a.RollbackTo(all with { Nodes = a.LoadedCount });
         Assert.Same(words, Kept(a));
-        a.RollbackTo(all with { Nodes = a.LoadedNodes.Length - 1 });
+        a.RollbackTo(all with { Nodes = a.LoadedCount - 1 });
         Assert.Empty(Kept(a));
     }
 
@@ -455,8 +464,8 @@ public sealed class Round33Slot249Tests
         return checker;
     }
 
-    private static ulong[] Used(ValueChecker checker)
-        => (ulong[])typeof(ValueChecker).GetField("_shapeNumbers", Hidden)!.GetValue(checker)!;
+    private static uint[] Used(ValueChecker checker)
+        => (uint[])typeof(ValueChecker).GetField("_shapeNumbers", Hidden)!.GetValue(checker)!;
 
     // The words speak of one array. A checker given another must read that one's, or none.
     [Fact]
@@ -494,7 +503,7 @@ public sealed class Round33Slot249Tests
             t.App(g, t.Var(x + lift + 1), t.Var(y + lift + 1), t.Var(0), t.Var(z + lift + 1), t.Var(x + lift + 1))));
         int Same(int l, int m) => t.App(c, l, m, t.App(r, l));
         var cases = new List<(int Type, int Value, bool Good, string What)>();
-        foreach (int binders in new[] { 4, 30, 31, 32, 33 })
+        foreach (int binders in new[] { 4, 30, 31, 32, 33, 62, 63, 64, 65 })
             for (int code = 0; code < 27; code++)
             {
                 int top = binders - 1;
@@ -509,13 +518,13 @@ public sealed class Round33Slot249Tests
         Assert.Equal(numbered, Kept(file.Exprs).Length != 0);
         var tc = new TypeChecker(new Env(), file.Exprs) { UseValueChecker = true };
         foreach (var (name, axiom) in axioms)
-            tc.AddDeclaration(ConstantKind.Axiom, file.Names.FromParts(name), [], new ExprId((uint)axiom), null);
+            tc.AddDeclaration(ConstantKind.Axiom, file.Names.FromParts(name), [], Nth(axiom), null);
         for (int round = 0; round < 2; round++)
             for (int i = 0; i < cases.Count; i++)
             {
                 var (goal, value, good, what) = cases[i];
                 Exception? thrown = Record.Exception(() => tc.AddDeclaration(ConstantKind.Definition,
-                    file.Names.FromParts($"d{round}_{i}"), [], new ExprId((uint)goal), new ExprId((uint)value)));
+                    file.Names.FromParts($"d{round}_{i}"), [], Nth(goal), Nth(value)));
                 Assert.True(good ? thrown is null : thrown is TypeCheckException, $"{what}, good={good}: {thrown}");
             }
     }

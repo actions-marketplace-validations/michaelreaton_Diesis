@@ -7,13 +7,14 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using Diesis.Load;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
 /// <summary>
 /// Targeted regression tests for Round 23 input-side optimizations:
 /// - Selective Many-only overflow support storage (1/2-capture overflow reconstructed from Node.Flags + LooseBVars),
-///   delayed PackSupportBlock, fork/rollback parity, and Node packed layout invariants
+///   fork/rollback parity, and Node packed layout invariants
 /// - ConsumeAppRunFast / ConsumeAppRunTail / ConsumeBinderRunFast / ConsumeBinderRunTail across carry and
 ///   262,144-node block boundaries
 /// - ConsumeConstLine arity 0/1/2/3+ fast paths and BulkConstLevels1/2/4/Slow cache coherence
@@ -26,7 +27,7 @@ public sealed class Round23ReaderTests
     [Fact]
     public void Selective_many_only_support_parity_across_bulk_nonbulk_fork_and_rollback()
     {
-        Assert.Equal(20, Unsafe.SizeOf<Node>());
+        Assert.Equal(24, Unsafe.SizeOf<Node>());
 
         var levelsBulk = new LevelArena();
         var arenaBulk = new ExprArena(levelsBulk);
@@ -47,8 +48,8 @@ public sealed class Round23ReaderTests
         ExprId cB = arenaBulk.AppendConstBulk(cName, [u0]);
         ExprId cR = arenaRef.Const(cName, [u0Ref]);
 
-        // BVars spanning inline (0..10), single-capture overflow (11..30), and wide (31..40).
-        uint[] bvarIndices = [0, 1, 5, 10, 11, 12, 15, 20, 30, 31, 32, 35, 40];
+        // BVars on both sides of every border there is or was: 11, 31 and 63.
+        uint[] bvarIndices = [0, 1, 5, 10, 11, 12, 15, 20, 30, 31, 32, 35, 40, 62, 63, 64, 70];
         var bvB = new ExprId[bvarIndices.Length];
         var bvR = new ExprId[bvarIndices.Length];
         for (int i = 0; i < bvarIndices.Length; i++)
@@ -57,21 +58,27 @@ public sealed class Round23ReaderTests
             bvR[i] = arenaRef.BVar(bvarIndices[i]);
         }
 
-        // 1-capture overflow (code < 31, no _supportBlocks write)
+        // One variable
         ExprId app1B = arenaBulk.AppendAppBulk(cB, bvB[4]); // BVar(11)
         ExprId app1R = arenaRef.App(cR, bvR[4]);
 
-        // 2-capture overflow (code < 31, no _supportBlocks write): {11, 30}
+        // Two: {11, 30}
         ExprId app2B = arenaBulk.AppendAppBulk(bvB[4], bvB[8]);
         ExprId app2R = arenaRef.App(bvR[4], bvR[8]);
 
-        // 3-capture overflow (code == 31 Many, writes _supportBlocks): {11, 15, 30}
+        // Three: {11, 15, 30}
         ExprId app3B = arenaBulk.AppendAppBulk(app2B, bvB[6]);
         ExprId app3R = arenaRef.App(app2R, bvR[6]);
 
-        // Wide overflow (LooseBVars > 31 -> Many + SupportWideBit): {0, 32}
+        // Past the 31st: {0, 32}
         ExprId appWideB = arenaBulk.AppendAppBulk(bvB[0], bvB[10]);
         ExprId appWideR = arenaRef.App(bvR[0], bvR[10]);
+
+        // Past the 63rd: {0, 63}, and that under a binder.
+        ExprId appFarB = arenaBulk.AppendAppBulk(bvB[0], bvB[14]);
+        ExprId appFarR = arenaRef.App(bvR[0], bvR[14]);
+        arenaBulk.AppendBinderBulk(ExprKind.Lam, BinderInfo.Default, xName, cB, appFarB);
+        arenaRef.Lam(xName, cR, appFarR);
 
         // Nested binders shifting wide bit down across 32 -> 31 and 11 -> 10 boundaries.
         ExprId lamWide1B = arenaBulk.AppendBinderBulk(ExprKind.Lam, BinderInfo.Default, xName, cB, appWideB);
@@ -88,8 +95,9 @@ public sealed class Round23ReaderTests
         Assert.Equal(arenaRef.Count, arenaBulk.Count);
         for (uint i = 0; i < (uint)arenaRef.Count; i++)
         {
-            var id = new ExprId(i);
+            var id = Nth(i);
             Assert.Equal(arenaRef[id], arenaBulk[id]);
+            Assert.Equal(arenaRef[id].Reads, arenaBulk[id].Reads);
             Assert.Equal(arenaRef.SupportMask(id), arenaBulk.SupportMask(id));
             Assert.Equal(arenaRef.UsesBVar0(id), arenaBulk.UsesBVar0(id));
         }
@@ -105,7 +113,7 @@ public sealed class Round23ReaderTests
         Assert.Equal(countAtMark, fork.Count);
         for (uint i = 0; i < (uint)arenaBulk.Count; i++)
         {
-            var id = new ExprId(i);
+            var id = Nth(i);
             Assert.Equal(arenaBulk.SupportMask(id), fork.SupportMask(id));
         }
     }
@@ -202,7 +210,7 @@ public sealed class Round23ReaderTests
 
         for (uint i = 0; i < (uint)reference.Exprs.Count; i++)
         {
-            var id = new ExprId(i);
+            var id = Nth(i);
             Assert.Equal(reference.Exprs[id], fast.Exprs[id]);
             Assert.Equal(reference.Exprs[id], fastChunked.Exprs[id]);
             Assert.Equal(reference.Exprs.SupportMask(id), fast.Exprs.SupportMask(id));
@@ -258,12 +266,12 @@ public sealed class Round23ReaderTests
         Assert.Equal(totalNodes, fast.Exprs.Count);
         Assert.Equal(totalNodes, reference.Exprs.Count);
         uint expectedMany = (1u << 12) | (1u << 24) | (1u << 28);
-        Assert.Equal(expectedMany, fast.Exprs.SupportMask(new ExprId(6)));
-        Assert.Equal(expectedMany, fast.Exprs.SupportMask(new ExprId(262_144)));
-        Assert.Equal(expectedMany, fast.Exprs.SupportMask(new ExprId(262_145)));
+        Assert.Equal(expectedMany, fast.Exprs.SupportMask(Nth(6)));
+        Assert.Equal(expectedMany, fast.Exprs.SupportMask(Nth(262_144)));
+        Assert.Equal(expectedMany, fast.Exprs.SupportMask(Nth(262_145)));
         for (int ie = 262_140; ie < totalNodes; ie++)
         {
-            var id = new ExprId((uint)ie);
+            var id = Nth(ie);
             Assert.Equal(reference.Exprs[id], fast.Exprs[id]);
             Assert.Equal(reference.Exprs.SupportMask(id), fast.Exprs.SupportMask(id));
         }

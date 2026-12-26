@@ -8,8 +8,13 @@
     <Project Path="src/Diesis.Kernel/Diesis.Kernel.csproj" />
     <Project Path="src/Diesis.Load/Diesis.Load.csproj" />
     <Project Path="src/Diesis.Ref/Diesis.Ref.csproj" />
+    <Project Path="src/Diesis.Second/Diesis.Second.csproj" />
+    <Project Path="src/Diesis.Tool/Diesis.Tool.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Diesis.Tests/Diesis.Tests.csproj" />
+  </Folder>
+  <Folder Name="/tools/">
+    <Project Path="tools/Diesis.LeanAgreement/Diesis.LeanAgreement.csproj" />
   </Folder>
 </Solution>

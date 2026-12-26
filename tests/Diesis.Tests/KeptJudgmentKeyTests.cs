@@ -6,6 +6,7 @@ using System;
 using System.Numerics;
 using System.Reflection;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -211,7 +212,7 @@ public sealed class KeptJudgmentKeyTests
         ExprId good = w.App(w.C("toT"), a);
         int places = ((Array)typeof(ValueStore).GetField("_checkedExprSlots", Hidden)!.GetValue(w.Checker.StoreForTesting)!).Length;
         ExprId pad = k;
-        while (((uint)w.Arena.Count - good.Value) % (uint)places != 0) pad = w.Arena.App(pad, k);
+        while (((uint)w.Arena.End - good.Value) % (uint)places != 0) pad = w.Arena.App(pad, k);
         ExprId bad = w.App(toD, a);
         Assert.Equal(good.Value % (uint)places, bad.Value % (uint)places);
         Assert.NotEqual(good, bad);

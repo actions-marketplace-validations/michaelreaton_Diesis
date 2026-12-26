@@ -6,6 +6,7 @@ using System;
 using System.Reflection;
 using Diesis.Load;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -43,6 +44,7 @@ public sealed class OpenFunctionTests
         ExportFile file = terms.Load();
         var store = new ValueStore();
         var checker = new ValueChecker(new TypeChecker(new Env(), file.Exprs), new Env(), file.Exprs, file.Levels, store);
+        store = checker; // It has taken over what the store held.
         T Method<T>(string name) where T : Delegate => typeof(ValueChecker).GetMethod(name, Hidden)!.CreateDelegate<T>(checker);
         Method<Action>("SyncShapeLoaded")();
         var evaluate = Method<Evaluator>("EvalRev");
@@ -57,7 +59,7 @@ public sealed class OpenFunctionTests
                 for (int i = 0; i < Length; i++) registers[i] = store.MkNatSmall((ulong)i);
                 if (at >= 0) registers[Length - 1 - at] = store.GetOrCreateLooseBVar(0);
                 bool open = at >= 0 && Array.IndexOf(variables, at - function) >= 0;
-                uint value = evaluate(new ExprId((uint)functions[function]), registers, ValueStore.EmptySub, next());
+                uint value = evaluate(Nth((uint)functions[function]), registers, ValueStore.EmptySub, next());
                 Assert.Equal(ValKind.Lam, store.Nodes[value].Kind);
                 Assert.Equal(open, store.Nodes[value].IsOpen);
             }

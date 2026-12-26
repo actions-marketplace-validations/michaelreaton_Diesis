@@ -7,6 +7,7 @@ using System.IO;
 using System.Text;
 using Diesis.Load;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -44,7 +45,7 @@ public sealed class Round20OptimizationTests
             Assert.Equal(slow.Names.Format(new NameId(i)), fast.Names.Format(new NameId(i)));
         for (uint i = 0; i < (uint)slow.Exprs.Count; i++)
         {
-            var id = new ExprId(i);
+            var id = Nth(i);
             ExprKind kind = slow.Exprs.Kind(id);
             Assert.Equal(kind, fast.Exprs.Kind(id));
             Assert.Equal(slow.Exprs.SupportMask(id), fast.Exprs.SupportMask(id));

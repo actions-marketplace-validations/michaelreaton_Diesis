@@ -10,6 +10,7 @@ using System.Reflection;
 using System.Text;
 using Diesis.Load;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -113,7 +114,7 @@ public sealed class Round33ShapeSupportTests
     }
 
     private static uint Describe(ValueChecker checker, ExportFile file, int expr)
-        => ((ExprId)Call(checker, "ShapeOfFirst", new ExprId((uint)expr), file.Exprs[new ExprId((uint)expr)])!).Value;
+        => Place(((ExprId)Call(checker, "ShapeOfFirst", Nth(expr), file.Exprs[Nth(expr)])!).Value);
 
     private static ulong Support(Terms.Term t, int depth = 0)
     {
@@ -128,9 +129,10 @@ public sealed class Round33ShapeSupportTests
     private static (uint Rep, ulong Support)? Entry(ValueChecker checker, int expr)
     {
         var memo = (Array)Field("_shapeMemo").GetValue(checker)!;
-        object slot = memo.GetValue(expr & (memo.Length - 1))!;
+        uint number = Nth(expr).Value;
+        object slot = memo.GetValue((int)number & (memo.Length - 1))!;
         object Get(string name) => slot.GetType().GetField(name, Hidden)!.GetValue(slot)!;
-        return (uint)Get("Expr") == (uint)expr ? ((uint)Get("Rep"), (ulong)Get("Support")) : null;
+        return (uint)Get("Expr") == number ? (Place((uint)Get("Rep")), (ulong)Get("Support")) : null;
     }
 
     // Every described term has its exact support, or zero past the masks, and
@@ -215,8 +217,8 @@ public sealed class Round33ShapeSupportTests
         for (int round = 0; round < 2; round++)
             foreach (Terms.Term one in made)
             {
-                var id = new ExprId((uint)one.Id);
-                uint shape = ((ExprId)Call(checker, "ShapeOf", id, file.Exprs[id])!).Value;
+                var id = Nth((uint)one.Id);
+                uint shape = Place(((ExprId)Call(checker, "ShapeOf", id, file.Exprs[id])!).Value);
                 if (one.Kind is 'v' or 'c') Assert.Equal((uint)one.Id, shape);
                 else Assert.Equal(texts[(uint)one.Id], texts[shape]);
                 if (shape != (uint)one.Id) copies++;
@@ -224,42 +226,49 @@ public sealed class Round33ShapeSupportTests
         Assert.True(copies > 40, $"{copies} copies");
     }
 
-    // The words made in advance name a term that reads a variable past the thirtieth as well, unless there
-    // are fewer slots than terms. Then it is described on demand. Either way a part of it gets one name
+    // The names made in advance cover a term that reads a variable past the 63rd as well, unless there was no
+    // memory for them. Then it is described on demand. Either way a part of it gets one name
     // wherever its variables lie: the two terms are copies, and so are the parts, on both sides of that border.
     [Theory]
-    [InlineData(28, false, false)]
-    [InlineData(28, false, true)]
-    [InlineData(28, true, false)]
-    [InlineData(28, true, true)]
-    [InlineData(29, false, false)]
-    [InlineData(29, false, true)]
-    [InlineData(29, true, false)]
-    [InlineData(29, true, true)]
-    [InlineData(31, false, false)]
-    [InlineData(31, false, true)]
-    [InlineData(31, true, false)]
-    [InlineData(31, true, true)]
-    public void A_part_has_one_name_on_both_sides_of_the_thirtieth_variable(int shift, bool farFirst, bool named)
+    [InlineData(28, 30, false, true)]
+    [InlineData(28, 30, true, true)]
+    [InlineData(29, 30, false, true)]
+    [InlineData(29, 30, true, true)]
+    [InlineData(31, 30, false, true)]
+    [InlineData(31, 30, true, true)]
+    [InlineData(60, 62, false, false)]
+    [InlineData(60, 62, false, true)]
+    [InlineData(60, 62, true, false)]
+    [InlineData(60, 62, true, true)]
+    [InlineData(61, 62, false, false)]
+    [InlineData(61, 62, false, true)]
+    [InlineData(61, 62, true, false)]
+    [InlineData(61, 62, true, true)]
+    [InlineData(63, 62, false, false)]
+    [InlineData(63, 62, false, true)]
+    [InlineData(63, 62, true, false)]
+    [InlineData(63, 62, true, true)]
+    public void A_part_has_one_name_on_both_sides_of_the_last_near_variable(int shift, int width, bool farFirst, bool named)
     {
         var t = new Terms();
         int s = t.Name("S"), x = t.Name("x");
         Terms.Term g = t.Const(t.Name("g")), h = t.Const(t.Name("h"));
         var pairs = new List<(Terms.Term Near, Terms.Term Far)>();
         // Every kind of part, below an application and below a binder.
+        // The near body reads the 64th variable and none behind it, since a binder over such a body has only its own name.
         Terms.Term[] Wide(int at)
         {
-            Terms.Term v = t.Var(at), w = t.Var(at + 1), end = t.Var(at + 30 + (at == 0 ? 1 : 0));
+            Terms.Term v = t.Var(at), w = t.Var(at + 1), end = t.Var(at + width + (at == 0 ? 1 : 0));
             Terms.Term app = t.App(t.App(g, v), w), proj = t.Proj(s, 1, app), lam = t.Lam(x, app, t.App(h, t.Var(0))), pi = t.Pi(x, app, t.App(h, t.Var(at + 2)));
             return [t.App(t.App(h, app), end), t.App(t.App(h, proj), end), t.App(t.App(h, lam), end), t.App(t.App(h, pi), end),
-                t.Lam(x, app, t.Var(at + 32 + (at == 0 ? 1 : 0))), t.App(t.App(h, t.App(h, t.App(h, pi))), end)];
+                t.Lam(x, app, end), t.App(t.App(h, t.App(h, t.App(h, pi))), end)];
         }
         Terms.Term[] near = Wide(0), far = Wide(shift);
         for (int i = 0; i < near.Length; i++) { Assert.Equal(Terms.Reference(near[i]), Terms.Reference(far[i])); pairs.Add((near[i], far[i])); }
         ExportFile file = t.Load();
         WideWords.Give(file.Exprs, named);
         ValueChecker checker = Checker(file);
-        uint Shape(Terms.Term one) { var id = new ExprId((uint)one.Id); return ((ExprId)Call(checker, "ShapeOf", id, file.Exprs[id])!).Value; }
+        uint Shape(Terms.Term one) { var id = Nth((uint)one.Id); return Place(((ExprId)Call(checker, "ShapeOf", id, file.Exprs[id])!).Value); }
         foreach ((Terms.Term a, Terms.Term b) in pairs)
         {
             uint one = farFirst ? Shape(b) : Shape(a), other = farFirst ? Shape(a) : Shape(b);
@@ -276,6 +285,8 @@ public sealed class Round33ShapeSupportTests
     [InlineData(40, true)]
     [InlineData(61, false)]
     [InlineData(61, true)]
+    [InlineData(62, false)]
+    [InlineData(62, true)]
     public void A_far_copy_takes_the_name_its_near_copies_have(int far, bool named)
     {
         var t = new Terms();
@@ -285,20 +296,21 @@ public sealed class Round33ShapeSupportTests
         Terms.Term Lam(int at) => t.Lam(x, App(at), t.App(h, t.Var(1 + at)));
         // The first copy gives the name. The second one stands in the wide term.
         Terms.Term firstApp = App(5), firstLam = Lam(5), nearApp = App(2), nearLam = Lam(2), farApp = App(far), farLam = Lam(far);
-        Terms.Term wide = t.App(t.App(t.App(h, nearApp), nearLam), t.Var(35));
+        Terms.Term wide = t.App(t.App(t.App(h, nearApp), nearLam), t.Var(63));
         ExportFile file = t.Load();
         WideWords.Give(file.Exprs, named);
         ValueChecker checker = Checker(file);
-        uint Shape(Terms.Term one) { var id = new ExprId((uint)one.Id); return ((ExprId)Call(checker, "ShapeOf", id, file.Exprs[id])!).Value; }
+        uint Shape(Terms.Term one) { var id = Nth((uint)one.Id); return Place(((ExprId)Call(checker, "ShapeOf", id, file.Exprs[id])!).Value); }
         Assert.Equal((uint)firstApp.Id, Shape(nearApp));
         Assert.Equal((uint)firstLam.Id, Shape(nearLam));
         Shape(wide);
         Assert.Equal((uint)firstApp.Id, Shape(farApp));
         Assert.Equal((uint)firstLam.Id, Shape(farLam));
-        object[] number = [(uint)farApp.Id, 0u, 0UL];
+        object[] number = [Nth(farApp.Id).Value, 0u, 0UL];
         Assert.True((bool)Call(checker, "TryNumbered", number)!);
-        Assert.Equal(((uint)firstApp.Id, 1UL << far | 1UL << (far + 1)), ((uint)number[1], (ulong)number[2]));
-        if (!named) Assert.Equal(1UL << far | 1UL << (far + 1), Entry(checker, farApp.Id)!.Value.Support);
+        Assert.Equal(((uint)firstApp.Id, 1UL << far | 1UL << (far + 1)), (Place((uint)number[1]), (ulong)number[2]));
+        // Only a term that reads the 64th variable goes without a name from there.
+        if (!named && far == 62) Assert.Equal(1UL << far | 1UL << (far + 1), Entry(checker, farApp.Id)!.Value.Support);
     }
 
     // Copies on both sides of the 64th variable have one name, and nothing else has it. Every kind of
@@ -726,7 +738,7 @@ public sealed class Round33ShapeSupportTests
         }
         void Walk(ValueChecker checker, List<Terms.Term> made)
         {
-            foreach (Terms.Term m in made) Assert.Equal(Support(m), (ulong)Call(checker, "GetWide1Support", new ExprId((uint)m.Id))!);
+            foreach (Terms.Term m in made) Assert.Equal(Support(m), (ulong)Call(checker, "GetWide1Support", Nth((uint)m.Id))!);
         }
         void Forget(ValueChecker checker) => Array.Clear((Array)Field("_wide1Slots").GetValue(checker)!);
 
@@ -745,7 +757,7 @@ public sealed class Round33ShapeSupportTests
             object slot = memo.GetValue(i)!;
             uint expr = (uint)slot.GetType().GetField("Expr", Hidden)!.GetValue(slot)!;
             if (expr == 0) continue;
-            slot.GetType().GetField("Expr", Hidden)!.SetValue(slot, expr + (uint)memo.Length);
+            slot.GetType().GetField("Expr", Hidden)!.SetValue(slot, expr + (uint)memo.Length * TermNodes.Step);
             slot.GetType().GetField("Support", Hidden)!.SetValue(slot, 0x5555UL);
             memo.SetValue(slot, i);
         }

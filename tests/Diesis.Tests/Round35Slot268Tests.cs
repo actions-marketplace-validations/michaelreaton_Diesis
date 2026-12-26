@@ -5,6 +5,7 @@ using System;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -118,7 +119,7 @@ public sealed class Round35Slot268Tests
             uint list = store.InternLevelList([levels.Succ(LevelArena.Zero)]);
             for (int i = 0; i < Count; i++)
             {
-                var expr = new ExprId((uint)i + 1);
+                var expr = Nth((uint)i + 1);
                 Assert.False(store.TryGetEvalClosed(expr, ValueStore.EmptySub, out _));
             }
             Assert.Equal(1, store.ValueCount);
@@ -127,11 +128,11 @@ public sealed class Round35Slot268Tests
                 uint value = store.MkConst(new NameId(i + 1), list);
                 // Every constant is new here, so each takes the next id.
                 Assert.Equal(i + 2, store.ValueCount);
-                store.PutEvalClosed(new ExprId((uint)i + 1), ValueStore.EmptySub, value);
+                store.PutEvalClosed(Nth((uint)i + 1), ValueStore.EmptySub, value);
             }
             for (int i = 0; i < Count; i++)
             {
-                Assert.True(store.TryGetEvalClosed(new ExprId((uint)i + 1), ValueStore.EmptySub, out uint value));
+                Assert.True(store.TryGetEvalClosed(Nth((uint)i + 1), ValueStore.EmptySub, out uint value));
                 Assert.Equal(value, store.MkConst(new NameId(i + 1), list));
             }
             if (abandoned) store.Abandon();

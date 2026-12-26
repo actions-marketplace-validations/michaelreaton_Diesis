@@ -45,7 +45,7 @@ internal sealed class DependentGraph
     private readonly Dictionary<int, NameId[]> _constructors;
     private readonly int[] _nodeOf;  // by name: 0 until settled, then Without or the node plus one
     private byte[] _marks;           // by term: 0 until settled
-    private uint _scanned;
+    private int _scanned;
     private readonly Stack<uint> _stack = new();
 
     private readonly List<ConstantInfo> _constants = [];
@@ -168,15 +168,15 @@ internal sealed class DependentGraph
     private void ScanTo(uint last)
     {
         byte[] marks = _marks;
-        for (; _scanned <= last; _scanned++)
+        for (int end = At(last); _scanned <= end; _scanned++)
         {
-            ref readonly Node n = ref _a[new ExprId(_scanned)];
+            ref readonly Node n = ref _a[ExprArena.TermAt(_scanned)];
             marks[_scanned] = n.Tag switch
             {
                 ExprKind.Const => _nodeOf[(int)n.A] switch { 0 => 0, Without => Clean, _ => Leads },
-                ExprKind.App or ExprKind.Lam or ExprKind.ForallE => Join(marks[n.A], marks[n.B]),
-                ExprKind.LetE => Join(Join(marks[n.A], marks[n.B]), marks[n.C]),
-                ExprKind.Proj => marks[n.C],
+                ExprKind.App or ExprKind.Lam or ExprKind.ForallE => Join(marks[At(n.A)], marks[At(n.B)]),
+                ExprKind.LetE => Join(Join(marks[At(n.A)], marks[At(n.B)]), marks[At(n.C)]),
+                ExprKind.Proj => marks[At(n.C)],
                 _ => Clean,
             };
         }
@@ -184,21 +184,24 @@ internal sealed class DependentGraph
         static byte Join(byte x, byte y) => x == 0 || y == 0 ? (byte)0 : Math.Max(x, y);
     }
 
+    // The place of a term's mark.
+    private static int At(uint term) => ExprArena.IndexOf(new ExprId(term));
+
     /// <summary>Whether a term names a constant that rests on the subject. Leaves a mark on every subterm.</summary>
     private bool LeadsToSubject(uint root)
     {
         byte[] marks = _marks;
-        if (marks[root] != 0) return marks[root] != Clean;
+        if (marks[At(root)] != 0) return marks[At(root)] != Clean;
         _stack.Push(root);
         while (_stack.TryPeek(out uint e))
         {
-            if (marks[e] != 0) { _stack.Pop(); continue; }
+            if (marks[At(e)] != 0) { _stack.Pop(); continue; }
             byte mark = Clean;
             bool ready = true;
             void Need(uint child)
             {
-                if (marks[child] == 0) { _stack.Push(child); ready = false; }
-                else if (marks[child] != Clean) mark = Leads;
+                if (marks[At(child)] == 0) { _stack.Push(child); ready = false; }
+                else if (marks[At(child)] != Clean) mark = Leads;
             }
             ref readonly Node n = ref _a[new ExprId(e)];
             switch (n.Tag)
@@ -211,10 +214,10 @@ internal sealed class DependentGraph
                 case ExprKind.Proj: Need(n.C); break;
             }
             if (!ready) continue;
-            marks[e] = mark;
+            marks[At(e)] = mark;
             _stack.Pop();
         }
-        return marks[root] != Clean;
+        return marks[At(root)] != Clean;
     }
 
     // ---- which of them names which ---------------------------------------------------------------
@@ -314,8 +317,8 @@ internal sealed class DependentGraph
             _seen.Clear();
             void Visit(uint e)
             {
-                if (marks[e] == 0) throw new InvalidOperationException("A term was not settled before its edges were asked for.");
-                if (marks[e] != Clean && _seen.Add(e)) _stack.Push(e);
+                if (marks[At(e)] == 0) throw new InvalidOperationException("A term was not settled before its edges were asked for.");
+                if (marks[At(e)] != Clean && _seen.Add(e)) _stack.Push(e);
             }
 
             Visit(root);

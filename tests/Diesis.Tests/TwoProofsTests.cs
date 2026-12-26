@@ -50,7 +50,15 @@ public sealed class TwoProofsTests
         ExprId Call(string p) { ExprId c = App(C(form == 0 ? "f" : "g"), middle, C(p)); return form == 2 ? App(C("k"), c) : c; }
         Define("one", C("E"), Call("p1")); Define("two", C("E"), Call("p2"));
         Assume("given", App(C("Q"), C("one")));
-        Assert.Throws<TypeCheckException>(() => tc.AddDeclaration(ConstantKind.Theorem, N("stated"), [], App(C("Q"), C("two")), C("given")));
+        void State() => tc.AddDeclaration(ConstantKind.Theorem, N("stated"), [], App(C("Q"), C("two")), C("given"));
+        if (!LeanProfile.Renovated)
+        {
+            // The known case of docs/design.md: with the rules up to 4.37 the two proofs are not
+            // compared, and this is accepted where Lean refuses it. The equation holds in the theory.
+            State();
+            return;
+        }
+        Assert.Throws<TypeCheckException>(State);
 
         // The same in the type of a constructor, which has a check of its own.
         Assume("Use", Arrow(App(C("Q"), C("two")), type0));
@@ -61,7 +69,10 @@ public sealed class TwoProofsTests
             [new ConstructorDecl(N("hold2"), Arrow(App(C("Use"), C("fits")), C("Hold2")))]), names.FromParts("Hold2", "rec"));
     }
 
-    /// <summary>Which propositions with a recursor into data make every comparison compare proofs.</summary>
+    /// <summary>
+    /// Which propositions with a recursor into data make every comparison compare proofs. Only the
+    /// rules of 4.38 ask, and up to 4.37 there are no flags.
+    /// </summary>
     [Theory]
     [InlineData("without flags, a proof inside", true)]
     [InlineData("without flags, nothing inside", false)]
@@ -70,6 +81,7 @@ public sealed class TwoProofsTests
     [InlineData("with flags, a structure", false)]
     public void Only_a_recursor_that_takes_a_proof_apart_is_noted(string what, bool noted)
     {
+        noted &= LeanProfile.Renovated;
         var names = new NameTable(); var levels = new LevelArena(); var a = new ExprArena(levels);
         NameId N(string s) => names.FromParts(s);
         var env = new Env();
@@ -82,7 +94,13 @@ public sealed class TwoProofsTests
             : [new ConstructorDecl(N("mk"), what.EndsWith("nothing inside", StringComparison.Ordinal) ? pack : holds)];
         ExprId sort = what.EndsWith("a type", StringComparison.Ordinal) ? a.Sort(levels.Literal(1)) : prop;
         Assert.True(tc.LeavesProofsUncompared);
-        tc.AddInductive(new InductiveDecl(N("Pack"), [], sort, 0, 0, constructors, flags), N("rec"));
+        void Add() => tc.AddInductive(new InductiveDecl(N("Pack"), [], sort, 0, 0, constructors, flags), N("rec"));
+        if (flags is not null && !LeanProfile.Renovated)
+        {
+            Assert.Throws<InductiveException>(Add);
+            return;
+        }
+        Add();
         Assert.Equal(noted, env.LooksIntoProofs);
         Assert.Equal(!noted, tc.LeavesProofsUncompared);
         env.Freeze();

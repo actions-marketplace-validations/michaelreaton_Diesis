@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Reflection;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -75,9 +76,7 @@ public sealed class Round38Slot292Tests
         {
             FieldInfo? field = typeof(ExprArena).GetField("_loaded", BindingFlags.Instance | BindingFlags.NonPublic);
             if (field is null) return;
-            var loaded = new Node[Arena.Count];
-            for (int i = 0; i < loaded.Length; i++) loaded[i] = Arena[new ExprId((uint)i)];
-            field.SetValue(Arena, loaded);
+            field.SetValue(Arena, Arena.FirstTerms(Arena.Count));
         }
 
         // Binders of type D, with one of type E after every `every` of them.
@@ -206,7 +205,7 @@ public sealed class Round38Slot292Tests
             }
             ExprId variable = w.V(0);
             if (low != uint.MaxValue)
-                while (((uint)w.Arena.Count & (Slots - 1)) != low) w.Arena.Sort(w.Levels.Literal(100 + filler++));
+                while (((uint)w.Arena.End & (Slots - 1)) != low) w.Arena.Sort(w.Levels.Literal(100 + filler++));
             ExprId term = w.App(head, variable);
             if (low == uint.MaxValue) low = term.Value & (Slots - 1);
             Assert.Equal(low, term.Value & (Slots - 1));
@@ -241,7 +240,7 @@ public sealed class Round38Slot292Tests
         ExprId deed = w.Ax("deed", w.Pi(w.D, w.Pi(w.E, w.Pi(w.E, w.Pi(w.D, w.D)))));
         ExprId[] x = wide ? [w.V(2), w.V(1), w.V(0)] : [w.V(0)];
         ExprId first = w.App(toD, x), rest = w.App(toE, x[..^1]);
-        for (int i = 0; ((uint)w.Arena.Count & (Slots - 1)) != (first.Value & (Slots - 1)); i++) w.Arena.Sort(w.Levels.Literal(100 + i));
+        for (int i = 0; ((uint)w.Arena.End & (Slots - 1)) != (first.Value & (Slots - 1)); i++) w.Arena.Sort(w.Levels.Literal(100 + i));
         ExprId second = w.App(rest, x[^1]);
         Assert.Equal(first.Value & (Slots - 1), second.Value & (Slots - 1));
         Assert.NotEqual(first, second);

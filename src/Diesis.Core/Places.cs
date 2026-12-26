@@ -101,7 +101,7 @@ internal sealed partial class ValueChecker
     {
         _seenBelow = Math.Max(_seenBelow, Math.Min(visibleBelow, _env.NextOrder));
 #if DIESIS_PLACES
-        _store.MayGoBack = AnyPlaceNow;
+        base.MayGoBack = AnyPlaceNow;
 #endif
     }
 
@@ -155,7 +155,7 @@ internal sealed partial class ValueChecker
 #endif
 }
 
-internal sealed partial class ValueStore
+internal partial class ValueStore
 {
     // The same for the answers that the store looks up itself.
 #if DIESIS_PLACES

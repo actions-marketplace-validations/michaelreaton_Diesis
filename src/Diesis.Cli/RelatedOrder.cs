@@ -136,7 +136,7 @@ internal static class RelatedOrder
         for (int i = 0; i < count; i++)
         {
             ConstantInfo c = round[i];
-            uint to = Math.Max(reached, Math.Max(c.Type.Value, c.Value.GetValueOrDefault().Value));
+            uint to = Math.Max(reached, (uint)ExprArena.IndexOf(new ExprId(Math.Max(c.Type.Value, c.Value.GetValueOrDefault().Value))));
             own[i] = to - reached;
             nameOf[i] = c.Name.Value;
             reached = to;

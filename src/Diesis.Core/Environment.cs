@@ -181,8 +181,51 @@ public sealed class Env
     internal int NextOrder => _nextOrder;
     internal long Withdrawals { get; private set; }
     private bool _frozen;
+    // In a branch, the environment it lies over. A branch has no array: what it adds is in its
+    // dictionary, and every other name is looked up in that one.
+    private readonly Env? _below;
+    private bool _hasBranches;
+#if DIESIS_V5
+    // Whether Add has more to look at than its own array: frozen, or a branch.
+    private bool _addsWithCare;
+#endif
     private volatile bool _looksIntoProofs;
     private int _checkers, _openAdmissions;
+
+    public Env()
+    {
+    }
+
+    private Env(Env below)
+    {
+        _below = below;
+        _dense = [];
+#if DIESIS_V5
+        _addsWithCare = true;
+#endif
+        _count = below._count;
+        _nextOrder = below._nextOrder;
+        _looksIntoProofs = below._looksIntoProofs;
+    }
+
+    /// <summary>
+    /// An environment that begins with every constant of this one and goes on by itself. What
+    /// is admitted to it or withdrawn from it is unknown here and to every other branch.
+    /// </summary>
+    /// <remarks>
+    /// This one must be frozen, and from the first branch on it stays so: a branch reads its
+    /// tables for as long as it lives and never writes them. Several threads may each have
+    /// branches at the same time.
+    /// </remarks>
+    internal Env Branch()
+    {
+        if (!_frozen)
+            throw new InvalidOperationException("Only a frozen environment can be branched.");
+        if (_below is not null)
+            throw new InvalidOperationException("A branch of an environment cannot be branched again.");
+        _hasBranches = true;
+        return new Env(this);
+    }
 
     /// <summary>
     /// Notes a checker made for this environment. The forks of a checker do not count: they
@@ -241,6 +284,9 @@ public sealed class Env
     {
         if (_frozen) return;
         _frozen = true;
+#if DIESIS_V5
+        _addsWithCare = true;
+#endif
         Freezes++;
     }
 
@@ -251,7 +297,16 @@ public sealed class Env
     public long Freezes { get; private set; }
 
     /// <summary>Allows changes again. The caller must have stopped every other reader.</summary>
-    public void Thaw() => _frozen = false;
+    /// <exception cref="InvalidOperationException">It has branches, which read it for good.</exception>
+    public void Thaw()
+    {
+        if (_hasBranches)
+            throw new InvalidOperationException("The environment has branches that read it, and stays frozen.");
+        _frozen = false;
+#if DIESIS_V5
+        _addsWithCare = _below is not null;
+#endif
+    }
 
     /// <summary>Whether <see cref="Freeze"/> is in force.</summary>
     public bool IsFrozen => _frozen;
@@ -274,12 +329,22 @@ public sealed class Env
         RequireWritable();
         // The names in the dictionary stay there, and are looked for there only when they are past
         // the end of the array: with one there already the array keeps its size.
-        if (_sparse is null && names > _dense.Length && names <= 1 << 29)
+        // A branch has none.
+        if (_below is null && _sparse is null && names > _dense.Length && names <= 1 << 29)
             Array.Resize(ref _dense, names);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool Contains(NameId name) => Find(name) is not null;
+
+    /// <summary>The constant if the array holds it, else null, also for one kept elsewhere.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal ConstantInfo? FindDense(NameId name)
+    {
+        uint id = (uint)name.Value;
+        ConstantInfo?[] dense = _dense;
+        return id < (uint)dense.Length ? dense[id] : null;
+    }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public ConstantInfo? Find(NameId name)
@@ -297,7 +362,7 @@ public sealed class Env
     private ConstantInfo? FindSparse(NameId name)
     {
 #endif
-        return _sparse is not null && _sparse.TryGetValue(name.Value, out ConstantInfo? c) ? c : null;
+        return _sparse is not null && _sparse.TryGetValue(name.Value, out ConstantInfo? c) ? c : _below?.Find(name);
     }
 
     public ConstantInfo Get(NameId name)
@@ -307,11 +372,14 @@ public sealed class Env
     {
         get
         {
-            ConstantInfo?[] dense = _dense;
-            for (int i = 0; i < dense.Length; i++)
-                if (dense[i] is { } c) yield return c;
-            if (_sparse is not null)
-                foreach (ConstantInfo c in _sparse.Values) yield return c;
+            for (Env? e = this; e is not null; e = e._below)
+            {
+                ConstantInfo?[] dense = e._dense;
+                for (int i = 0; i < dense.Length; i++)
+                    if (dense[i] is { } c) yield return c;
+                if (e._sparse is not null)
+                    foreach ((_, ConstantInfo c) in e._sparse) yield return c;
+            }
         }
     }
 
@@ -324,7 +392,7 @@ public sealed class Env
 #if DIESIS_V5
         // A new constant with a place in the array, and nothing to refuse.
         ConstantInfo?[] dense = _dense;
-        if (info is not null && !_frozen && info.Order < 0)
+        if (info is not null && !_addsWithCare && info.Order < 0)
         {
             uint at = (uint)info.Name.Value;
             if (at < (uint)dense.Length && dense[at] is null)
@@ -352,7 +420,11 @@ public sealed class Env
         int raw = info.Name.Value;
         if (raw >= 0)
         {
-            if (raw < _dense.Length)
+            if (_below is not null)
+            {
+                (_sparse ??= []).Add(raw, info);
+            }
+            else if (raw < _dense.Length)
             {
                 _dense[raw] = info;
             }
@@ -399,6 +471,8 @@ public sealed class Env
     internal void Withdraw(NameId name)
     {
         RequireWritable();
+        if (_below?.Find(name) is not null)
+            throw new InvalidOperationException($"Constant #{name.Value} belongs to the base of this environment and stays.");
         int raw = name.Value;
         bool removed = false;
         if ((uint)raw < (uint)_dense.Length)

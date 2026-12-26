@@ -134,7 +134,7 @@ public abstract class AnonymousNameTestsBase(ValueKernelClassGuard guard) : Dual
         NameId u = w.N("u");
         LevelId lu = w.A.Levels.Param(u);
         ExprId sortU = w.A.Sort(lu), relation = w.Pi(w.V(0), w.Pi(w.V(1), w.Prop));
-        var names = new QuotNames(w.N("Quot"), w.N("Quot", "mk"), w.N("Quot", "lift"), w.N("Quot", "ind"), w.N("Eq"), w.N("Eq", "refl"));
+        var names = new QuotNames(w.N("Quot"), w.N("Quot", "mk"), w.N("Quot", "lift"), w.N("Quot", "ind"), w.N("Eq"));
         w.Tc.AddQuot(names, QuotConstant.Type, names.Quot, [u],
             w.Pi(sortU, w.Pi(relation, LeanProfile.Renovated ? w.A.Sort(w.A.Levels.Max(w.Level(1), lu)) : sortU)));
         w.Tc.AddQuot(names, QuotConstant.Mk, names.Mk, [u],

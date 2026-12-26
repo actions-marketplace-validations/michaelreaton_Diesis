@@ -395,6 +395,11 @@ public sealed partial class TypeChecker
 
     public TypeChecker(Env env, ExprArena arena, IResourceBudget? resourceBudget = null)
     {
+        _reservedNames = [];
+        _ctorMeta = new();
+        _recMeta = new();
+        _inductives = new();
+        _structures = new();
         _env = env ?? throw new ArgumentNullException(nameof(env));
         _a = arena ?? throw new ArgumentNullException(nameof(arena));
         env.NoteChecker();
@@ -2163,8 +2168,15 @@ public sealed partial class TypeChecker
     /// </summary>
     public bool ShortRounds { get; set; }
 
+    /// <summary>
+    /// Whether only a few small declarations are to be checked, as in most branches. The tables
+    /// then take 2 MB instead of 100, which are new for each question. A matter of cost and no
+    /// limit: a table grows, or forgets what it can make again.
+    /// </summary>
+    public bool ShortChecks { get; set; }
+
     private int ValuesToMakeRoomFor
-        => _isFork && !ShortRounds && _a.LoadedNodes.Length > TermsOfLongRounds ? ValueSessionBudget : 0;
+        => _isFork && !ShortRounds && _a.LoadedCount > TermsOfLongRounds ? ValueSessionBudget : 0;
 #endif
 
 #if DIESIS_V5
@@ -2190,8 +2202,22 @@ public sealed partial class TypeChecker
         }
         return Make(0);
 
-        ValueChecker Make(int room) => new(this, _env, _a, _lv, maxValues: ValueStoreMaxValuesForTesting,
-            sessionValues: ValuesToMakeRoomFor, valueRoom: room);
+        ValueChecker Make(int room) => WithLargePages(() => new ValueChecker(this, _env, _a, _lv, maxValues: ValueStoreMaxValuesForTesting,
+            compact: ShortChecks, sessionValues: ValuesToMakeRoomFor, valueRoom: room, brief: ShortChecks));
+    }
+
+    // The tables of a large file are asked to lie on pages of 2 MB, each as it is made.
+    internal T WithLargePages<T>(Func<T> make)
+    {
+        LargePages.AdvisesTables = !ShortChecks && _a.LoadedCount > TermsOfLongRounds;
+        try
+        {
+            return make();
+        }
+        finally
+        {
+            LargePages.AdvisesTables = false;
+        }
     }
 #endif
 
@@ -2221,7 +2247,7 @@ public sealed partial class TypeChecker
         if (_isFork || ValueSessionBudget <= 0) return GetValueChecker();
         if (_directChecker is null)
             // Its sessions are short, so its store starts as small as a fork's.
-            _directChecker = new ValueChecker(this, _env, _a, _lv, maxValues: ValueStoreMaxValuesForTesting, compact: true)
+            _directChecker = new ValueChecker(this, _env, _a, _lv, maxValues: ValueStoreMaxValuesForTesting, compact: true, brief: ShortChecks)
             {
                 SessionValueBudget = ValueSessionBudget,
                 UseClosedBoolMachine = UseClosedBoolMachine,
@@ -2799,7 +2825,7 @@ public sealed partial class TypeChecker
     private bool _absentRead;
 
     private ExprArena.ArenaMark _runMark;
-    private int _runLeftCount;
+    private int _runLeftEnd;
     private long _runLeftProbes;
     private int _runLeftEpoch;
 
@@ -2839,15 +2865,15 @@ public sealed partial class TypeChecker
     private void LeaveRunIdle(ExprArena.ArenaMark mark)
     {
         _runMark = mark;
-        _runLeftCount = _a.Count;
+        _runLeftEnd = _a.End;
         _runLeftProbes = _a.ProbeCalls;
         _runLeftEpoch = _a.Epoch;
         _runIdle = true;
     }
 
     private bool ArenaIsAsTheRunLeftIt()
-        => _a.Count == _runLeftCount && _a.ProbeCalls == _runLeftProbes && _a.Epoch == _runLeftEpoch
-           && _a.ScratchStart == _runMark.Nodes && !_a.IsFrozen;
+        => _a.End == _runLeftEnd && _a.ProbeCalls == _runLeftProbes && _a.Epoch == _runLeftEpoch
+           && _a.ScratchStart == _runMark.Nodes * TermNodes.Step && !_a.IsFrozen;
 
     /// <summary>
     /// Ends the open run: empties the memos and, if no one else has used the arena since the
@@ -2863,9 +2889,13 @@ public sealed partial class TypeChecker
 
     private uint HeightFor(
         ConstantKind kind, ReducibilityKind reducibility, ExprId type, ExprId? value, uint? hintHeight)
-        => hintHeight
-           ?? (kind != ConstantKind.Definition || reducibility != ReducibilityKind.Regular ? 0u
-               : value is { } hv ? _env.HeightOf(_a, type, hv) : _env.HeightOf(_a, type));
+        => hintHeight is { } known ? known
+            : kind != ConstantKind.Definition || reducibility != ReducibilityKind.Regular ? 0u
+            : HeightOfTerms(type, value);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private uint HeightOfTerms(ExprId type, ExprId? value)
+        => value is { } v ? _env.HeightOf(_a, type, v) : _env.HeightOf(_a, type);
 
     /// <summary>
     /// The check of a declaration's own terms: its type is a type (a proposition, for a

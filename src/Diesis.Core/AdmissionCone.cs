@@ -3,6 +3,7 @@
 
 using System;
 using System.Numerics;
+using System.Runtime.InteropServices;
 
 namespace Diesis;
 
@@ -50,7 +51,7 @@ public sealed class AdmissionCone
         ArgumentNullException.ThrowIfNull(arena);
         _arena = arena;
         _recordOf = new int[names];
-        _marked = new ulong[((long)arena.Count + 63) / 64];
+        _marked = new ulong[((long)arena.End + 63) / 64];
         _end = new uint[records];
         _terms = new (ExprId, ExprId)[records];
         _reached = new ulong[((long)records + 63) / 64];
@@ -64,7 +65,7 @@ public sealed class AdmissionCone
     public void Registered(NameId name, ExprId type, ExprId value)
     {
         int record = _count++;
-        _end[record] = Math.Max(Start(record), Math.Max(type.Value, value.Value) + 1);
+        _end[record] = Math.Max(Start(record), Math.Max(type.Value, value.Value) + TermNodes.Step);
         _terms[record] = (type, value);
         if ((uint)name.Value < (uint)_recordOf.Length && _recordOf[name.Value] == 0)
             _recordOf[name.Value] = record + 1;
@@ -78,7 +79,7 @@ public sealed class AdmissionCone
         foreach (ExprId term in terms)
         {
             Mark(term.Value);
-            end = Math.Max(end, term.Value + 1);
+            end = Math.Max(end, term.Value + TermNodes.Step);
         }
 
         _end[record] = end;
@@ -109,15 +110,15 @@ public sealed class AdmissionCone
     // All terms of a record: what they lead to within it is read anyway.
     private bool ReadThrough(uint start, uint end)
     {
-        Node[] loaded = _arena.LoadedNodes;
+        TermUnit[] loaded = _arena.LoadedNodes;
         if (end > (uint)loaded.Length)
         {
-            for (uint id = start; id < end; id++)
+            for (uint id = start; id < end; id += TermNodes.Step)
                 if (!Follow(id, in _arena[new ExprId(id)])) return false;
             return true;
         }
 
-        ReadOnlySpan<Node> nodes = loaded.AsSpan((int)start, (int)(end - start));
+        ReadOnlySpan<Node> nodes = MemoryMarshal.Cast<TermUnit, Node>(loaded.AsSpan((int)start, (int)(end - start)));
         for (int i = 0; i < nodes.Length; i++)
         {
             ref readonly Node node = ref nodes[i];
@@ -126,7 +127,7 @@ public sealed class AdmissionCone
                 if (node.A < start) Mark(node.A);
                 if (node.B < start) Mark(node.B);
             }
-            else if (node.Tag > ExprKind.Sort && !Follow(start + (uint)i, in node))
+            else if (node.Tag > ExprKind.Sort && !Follow(start + TermNodes.Step * (uint)i, in node))
             {
                 return false;
             }

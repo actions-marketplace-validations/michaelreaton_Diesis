@@ -7,6 +7,7 @@ using System.Collections.Generic;
 using System.Numerics;
 using System.Reflection;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -46,15 +47,15 @@ public sealed class CapturedSearchTests
             env = store.EnvPush(env, values[0]);
             ulong support = ((1UL << width) - 1) << 1;
             uint expr = (uint)(i % 3 + 1);
-            int before = Field<int>(store, "_graphCount");
+            int before = Field<int>(store, "_lastClosure");
             Assert.Equal(0, store.FindOrAddCaptured(expr, env, support, create: false));
-            Assert.Equal(before, Field<int>(store, "_graphCount"));
+            Assert.Equal(before, Field<int>(store, "_lastClosure"));
             int id = store.FindOrAddCaptured(expr, env, support, create: true);
-            Assert.Equal(before + 1, id);
+            Assert.Equal(before + Closures.Step, id);
             Assert.Equal(id, store.FindOrAddCaptured(expr, env, support, create: true));
             // The next name has the same values and is another node.
             Assert.Equal(0, store.FindOrAddCaptured(expr + 100, env, support, create: false));
-            if (i % 4 == 0) store.FindOrAddClosureNoRecent(new ExprId(expr), env, ValueStore.EmptySub);
+            if (i % 4 == 0) store.FindOrAddClosureNoRecent(Nth(expr), env, ValueStore.EmptySub);
             known.Add((expr, env, support, id, values));
             if (store.Graph.Length != graphs) { graphs = store.Graph.Length; graphGrowths++; }
             int now = Field<uint[]>(store, "_captures").Length;
@@ -96,7 +97,7 @@ public sealed class CapturedSearchTests
         }
         for (int i = 0; i < 3; i++) Assert.Equal(nodes[i], store.FindOrAddCaptured(names[i], env, 0b11, create: true));
         Assert.Equal(0, store.FindOrAddCaptured(names[3], env, 0b11, create: false));
-        Assert.Equal(nodes[2] + 1, store.FindOrAddCaptured(names[3], env, 0b11, create: true));
+        Assert.Equal(nodes[2] + Closures.Step, store.FindOrAddCaptured(names[3], env, 0b11, create: true));
     }
 
     // The view may be the first, the second, one push above it, or none. The answer is the same.

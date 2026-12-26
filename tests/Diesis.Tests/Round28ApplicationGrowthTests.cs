@@ -46,7 +46,7 @@ public sealed class Round28ApplicationGrowthTests
             // A stale table entry would answer this with an id that no longer exists.
             uint again = store.MkConstMono(new NameId(1));
             uint fresh = Make(store, again, 1, store.MkMVar(1));
-            Assert.InRange(fresh, 1u, (uint)store.ValueCount - 1);
+            Assert.InRange(fresh, 1u, (uint)store.NextValue - 1);
             Assert.Equal(again, store.Nodes[fresh].A);
         }
     }

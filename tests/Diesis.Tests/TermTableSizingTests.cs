@@ -7,6 +7,7 @@ using System.IO;
 using System.Text;
 using Diesis.Load;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -173,9 +174,9 @@ public sealed class TermTableSizingTests
         for (uint i = 0; i < SmallMax - 1; ++i) arena.BVar(i);
         Assert.Throws<ArenaCapacityException>(() => arena.Mark());
         Assert.Equal(0, arena.InternedTerms);
-        Assert.Equal(new ExprId(1), arena.BVar(0));
+        Assert.Equal(Nth(1), arena.BVar(0));
         arena.RollbackTo(loaded);
-        Assert.Equal(new ExprId(1), arena.BVar(1));
+        Assert.Equal(Nth(1), arena.BVar(1));
     }
 #endif
 
@@ -256,7 +257,7 @@ public sealed class TermTableSizingTests
 
         Assert.Equal(distinct, terms.Count);
         Assert.True(terms.InternGrowthPoint < distinct * 8);
-        Assert.Equal(new ExprId(1), terms.App(terms.BVar(0), terms.BVar(0)));
+        Assert.Equal(Nth(1), terms.App(terms.BVar(0), terms.BVar(0)));
     }
 
     [Fact]
@@ -273,7 +274,7 @@ public sealed class TermTableSizingTests
         for (int i = 1; i < count; i++)
         {
             previous = terms.App(previous, leaf);
-            Assert.Equal((uint)i, previous.Value);
+            Assert.Equal(Nth(i), previous);
         }
         Assert.Equal(count, terms.Count);
     }
@@ -300,7 +301,7 @@ public sealed class TermTableSizingTests
         Assert.Equal(unknown.Declarations.Count, stated.Declarations.Count);
         for (uint i = 0; i < (uint)unknown.Exprs.Count; i++)
         {
-            var id = new ExprId(i);
+            var id = Nth(i);
             Assert.Equal(unknown.Exprs.Kind(id), stated.Exprs.Kind(id));
             switch (unknown.Exprs.Kind(id))
             {

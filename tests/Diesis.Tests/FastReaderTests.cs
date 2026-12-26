@@ -6,6 +6,7 @@ using System.IO;
 using System.Text;
 using Diesis.Load;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -79,7 +80,7 @@ public sealed class FastReaderTests
         NameId x = names.FromParts("x");
         ExprId sort0 = a.Sort(LevelArena.Zero);
 
-        // Inline range: bvars 0..10 fit directly in Node.Flags bits 4..14 without allocating _supportBlocks.
+        // Variables 0 to 10.
         for (int i = 0; i <= 10; i++)
         {
             ExprId bv = a.BVar((uint)i);
@@ -88,7 +89,7 @@ public sealed class FastReaderTests
             Assert.Equal(ExprTraits.None, a.Flags(bv));
         }
 
-        // Combined inline mask: App(BVar(0), BVar(10)) has bits 0 and 10 set, and UsesBVar0 == true.
+        // App(BVar(0), BVar(10)) has bits 0 and 10 set, and UsesBVar0 == true.
         ExprId app010 = a.App(a.BVar(0), a.BVar(10));
         Assert.Equal((1u << 0) | (1u << 10), a.SupportMask(app010));
         Assert.True(a.UsesBVar0(app010));
@@ -99,7 +100,7 @@ public sealed class FastReaderTests
         Assert.Equal(1u << 9, a.SupportMask(lamShifted));
         Assert.False(a.UsesBVar0(lamShifted));
 
-        // Overflow range: bvars 11..30 spill into _supportBlocks (32-bit exact mask).
+        // Variables 11 to 30 have a bit of their own in the mask as well.
         ExprId bv15 = a.BVar(15);
         Assert.Equal(1u << 15, a.SupportMask(bv15));
         Assert.False(a.UsesBVar0(bv15));
@@ -109,17 +110,31 @@ public sealed class FastReaderTests
         Assert.Equal((1u << 0) | (1u << 15), a.SupportMask(app0And15));
         Assert.True(a.UsesBVar0(app0And15));
 
-        // Wide range: bvar >= 31 sets SupportWideBit (bit 31) AND conservatively sets UsesBVar0 == true
-        // so nested binders shifting bvar >= 31 down to 0 can never falsely drop an argument.
+        // One past the 30th sets SupportWideBit (bit 31), and the term holds the variable itself.
         ExprId bv35 = a.BVar(35);
-        Assert.NotEqual(0u, a.SupportMask(bv35) & ExprArena.SupportWideBit);
-        Assert.True(a.UsesBVar0(bv35));
+        Assert.Equal(ExprArena.SupportWideBit, a.SupportMask(bv35));
+        Assert.Equal(1UL << 35, a[bv35].Reads);
+        Assert.False(a.UsesBVar0(bv35));
         Assert.Equal(ExprTraits.None, a.Flags(bv35));
 
-        // Shifting under a binder must keep SupportWideBit set and UsesBVar0 conservatively true.
-        ExprId wrapped = a.Lam(x, sort0, bv35);
-        Assert.NotEqual(0u, a.SupportMask(wrapped) & ExprArena.SupportWideBit);
-        Assert.True(a.UsesBVar0(wrapped));
+        // Five binders bring it into the mask.
+        ExprId wrapped = bv35;
+        for (int i = 34; i >= 30; i--)
+        {
+            wrapped = a.Lam(x, sort0, wrapped);
+            Assert.Equal(i > 30 ? ExprArena.SupportWideBit : 1u << 30, a.SupportMask(wrapped));
+            Assert.False(a.UsesBVar0(wrapped));
+        }
+
+        // One past the 62nd only sets the last bit, AND conservatively sets UsesBVar0 == true, so that
+        // nested binders shifting it down to 0 can never falsely drop an argument.
+        ExprId bv70 = a.BVar(70);
+        Assert.Equal(ExprArena.SupportWideBit, a.SupportMask(bv70));
+        Assert.True(a.UsesBVar0(bv70));
+        Assert.Equal(ExprTraits.None, a.Flags(bv70));
+        ExprId far = a.Lam(x, sort0, bv70);
+        Assert.Equal(ExprArena.SupportWideBit, a.SupportMask(far));
+        Assert.True(a.UsesBVar0(far));
     }
 
     // ---- non-interning bulk load & structural equality ------------------
@@ -198,12 +213,13 @@ public sealed class FastReaderTests
         a.BeginBulkLoad();
         ExprId x = a.BVar(0);
         ExprId y = a.BVar(17);
-        while (a.Count < 256) a.BVar(0);
+        int block = TermsIn(1);
+        while (a.Count < block) a.BVar(0);
         ExprId first = a.AppendAppBulk(x, y);
-        Assert.Equal(256u, first.Value);
+        Assert.Equal(Nth(block), first);
 
-        a.RollbackTo(new ExprArena.ArenaMark(200, 0, 1, 0));
-        while (a.Count < 256) a.BVar(0);
+        a.RollbackTo(new ExprArena.ArenaMark(block - 56, 0, 1, 0));
+        while (a.Count < block) a.BVar(0);
         ExprId second = a.AppendAppBulk(y, x);
         a.EndBulkLoad();
 
@@ -220,9 +236,9 @@ public sealed class FastReaderTests
         var a = new ExprArena(new LevelArena(), blockShift: 8);
         a.BeginBulkLoad();
         ExprId domain = a.Sort(LevelArena.Zero);
-        ExprId term = a.BVar(31);
+        ExprId term = a.BVar(63);
         while (a.Count < 256) a.BVar(0);
-        for (int i = 0; i < 31; i++)
+        for (int i = 0; i < 63; i++)
             term = a.AppendBinderBulk(ExprKind.ForallE, BinderInfo.Default, default, domain, term);
         Assert.Equal(1u, a.LooseBVars(term));
         Assert.Equal(ExprArena.SupportWideBit, a.SupportMask(term));
@@ -249,30 +265,29 @@ public sealed class FastReaderTests
             bool wide = i / 256 == 1 || (pos / 32 != 4 && (pos & 31) is 0 or 1 or 17 or 31);
             int variable = wide ? 11 + i % 23 : i % 11;
             expected[i] = 1u << Math.Min(31, variable);
-            Assert.Equal((uint)i, a.BVar((uint)variable).Value);
+            Assert.Equal(Nth(i), a.BVar((uint)variable));
         }
-        ExprId app = a.AppendAppBulk(new ExprId(31), new ExprId(512));
+        ExprId app = a.AppendAppBulk(Nth(31), Nth(512));
         uint combined = expected[31] | expected[512];
         ExprId lam = a.AppendBinderBulk(ExprKind.Lam, BinderInfo.Default, default,
-            new ExprId(255), app);
+            Nth(255), app);
         a.EndBulkLoad();
 
-        Assert.True(a.SupportBlockBytes < 4 * 256 * sizeof(uint));
         Assert.Equal(combined, a.SupportMask(app));
         Assert.Equal(expected[255] | (combined >> 1), a.SupportMask(lam));
         a.Freeze();
         ExprArena fork = a.Fork(levels.Fork());
         for (int i = 0; i < expected.Length; i++)
         {
-            var id = new ExprId((uint)i);
+            var id = Nth(i);
             Assert.Equal(expected[i], a.SupportMask(id));
             Assert.Equal(expected[i], fork.SupportMask(id));
-            Assert.Equal((expected[i] & (1u | ExprArena.SupportWideBit)) != 0, fork.UsesBVar0(id));
+            Assert.Equal((expected[i] & 1u) != 0, fork.UsesBVar0(id));
         }
         var mark = fork.Mark();
-        Assert.Equal(combined, fork.SupportMask(fork.App(new ExprId(31), new ExprId(512))));
+        Assert.Equal(combined, fork.SupportMask(fork.App(Nth(31), Nth(512))));
         fork.RollbackTo(mark);
-        Assert.Equal(expected[512], fork.SupportMask(new ExprId(512)));
+        Assert.Equal(expected[512], fork.SupportMask(Nth(512)));
         a.Thaw();
     }
 
@@ -290,14 +305,14 @@ public sealed class FastReaderTests
         // Even an explicit position inside the bulk prefix must leave a
         // writable tail and full-sized spares for all later appends.
         a.RollbackTo(new ExprArena.ArenaMark(200, 0, 1, 0));
-        Assert.Equal(1u << 20, a.SupportMask(new ExprId(191)));
+        Assert.Equal(1u << 20, a.SupportMask(Nth(191)));
         for (uint i = 0; i < 600; i++)
         {
             ExprId id = a.BVar(32 + i);
             Assert.Equal(ExprArena.SupportWideBit, a.SupportMask(id));
         }
         if (duringLoad) a.EndBulkLoad();
-        Assert.Equal(1u << 20, a.SupportMask(new ExprId(191)));
+        Assert.Equal(1u << 20, a.SupportMask(Nth(191)));
     }
 
     [Fact]
@@ -315,28 +330,28 @@ public sealed class FastReaderTests
         Assert.True(a.CompactLoadedBlocks());
         Assert.False(a.CompactLoadedBlocks());
         Assert.Equal(before, a.RetainedBytes);
-        Assert.Equal(3 * 256, a.AllocatedNodes);
-        Assert.Throws<ArgumentOutOfRangeException>(() => a.Kind(new ExprId(513)));
+        Assert.Equal(RoomFor(513), a.AllocatedNodes);
+        Assert.Throws<ArgumentOutOfRangeException>(() => a.Kind(Nth(513)));
         a.Freeze();
         Assert.Throws<InvalidOperationException>(() => a.CompactLoadedBlocks());
         var fork = a.Fork(levels.Fork());
         for (uint i = 0; i < 513; i++)
         {
             uint variable = i % 32 == 31 ? 20u : i % 11;
-            var id = new ExprId(i);
+            var id = Nth(i);
             Assert.Equal(variable, a.BVarIndex(id));
             Assert.Equal(variable, fork.BVarIndex(id));
             Assert.Equal(1u << (int)variable, fork.SupportMask(id));
         }
         var mark = fork.Mark();
-        var app = fork.App(new ExprId(31), new ExprId(256));
+        var app = fork.App(Nth(31), Nth(256));
         Assert.Equal((1u << 20) | (1u << (256 % 11)), fork.SupportMask(app));
         fork.RollbackTo(mark);
         Assert.Throws<ArgumentOutOfRangeException>(() => fork.Kind(app));
         Assert.Throws<ArgumentOutOfRangeException>(() => fork.RollbackTo(mark with { Nodes = 256 }));
         a.Thaw();
-        ExprId tail = a.App(new ExprId(511), new ExprId(512));
-        Assert.Equal(513u, tail.Value);
+        ExprId tail = a.App(Nth(511), Nth(512));
+        Assert.Equal(Nth(513), tail);
         Assert.Equal((1u << 20) | (1u << (512 % 11)), a.SupportMask(tail));
     }
 
@@ -355,17 +370,17 @@ public sealed class FastReaderTests
         a.EndBulkLoad();
         Assert.True(a.CompactLoadedBlocks());
         a.RollbackTo(new ExprArena.ArenaMark(keep, 0, 1, 0));
-        Assert.Throws<ArgumentOutOfRangeException>(() => a.Kind(new ExprId((uint)keep)));
-        Assert.Equal((keep + 255) / 256 * 256, a.AllocatedNodes);
+        Assert.Throws<ArgumentOutOfRangeException>(() => a.Kind(Nth(keep)));
+        Assert.Equal(RoomFor(keep), a.AllocatedNodes);
         for (uint i = (uint)keep; i < 800; i++)
         {
             ExprId id = a.BVar(32 + i);
-            Assert.Equal(i, id.Value);
+            Assert.Equal(Nth(i), id);
             Assert.Equal(32 + i, a.BVarIndex(id));
             Assert.Equal(ExprArena.SupportWideBit, a.SupportMask(id));
         }
         for (uint i = 0; i < keep; i++)
-            Assert.Equal(i % 32 == 31 ? 1u << 20 : 1u, a.SupportMask(new ExprId(i)));
+            Assert.Equal(i % 32 == 31 ? 1u << 20 : 1u, a.SupportMask(Nth(i)));
     }
 
     private sealed class Budget : IResourceBudget
@@ -381,7 +396,7 @@ public sealed class FastReaderTests
         for (int i = 0; i < 512; i++) a.BVar((uint)i);
         a.EndBulkLoad();
         Assert.False(a.CompactLoadedBlocks());
-        Assert.Equal(511u, a.BVarIndex(new ExprId(511)));
+        Assert.Equal(511u, a.BVarIndex(Nth(511)));
     }
 
     // ---- single-pass sequential & parallel chunk reader equivalence -----
@@ -693,7 +708,7 @@ public sealed class FastReaderTests
         var arena = new ExprArena(levels, blockShift: 8);
         arena.BeginBulkLoad();
 
-        // Block 0: sparse wide-support nodes at specific positions -> packed into _spareSupport on block 1.
+        // Block 0: a few terms with a variable at specific positions.
         ExprId sort0 = arena.Sort(LevelArena.Zero);
         ExprId bv15 = arena.BVar(15);
         for (int i = 2; i < 256; i++)
@@ -702,20 +717,20 @@ public sealed class FastReaderTests
             else arena.AppendAppBulk(sort0, sort0);
         }
 
-        // Block 1: reuses cleared _spareSupport from block 0; positions 33/100/255 are now closed!
+        // Block 1: positions 33/100/255 are closed.
         for (int i = 0; i < 256; i++)
         {
             if (i == 10) arena.AppendAppBulk(sort0, bv15);
             else arena.AppendAppBulk(sort0, sort0);
         }
 
-        // Block 2: force packing of block 1; verify no stale bits leaked from block 0 into block 1.
+        // Block 2: verify no stale bits leaked from block 0 into block 1.
         arena.AppendAppBulk(sort0, sort0);
         arena.EndBulkLoad();
 
         for (int i = 0; i < 513; i++)
         {
-            var id = new ExprId((uint)i);
+            var id = Nth(i);
             uint expected = i is 1 or 33 or 100 or 255 or (256 + 10) ? (1u << 15) : 0u;
             Assert.Equal(expected, arena.SupportMask(id));
         }

@@ -579,10 +579,23 @@ public sealed partial class TypeChecker
         {
             if (ts[i] == ss[i]) continue;
             if (i < 64 && ((mask >> i) & 1) != 0) ProofArgumentsNotCompared++;
-            else if (!IsDefEq(ts[i], ss[i])) return false;
+            else if (!(LeanProfile.ProofMajorsAsWritten ? IsDefEq(ts[i], ss[i]) : IsDefEqBelowStuck(ts.Head, i, ts[i], ss[i]))) return false;
         }
 
         return true;
+    }
+
+    // An argument of two stuck calls. To see that the recursor is stuck Lean has read the projections in its major argument, and it
+    // compares what they come to: (f p).1 and (f q).1 are equal, but not if only one of the two records computes.
+    private bool IsDefEqBelowStuck(ExprId head, int position, ExprId t, ExprId s)
+    {
+        if ((_a.Kind(_a.AppHead(t)) == ExprKind.Proj || _a.Kind(_a.AppHead(s)) == ExprKind.Proj) && _a.Kind(head) == ExprKind.Const
+            && FindRecursor(_a.ConstName(head)) is { } recursor && recursor.MajorPosition == position)
+        {
+            t = WhnfCore(t);
+            s = WhnfCore(s);
+        }
+        return IsDefEq(t, s);
     }
 
     // ---- arguments that are proofs ---------------------------------------

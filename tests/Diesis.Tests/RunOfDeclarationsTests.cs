@@ -3,6 +3,7 @@
 
 using System;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -219,7 +220,7 @@ public sealed class RunOfDeclarationsTests
         int count = a.Count;
         ExprId found = a.App(cf, a.App(cf, a.FVar(0)));
         Assert.Equal(count, a.Count);
-        Assert.True(found.Value >= (uint)loaded, "the term is not one the run made");
+        Assert.True(found.Value >= Nth(loaded).Value, "the term is not one the run made");
 
         Assert.Throws<TypeCheckException>(() => f.Def("bad", f.TtoT, illTyped));
         f.Def("d2", laterType, later);

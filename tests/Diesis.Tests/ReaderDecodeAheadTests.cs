@@ -7,6 +7,7 @@ using System.IO;
 using System.Text;
 using Diesis.Load;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -49,7 +50,7 @@ public sealed class ReaderDecodeAheadTests
             Assert.Equal(one.Names.Format(new NameId(i)), two.Names.Format(new NameId(i)));
         for (uint i = 0; i < (uint)one.Exprs.Count; i++)
         {
-            var id = new ExprId(i);
+            var id = Nth(i);
             ExprKind kind = one.Exprs.Kind(id);
             Assert.Equal(kind, two.Exprs.Kind(id));
             switch (kind)

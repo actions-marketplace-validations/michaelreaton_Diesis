@@ -5,6 +5,7 @@
 using System;
 using System.Collections.Generic;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -96,10 +97,10 @@ public sealed class Round30ConversionTests
             if (_loaded)
             {
                 int used = A.Count;
-                while (A.Count % 256 != 0) A.BVar(0);
+                while (!A.FillsBlocks()) A.BVar(0);
                 A.EndBulkLoad();
                 Assert.True(A.CompactLoadedBlocks());
-                Assert.True(A.LoadedNodes.Length >= used);
+                Assert.True(A.LoadedCount >= used);
             }
             _loading = false;
             foreach (Action declaration in _afterLoad) declaration();

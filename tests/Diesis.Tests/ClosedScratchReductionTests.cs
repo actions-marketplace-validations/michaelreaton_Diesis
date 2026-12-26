@@ -78,9 +78,10 @@ public sealed class ClosedScratchReductionTests
     /// <paramref name="unfoldFirst"/> an earlier theorem of the session has the kernel unfold
     /// <c>fn</c> to the function it is, and remember that.
     /// </summary>
-    private static string? CheckCountDown(bool useValueChecker, bool unfoldFirst, int count, int sessionBudget = 0)
+    internal static string? CheckCountDown(bool useValueChecker, bool unfoldFirst, int count, int sessionBudget = 0, Action<TypeChecker>? look = null)
     {
         var f = new Fixture(useValueChecker);
+        look?.Invoke(f.Tc);
         if (sessionBudget > 0) f.Tc.ValueSessionBudget = sessionBudget;
         ExprArena a = f.Arena;
         TestBuiltins b = f.B;
@@ -107,6 +108,7 @@ public sealed class ClosedScratchReductionTests
         {
             f.Tc.AddDeclaration(ConstantKind.Theorem, f.N("t2"), [],
                 f.Eq(b.Nat, lhs, a.NatLit(1)), f.Refl(b.Nat, a.NatLit(1)));
+            look?.Invoke(f.Tc);
             return null;
         }
         catch (TypeCheckException e)

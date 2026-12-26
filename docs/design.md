@@ -8,16 +8,18 @@ that were planned and not built are listed once, at the end. Measured results ar
 
 | Project | Lines | Role | Trust |
 |---|---|---|---|
-| `src/Diesis.Core` | 58,887 | Term and level storage, substitution, the type checker, inductive types, recursors, the environment | A bug here can accept a false theorem |
-| `src/Diesis.Load` | 7,579 | Reader for `lean4export` NDJSON | Builds the terms the kernel checks. A reader bug can change what is checked, and the kernel re-checks everything it is handed except what a manifest admits (section 9.5) or a record vouches for (section 14) |
-| `src/Diesis.Cli` | 14,071 | The `diesis` executable: runs a file through the kernel, compares recursors, reports the verdict; the gate of section 9; the comparison of section 12 | Decides the exit code, so it is trusted for the verdict on a file; the gate's fingerprints and manifest admission are trusted as section 9.6 says, the comparison as section 12.3 says, and `--changed` as section 14.4 says |
-| `src/Diesis.Kernel` | 426 | The library package: one public call that runs the driver of `src/Diesis.Cli` (section 5.1) | Trusted for the result it hands to the caller. It decides nothing about a declaration |
-| `src/Diesis.Ref` | 848 | A second, naive checker used to cross-check Core | Not trusted, and shares Core's inductive metadata |
-| `tests/Diesis.Tests` | 86,731 | xUnit tests, 2,256 test methods | Not trusted |
-| `bench/Diesis.Bench` | 425 | BenchmarkDotNet microbenchmarks of the arena | Not trusted |
+| `src/Diesis.Core` | 64,307 | Term and level storage, substitution, the type checker, inductive types, recursors, the environment | A bug here can accept a false theorem |
+| `src/Diesis.Load` | 10,318 | Reader for `lean4export` NDJSON, and the reader of compiled modules that writes this text itself (section 16.3) | Builds the terms the kernel checks. A reader bug can change what is checked, and the kernel re-checks everything it is handed except what a manifest admits (section 9.5) or a record vouches for (section 14) |
+| `src/Diesis.Cli` | 18,254 | The `diesis` executable: runs a file through the kernel, compares recursors, reports the verdict; the gate of section 9; the comparison of section 12; the check of a project folder (section 16) | Decides the exit code, so it is trusted for the verdict on a file; the gate's fingerprints and manifest admission are trusted as section 9.6 says, the comparison as section 12.3 says, `--changed` as section 14.4 says, and the check of a project as section 16.1 says |
+| `src/Diesis.Second` | 5,570 | A second kernel, written from Lean's source without the first one's code ([the second kernel](second.md)) | A verdict on a small file counts only if both agree. It can turn an acceptance into a decline and never a rejection into an acceptance |
+| `src/Diesis.Tool` | 163 | The tool for all Lean versions: finds out which kernel a command needs and starts it (section 17) | Not for a verdict: the kernel it starts declines what is not of its version. It answers for starting an unchanged one |
+| `src/Diesis.Kernel` | 426 | The library package: one call that runs the driver of `src/Diesis.Cli` (section 5.1), and a session for many questions about one library (section 5.2) | Trusted for the result it hands to the caller. It decides nothing about a declaration |
+| `src/Diesis.Ref` | 855 | A second, naive checker used to cross-check Core | Not trusted, and shares Core's inductive metadata |
+| `tests/Diesis.Tests` | 114,570 | xUnit tests, 2,867 test methods | Not trusted |
+| `bench/Diesis.Bench` | 431 | BenchmarkDotNet microbenchmarks of the arena | Not trusted |
 
 Line counts are physical lines of every `.cs` file outside `bin` and `obj`, comments and blank lines
-included (`cat | wc -l`), counted on 23 December 2026.
+included (`cat | wc -l`), counted on 25 December 2026.
 
 All projects target `net11.0`, with the SDK pinned in `global.json`. Core, Load, Ref, Cli and Kernel
 have no package references. Tests reference xUnit and the .NET test SDK, and Bench references BenchmarkDotNet.
@@ -34,10 +36,14 @@ rebuilds the index from cached hashes while preserving the order of
 entries. The anonymous root occupies entry zero and has no index slot.
 This leaves room for an empty slot even at the maximum array length.
 
-**Terms.** An `ExprId` is a 32-bit index into an `ExprArena`. A node is a 20-byte struct with no
+**Terms.** An `ExprId` is the 32-bit number of a term in an `ExprArena`. In V5 it counts the words of
+eight bytes before the term, 0, 3, 6 and so on, because an address can scale an index by eight at
+most and a term takes 24 bytes; `ExprArena.IndexOf` says how many terms come before one. A term that
+begins in the last words of a block goes on into two words behind it. A node is a 24-byte struct with no
 managed references: a kind tag, binder info, four trait flags (has free variable, has metavariable,
 has level parameter, has level metavariable), the loose bound variable range (one past the largest
-loose de Bruijn index, zero when closed) and three 32-bit operands. The arena appends nodes in fixed-size blocks,
+loose de Bruijn index, zero when closed), a 64-bit word that says which of them it reads, and three
+32-bit operands. The arena appends nodes in fixed-size blocks,
 so the store grows without copying and the garbage collector never traces into it.
 
 A rollback takes out the blocks that lie wholly past its mark and keeps them in reserve for the
@@ -227,18 +233,20 @@ whichever route is taken, and they are not complete, so nothing proves that a ch
 memos of its run finds exactly the equalities a check with empty memos finds. The eight libraries
 and the Arena's tests give the same results with runs and without.
 
-**Inline loose-variable support mask and bulk loading.** Every term node carries 16 bits of
-flags (`Node.Flags`). The low four bits (`ExprTraits.PublicMask = 0x000F`) are the public traits
-(`HasFVar`, `HasMVar`, `HasLevelParam`, `HasLevelMVar`); `ExprArena.Flags(ExprId)` masks to
-those four bits so callers never observe internal bits. Bits 4 through 14 hold an 11-bit inline
-loose-`BVar` support mask (`BVar(0)..BVar(10)`), and bit 15 (`InlineSupportOverflow`) marks
-nodes whose loose variables reach index 11 or above and therefore spill into the lazily allocated
-32-bit `_supportBlocks` side array (where bit 31, `SupportWideBit`, is set conservatively for
-any `BVar(>= 31)`). Whenever `SupportWideBit` is set, bit 4 (`InlineUsesBVar0`) is also set
-conservatively so `UsesBVar0(ExprId)` always answers in a single bit test on `Node.Flags` without
-touching `_supportBlocks` and never falsely drops an argument shifted down from `BVar(>= 31)`.
-In a file whose terms get words (below), the reader writes the 32-bit masks into the words
-instead, and the side array stays empty but for terms made later.
+**Which variables a term reads, and bulk loading.** Every term node carries the set of its loose
+variables in one word (`Node.Reads`). Bits 0 to 62 stand for `BVar(0)` to `BVar(62)`. The top bit
+(`Node.Far`) is set for a term with a later one. Under a binder the word moves down by one place.
+The top bit stays where it is, because nobody noted which later variables there were: with it set,
+a low bit may be missing for a variable that has come near since. A closed term has an empty word.
+A low bit that is set is always right. `ExprArena.SupportMask` gives the same answer in 32 bits,
+with `SupportWideBit` for everything from `BVar(31)` on, and `UsesBVar0` answers yes when the top
+bit is set, so it never drops an argument that is used.
+
+The number of loose variables has 16 bits. From 65,535 on (`Node.Most`) the word holds the exact
+number instead of the set, together with its top bit, and `Node.LooseBVars` reads it from there
+(`LooseVariableTests`). An arena that has such a term no longer takes terms on the fastest road of
+the reader. The flags hold the four public traits (`HasFVar`, `HasMVar`, `HasLevelParam`,
+`HasLevelMVar`) and nothing else.
 
 During export loading, when `ExportReaderOptions.InternLoadedNodes` is `false` (the CLI default
 when the value kernel is active, unless `DIESIS_INTERN_LOAD=1` or a test term-table cap is set),
@@ -258,10 +266,10 @@ still interned as usual.
 read the reader drops its index tables and calls
 `ExprArena.CompactLoadedBlocks`. The arena copies whole blocks in id
 order into one array and clears their node directory entries. Each id
-still indexes the same 20 bytes. A partial last block stays writable.
-The support and free-variable directories retain their original block
+still indexes the same 24 bytes. A partial last block stays writable.
+The free-variable directory retains its original block
 numbers. Retained storage counts the complete blocks once. The copy
-temporarily costs another 20 bytes per node moved. Budgeted loads keep
+temporarily costs another 24 bytes per node moved. Budgeted loads keep
 the original layout. So do loads where the array would exceed the
 runtime array length or reported heap headroom, or allocation fails.
 Reported headroom is an estimate and cannot guarantee process memory.
@@ -347,57 +355,36 @@ unsound when distinct ids represent equal terms:
 
 **Names of loaded terms (V5).** Many terms of an export are copies of an
 earlier one up to the numbering of their loose variables. Once a file of at
-least 2^19 terms is read, every term has one 64-bit word: an earlier term in
-the file it is a copy of, and which of the variables 0 to 30 it reads. A hash
-only suggests the earlier term. The name is given after comparing the kind,
-all fields, the names of the parts and the order of their variables, so by
-induction the two terms are equal up to an order-preserving renaming. For
-applications no hash is computed. The place to look at follows from the names of
-the two parts, and a free place there says that the term is new
-(`Round38Slot291Tests`). That is
+least 2^19 terms is read, every term has one 32-bit number: an earlier term in
+the file it is a copy of. The place in a table only suggests the earlier term.
+The name is given after comparing the kind, all fields, the names of the parts
+and the order of their variables, so by induction the two terms are equal up to
+an order-preserving renaming. For applications no hash is computed. The place to
+look at follows from the names of the two parts, and a free place there says
+that the term is new (`Round38Slot291Tests`). That is
 the relation closures are already shared by. It is equality of syntax and
-derives no conversion.
+derives no conversion. Which variables a term reads stands in its node.
 
-A term that reads a later variable, or hides one deep inside, is wide: its word
-has the top bit. It is named in a second look at the terms, block by block. The low
-half of its word then holds a place in `WideNames`, where its name and its exact
-variables lie: one word for those before the 64th, and as many as it takes for a
-term that reads further. The rule is the same as for any other term. A wide term
-is looked for among the others first, in their places, so it gets the name of its
-near copies, and then among the wide ones, which have a smaller table of places.
-It is compared with earlier terms only, whose parts all have their names by then.
-A place that a later term holds counts as free, as it was when the turn of the
-wide one came. So the second look finds the same however far the first one has
-gone, and the names do not depend on timing. The first look leaves wide terms out:
-it tests for one only where a term would take a free place. The
-ranks of the variables have to fit one word together with the bound variable, so
-a term with more than 63 variables has no name. Neither has one with such a part,
-nor one for whose set there is no room, and they are described on demand, as
-before. So are all wide terms of a file with more terms than the table has slots,
-and those after a block for whose names there was no memory
+A term whose word has the top bit is far. It is named in the same turn as its
+neighbours, by a longer way: its number points to an entry of `WideNames`, where its
+name and its exact variables lie, one word for those before the 64th and as many
+as it takes for a term that reads further. The rule is the same as for any other
+term. It is looked for among the others first, in their places, so it gets the
+name of its near copies, and then among the far ones, which have a smaller table
+of places. The ranks of the variables have to fit one word together with the bound
+variable, so a term with more than 63 variables has no name. Neither has one with
+such a part, nor one for whose set there is no room, and they are described on
+demand, as before. So are all terms of a file with more than 357,913,941 terms, and
+the far ones after a block for whose names there was no memory
 (`WideTermNamesTests`). No judgment is shared by a new rule: the names say only
 that two terms are the same one, as above.
 
-The upper half of every word is the term's 32-bit variable mask, also in the
-word of a wide term. The reader works the mask out once, when it enters the
-term, from the masks of the parts, and writes it there. The numbering reads it
-and writes only the lower half, the name. The two halves are separate aligned
-stores, so two threads can write them. `_masked` counts the terms whose mask
-is valid. It is lowered wherever the number of terms goes down, and the masks
-of terms entered on a slow path are filled in before the next run and before
-terms are handed to the second thread. A term with a part that is not earlier
-in the file, which the reader never enters, claims nothing. A rollback into
-the loaded terms moves the masks to the side array before the words are
-dropped (`Round34Slot258Tests`, `Round35Slot266NumberTests`).
-
-With more than one worker a second thread makes the words while the file is
-read, and a third one follows it with the names of the wide terms. Without the
-third the reader waited half a second for them at the end of Mathlib. The second
-sees only blocks the reader has finished, in file order. Both have ended before
-the storage moves or a rollback takes a term back. The words do not depend on timing.
-They take 8 bytes a loaded term and 16 more a wide one, with at least 16 for a set
+With more than one worker a second thread makes the numbers while the file is
+read. It sees only blocks the reader has finished, in file order, and has ended before
+the storage moves or a rollback takes a term back. The numbers do not depend on timing.
+They take 4 bytes a loaded term and 16 more a far one, with at least 16 for a set
 that goes past the 64th variable, and the table behind them is given back before
-checking starts.
+checking starts (`Round35Slot266NumberTests`).
 
 **Fields that definitions read.** A definition of the form
 `fun x1 .. xn => xi.f` is decoded once and the result kept with the definition's
@@ -901,6 +888,20 @@ are compared, and the answer for the types counts (`EqualBelow`). The two can di
 not chain (below), so this is asked with the rules up to 4.37, and with those of 4.38 only once
 `Env.LooksIntoProofs` is set. Versions 1.7.1 and before do not ask, and accept two such proofs.
 
+**An equality that rests on two proofs is kept apart, with the rules up to 4.36.** Two proofs are equal by their types, whatever they reduce to. A
+recursor from a proof into data can compute with one of them and be stuck with the other. If a definition `f` computes
+data in this way, `f p` and `f q` are still equal, for Lean compares the arguments of one definition before it unfolds
+it. But of a recursor it lets both calls compute before it looks at their arguments. So it refuses to equate what a
+recursor makes of `f p` and of `f q`, and also a quotient's `lift` or a function in a record. `_restsOnProofs` is set
+when two proofs are equal by their types or a proof argument is skipped, and each comparison hands it to the one around
+it. Calls of a recursor whose arguments are equal only in this way go on to compute. The pair is remembered as
+`Conversion.EqualByProofs`, which answers the same question again and is not used for terms that contain the
+two. The rules of 4.38 have no such recursor. Those of 4.37 leave a proof below a recursor as it is written. If it is written as a call
+that could be reduced, Lean finds some equations by the arguments that this kernel, which reduces the call, finds in no other way than by comparing
+them early. So the mark is not set there, and the difference described above stays: the first kernel accepts some equations that Lean 4.37 refuses,
+and the second kernel then declines the file. On 4,086 random equations that Lean 4.36.0 refuses, version 1.7.3 accepts 220 and this kernel
+none, and it accepts all that Lean accepts. `ArgumentTypeAgreementTests` holds such equations with Lean's answers.
+
 The argument for proofs needs both applications to be well typed, so the marks are read only while a
 declaration's own type and value are checked (`CheckTypeAndValue`, on one thread and in a fork
 alike), where a term is compared only after it was inferred with every check, or is the type or
@@ -1078,6 +1079,18 @@ likes, and the checks pin down only what they must reduce to for the equations t
 literal's type is the `String` that `String.ofList` returns, and a wrong `Char` or `String` only
 changes what that type is. The kernel computes nothing else on strings.
 
+Lean 4.38 no longer expands a string literal into its characters. The literal's first field is its
+UTF-8 bytes, `ByteArray.mk (Array.mk [UInt8.ofNat b, …])`. This checker keeps the expansion, because
+`String.ofList` applied to characters is a string whatever the file declares, while a string made of
+bytes needs a proof that they are valid. In Lean's library both are the same string. So that a file with
+another `Char.ofNat` or `String.ofList` gets Lean's answer, a build for 4.38 expands a literal only if
+the first field of the expansion is definitionally equal to those bytes. The four constants the bytes are
+written with have to be declared before `String.ofList`. If they are not, or the bytes differ, the
+literal has a type but is equal only to itself. Where Lean would go on with the bytes, the file is
+refused. A byte array literal is computed with as the bytes it stands for. Where terms are compared as
+written, as in a recursor, it is another term than those bytes written out. A family is refused if a
+byte array literal in one of its constructors stands for a term with a nested occurrence of the family.
+
 The rest of the kernel's name-keyed behaviour needs no reservation. `Quot`, `Quot.mk`, `Quot.lift`
 and `Quot.ind` are admitted only from a `quot` record, at their canonical types, and `Eq` is
 checked when `Quot.lift` is (below). `eagerReduce` only allows arithmetic on open terms, which is
@@ -1110,7 +1123,8 @@ of already exists. All of them require `Eq` to be an inductive type with one uni
 canonical type, and `Eq.refl` at its canonical type as its only constructor, and none of the four
 names to belong to another declaration. `Quot.lift` needs `Eq` to be there. For the others the
 question is asked again by `CheckQuotients` when the whole file has been read, as a file may declare
-`Eq` later. The driver also requires the universe parameters to be called `u` and `v`, as Lean's are.
+`Eq` later. Without quotients it asks one thing only: up to 4.37 nothing else may be called `Quot.mk`,
+`Quot.lift` or `Quot.ind`, as Lean's program then refuses the file. The driver also requires the universe parameters to be called `u` and `v`, as Lean's are.
 The reduction rule fires for
 `Quot.lift` and `Quot.ind` applied to a `Quot.mk`.
 
@@ -1124,7 +1138,8 @@ given in section 2, and only the "not equal" answers stop answering. Substitutin
 substitution, as Lean's `instantiate_lparams` does, in a table emptied in constant time. A memo that reaches `DefaultCacheEntryLimit` entries is emptied and refilled. This is
 deterministic and does not change any answer.
 
-**Interned value kernel (`ValueChecker` and `ValueStore`).** Ordinary declarations (`Axiom`,
+**Interned value kernel (`ValueChecker` and `ValueStore`).** A checker is its own store, by inheritance, so that
+no field of either is reached through a second object. Ordinary declarations (`Axiom`,
 `Definition`, `Theorem`, `Opaque`) and direct term entry points (`Whnf`, `Infer`, `IsDefEq`, via
 `ValueChecker.Direct.cs`) are checked by `ValueChecker` (enabled by default;
 `DIESIS_VALUE_CHECKER=0` keeps the term-based `TypeChecker` runnable beside it for
@@ -1163,22 +1178,14 @@ with empty substitution. A full-size store uses 64 KiB for the bits.
 Session reset and scratch compaction clear them. Rebuilding a table
 within a session preserves the bits for all its entries.
 
-**Matching argument types.** After checking an argument, the checker can
-compare its inferred type directly with the domain in the constant's
-telescope. `MatchesValRev` follows one path through the syntax. It checks
-the arity and every leaf of an application, keeping at most one compound
-argument for the next iteration. If it keeps one, the head must match
-as a leaf. A projection checks its structure and field before continuing
-with its target. A nondependent function type must have a closed leaf
-as its codomain to continue with its domain. Variables refer to the
-current reversed argument slice. Sorts and constants use the current
-universe substitution.
-
-Any unsupported shape, second compound branch or mismatch sends the
-original domain to `EvalRev` and the ordinary conversion check. Failure
-of the shortcut alone cannot reject an argument. Traversing both branches
-in the shortcut would visit a shared subtree once per incoming path,
-bypassing the evaluator's memo and traversal accounting.
+**Comparing argument types.** After checking an argument, the checker
+compares its inferred type with the domain in the constant's telescope.
+Domains that a plan or a pattern describes are compared with it, part by
+part. Any other domain is written out by `EvalRev` over the arguments so
+far. Equal values have equal numbers, so the usual comparison is one of
+two numbers. If they differ, the ordinary conversion check decides.
+Matching such a domain in place first would read the same syntax and
+cost more than it saves.
 
 **Reuse in reverse evaluation.** One epoch identifies a constant
 application and its universe substitution. During inference its argument
@@ -1250,9 +1257,10 @@ if evaluation ignores the incoming substitution even when the keys match.
 
 **Direct local identity.** The session-local table compares both the full unsigned index
 and a type key. The index is the caller's free-variable id, a loose de Bruijn index or the
-depth of an entered binder. Two high bits in the type key distinguish the three namespaces.
-Value ids are below `ValueStore.DefaultMaxValues` (at most 2^29), so those bits are always
-available even for a local with an unknown type (id zero). The stored local and its type
+depth of an entered binder. Two bits in the type key distinguish the three namespaces. In V5
+they are the two low ones, which the number of a value never has, because the numbers count
+in steps of four. In the other builds they are the two high ones, and value ids are below
+2^29. So they are available even for a local with an unknown type (id zero). The stored local and its type
 memo receive the untagged type. A resize hashes the same pair and keeps only entries in the
 active session. Each worker owns its table and readback maps. Session reset invalidates the
 table and clears the maps before a local id can be reused. The evaluator handles a free
@@ -1267,7 +1275,13 @@ substitution into a session-scoped `ValueStore` of unmanaged `ValNode` values,
 support-trimmed `EnvFrame` closures, and canonical locals keyed by `(slot, typeValId)`.
 The default and V3 layouts use 20-byte and 16-byte nodes respectively with a parallel
 16-byte `ValMemo` (`WhnfCore`, `Whnf`, `Type`, `DeltaOrDomain`).
-V5 puts the 16-byte key and memo together in a 32-byte node. Replacing a node clears
+V5 puts the 16-byte key and memo together in a 32-byte node. An address on x86-64 can scale
+an index by eight at most, so the number of a V5 value counts the words of eight bytes before
+it: 4 for the first, 8 for the second (`ValNodes.Step`). The numbers of the environments (16 bytes)
+count in steps of two and those of the closures (32 bytes) in steps of four, for the same reason
+(`EnvNodes.Step`, `Closures.Step`), and those of the terms (24 bytes) in steps of three
+(`TermNodes.Step`). One number still names one of them, and
+all numbers stay below 2^31. Replacing a node clears
 the memo. Extending the newest spine in place only appends to the argument pool,
 so older nodes keep the same length and contents.
 V5 also remembers intermediate values in weak head reduction. Each nested call
@@ -1824,7 +1838,7 @@ short by one.
    prior declaration succeeded with no absent-constant lookup (`!_absentMet`), and `ValueCount`,
    `EvalOpenExactCount`, and `InferCheckOpenExactCount` are all below `SessionValueBudget`. Any
    failure, budget stop, withdrawal, inductive admission, built-in validation, arena rollback, or
-   non-monotonic order resets the session via `_store.ResetSession`,
+   non-monotonic order resets the session via `ResetSession`,
    invalidating every interned value and memo table.
 
    So no kept answer says which constants it has read. The session itself notes the end of what it
@@ -1952,7 +1966,8 @@ short by one.
      a closed reduction exceeds `ClosedScratchSwitchSteps` (8,192 steps at depth zero in V5,
      1,024 in other builds,
      depth-scaled `32,768 << min((d - 1) * 2, 8)` when nested), `ReduceClosedInScratch` copies the
-     closed root into a pooled pair of compact scratch `ValueStore` spaces and runs the exact same
+     closed root into a pooled pair of compact scratch `ValueStore` spaces, takes the contents of one in
+     exchange for its own (`Exchange`, every field, given back at the end and after an error), and runs the exact same
      reduction loop (`includeDelta` matching `Whnf` vs `WhnfCore`). Whenever the active scratch
      space reaches `compactAtVal = max(131,072, max(ValueCount, EnvCount) * 4)` or
      `compactAtPool = max(262,144, max(SpinePoolCount, EnvPoolCount) * 4)`, `CopyClosedValue`
@@ -2156,6 +2171,14 @@ reduction would erase the mention.
 types; the driver refuses such a family because Lean does. A file whose name table lacks the prefix
 is not searched.
 
+**Constructor names in a container.** For a field such as `Option T` in the declaration of `T`, Lean copies
+`Option`, and every type declared with it, under a helper name and exchanges the name in front of each
+constructor. A constructor that does not begin with its type's name keeps its own, and Lean refuses `T`
+because that name is taken. Diesis makes no copies; the driver refuses `T` because Lean does. A private
+constructor has such a name, so Lean's own language refuses `T` as well. The helper names can also meet one
+another, as when containers `A` and `A_1.c` are declared together and `A` has a constructor `A.c_2`. Lean
+refuses that too. Diesis does not work out the helper names and accepts it.
+
 **Annotations.** The reader drops annotations (`mdata`), which mean nothing to a kernel in other
 declarations. In an inductive type, its constructors and recursors and in the quotient constants Lean
 does see them: it refuses a type or constructor inside one, and compares the rest as written. A file
@@ -2171,20 +2194,13 @@ after the release candidate ([lean4#17366](https://github.com/leanprover/lean4/p
 not apply that change's two new refusals, which 4.38.0-rc1 does not make: a type with large
 elimination nested in one without, and a type that is not impredicative nested in one that is.
 
-**String and byte array literals under Lean 4.38.** Lean 4.38 gives a string literal its UTF-8 bytes. The
-checker reads it as `String.ofList` applied to its characters, as Lean did up to 4.37. With Lean's own
-library both are the same string. A file that brings another `Char.ofNat` or `String.ofList` can have a
-statement about a literal accepted that Lean refuses, or the other way round. The literal is the same
-term everywhere here, so we know of no way to a false statement about the file's own declarations, and
-have no proof that there is none. A literal has a type only in a file that has `Nat`, `Char.ofNat` and
-`String.ofList`; Lean's exporter writes them with every literal. A byte array literal is read as the
-term Lean gives for it, so a recursor that writes out that term in place of the literal is accepted.
+**String literals under Lean 4.38.** A string literal has a type only in a file that has `Nat`, `Char.ofNat`
+and `String.ofList`, and it is computed with only if `ByteArray.mk`, `Array.mk` and `UInt8.ofNat` are declared
+before `String.ofList`. Lean 4.38 asks for less, so it can accept a file made by hand that Diesis refuses.
+Lean's exporter writes all of them with every literal.
 
-**Constructor names in a container.** For a field such as `Option T` in the declaration of `T`, Lean copies
-`Option` under a helper name and exchanges the name in front of each constructor. A constructor that does
-not begin with its type's name keeps its own, and Lean refuses `T` because that name is taken. Diesis
-accepts it. Nothing about the types themselves is wrong, and Lean's own language always puts the type's
-name in front.
+**Half a surrogate pair.** Lean's reader up to 4.37 takes a text with half a surrogate pair, such as `"\ud83d"`, though no
+character has that number. Diesis refuses the file. Lean's exporter does not write such a text.
 
 **A universe recorded twice.** When Lean fills in the parameters of `max u v`, it asks whether two
 universes are the same object in memory. A file that records one universe under two numbers can so keep
@@ -2217,8 +2233,9 @@ that are not yet defined, and
 declarations marked `unsafe` or `partial`. For a check it otherwise takes a text exactly as
 `leanchecker --from-export` of the same Lean version does: a property twice in one object, a member
 left out and a blank line are refused. Table indices need not be consecutive in format 3.1.0 and must
-be in 3.2.0. Numbers with an exponent are natural numbers in 3.1.0 only. Lines in the writer's exact
-layout do not reach these tests, because the direct readers match a whole line byte for byte.
+be in 3.2.0. Numbers with an exponent are natural numbers in 3.1.0 only, and one above 100,000
+is refused there, also in the data of an annotation. Lines in the writer's exact layout do not reach
+these tests, because the direct readers match a whole line byte for byte.
 
 For an inductive record the driver first checks that the record is consistent: who owns which
 constructor, and that every member lists the same family. It hands the declared types to the kernel
@@ -2258,8 +2275,8 @@ reader refuses prints one line instead, `REJECTED` or `DECLINED` and the reason.
   the file is not a well-formed export (malformed JSON, a record cut short). "Invalid" means the
   kernel answered with `TypeCheckException` or `InductiveException`, its two ways of saying a
   declaration is ill-typed.
-- **2, declined.** No verdict. A declaration raised `BudgetExceededException` (a limit the caller
-  set, the stack, a numeral rule of Lean's, or a full term table, section 8), or it failed after
+- **2, declined.** No verdict. The [second kernel](second.md) contradicted the first one. Or a
+  declaration raised `BudgetExceededException` (a limit the caller set, the stack, a numeral rule of Lean's, or a full term table, section 8), or it failed after
   an earlier declaration was left undecided, or the file has no header, a format version the
   reader does not know, or more distinct terms than the term table holds.
 
@@ -2329,7 +2346,8 @@ that `ReaderTests` reads in full, skipped when unset.
 
 ### 5.1 The driver inside another program
 
-`Diesis.Kernel` is a library with one public call. It starts the driver above with a `CheckHost` of
+`Diesis.Kernel` is a library with one call for a whole file, and a session for many questions about one
+library (section 5.2). The call starts the driver above with a `CheckHost` of
 its own in the place of the command line's. Through that object alone the driver reaches what it would share
 with the calling program: where the report goes (here nowhere), the `DIESIS_` variables (here none is
 set) and a request to stop. The driver tells it the first declaration that was rejected or not
@@ -2351,6 +2369,45 @@ The package gives a compiler one assembly, the public types of `Diesis.Kernel` i
 and the kernel are in `runtimes/any/` and are loaded when the program runs. A program that uses the package therefore cannot be built against anything that may
 change. `LibraryTests` lists the public types, and `scripts/pack-library.sh` builds a program outside the
 repository against each package, runs it, and checks that it cannot name the kernel's types.
+
+### 5.2 A session: one library, many questions
+
+`ProofSession` checks a file as above and keeps the checker that accepted it. Each question is a file of
+its own, checked as if its declarations stood after the last one of the base. What the base holds has been
+checked by this process, from its first declaration to its last. No record, digest or name from
+outside takes the place of that check.
+
+**The base is closed.** `TypeChecker.Close` ends its run, drops every memo that a declaration leaves
+for the next, and refuses any further declaration. From then on nothing is written to the base,
+and that is what lets several threads ask at the same time without a lock.
+It also gives back what only a long check gains from, above all the words that name the loaded
+terms, which are more than a quarter of what a kept library takes. A question then describes the few terms it reads.
+
+**A question is a branch.** `TypeChecker.Branch` makes a checker with its own environment, term table, level
+table, name table and memos. Each of these looks below when it does not have something itself, and writes
+only to itself. The names of a branch start after the last name of the base, and its terms after the last term, so
+an id of the base means the same in every branch. The question is read into tables of its own first
+and then copied into the branch, term by term. When it is answered, the branch is dropped whole. Nothing is undone,
+so nothing can be left undone: accepted, rejected, declined, cancelled and failed end in the same way.
+The memos are new for every question. A judgment of one question cannot reach another.
+
+**What a question may declare.** A name the base has cannot be declared again. The exception is a
+declaration that the base has word for word. Every ordinary export brings those along, because it holds all that the
+theorem rests on. `KnownDeclarations` compares the kind, the names of the universe parameters, all terms,
+the hints and, for a type, every constructor, recursor and rule. Terms are compared node by node, not by
+hash, and without the names and annotations of binders, which take no part in typing and can differ between two exports. If all are equal the declaration is passed over, and the constant of the base stands for it.
+Anything else is an attempt to declare the name twice and is rejected.
+
+**What is reported.** The axioms of a declaration are followed through the base, so a question on top of a
+base with an axiom or a `sorry` names it. The fingerprint of a statement is the one the whole file
+would give.
+
+**How it is tested.** `SessionAgreesWithWholeFileTests` cuts files into a base and a question, in every place, with and
+without damage, and asks for the verdict of the whole file; `SessionAgreesOnChangedFilesTests` and the classes in
+`SessionAgreesOnRuleBookTests.cs` do so for random changes and for the rule book. `SessionLeavesBaseAloneTests` compares everything the base
+holds before and after questions of each kind of ending. `ProofSessionTests` holds the attacks: names used again,
+universe names, built-ins that come with the question, half of an inductive family, questions at the same
+time, a base with an axiom.
 
 ## 6. The reference checker
 
@@ -2424,9 +2481,9 @@ a ceiling the caller asks for, or a memory policy that cannot change an answer. 
 | Size of a computed numeral | 128 MB | none | Declined | Lean's rule and Lean's default (`LEAN_NAT_MAX_SIZE`) |
 | Second argument of `Nat.pow` and `Nat.shiftLeft` | 2^32 - 1 | none | Declined | Lean's rule |
 | Bytes in one record | 2,147,483,590 | none | Exit 75, no verdict | Real: largest .NET byte array |
-| Live term nodes | 1,073,741,823 (2^30 − 1) | none | Declined (exit 2): while a declaration is checked, that declaration, and the arena is left intact; while the file is loaded, the file. Not exit 75, because no amount of memory lets the same run finish. The growth rule and both refusals are unit-tested on a small table; the bound itself has not been reached on a real file | Real: the intern table is one array addressed by a power-of-two mask, and 2^30 is the largest power of two that is a legal .NET array length; one slot must stay empty |
+| Live term nodes | 1,073,741,823 (2^30 − 1), in V5 715,653,120 | none | Declined (exit 2): while a declaration is checked, that declaration, and the arena is left intact; while the file is loaded, the file. Not exit 75, because no amount of memory lets the same run finish. The growth rule and both refusals are unit-tested on a small table; the bound itself has not been reached on a real file | Real: the intern table is one array addressed by a power-of-two mask, and 2^30 is the largest power of two that is a legal .NET array length; one slot must stay empty. In V5 the numbers end first: they go up in steps of three and stay below 2^31, because the bit above marks terms in several tables (`ExprArena.MostBlocks`, `TermNumberTests`) |
 | Live level nodes (base or fork) | 2^30 (`LevelArena.MaxLevelsPerSpace`) per side | none | Declined (`BudgetExceededException`), never an overflow or invalid verdict | Real: bit 30 is reserved for `LevelArena.ForkBit` so fork-owned levels stay disjoint from base levels, and `MaxLevelsPerSpace = ForkBit` |
-| Live value nodes / environments / spine entries per session | 2^29 (`ValueStore.DefaultMaxValues`, `MaxTableSlots / 2`) / `Array.MaxLength` | none | Declined (`BudgetExceededException`), leaving the arena and environment intact; never an overflow or invalid verdict | Real: .NET maximum array / power-of-two table length (`MaxTableSlots` = 2^30); tested directly with `ValueStoreMaxValuesForTesting` |
+| Live value nodes / environments / spine entries per session | 2^29, in V5 2^29 − 15 (`ValueStore.DefaultMaxValues`) / `EnvNodes.Most`, in V5 half of `Array.MaxLength` / `Array.MaxLength` | none | Declined (`BudgetExceededException`), leaving the arena and environment intact; never an overflow or invalid verdict | Real: .NET maximum array (in V5 the values lie in one array of words of eight bytes) / power-of-two table length (`MaxTableSlots` = 2^30); tested directly with `ValueStoreMaxValuesForTesting` |
 | Reduction, inference and universe level steps per declaration | none | `DIESIS_FUEL` | Declined | Caller's choice. Unset means none. Level steps are counted apart (the report's "universe level steps") and charged against the same ceiling. Each `ReduceClos` entry and each reduction rule (`LetE` block, `Lam` beta block, `Proj`, `Iota`, `Quot`, `Delta`), each `WhnfCoreUnfoldedChain` step, each `InferCore`/`Check*` entry, each `IsDefEqCore` entry, and each `InstantiateLevelsCore` node visit burns one step |
 | Substitution / value-evaluation node visits per declaration | none | `DIESIS_WORK` | Declined | Caller's choice. Unset means none. Enforced by both `Subst.Traverse` (classic kernel) and `ValueChecker.Eval` / `Infer` (value kernel) |
 | Steps or node visits for one named declaration | none | `DIESIS_TARGET_FUEL`, `DIESIS_TARGET_WORK` with `DIESIS_STOP` | Declined | Diagnostic |
@@ -2533,7 +2590,8 @@ the prefix's digest, the count of its decimal digits and the digits.
 Levels: `0x21` zero, `0x22` successor, `0x23` max, `0x24` imax, `0x25` a parameter with its name's
 digest. Terms: `0x01` bound variable and index, `0x02` sort, `0x03` constant, `0x04` application,
 `0x05` lambda, `0x06` forall, `0x07` let, `0x08` natural number literal (its bytes), `0x09` string
-literal (its UTF-8 bytes), `0x0A` projection. A constant or projection carries the referenced
+literal (its UTF-8 bytes), `0x0A` projection, `0x0C` byte array literal (encoded as the let it is
+read as). A constant or projection carries the referenced
 name's digest followed by a *reference*: `0` and the declaration fingerprint of the declaration
 that introduced the name; `1` for a member of the inductive declaration being hashed; `2` for a name
 not yet admitted. Binder names, binder annotations, `mdata` and the `nondep` flag of a let are not
@@ -2551,7 +2609,7 @@ definitions and theorems are not encoded; the kernel does not read them.
 
 The kernel types and expands literals at constants it finds by name, not by reference: `Nat` for a
 number; for a string also `String`, `Char`, `Char.ofNat`, `String.ofList`, `List.nil` and
-`List.cons`. So when the cone of a declaration contains a literal, D also covers those names as the
+`List.cons`, and from Lean 4.38 `ByteArray.mk`, `Array.mk` and `UInt8.ofNat`. So when the cone of a declaration contains a literal, D also covers those names as the
 environment holds them when the declaration is checked: their D, or that they are absent.
 
 The **statement fingerprint** S of a constant is the digest of a domain string, its universe
@@ -2702,7 +2760,7 @@ trusted as a full check of the same file.
 Earlier versions of this document described the following in the present tense. None exists: a
 cross-kernel conformance harness and protocol; a binary arena format and memory-mapped loading;
 selectable strategies that emulate other kernels; an explicit-stack `Whnf`
-and `IsDefEq`; property-based tests, mutation testing, fuzzing of the reader and a mechanised proof
+and `IsDefEq`; property-based tests, mutation testing and a mechanised proof
 of any component; per-commit benchmark tracking; an analyzer that enforces the API restrictions on
 Core; a NuGet package. The JIT-against-NativeAOT comparison (`scripts/aot-differential.ps1`) has been run on Linux
 over the Kernel Arena inputs (10 December 2026, commit `2e080d0`: 266 of 269 agree, 3 did not
@@ -2998,8 +3056,14 @@ start small in these rounds (`TypeChecker.ShortRounds`), and for the last round 
 checker with the room. With sessions of the default length it keeps one checker for all rounds:
 making a second one costs `Init` more than the small tables save.
 
-The tables of such workers ask for 2 MB pages (`LargePages.Advise`), as those of the loader do.
-They are read at random places, and half of the misses of the translation cache came from them.
+The tables of a checker of such a file ask for 2 MB pages (`LargePages.AdvisesTables`), as those of
+the loader do. They are read at random places, and half of the misses of the translation cache came
+from them; without large pages every 4 KB of them also takes a page fault of its own. Each table
+asks as it is made, before the next one is: the system gives a large page only where no small one
+is yet, and an array begins with a header that the runtime writes at once. Many of these tables are
+smaller than 2 MB and lie side by side, so each asks for the whole pages it begins and ends in.
+Checking a few small declarations (`TypeChecker.ShortChecks`) or a small file does not ask: it
+touches little of a table and would pay for clearing whole pages.
 
 Within a round, when `ForkRunTerms > 0`, a worker fork keeps its scratch
 terms and term memos across consecutive accepted declarations on the same fork, just as the
@@ -3188,10 +3252,15 @@ cannot be read. A checker that fails is never replaced by the other one.
 The compiler also reads `src/Diesis.Cli/Native/diesis.mibc`, which says how often
 each branch was taken and each call made in a training run
 (`scripts/arena-profile.sh`). It decides what is inlined and how the code is laid
-out, and has no part in what the program computes.
+out, and has no part in what the program computes. Counts of older code can cost more than
+they gain, so `diesis.mibc.source` keeps the hash of the source they were taken from, and
+`arena-native.sh` says so if that is not the source it is about to build. The hash of the
+profile stands in the compiler's response file. Without it a build in a used folder kept
+the program made with the old profile and did not say so.
 
 **The collector.** The driver runs the runtime's server collector, which has a heap and a
-collector thread for each processor the process may use, without background collection and
+collector thread for each processor the process may use but at most eight
+(`System.GC.HeapCount`), without background collection and
 without the collector's dynamic adaptation (`GarbageCollectionAdaptationMode` 0 in the
 driver's project file). Every collection stops all the threads of a round. The adaptation
 sizes the young generation from what survives in the small-object heap, and this program
@@ -3204,7 +3273,11 @@ half of the memory (`docs/performance.md`). Since 1.7.0 it is 64 MB
 (`System.GC.Gen0MaxBudget`), and the native build also starts with 64 MB. All of Mathlib now
 makes about 300 MB of small objects on eight threads, so no heap fills its budget. The budget is not a bound on what can be
 checked; reaching it starts a collection. The `Memory` line of the report says whether the
-collector adapts and what the budget is, as the runtime reports its own settings. On one
+collector adapts, what the budget is and how many heaps there are, as the runtime reports its
+own settings. Without the limit on the heaps a machine with 32 processors had 32 of them, whose
+threads spin while they wait for each other. When other programs used all processors, the one
+collection in the check of a file with four declarations on two threads took more than 30 seconds;
+with eight heaps the whole check took less than one. On one
 processor the runtime uses its workstation collector whatever the project file says, and
 neither setting changed a run there. No verdict depends on the collector. A run given a
 memory limit (`DIESIS_MEMORY_LIMIT_BYTES`) stops when the process reaches it, and the process
@@ -3777,3 +3850,231 @@ The native build gave the same counts for `Real.log`, `Array.map`, `Real.sqrt` a
 These four trials took 57 s together after the full check and 24 s of indexing, on the same busy
 host. With eight workers for the full check the peak was 12.7 GB. We take the reason to be that
 what the workers used is not given back before the trials.
+
+## 16. A project folder without an export
+
+`diesis` without a file name, in the folder of a built Lean project, answers whether the project's theorems hold.
+Nobody has to make an export. Diesis reads the compiled modules (`.olean`) itself, writes in memory the text that
+`leanexport` would write for the project's declarations and all they rest on, and hands that text to
+the reader and the kernel of section 5. There is still one way into the kernel.
+
+### 16.1 What a PASS says
+
+It says that the kernel accepted every theorem that the compiled modules of the project hold, with everything these rest on,
+that the axioms are among `propext`, `Quot.sound` and `Classical.choice` with Lean's own statements, and
+that the compiled modules belong to the source files as they are now. The kernel alone decides about the
+declarations. The rest of `src/Diesis.Cli/Project` can only keep an answer from being PASS, or add to it.
+
+A person takes a PASS for a statement about the source files, and the kernel sees compiled modules. These are the ways found in which the two can
+differ. Each one has a test in `ProjectCheckTests`.
+
+| What happened | Answer |
+|---|---|
+| A source file was edited after the build, also in a package beside the project | refused, with the file |
+| The build failed, or nothing imports a new file of the library | refused, with the file |
+| A module was built again and those that import it were not | refused, with the module |
+| A compiled file is not the one Lake wrote down, in the project or in a package | refused, with the file |
+| A compiled file has no record of Lake, or one of a form Diesis does not know | refused, with the file |
+| A module lacks the part with its proofs | refused, with the part |
+| One module name in two folders | refused, with both places |
+| One name with two meanings in two modules | refused when a theorem rests on it, else named |
+| Lean reported an error for a theorem, and something kept the build from failing | refused, with the theorem and its line |
+| `sorry`, in a proof or in a definition | refused, with the declaration that has it and the theorems that rest on it |
+| An axiom of the project or `native_decide` | refused in the same way |
+| An axiom with the name of one of Lean's three and another statement | refused |
+| No theorem at all | refused |
+| A declaration that was stored without Lean's kernel and is wrong | rejected by this kernel, with name, line and reason |
+| `unsafe`, `partial`, `implemented_by`, `extern`, `example`, source files outside of the libraries, compiled modules without a source | named beside the PASS |
+| Another version of Lean | declined, with the tool for it, or by name when there is none |
+
+What a PASS does not say:
+
+- Whether a statement means what its author meant.
+- Whether someone made the compiled modules and Lake's records by hand. Whoever can write these files can make them agree with each
+  other. The records tell a build that is out of date, and they are no protection against forgery. A build
+  on a machine of one's own is, as in the GitHub Action.
+- Whether a theorem that a macro states is there. The search for left-out theorems reads the text without understanding it.
+  It knows `theorem` and `lemma` with a name, outside of comments, strings and quotations. On the 59,340 theorems in the text of Lean's `Init`, `Std` and
+  `Lean` and of the 782 modules of Mathlib, Batteries and Aesop tried, it had two false alarms, both by the word `lemma` or `theorem` in other text.
+  Both are now left out or only named.
+
+### 16.2 How the project is found
+
+The project is the next folder upwards with a `lakefile`. Its `lean-toolchain` names the Lean, which is looked for
+where elan installs it. The packages come from `lake-manifest.json`. Neither Lake nor the lakefile is run. What only Lake
+can know, such as a computed folder, is taken from the variables that `lake env` sets, so `lake env diesis` is the way
+out where the search fails.
+
+Without an argument every compiled module of the project that has its source is asked about. An argument is a module, with all below it, or a `.lean` file.
+
+Lake's record beside each compiled module (`.trace`) has the hash of the source text, of each compiled file and of what was imported.
+`EditedModule` computes them again. The hash is Lake's, 64 bits of MurmurHash, which is made against accidents and not against people.
+
+### 16.3 The reader of compiled modules
+
+A compiled module is an image of Lean's memory: objects that point to each other by address. `src/Diesis.Load/Compiled` reads
+the forms of Lean 4.35 to 4.38 and refuses any other by its number. It takes nothing in the file for granted:
+
+- Every place, length and count is compared with the size of the file, or of the object it is in, before it is used.
+- An object must stand before the one that points to it, which is how Lean writes them. So no walk along pointers can go round, and none needs
+  a limit. Every walk keeps its own stack, so depth costs memory and no thread's stack.
+- Every object must have the shape its use demands.
+- Lean stores a hash in each name, universe level and term. All of them are computed again. So a changed byte
+  in a term is noticed, also in Lean's own library, for which there is no record of Lake.
+- A module's list of names and its declarations must agree, and an import must not lead back to the module.
+
+A project on Mathlib has thousands of compiled files, more than many systems let a program open. So 200 stay open at most, and another one is opened
+again when more of it is needed. It must then have the length and the time of its last change as before. What was compared with Lake's record is compared
+once more when it is read later. So a build that runs at the same time leads to a refusal and not to a mixture.
+
+What this leaves open, for Lean's own library alone: side information that the kernel derives itself or does not use
+(the list of declarations made together, reduction hints, stated numbers of fields), the kind and name of a bound variable, a pointer
+in a declaration's record that leads to another sound term, and up to Lean 4.36 the bits above the lowest 64 of a number, which Lean's hash leaves out.
+The kernel checks what comes out of such a change like anything else, so the change can put another valid proof or another well-typed value
+in the place of the original, and nothing ill-typed. In a project and its packages Lake's record covers these too.
+
+Lean's rules for what an import means are followed where they matter. Modules are loaded in Lean's order, and of two proofs of one theorem the
+last one loaded counts. Two declarations of one name that are not the same theorem are never chosen between.
+
+`CompiledExportTests` compares the text with that of `leanexport` byte for byte, for a fixture compiled by each of the five
+Lean versions. Outside the suite the same was done for every declaration with a plain name in `Std` with the `Init` it imports: the same bytes in all five versions, between 100,372 and 105,122 declarations and up to 598 MB of text.
+
+### 16.4 The answer
+
+One line when all is well, and a second one when something is new since the last PASS (16.5) or a theorem says nothing (16.6). Otherwise the finding comes first, with file and line, and the one thing to do next comes last. The text shows at most eight findings
+and eight notes of at most 400 characters. `--all` shows everything, `--json FILE` or `--json -` writes the same facts for a program
+(schema `diesis-project-v1`), and `--verbose` shows the kernel's own report.
+
+The [second kernel](second.md) reads the same text in memory, with the time it gets for a file (`--second`). PASS says whether two kernels or one
+checked the theorems. If the two do not agree, the answer is DECLINED and names the declaration. At a terminal a line tells the first
+kernel's verdict before the second one begins.
+
+| Exit | When |
+|---|---|
+| 0 | PASS |
+| 1 | REJECTED: the kernel does not accept a declaration |
+| 2 | DECLINED: no verdict, for example for another version of Lean |
+| 3 | REFUSED: not everything is proved, or the compiled modules are not what the source says |
+| 64 and above | As in section 5. 66 when the project is not built or Lean is not found |
+
+| Bound | Value | Override | What happens there | Basis |
+|---|---|---|---|---|
+| Findings and notes shown | 8 each | `--all` | The answer says how many more there are | For reading. No effect on the verdict |
+| Characters of one sentence | 400 | `--all` | It is cut, and shows that it was | For reading. No effect on the verdict |
+| Compiled files open at the same time | 200 | none | The one open for the longest time is closed until more of it is needed | macOS gives a program 256 to begin with. No effect on the answer |
+
+### 16.5 Since the last PASS
+
+A theorem can keep its name and mean something else, because its statement or a definition under it was changed. An agent that cannot prove a theorem may do this. After
+each PASS, `.lake/diesis/last-accepted.json` in the project keeps what every declaration of the source meant. The next answer says in one sentence what is
+new, what is gone, which theorems state something else, and which definition is behind it.
+
+The meaning of a theorem is the statement fingerprint of section 9.3, with one difference: a theorem under it counts by its statement and not by its proof. So
+a new proof is no other meaning. The definitions named are those that changed themselves and do not only use another one that did.
+
+The file is not evidence. Anyone who can write to the project can write it. It is read when the kernel is done, it can only add a sentence, and no
+verdict, exit status or check depends on it. A file that is missing or cannot be read counts as none. A run that is no PASS leaves it as it is. After a
+change of the Lean version only names are compared, because Lean's own library is then another one.
+
+### 16.6 Theorems that say nothing
+
+Two hypotheses that exclude each other make every statement provable. The theorem is true, the kernel accepts it, and it
+says nothing. `HypothesisCheck` looks for such theorems among those of the project.
+
+It takes the theorem's own proof apart. Where that proof gets to its conclusion through a contradiction, the same steps are put together
+again with `False` as the conclusion: the argument of `False.elim`, the two of `absurd`, a case distinction in which every
+case ends that way, or something derived under a binder without using it. What comes out is given to the kernel as
+a theorem `∀ hypotheses, False`. Only when the kernel accepts it is anything said. So a wrong step in the search costs a warning
+and never makes one.
+
+Left out are
+
+- theorems that conclude `False`, which are refutations. The kernel is asked whether the conclusion is `False` by definition
+- theorems whose conclusion is a variable of their own, as in `x ∈ [] → P`. They are there to be used with a contradiction
+- theorems that rest on `sorry` or on an axiom that is none of Lean's three. The contradiction could come from there
+
+Silence means nothing: a contradiction that the proof does not use is not found. The verdict stays PASS and the exit status 0, because
+the theorem holds. The first line says how many theorems say nothing.
+
+| Bound | Value | Override | What happens there | Basis |
+|---|---|---|---|---|
+| Kernel steps for each question | 1,000,000 | none | Nothing is said about the theorem | As for a question of `--compare` (section 12) |
+
+### 16.7 Tests and cost
+
+`CompiledExportTests` compares with `leanexport`, `CompiledDamageTests` changes compiled files, `ProjectCheckTests` has the table of 16.1,
+`LastAcceptedTests` and `HypothesisCheckTests` have 16.5 and 16.6, and `SourceScanTests` has the search in the text. They run on a small project
+(`tests/fixtures/project`) that each of the five Lean versions compiled, so they need no Lean.
+
+Outside the suite, 59,104 random changes of bytes, bits and pointers were made in that project's compiled modules, without Lake's record, in all five versions, and
+each result was given to the kernel for that version. None ended in a crash. The reader refused 41,886. 17,053 left the export as it was or changed only names of bound
+variables. The kernel rejected 108. It accepted 57: in 41 only side information was different, 14 lacked a constant, one had one more, and in one a theorem had another valid proof of the same
+statement. None had another statement or definition.
+
+A plain `--check-export` does the same work as before (the exact count of instructions for a sample from Mathlib went from 10,746.8 to 10,746.9 million, 0.001% more). With two processors the answer for a small project takes about two seconds of processor time and 130 MB
+of memory, and for one that imports two parts of Mathlib and rests on 4,933 declarations eight seconds and 570 MB. With 64 processors the second one took up to 30 seconds of processor time and 800 MB, because
+.NET then collects with 64 threads. Most of the memory is the files, of which the pages of 4 KB that are needed stay there.
+
+## 17. One tool for all Lean versions
+
+The rules of the kernel differ between Lean versions, so a kernel is compiled for one version (`docs/lean-versions.md`) and there are
+four. The tool `Diesis` holds them unchanged, each in a folder `kernels/VERSION`. `src/Diesis.Tool` finds out which Lean a command is about, loads
+that kernel's assemblies and calls its program in the same process. It has no part in the verdict.
+
+The version comes from the first line of the export, or in a project from the header of Lean's own `Init.olean`. The
+chosen kernel reads the same place again and declines what is not of its version, as it always did. So a wrong choice costs a verdict and
+cannot make one. When nothing says a version, or one that has no kernel, the kernel of 4.36.0 answers, and says why it gives no
+verdict.
+
+An export names its version itself. Whoever checks an export from somebody else may not want that the file chooses the rules. `--lean VERSION` sets the kernel,
+and an export of another version is then declined.
+
+Every kernel has assemblies of the same names, so each is loaded into an `AssemblyLoadContext` of its own, from its folder and from no
+other place. A missing file is an error and not a reason to look elsewhere. The kernel's digest, which manifests and reports carry, is that of the files in this folder.
+It is the same as in the tool `Diesis.Lean.VERSION`, because both are packed from one build. `scripts/pack-nuget.sh` compares them after installing both.
+The package has 4.0 MB, and the one for a single version 1.0 MB. Starting through the tool costs too little to see in the time of a small check.
+
+## 18. A server for agents
+
+`diesis mcp [FOLDER]` serves three tools over standard input and output, by the Model Context Protocol. `ToolServer` has the protocol: one JSON message a
+line, `initialize`, `ping`, `tools/list` and `tools/call`, and the notice that cancels a call. It is written with `System.Text.Json` and nothing else. `ProjectTools`
+has the tools.
+
+| Tool | What it does |
+|---|---|
+| `check` | Section 16, for the project or some modules of it |
+| `try` | Checks the theorems of one compiled file that is not part of the project |
+| `about` | Says what a constant states and rests on, and checks it. Below a theorem that is not proved, names the open proofs and axioms of the project it needs |
+
+Every answer is a short text whose first word is the verdict. PASS is said of theorems alone, and only if each one named rests on nothing but
+Lean's three axioms. A definition or an axiom gets the words NO THEOREM. What each theorem states is written out from the terms the kernel had. So an answer cannot be about
+something else than it shows.
+
+An agent waits for each answer, so the [second kernel](second.md) is asked only if a call of `check` has the argument `second`, a time as for `--second`. With it everything is read and checked anew, as by the command. Without it a PASS ends with a line
+that says so. For `try` and `about` it is not asked. Their answers say that one kernel checked the theorem.
+
+The server reads the folder it was started with, the packages of that project and its Lean. It refuses a path outside of the folder, starts no program and opens no connection.
+Lean has to compile a file first: `lake env lean -o Try.olean Try.lean`. If the source is newer than the compiled file, the answer is REFUSED.
+
+### 18.1 What is kept between two calls
+
+`ProjectSession` keeps one session (section 5.2) whose base is what the project uses of its packages and of Lean. The project's own modules change all the time, so their constants
+travel with each question and are checked with it. What comes from outside is left out of a question if the base has it from the same file. The file must be the one the base was read from: the same path, length and times,
+asked of the open file, and the same record of Lake's beside it. If one is another by now, the whole base is given up.
+
+The first question makes the base, from what this question needs. A later one can need more. Then the rest comes with the question and is checked there. Once more has been checked in this way than the base
+holds, a new base is made with everything asked for so far. So no size has to be guessed, and at most about twice the work is done that a complete base would have needed from the start.
+
+A rejection is never taken from the base alone. The base can hold a name from a module that the file in question does not import, and there the file may use the name for something of its own. So after a rejection the
+question is checked once more as a whole export without the base, and that verdict counts.
+
+`check` uses the same base, and what is kept can only help it to say PASS sooner. The project's own declarations are read from their files and checked at every call. So are the comparison of source and compiled file and
+Lake's records, those of the packages by the hash of each file, before anything of the base is used. If the project is not accepted on the base, or the base itself is not, or a package is not as its record says,
+or the project has more declarations of its own than the base, all of it is checked from nothing, and only that check says what is wrong.
+
+| What is kept | Known by | Given up when |
+|---|---|---|
+| The constants of packages and of Lean that were asked for, checked by the first kernel | of each compiled file they were read from: path, length, time of the last change and, where the system tells it (Linux does not), time of making. Of each module: the content of Lake's record, which has the hashes of its files | one of these is another one for a file that a call loads |
+
+Nothing else is kept from one call to the next: no verdict, no declaration of the project and no answer. Someone who changes a compiled file and sets its times back is not noticed by `try` and `about`, nor by `check` if there is no record of the file, as for Lean's own. A `check` with `second` or the
+command `diesis` starts from nothing and keeps nothing.

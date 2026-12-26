@@ -122,8 +122,40 @@ public sealed class NameTable
 #endif
     }
 
+    // In a branch, the table it lies over and how many names that one has. The entries of a
+    // branch are its own names alone: the one at place i has the number _from + i - 1, and what
+    // it extends is given by such a number too, of either table.
+    private readonly NameTable? _below;
+    private readonly int _from;
+    private bool _hasBranches;
+
+    private NameTable(NameTable below) : this()
+    {
+        _below = below;
+        _from = below.Count;
+    }
+
+    /// <summary>
+    /// A table that begins with the names of this one, under the same numbers, and goes on by
+    /// itself. From now on this one takes no new name, so any number of threads may read it, each
+    /// through a branch of its own.
+    /// </summary>
+    public NameTable Branch()
+    {
+        if (_below is not null)
+            throw new InvalidOperationException("A branch of a name table cannot be branched again.");
+        _hasBranches = true;
+        return new NameTable(this);
+    }
+
+    /// <summary>The number of the name that is entered at this place of the table itself.</summary>
+    private NameId Numbered(NameId place) => _below is null ? place : new NameId(_from + place.Value - 1);
+
+    private static NameId Known(NameId found)
+        => found.IsNone ? throw new InvalidOperationException("The table of names has branches and takes no new name.") : found;
+
 #if DIESIS_V5
-    public int Count => _entryCount;
+    public int Count => _below is null ? _entryCount : _from + _entryCount - 1;
 
     /// <summary>Pre-sizes internal arrays before bulk-loading an export of known size.</summary>
     internal void ExpectNames(int expected)
@@ -156,7 +188,7 @@ public sealed class NameTable
         }
     }
 #else
-    public int Count => _entries.Count;
+    public int Count => _below is null ? _entries.Count : _from + _entries.Count - 1;
 #endif
 
     /// <summary>Appends a string component: <c>prefix.s</c>.</summary>
@@ -164,10 +196,12 @@ public sealed class NameTable
     {
         ArgumentNullException.ThrowIfNull(s);
         CheckId(prefix);
+        if (_hasBranches) return Known(Find(prefix, s));
+        if (_below is not null && prefix.Value < _from && _below.Find(prefix, s) is { IsNone: false } there) return there;
 #if DIESIS_V5
-        return InternString(prefix, s);
+        return Numbered(InternString(prefix, s));
 #else
-        return Intern(new Key(prefix.Value, s, 0), new Entry(prefix, s, 0));
+        return Numbered(Intern(new Key(prefix.Value, s, 0), new Entry(prefix, s, 0)));
 #endif
     }
 
@@ -180,6 +214,7 @@ public sealed class NameTable
     internal NameId StrUtf8(NameId prefix, ReadOnlySpan<byte> utf8)
     {
         CheckId(prefix);
+        if (_below is not null || _hasBranches) return Str(prefix, Encoding.UTF8.GetString(utf8));
         return InternUtf8(prefix, utf8);
     }
 
@@ -273,10 +308,22 @@ public sealed class NameTable
         if (n <= long.MaxValue) return Num(prefix, (long)n);
         CheckId(prefix);
         string digits = n.ToString(CultureInfo.InvariantCulture);
+        if (_hasBranches) return Known(FindLargeNumber(prefix, digits));
+        if (_below is not null && prefix.Value < _from && _below.FindLargeNumber(prefix, digits) is { IsNone: false } there) return there;
 #if DIESIS_V5
-        return InternExtraString(prefix, digits, -4);
+        return Numbered(InternExtraString(prefix, digits, -4));
 #else
-        return Intern(new Key(prefix.Value, digits, 1), new Entry(prefix, digits, 1));
+        return Numbered(Intern(new Key(prefix.Value, digits, 1), new Entry(prefix, digits, 1)));
+#endif
+    }
+
+    // The name prefix.n for a number of 2^63 or more, given by its digits, as Find.
+    private NameId FindLargeNumber(NameId prefix, string digits)
+    {
+#if DIESIS_V5
+        return Find(prefix, CharHash(Seed(prefix), digits), -4, default, digits, 0);
+#else
+        return _intern.TryGetValue(new Key(prefix.Value, digits, 1), out NameId id) ? id : NameId.None;
 #endif
     }
 
@@ -288,7 +335,8 @@ public sealed class NameTable
     public bool TryGetLargeNumber(NameId id, out string digits)
     {
         CheckId(id);
-        Entry e = _entries[id.Value];
+        if (_below is not null && id.Value < _from) return _below.TryGetLargeNumber(id, out digits);
+        Entry e = _entries[_below is null ? id.Value : id.Value - _from + 1];
 #if DIESIS_V5
         bool large = e.StrLen == -4;
         digits = large ? _extraStrings![(int)e.Data] : "";
@@ -303,12 +351,70 @@ public sealed class NameTable
     public NameId Num(NameId prefix, long n)
     {
         CheckId(prefix);
+        if (_hasBranches) return Known(Find(prefix, n));
+        if (_below is not null && prefix.Value < _from && _below.Find(prefix, n) is { IsNone: false } there) return there;
 #if DIESIS_V5
-        return InternNum(prefix, n);
+        return Numbered(InternNum(prefix, n));
 #else
-        return Intern(new Key(prefix.Value, null, n), new Entry(prefix, null, n));
+        return Numbered(Intern(new Key(prefix.Value, null, n), new Entry(prefix, null, n)));
 #endif
     }
+
+    /// <summary>The name <c>prefix.s</c>, or <see cref="NameId.None"/> when it is not in this table. Enters nothing.</summary>
+    /// <remarks>Of a table that is no branch.</remarks>
+    internal NameId Find(NameId prefix, string s)
+    {
+#if DIESIS_V5
+        byte[] utf8;
+        try
+        {
+            utf8 = Strict.GetBytes(s);
+        }
+        catch (EncoderFallbackException)
+        {
+            return Find(prefix, CharHash(Seed(prefix), s), -3, default, s, 0);
+        }
+        return utf8.Length > SlabSize
+            ? Find(prefix, ByteHash(Seed(prefix), utf8), -2, default, s, 0)
+            : Find(prefix, ByteHash(Seed(prefix), utf8), utf8.Length, utf8, null, 0);
+#else
+        return _intern.TryGetValue(new Key(prefix.Value, s, 0), out NameId id) ? id : NameId.None;
+#endif
+    }
+
+    /// <summary>The name <c>prefix.n</c>, or <see cref="NameId.None"/> when it is not in this table. Enters nothing.</summary>
+    /// <remarks>Of a table that is no branch.</remarks>
+    internal NameId Find(NameId prefix, long n)
+    {
+#if DIESIS_V5
+        return Find(prefix, BitOperations.Crc32C(Seed(prefix), unchecked((ulong)n)), -1, default, null, n);
+#else
+        return _intern.TryGetValue(new Key(prefix.Value, null, n), out NameId id) ? id : NameId.None;
+#endif
+    }
+
+#if DIESIS_V5
+    // A string that is no valid UTF-16 has no UTF-8 text, and is kept as it is.
+    private static readonly UTF8Encoding Strict = new(false, throwOnInvalidBytes: true);
+
+    private static uint Seed(NameId prefix) => unchecked((uint)prefix.Value * 0x9E3779B1u);
+
+    // The hash and the kind (Entry.StrLen) as the function that enters such a name has them.
+    private NameId Find(NameId prefix, uint hash, int kind, ReadOnlySpan<byte> utf8, string? text, long number)
+    {
+        for (int bucket = Bucket(hash, _slotMask, _slots.Length); _slots[bucket] is > 0 and var id;)
+        {
+            ref readonly Entry e = ref _entries[id];
+            if (e.Hash == hash && e.StrLen == kind && e.Prefix == prefix
+                && (kind == -1 ? e.Data == number
+                    : kind < 0 ? string.Equals(_extraStrings![(int)e.Data], text, StringComparison.Ordinal)
+                    : SlabSpan(e.Data, kind).SequenceEqual(utf8)))
+                return new NameId(id);
+            if (++bucket == _slots.Length) bucket = 0;
+        }
+        return NameId.None;
+    }
+#endif
 
     /// <summary>Builds a dotted name from string components, rooted at anonymous.</summary>
     public NameId FromParts(params string[] parts)
@@ -711,7 +817,8 @@ public sealed class NameTable
     public bool TryDecompose(NameId id, out NameId prefix, out string? str, out long num)
     {
         CheckId(id);
-        Entry e = _entries[id.Value];
+        if (_below is not null && id.Value < _from) return _below.TryDecompose(id, out prefix, out str, out num);
+        Entry e = _entries[_below is null ? id.Value : id.Value - _from + 1];
         prefix = e.Prefix;
 #if DIESIS_V5
         if (e.StrLen >= 0)
@@ -739,8 +846,21 @@ public sealed class NameTable
 
 #if DIESIS_V5
     /// <summary>The name this one extends. It was entered before it. The root's is the root.</summary>
-    public NameId PrefixOf(NameId id) => _entries[id.Value].Prefix;
+    public NameId PrefixOf(NameId id)
+        => _below is null ? _entries[id.Value].Prefix
+            : id.Value < _from ? _below.PrefixOf(id) : _entries[id.Value - _from + 1].Prefix;
 #endif
+
+    private string FormatOfBranch(NameId id)
+    {
+        var parts = new Stack<string>();
+        while (TryDecompose(id, out NameId prefix, out string? str, out long num))
+        {
+            parts.Push(str ?? (TryGetLargeNumber(id, out string digits) ? digits : num.ToString(CultureInfo.InvariantCulture)));
+            id = prefix;
+        }
+        return string.Join('.', parts);
+    }
 
     /// <summary>Renders the dotted form. For diagnostics only — never for identity.</summary>
     public string Format(NameId id)
@@ -748,6 +868,7 @@ public sealed class NameTable
         CheckId(id);
         if (id.IsAnonymous)
             return "[anonymous]";
+        if (_below is not null) return FormatOfBranch(id);
 
 #if DIESIS_V5
         // Measure, then write each component once into a string of exactly that length,
@@ -831,7 +952,14 @@ public sealed class NameTable
     private void CheckId(NameId id)
     {
         if ((uint)id.Value >= (uint)_entryCount)
-            ThrowInvalidNameId(id.Value);
+            CheckIdOfBranch(id.Value);
+    }
+
+    // The names of a branch have numbers past its own count.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void CheckIdOfBranch(int value)
+    {
+        if ((uint)value >= (uint)Count) ThrowInvalidNameId(value);
     }
 
     [DoesNotReturn]
@@ -840,7 +968,7 @@ public sealed class NameTable
 #else
     private void CheckId(NameId id)
     {
-        if ((uint)id.Value >= (uint)_entries.Count)
+        if ((uint)id.Value >= (uint)Count)
             throw new ArgumentOutOfRangeException(nameof(id), id.Value, "NameId is not in this table.");
     }
 #endif

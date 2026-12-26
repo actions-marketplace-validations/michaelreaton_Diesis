@@ -32,7 +32,7 @@ public sealed class Round33Slot244Tests
         internal LevelArena Levels { get; }
         internal TypeChecker Tc { get; }
         internal ValueChecker Checker { get; }
-        internal ValueStore Store => (ValueStore)typeof(ValueChecker).GetField("_store", Hidden)!.GetValue(Checker)!;
+        internal ValueStore Store => Checker;
         internal ExprId T { get; }
         internal ExprId Type { get; }
         internal NameId U { get; }

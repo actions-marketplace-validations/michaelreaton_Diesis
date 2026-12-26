@@ -8,6 +8,7 @@ using System.Linq;
 using System.Reflection;
 using System.Threading;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -335,12 +336,14 @@ public sealed class Round34SharedCodeTests
         const int Terms = 60_000;
         var world = new World(50, Terms);
         ValueChecker first = world.Checker(), second = world.Checker();
+        // The same terms with a store of their own, to choose by.
+        ValueChecker apart = new World(50, Terms).Checker();
         Compile(first, world.Roots[0]);
         object store = Store(first)!;
         int shift = (int)Get(Part(store, "Plans"), "_shift");
         uint Place(ExprId e) => (e.Value * 0x9E3779B1u) >> shift;
         ExprId[] crowd = world.Roots.Where(r => r.Value < (uint)world.A.LoadedNodes.Length)
-            .GroupBy(Place).MaxBy(g => g.Count())!.Distinct().ToArray();
+            .Distinct().GroupBy(Place).Where(g => g.Count() > 6).MaxBy(g => g.Select(e => Text(apart, Compile(apart, e))).Distinct().Count())!.ToArray();
         Assert.True(crowd.Length > 6);
         var texts = crowd.Select(e => Text(first, Compile(first, e))).ToArray();
         Assert.True(texts.Distinct().Count() > 3);

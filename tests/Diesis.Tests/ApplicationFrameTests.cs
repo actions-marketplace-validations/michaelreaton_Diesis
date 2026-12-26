@@ -7,6 +7,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -53,7 +54,7 @@ public sealed class ApplicationFrameTests
         public void EndLoad(params ExprId[] roots)
         {
             if (!_loaded) return;
-            while (Arena.Count % 256 != 0) Arena.BVar(0);
+            while (!Arena.FillsBlocks()) Arena.BVar(0);
             Arena.EndBulkLoad();
             Assert.True(Arena.CompactLoadedBlocks());
             Assert.All(roots, r => Assert.True(r.Value < (uint)Arena.LoadedNodes.Length));
@@ -63,8 +64,8 @@ public sealed class ApplicationFrameTests
             => Tc.AddDeclaration(ConstantKind.Axiom, N(name), Array.ConvertAll(parameters, N), type, null);
 
         private const BindingFlags Hidden = BindingFlags.Instance | BindingFlags.NonPublic;
-        public void Set(string field, object? value) => typeof(ValueChecker).GetField(field, Hidden)!.SetValue(Checker, value);
-        public object? Get(string field) => typeof(ValueChecker).GetField(field, Hidden)!.GetValue(Checker);
+        public void Set(string field, object? value) => new CheckerMember(field).SetValue(Checker, value);
+        public object? Get(string field) => new CheckerMember(field).GetValue(Checker);
         public int Place(string name) => Env.Find(N(name))!.Order;
 
         public object? Call(string method, Type[] types, params object?[] arguments)

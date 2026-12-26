@@ -32,6 +32,11 @@ public static class Program
     public static int Main(string[] args)
     {
         ArgumentNullException.ThrowIfNull(args);
+        if (KernelStart.Fault() is { } fault)
+        {
+            Console.Error.WriteLine($"diesis: internal error: {fault}");
+            return CheckExport.ExitInternalError;
+        }
 
         if (args.Length >= 1 && args[0] == "--compare")
             return Compare.CompareCommand.Run(args.AsSpan(1), RunGuarded);
@@ -41,6 +46,10 @@ public static class Program
             return Seal.SealCommand.Run(args.AsSpan(1), RunGuarded);
         if (args.Length >= 1 && args[0] == "--changed")
             return Changed.ChangedCommand.Run(args.AsSpan(1), RunGuarded);
+        if (Server.ServerCommand.Takes(args))
+            return Server.ServerCommand.Run(args.AsSpan(1));
+        if (Project.ProjectCommand.Takes(args))
+            return Project.ProjectCommand.Run(args, RunGuarded, PrintUsage);
 
         // How many threads check: `--jobs N` after the file, or DIESIS_JOBS; one unless asked.
         // The option is taken out here, so that what remains is read as it always was.
@@ -76,9 +85,23 @@ public static class Program
                 jobs = parsed;
             }
 
+            CheckHost? host = null;
+            int second = Array.IndexOf(args, "--second", 2);
+            if (second >= 0)
+            {
+                if (second + 1 >= args.Length || SecondOpinion.ParseLimit(args[second + 1]) is not { } limit)
+                {
+                    Console.Error.WriteLine("usage: --second takes off, all, or a number of seconds such as 10s");
+                    return CheckExport.ExitUsage;
+                }
+
+                host = new CheckHost(limit);
+                args = [.. args[..second], .. args[(second + 2)..]];
+            }
+
             if (arena && args.Length != 2)
             {
-                Console.Error.WriteLine("usage: --arena-export <file> [--jobs N|auto]");
+                Console.Error.WriteLine("usage: --arena-export <file> [--jobs N|auto] [--second off|N|all]");
                 return CheckExport.ExitUsage;
             }
 
@@ -101,7 +124,7 @@ public static class Program
             {
                 // Compute the identity before memory pressure can prevent hashing the build.
                 if (gate?.JsonPath is not null) _ = KernelIdentity.Value;
-                return CheckExport.RunCli(args[1], gate, jobs, memoryLimit, arena);
+                return CheckExport.RunCli(args[1], gate, jobs, memoryLimit, arena, host);
             });
             if (gate?.JsonPath is not null && !gate.ReportWritten)
                 Gate.WriteBareReport(gate, exit, $"the run ended with exit status {exit} before the gate judged it; the output says why");
@@ -113,18 +136,28 @@ public static class Program
                 ? ShowConstant.Run(args[1], args[2..], budget)
                 : ResourceGuard.ResourceLimitExitCode);
 
-        Console.Error.WriteLine("usage: diesis --check-export <export.ndjson> [--jobs N|auto]");
+        Console.Error.WriteLine(Project.ProjectCommand.Usage);
+        PrintUsage();
+        return CheckExport.ExitUsage;
+    }
+
+    private static void PrintUsage()
+    {
+        Console.Error.WriteLine("usage: diesis --check-export <export.ndjson> [--jobs N|auto] [--second off|N|all]");
         Console.Error.WriteLine(GateOptions.Usage);
         Console.Error.WriteLine(Compare.CompareOptions.Usage);
         Console.Error.WriteLine(Why.WhyOptions.Usage);
         Console.Error.WriteLine(Seal.SealCommand.Usage);
         Console.Error.WriteLine(Changed.ChangedOptions.Usage);
         Console.Error.WriteLine("       diesis --show <export.ndjson> <Name>...");
-        return CheckExport.ExitUsage;
+        Console.Error.WriteLine(Server.ServerCommand.Usage);
     }
 
-    private static int RunGuarded(string path, Func<int> body)
+    /// <summary>Runs a command and turns whatever it throws into a message and an exit status that is no verdict.</summary>
+    /// <param name="path">The file the command is about, for the message that it cannot be read.</param>
+    public static int RunGuarded(string path, Func<int> body)
     {
+        ArgumentNullException.ThrowIfNull(body);
         try
         {
             return body();

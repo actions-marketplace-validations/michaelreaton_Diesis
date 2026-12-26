@@ -183,7 +183,7 @@ internal sealed class RewriteProver
                 case ExprKind.App: copy = _to.App(a, b); break;
                 case ExprKind.Lam: copy = _to.Lam(NameId.Anonymous, a, b); break;
                 case ExprKind.ForallE: copy = _to.Forall(NameId.Anonymous, a, b); break;
-                case ExprKind.LetE: copy = _to.Let(NameId.Anonymous, a, b, c); break;
+                case ExprKind.LetE: copy = _from.IsByteArrayLit(e) ? _to.ByteArrayLit(a, b) : _to.Let(NameId.Anonymous, a, b, c); break;
                 case ExprKind.Proj:
                 {
                     if (NewName(_from.ProjStruct(e)) is not { } name) return null;

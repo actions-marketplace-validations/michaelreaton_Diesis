@@ -5,6 +5,7 @@
 using System;
 using System.Runtime.CompilerServices;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -97,7 +98,7 @@ public sealed class UnreadTypesTests
         internal void PadToPlaceOf(ExprId e)
         {
             ValueStore store = _checker.StoreForTesting;
-            for (ulong i = 1_000_000; !Unsafe.AreSame(in store.CheckedExprSlotAt(e), in store.CheckedExprSlotAt(new ExprId((uint)_arena.Count))); i++)
+            for (ulong i = 1_000_000; !Unsafe.AreSame(in store.CheckedExprSlotAt(e), in store.CheckedExprSlotAt(Nth((uint)_arena.Count))); i++)
                 _arena.NatLit(i);
         }
 

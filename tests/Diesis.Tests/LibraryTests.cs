@@ -354,7 +354,8 @@ public sealed class LibraryTests : IDisposable
         Assembly library = typeof(ProofChecker).Assembly;
         Type[] types = [.. library.GetExportedTypes().OrderBy(t => t.Name, StringComparer.Ordinal)];
         Assert.Equal(
-            ["AxiomInfo", "CheckOptions", "CheckResult", "CheckVerdict", "CheckerFaultException", "DeclarationInfo", "DeclarationKind", "ProofChecker"],
+            ["AxiomInfo", "CheckOptions", "CheckResult", "CheckVerdict", "CheckerFaultException", "DeclarationInfo",
+                "DeclarationKind", "ProofChecker", "ProofSession", "Question", "QuestionOptions", "Term", "TermBinder", "Universe"],
             types.Select(t => t.Name));
 
         IEnumerable<Type> Parts(Type t) => t.IsGenericType ? t.GetGenericArguments().SelectMany(Parts).Append(t) : [t];

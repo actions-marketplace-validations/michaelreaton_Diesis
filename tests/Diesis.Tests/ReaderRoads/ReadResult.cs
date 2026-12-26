@@ -8,6 +8,7 @@ using System.IO;
 using System.Reflection;
 using System.Text;
 using Diesis.Load;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests.ReaderRoads;
 
@@ -106,7 +107,7 @@ internal sealed class ReadResult
         if (a.Count != b.Count) return $"{a.Count} terms, not {b.Count}";
         for (uint i = 0; i < (uint)a.Count; i++)
         {
-            var term = new ExprId(i);
+            var term = Nth(i);
             ExprKind kind = a.Kind(term);
             if (kind != b.Kind(term)) return $"term {i}: {kind}, not {b.Kind(term)}";
             if (a.Flags(term) != b.Flags(term)) return $"term {i}, {kind}: flags {a.Flags(term)}, not {b.Flags(term)}";
@@ -141,7 +142,7 @@ internal sealed class ReadResult
     {
         for (uint i = 0; i < (uint)a.Count; i++)
         {
-            var term = new ExprId(i);
+            var term = Nth(i);
             if (a.Kind(term) != ExprKind.App) continue;
             ExprId head = a.AppFn(term);
             while (a.Kind(head) == ExprKind.App) head = a.AppFn(head);
@@ -153,13 +154,13 @@ internal sealed class ReadResult
         if (covered == 0) return null;
         var seen = new HashSet<int>();
         int met = 0;
-        for (uint i = 0; i < covered; i++)
+        for (uint i = 0; i < Place(covered); i++)
         {
-            var term = new ExprId(i);
+            var term = Nth(i);
             ExprKind kind = a.Kind(term);
-            if (kind == ExprKind.Proj && (met >= projections.Length || projections[met++] != i)) return $"projection {i}";
+            if (kind == ExprKind.Proj && (met >= projections.Length || projections[met++] != term.Value)) return $"projection {i}";
             if (kind != ExprKind.Const || a.ConstName(term).Value is var name && !seen.Add(name)) continue;
-            if (name >= first.Length || first[name] != i + 1) return $"the first constant with the name {name} is {i}";
+            if (name >= first.Length || first[name] != term.Value + 1) return $"the first constant with the name {name} is {i}";
         }
 
         int noted = 0;

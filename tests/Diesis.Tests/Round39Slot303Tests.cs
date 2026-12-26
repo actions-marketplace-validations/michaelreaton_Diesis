@@ -10,6 +10,7 @@ using System.Text;
 using Diesis.Cli;
 using Diesis.Load;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -216,17 +217,17 @@ public sealed class Round39Slot303Tests
             int count = t.Count;
             for (int i = 0; i < count; i++)
             {
-                var e = new ExprId((uint)i);
+                var e = Nth(i);
                 string line = t.Kind(e) switch
                 {
                     ExprKind.BVar => $$$"""{"bvar":{{{t.BVarIndex(e)}}},"ie":{{{i}}}}""",
                     ExprKind.Sort => $$$"""{"ie":{{{i}}},"sort":{{{Level(t.SortLevel(e))}}}}""",
                     ExprKind.Const => $$$"""{"const":{"name":{{{Name(t.ConstName(e))}}},"us":[{{{string.Join(',', t.ConstLevels(e).ToArray().Select(Level))}}}]},"ie":{{{i}}}}""",
-                    ExprKind.App => $$$"""{"app":{"arg":{{{t.AppArg(e).Value}}},"fn":{{{t.AppFn(e).Value}}}},"ie":{{{i}}}}""",
-                    ExprKind.Lam => $$$"""{"ie":{{{i}}},"lam":{"binderInfo":"default","body":{{{t.BindingBody(e).Value}}},"name":{{{Name(t.BinderName(e))}}},"type":{{{t.BindingDomain(e).Value}}}}}""",
-                    ExprKind.ForallE => $$$"""{"forallE":{"binderInfo":"default","body":{{{t.BindingBody(e).Value}}},"name":{{{Name(t.BinderName(e))}}},"type":{{{t.BindingDomain(e).Value}}}},"ie":{{{i}}}}""",
-                    ExprKind.LetE => $$$"""{"ie":{{{i}}},"letE":{"body":{{{t.LetBody(e).Value}}},"name":{{{Name(w.N("x"))}}},"nondep":false,"type":{{{t.LetType(e).Value}}},"value":{{{t.LetValue(e).Value}}}}}""",
-                    ExprKind.Proj => $$$"""{"ie":{{{i}}},"proj":{"idx":{{{t.ProjIndex(e)}}},"struct":{{{t.ProjExpr(e).Value}}},"typeName":{{{Name(t.ProjStruct(e))}}}}}""",
+                    ExprKind.App => $$$"""{"app":{"arg":{{{ExprArena.IndexOf(t.AppArg(e))}}},"fn":{{{ExprArena.IndexOf(t.AppFn(e))}}}},"ie":{{{i}}}}""",
+                    ExprKind.Lam => $$$"""{"ie":{{{i}}},"lam":{"binderInfo":"default","body":{{{ExprArena.IndexOf(t.BindingBody(e))}}},"name":{{{Name(t.BinderName(e))}}},"type":{{{ExprArena.IndexOf(t.BindingDomain(e))}}}}}""",
+                    ExprKind.ForallE => $$$"""{"forallE":{"binderInfo":"default","body":{{{ExprArena.IndexOf(t.BindingBody(e))}}},"name":{{{Name(t.BinderName(e))}}},"type":{{{ExprArena.IndexOf(t.BindingDomain(e))}}}},"ie":{{{i}}}}""",
+                    ExprKind.LetE => $$$"""{"ie":{{{i}}},"letE":{"body":{{{ExprArena.IndexOf(t.LetBody(e))}}},"name":{{{Name(w.N("x"))}}},"nondep":false,"type":{{{ExprArena.IndexOf(t.LetType(e))}}},"value":{{{ExprArena.IndexOf(t.LetValue(e))}}}}}""",
+                    ExprKind.Proj => $$$"""{"ie":{{{i}}},"proj":{"idx":{{{t.ProjIndex(e)}}},"struct":{{{ExprArena.IndexOf(t.ProjExpr(e))}}},"typeName":{{{Name(t.ProjStruct(e))}}}}}""",
                     _ => throw new InvalidOperationException(t.Kind(e).ToString()),
                 };
                 text.Append(line).Append('\n');
@@ -235,7 +236,7 @@ public sealed class Round39Slot303Tests
             for (int i = 0; i < more; i++) text.Append("{\"bvar\":0,\"ie\":").Append(count + i).Append("}\n");
             ExportFile file = new ExportReader(new ExportReaderOptions { InternLoadedNodes = false, DecodeAhead = false })
                 .Read(new MemoryStream(Encoding.UTF8.GetBytes(text.ToString())));
-            Assert.Equal(ExprKind.BVar, file.Exprs.Kind(new ExprId((uint)count)));
+            Assert.Equal(ExprKind.BVar, file.Exprs.Kind(Nth(count)));
             bool numbered = more >= 1 << 19;
 #if DIESIS_V5
             Assert.Equal(numbered && ShapeNumbers.IsSupported, file.Exprs.LoadedShapes.Length != 0);
@@ -730,16 +731,16 @@ public sealed class Round39Slot303Tests
         Execute(w, runs);
     }
 
-    // Two terms whose numbers are 2^16 apart, so that they fall into one slot.
+    // Two terms whose numbers are a multiple of 2^16 apart, so that they fall into one slot.
     [Fact]
     public void Terms_that_share_a_slot_stay_apart()
     {
         var w = new World();
         ExprId good = w.Padded(w.App(w.C("on"), w.V(0)), 1, 1);
         ExprId wrong = w.App(w.C("last"), w.Padded(w.App(w.C("on"), w.V(0)), 1, 1));
-        for (int i = 1000; w.V(i).Value + 1 < good.Value + (1 << 16);) i++;
+        for (int i = 1000; w.V(i).Value + TermNodes.Step < good.Value + (TermNodes.Step << 16);) i++;
         ExprId bad = w.A.App(wrong, w.V(1));
-        Assert.Equal(good.Value + (1 << 16), bad.Value);
+        Assert.Equal(good.Value + (TermNodes.Step << 16), bad.Value);
         var steps = new List<Step>();
         for (int round = 0; round < 2; round++)
         {
@@ -841,8 +842,9 @@ public sealed class Round39Slot303Tests
                 return Judged() - before;
             })];
             // All parts were met under other variables twice, so without the reuse each of the five or
-            // more applications of the chain would get a judgment of its own.
-            Assert.True(judged[1] > judged[0] && judged[1] <= judged[0] + 2,
+            // more applications of the chain would get a judgment of its own. With the rules up to 4.37
+            // the type written at a binder is kept, which takes one judgment more.
+            Assert.True(judged[1] > judged[0] && judged[1] <= judged[0] + (LeanProfile.Renovated ? 2 : 3),
                 $"{terms.What} {what}: {judged[0]} judgments for the scope, {judged[1]} with the body after the other scopes");
         }
     }

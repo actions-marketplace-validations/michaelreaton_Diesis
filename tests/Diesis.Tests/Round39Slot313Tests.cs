@@ -7,6 +7,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Diesis.Cli;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -41,7 +42,7 @@ public sealed class Round39Slot313Tests
             uint previous = 0;
             foreach (ConstantInfo c in File)
             {
-                uint end = Math.Max(previous, c.Type.Value);
+                uint end = Math.Max(previous, Place(c.Type.Value));
                 weights[c.Order] = end - previous;
                 previous = end;
             }

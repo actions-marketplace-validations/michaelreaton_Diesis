@@ -31,7 +31,9 @@ public sealed class JoinedQuestionsTests
         bool ordinary = Read<bool>(checker, "_checkDeclaredLevels") && Read<int>(checker, "_scratchDepth") == 0;
         Assert.Equal(ordinary ? generation : 0u, Read<uint>(checker, "_linkGeneration"));
         Assert.Equal(ordinary ? TypeChecker.NoLimit : -1, Read<long>(checker, "_stageLimit"));
-        bool plain = Read<byte[]?>(checker, "_checkState") is null;
+        Assert.Equal(Read<int>(checker, "_scratchDepth") == 0 ? generation : 0u, Read<uint>(checker, "_mainGeneration"));
+        // Where levels need not be declared, their number is still to be counted.
+        bool plain = Read<byte[]?>(checker, "_checkState") is null && Read<bool>(checker, "_checkDeclaredLevels");
         Assert.Equal(plain ? Read<int>(checker, "_visibleBelow") : int.MinValue, Read<int>(checker, "_plainBelow"));
     }
 

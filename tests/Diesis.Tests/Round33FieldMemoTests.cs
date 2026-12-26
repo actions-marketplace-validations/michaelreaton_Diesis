@@ -76,7 +76,7 @@ public sealed class Round33FieldMemoTests
     {
         internal World W { get; }
         internal ValueChecker Checker { get; }
-        internal ValueStore Store => (ValueStore)Get("_store")!;
+        internal ValueStore Store => Checker;
         internal Array Table { get; }
 
         internal Bench(int atoms = 4)
@@ -87,8 +87,8 @@ public sealed class Round33FieldMemoTests
             Table = (Array)Get("_fieldReads")!;
         }
 
-        internal object? Get(string name) => typeof(ValueChecker).GetField(name, Hidden)!.GetValue(Checker);
-        internal void Set(string name, object value) => typeof(ValueChecker).GetField(name, Hidden)!.SetValue(Checker, value);
+        internal object? Get(string name) => new CheckerMember(name).GetValue(Checker);
+        internal void Set(string name, object value) => new CheckerMember(name).SetValue(Checker, value);
         internal object? Call(string name, params object?[] args)
             => typeof(ValueChecker).GetMethod(name, Hidden)!.Invoke(Checker, args);
         internal uint Eval(ExprId e) => (uint)Call("Eval", e, ValueStore.EmptyEnv, ValueStore.EmptySub)!;
@@ -119,7 +119,7 @@ public sealed class Round33FieldMemoTests
     }
 
     [Fact]
-    public void Two_fields_are_read_on_their_own_and_a_third_builds_the_record()
+    public void Fields_are_read_on_their_own_seven_times_more_and_then_the_record_is_built()
     {
         var b = new Bench();
         uint r = b.Eval(b.W.Pair(0, 1)), x = b.Eval(b.W.F(0)), y = b.Eval(b.W.F(1));
@@ -130,6 +130,13 @@ public sealed class Round33FieldMemoTests
         Assert.False(b.Built(r));
         uint proof = b.Eval(b.W.App(b.W.C("p"), b.W.F(0)));
         Assert.Equal(proof, b.Read(r, "R", 2));
+        // Two more reads after the first took their own steps. What the table forgets is stepped through again, up to seven times.
+        for (int again = 3; again <= 8; again++)
+        {
+            Assert.False(b.Built(r));
+            Array.Clear(b.Table);
+            Assert.Equal(x, b.Read(r, "R", 0));
+        }
         Assert.True(b.Built(r));
         Assert.Equal([x, y, proof], new[] { b.Read(r, "R", 0)!.Value, b.Read(r, "R", 1)!.Value, b.Read(r, "R", 2)!.Value });
         Assert.Null(b.Read(r, "R", 3));
@@ -185,9 +192,9 @@ public sealed class Round33FieldMemoTests
             Assert.False(CheapRead(b, direct, "pair", 0, out _));
             b.Table.SetValue(saved, b.Place(direct, 0));
         }
-        b.Set("_scratchDepth", 1);
+        CheckerWays.EnterScratch(b.Checker, 1);
         Assert.False(CheapRead(b, direct, "pair", 0, out _));
-        b.Set("_scratchDepth", 0);
+        CheckerWays.EnterScratch(b.Checker, -1);
         Assert.True(CheapRead(b, direct, "pair", 0, out _));
     }
 
@@ -215,10 +222,10 @@ public sealed class Round33FieldMemoTests
         uint r = b.Eval(b.W.Pair(0, 1)), s = b.Eval(b.W.Pair(2, 3)), x = b.Eval(b.W.F(0)), wrong = b.Eval(b.W.F(2));
         Assert.Equal(x, b.Read(r, "R", 0));
         b.Change(r, 0, "Value", wrong);
-        b.Set("_scratchDepth", 1);
+        CheckerWays.EnterScratch(b.Checker, 1);
         Assert.Equal(x, b.Read(r, "R", 0));
         Assert.Equal(wrong, b.Read(s, "R", 0));
-        b.Set("_scratchDepth", 0);
+        CheckerWays.EnterScratch(b.Checker, -1);
         Assert.False(b.Holds(s, 0));
     }
 
@@ -261,7 +268,7 @@ public sealed class Round33FieldMemoTests
                 Assert.False(b.Holds(other, 0));
                 // Each read loses the other's entry. That is bounded: once one record is built its
                 // reads leave the place alone, and the other is either built too or keeps its entry.
-                for (int k = 0; k < 4; k++)
+                for (int k = 0; k < 8; k++)
                 {
                     Assert.Equal(first, b.Read(other, "R", 0));
                     Assert.Equal(second, b.Read(target, "R", 0));

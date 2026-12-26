@@ -7,6 +7,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -21,8 +22,8 @@ public sealed class FunctionArgumentTests
     private delegate uint Evaluate(ExprId expr, uint env, uint sub);
     private delegate uint EvaluateOver(ExprId expr, ReadOnlySpan<uint> registers, uint sub, uint epoch);
 
-    private static FieldInfo Field(string name)
-        => typeof(ValueChecker).GetField(name, Hidden) ?? throw new MissingFieldException(name);
+    private static CheckerMember Field(string name)
+        => new(name);
     private static object Get(object of, string name)
         => (of.GetType().GetField(name, Hidden) ?? throw new MissingFieldException(name)).GetValue(of)!;
     private static object? Run(ValueChecker checker, string method, params object?[] arguments)
@@ -101,7 +102,7 @@ public sealed class FunctionArgumentTests
 
     private static void Places(ValueChecker checker, int places)
     {
-        FieldInfo memo = Field("_patternMemo");
+        FieldInfo memo = typeof(ValueChecker).GetField("_patternMemo", Hidden)!;
         memo.SetValue(checker, Array.CreateInstance(memo.FieldType.GetElementType()!, places));
     }
 
@@ -176,7 +177,7 @@ public sealed class FunctionArgumentTests
         Run(checker, "ResetPrograms");
         foreach (ExprId root in kept.Concat(gone)) Pattern(checker, root);
         Dictionary<uint, int> before = Entries(checker);
-        HashSet<uint> old = [.. gone.Select(r => r.Value).Where(r => r >= (uint)start.Nodes)];
+        HashSet<uint> old = [.. gone.Select(r => r.Value).Where(r => r >= Nth(start.Nodes).Value)];
         Assert.InRange(old.Count(before.ContainsKey), 20, 60);
         // The last patterns are the only code there is for their terms, and the reset must see that.
         Assert.True((uint)Field("_codeTop").GetValue(checker)! > before.Keys.Max());
@@ -186,7 +187,7 @@ public sealed class FunctionArgumentTests
         arena.Mark();
         Assert.InRange(now.Count(r => old.Contains(r.Value)), 10, 60);
         Run(checker, "ResetPrograms");
-        Assert.Equal(before.Where(e => e.Key < (uint)start.Nodes).OrderBy(e => e.Key), Entries(checker).OrderBy(e => e.Key));
+        Assert.Equal(before.Where(e => e.Key < Nth(start.Nodes).Value).OrderBy(e => e.Key), Entries(checker).OrderBy(e => e.Key));
         Func<ExprId, string> fresh = Fresh(arena);
         foreach (ExprId root in now.Concat(kept)) Assert.Equal(fresh(root), Text(checker, Pattern(checker, root)));
 

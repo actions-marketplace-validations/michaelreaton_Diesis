@@ -7,6 +7,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -55,7 +56,7 @@ public sealed class OpenNodeResolutionTests
         public void EndLoad(params ExprId[] roots)
         {
             if (!_loaded) return;
-            while (Arena.Count % 256 != 0) Arena.BVar(0);
+            while (!Arena.FillsBlocks()) Arena.BVar(0);
             Arena.EndBulkLoad();
             Assert.True(Arena.CompactLoadedBlocks());
             Assert.All(roots, r => Assert.True(r.Value < (uint)Arena.LoadedNodes.Length));
@@ -373,7 +374,7 @@ public sealed class OpenNodeResolutionTests
         w.Axiom("join", w.Pi(a, w.Pi(P(w.V(0)), w.Pi(w.Pi(a, P(w.V(2))), a))));
         w.Alone();
         w.Infer(w.Lam(a, w.App(w.C("join"), first, w.App(w.C("r"), first), w.Lam(a, w.App(w.C("r"), copy)))));
-        ValueStore.Closure[] Of(ExprId term) => [.. w.Store.Graph.Take(w.Store.GraphCount + 1).Where(n => n.Expr == term.Value && n.CheckedType != 0)];
+        ValueStore.Closure[] Of(ExprId term) => [.. Enumerable.Range(1, w.Store.GraphCount).Select(i => w.Store.Graph[i * Closures.Step]).Where(n => n.Expr == term.Value && n.CheckedType != 0)];
         ValueStore.Closure one = Assert.Single(Of(first)), two = Assert.Single(Of(copy));
         Assert.Equal((one.CheckedType, one.Value, one.MaxOrder), (two.CheckedType, two.Value, two.MaxOrder));
         Assert.Empty(Of(inner));

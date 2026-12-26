@@ -31,6 +31,7 @@ public sealed class Round37Slot284SubstitutionTests
         {
             Exprs = new ExprArena(Levels);
             Checker = new ValueChecker(new TypeChecker(new Env(), Exprs), new Env(), Exprs, Levels, Store);
+            Store = Checker; // It has taken over what the store held.
             Type type = typeof(ValueChecker);
             Eval = type.GetMethod("Eval", Hidden)!.CreateDelegate<Func<ExprId, uint, uint, uint>>(Checker);
             Level = type.GetMethod("EvalLevel", Hidden)!.CreateDelegate<Func<LevelId, uint, LevelId>>(Checker);

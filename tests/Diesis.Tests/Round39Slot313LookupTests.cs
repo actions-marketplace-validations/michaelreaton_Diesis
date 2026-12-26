@@ -6,6 +6,7 @@ using System;
 using System.Linq;
 using System.Reflection;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -21,7 +22,7 @@ public sealed class Round39Slot313LookupTests
         var store = new ValueStore(initialCapacity: size);
         var slots = (ValueStore.ExactClosure[])typeof(ValueStore).GetField("_exactClosures", Hidden)!.GetValue(store)!;
         uint stride = (uint)slots.Length;
-        var original = new ExprId(13);
+        var original = Nth(13);
         const uint Env = 21;
         foreach (var (expr, env) in new[] { (new ExprId(original.Value + stride), Env), (original, Env + 2 * stride) })
         {

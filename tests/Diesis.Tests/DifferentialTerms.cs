@@ -565,7 +565,7 @@ internal sealed class DiffWorld
         Family(["Tree"], type, [[("Tree.node", b.Arrow(Tm.Ap(Tm.C("Lst", one), tree), tree))]]);
 
         var quot = new QuotNames(
-            Name("Quot"), Name("Quot.mk"), Name("Quot.lift"), Name("Quot.ind"), Name("Eq"), Name("Eq.refl"));
+            Name("Quot"), Name("Quot.mk"), Name("Quot.lift"), Name("Quot.ind"), Name("Eq"));
         Tm Rel(Tm al) => b.Arrow(al, b.Arrow(al, prop));
         Tm QuotOf(Tm al, Tm r) => Tm.Ap(Tm.C("Quot", u), al, r);
         Tc.AddQuot(quot, QuotConstant.Type, quot.Quot, NamesOf(justU),

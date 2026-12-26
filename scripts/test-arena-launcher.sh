@@ -96,6 +96,41 @@ rm "$DIESIS_ARENA_BIN/4.36.0/native/diesis"
 status=0
 bash scripts/arena-check.sh "$IN" > "$tmp/actual" 2> /dev/null || status=$?
 [[ $status == 127 && ! -s $tmp/actual ]]
+# The native build says when its profile was recorded from other source.
+(
+    here=$PWD
+    mkdir -p "$tmp/tree/src/Diesis.Cli/Native" "$tmp/tree/src"/Diesis.{Core,Load,Ref,Second}
+    cd "$tmp/tree"
+    ln -s "$here/scripts" scripts
+    echo one > src/Diesis.Core/A.cs
+    known() { bash scripts/arena-profile.sh --check 2> /dev/null; }
+    other() { if known; then return 1; fi; }
+    other
+    # There is nothing to build here, so the build itself fails.
+    if DIESIS_ARENA_BIN=built bash scripts/arena-native.sh x86-64-v3 > said 2>&1; then exit 1; fi
+    grep -q 'was recorded from other source' said
+    sed -n '/^source_hash()/,/^}/p' scripts/arena-profile.sh > hash
+    . ./hash
+    source_hash > src/Diesis.Cli/Native/diesis.mibc.source
+    known
+    mkdir src/Diesis.Core/obj && echo new > src/Diesis.Core/obj/B.cs && known
+    echo two > src/Diesis.Core/A.cs && other
+    echo one > src/Diesis.Core/A.cs && known
+    echo new > src/Diesis.Load/B.cs && other
+    # So does native code of another profile, and code older than what was asked for.
+    built() { bash scripts/arena-profile.sh --built native 2> /dev/null; }
+    other() { if built; then return 1; fi; }
+    echo counts > src/Diesis.Cli/Native/diesis.mibc
+    mkdir native
+    other
+    printf '%s\n' -O "#profile:$(sha256sum < src/Diesis.Cli/Native/diesis.mibc | cut -d ' ' -f 1 | tr a-f A-F)" > native/diesis.ilc.rsp
+    other
+    touch native/diesis.o && built
+    touch -d '1 hour ago' native/diesis.o && other
+    touch native/diesis.o && built
+    touch -r src/Diesis.Cli/Native/diesis.mibc when
+    echo more > src/Diesis.Cli/Native/diesis.mibc && touch -r when src/Diesis.Cli/Native/diesis.mibc && other
+)
 # If the launcher itself fails, here for want of file descriptors, the exit
 # code is an error's, not the 1 of a rejection.
 status=0

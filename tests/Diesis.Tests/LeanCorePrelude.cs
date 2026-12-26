@@ -97,8 +97,7 @@ internal sealed class LeanCorePrelude
             Mk: file.Names.FromParts("Quot", "mk"),
             Lift: file.Names.FromParts("Quot", "lift"),
             Ind: file.Names.FromParts("Quot", "ind"),
-            Eq: file.Names.FromParts("Eq"),
-            EqRefl: file.Names.FromParts("Eq", "refl"));
+            Eq: file.Names.FromParts("Eq"));
 
         foreach (ExportedDeclaration decl in file.Declarations)
         {

@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Reflection;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
@@ -78,9 +79,7 @@ public sealed class Round37Slot281Tests
         {
             FieldInfo? field = typeof(ExprArena).GetField("_loaded", BindingFlags.Instance | BindingFlags.NonPublic);
             if (field is null) return;
-            var loaded = new Node[Arena.Count];
-            for (int i = 0; i < loaded.Length; i++) loaded[i] = Arena[new ExprId((uint)i)];
-            field.SetValue(Arena, loaded);
+            field.SetValue(Arena, Arena.FirstTerms(Arena.Count));
         }
     }
 

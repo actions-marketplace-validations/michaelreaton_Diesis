@@ -130,7 +130,8 @@ public readonly record struct Fingerprint(ulong P0, ulong P1, ulong P2, ulong P3
 /// <para>
 /// Literals are typed and expanded at constants the kernel finds by name (<c>Nat</c>,
 /// <c>String</c>, <c>Char</c>, <c>Char.ofNat</c>, <c>String.ofList</c>, <c>List.nil</c>,
-/// <c>List.cons</c>), whether or not the declaration mentions them. So when a declaration's
+/// <c>List.cons</c>, and from 4.38 <c>ByteArray.mk</c>,
+/// <c>Array.mk</c> and <c>UInt8.ofNat</c>), whether or not the declaration mentions them. So when a declaration's
 /// cone contains a natural number or string literal, its fingerprint also covers those
 /// constants as the environment holds them when the declaration is checked: their fingerprints,
 /// or that they are absent.
@@ -210,6 +211,10 @@ public sealed class Fingerprinter
             _names.FromParts("String", "ofList"),
             _names.FromParts("List", "nil"),
             _names.FromParts("List", "cons"),
+            // From 4.38 the bytes of a literal count, and these write them.
+            .. LeanProfile.Renovated
+                ? [_names.FromParts("ByteArray", "mk"), _names.FromParts("Array", "mk"), _names.FromParts("UInt8", "ofNat")]
+                : Array.Empty<NameId>(),
         ];
     }
 
@@ -302,6 +307,16 @@ public sealed class Fingerprinter
         declaration = default;
         return false;
     }
+
+    /// <summary>What is recorded about a constant, to be handed to another table with <see cref="Assume"/>.</summary>
+    internal (Fingerprint Declaration, Cone Cone)? RecordOf(NameId name)
+        => _declared.TryGetValue(name.Value, out (Fingerprint Declaration, Cone Cone) entry) ? entry : null;
+
+    /// <summary>
+    /// Records a constant that another one has hashed, for a declaration of these tables that
+    /// names it: the branch of a base has the names of the base under the same numbers.
+    /// </summary>
+    internal void Assume(NameId name, (Fingerprint Declaration, Cone Cone) record) => _declared.TryAdd(name.Value, record);
 
     /// <summary>
     /// The fingerprint of a declaration as it would be checked now, after every declaration
@@ -465,6 +480,17 @@ public sealed class Fingerprinter
         Record(declaration, fingerprint, ConeOf(declaration));
     }
 
+    /// <summary>
+    /// Records an admitted constant of which only the type counts, such as a theorem whose proof does not matter. The rest of its declaration may rest on
+    /// constants that are not recorded, so nothing of it may show in the fingerprint of whatever names the constant: neither would be the same each time.
+    /// </summary>
+    public void Record(NameId name, ExprId type, Fingerprint fingerprint)
+    {
+        _local.Clear();
+        _self.Clear();
+        _declared.TryAdd(name.Value, (fingerprint, HashExpr(type).Cone & Cone.Literals));
+    }
+
     internal void Record(ExportedDeclaration declaration, Fingerprint fingerprint, Cone cone)
     {
         if (declaration is ExportedInductive block)
@@ -598,9 +624,10 @@ public sealed class Fingerprinter
 
     private bool TryMemo(ExprId e, out Fingerprint hash, out Cone cone)
     {
-        if (e.Value < _limit && (Cone)Volatile.Read(ref _exprCone[e.Value]) is var known && (known & Cone.Done) != 0)
+        int at = ExprArena.IndexOf(e);
+        if ((uint)at < _limit && (Cone)Volatile.Read(ref _exprCone[at]) is var known && (known & Cone.Done) != 0)
         {
-            hash = _exprHash[e.Value];
+            hash = _exprHash[at];
             cone = known & ~Cone.Done;
             return true;
         }
@@ -619,12 +646,13 @@ public sealed class Fingerprinter
     {
         // A digest that depends on which names are resolved, or on which declaration is being
         // hashed, is kept only for the current one.
-        if (e.Value < _limit && (cone & (Cone.Unresolved | Cone.SelfReference)) == 0)
+        int at = ExprArena.IndexOf(e);
+        if ((uint)at < _limit && (cone & (Cone.Unresolved | Cone.SelfReference)) == 0)
         {
             // The digest before the mark that says it is there, for the other threads. Two that
             // hash the same term write the same digest.
-            _exprHash[e.Value] = hash;
-            Volatile.Write(ref _exprCone[e.Value], (byte)(cone | Cone.Done));
+            _exprHash[at] = hash;
+            Volatile.Write(ref _exprCone[at], (byte)(cone | Cone.Done));
         }
         else
         {
@@ -761,7 +789,7 @@ public sealed class Fingerprinter
                 (Fingerprint b, Cone cb) = Child(_a.LetBody(e));
                 cone = ct | cv | cb;
                 _length = 0;
-                Put(0x07);
+                Put(_a.IsByteArrayLit(e) ? (byte)0x0C : (byte)0x07);
                 Put(t);
                 Put(v);
                 Put(b);

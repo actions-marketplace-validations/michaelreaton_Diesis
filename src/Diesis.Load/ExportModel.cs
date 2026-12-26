@@ -71,6 +71,9 @@ public sealed class ExportedDefinition(
     public ReducibilityHint Hints { get; } = hints;
     public DefinitionSafety Safety { get; } = safety;
     public NameId[] All => _all ??= [Name];
+
+    /// <summary><see cref="All"/> without keeping a list that had to be made, for one that several threads read.</summary>
+    internal NameId[] AllUnkept => _all ?? [Name];
 }
 
 public sealed class ExportedTheorem(
@@ -86,6 +89,9 @@ public sealed class ExportedTheorem(
     public ExprId Type { get; } = type;
     public ExprId Value { get; } = value;
     public NameId[] All => _all ??= [Name];
+
+    /// <summary><see cref="All"/> without keeping a list that had to be made, for one that several threads read.</summary>
+    internal NameId[] AllUnkept => _all ?? [Name];
 }
 
 public sealed class ExportedOpaque(

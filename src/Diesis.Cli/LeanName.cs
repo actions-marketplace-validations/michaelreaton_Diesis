@@ -16,7 +16,8 @@ namespace Diesis.Cli;
 /// <remarks>
 /// Components are separated by dots. A component made only of decimal digits is numeric. A
 /// component written between « and » is a string component taken as written, which is how a
-/// component that contains a dot, is empty, or is made only of digits is written.
+/// component that contains a dot, is empty, or is made only of digits is written. A » in it
+/// is written twice.
 /// <see cref="NameTable.Format"/> does not escape, so <c>a.b</c> and «a.b» print alike there;
 /// they do not here.
 /// </remarks>
@@ -35,9 +36,11 @@ public static class LeanName
         {
             if (i < text.Length && text[i] == '«')
             {
+                // Two closing quotes stand for one that belongs to the part.
                 int close = text.IndexOf('»', i + 1);
+                while (close >= 0 && close + 1 < text.Length && text[close + 1] == '»') close = text.IndexOf('»', close + 2);
                 if (close < 0) return false;
-                components.Add((text[(i + 1)..close], 0));
+                components.Add((text[(i + 1)..close].Replace("»»", "»", StringComparison.Ordinal), 0));
                 i = close + 1;
             }
             else
@@ -93,7 +96,7 @@ public static class LeanName
     private static string Escape(string component)
         => component.Length == 0 || IsDigits(component) || component.Contains('.', StringComparison.Ordinal)
            || component.Contains('«', StringComparison.Ordinal) || component.Contains('»', StringComparison.Ordinal)
-            ? "«" + component + "»"
+            ? "«" + component.Replace("»", "»»", StringComparison.Ordinal) + "»"
             : component;
 
     private static bool IsDigits(string s)

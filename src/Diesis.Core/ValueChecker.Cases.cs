@@ -419,10 +419,10 @@ internal sealed partial class ValueChecker
         recMajorPos = -1;
         extraArity = 0;
 
-        ref readonly Node bn = ref _a[body];
+        ref readonly Node bn = ref TermAt(body);
         if (bn.Tag != ExprKind.App) return;
         ExprId head = new(bn.C);
-        ref readonly Node hn = ref _a[head];
+        ref readonly Node hn = ref TermAt(head);
         if (hn.Tag != ExprKind.Const) return;
         NameId headName = new((int)hn.A);
         ConstantInfo? headInfo = CasesDeclaration(headName);
@@ -453,7 +453,7 @@ internal sealed partial class ValueChecker
                 walk = _a.AppFn(walk);
             }
 
-            ref readonly Node majorNode = ref _a[args[rec.MajorPosition]];
+            ref readonly Node majorNode = ref TermAt(args[rec.MajorPosition]);
             if (majorNode.Tag != ExprKind.BVar || majorNode.A >= (uint)arity) return;
             uint majorBVar = majorNode.A;
             int majorPos = arity - 1 - (int)majorBVar;
@@ -531,7 +531,7 @@ internal sealed partial class ValueChecker
         }
         if (_a.Kind(head) == ExprKind.Const)
         {
-            NameId headName = new((int)_a[head].A);
+            NameId headName = new((int)TermAt(head).A);
             RecursorMeta? rec = _owner.FindRecursor(headName);
             if (rec is not null && !rec.IsK && rec.MutualCases is null && rec.NumMotives == 1
                 && rec.ConstantMinorArity == 0 && count == rec.Arity
@@ -562,10 +562,10 @@ internal sealed partial class ValueChecker
     {
         if (!RuntimeHelpers.TryEnsureSufficientExecutionStack()) return null;
 
-        ref readonly Node en = ref _a[expr];
+        ref readonly Node en = ref TermAt(expr);
         if (en.Tag != ExprKind.App) return null;
         ExprId head = new(en.C);
-        ref readonly Node hn = ref _a[head];
+        ref readonly Node hn = ref TermAt(head);
         if (hn.Tag != ExprKind.Const) return null;
         NameId headName = new((int)hn.A);
         ConstantInfo? headInfo = CasesDeclaration(headName);
@@ -946,11 +946,11 @@ internal sealed partial class ValueChecker
         if (_nat is null || rec.NumMinors != 2
             || rec.CtorNames[0] != _nat.BoolFalse || rec.CtorNames[1] != _nat.BoolTrue)
             return;
-        ref readonly Node app2 = ref _a[majorExpr];
+        ref readonly Node app2 = ref TermAt(majorExpr);
         if (app2.Tag != ExprKind.App) return;
-        ref readonly Node app1 = ref _a[new ExprId(app2.A)];
+        ref readonly Node app1 = ref TermAt(new ExprId(app2.A));
         if (app1.Tag != ExprKind.App) return;
-        ref readonly Node hd = ref _a[new ExprId(app1.A)];
+        ref readonly Node hd = ref TermAt(new ExprId(app1.A));
         if (hd.Tag != ExprKind.Const || hd.B != 0) return;
         NameId opName = new((int)hd.A);
         byte kind = opName == _nat.Ble ? (byte)1 : opName == _nat.Beq ? (byte)2 : (byte)0;
@@ -1306,7 +1306,7 @@ internal sealed partial class ValueChecker
         leafSlots = null;
         usesHyp = false;
         int mapLen = extMap.Length;
-        ref readonly Node root = ref _a[expr];
+        ref readonly Node root = ref TermAt(expr);
         uint loose = root.LooseBVars;
         if (loose == 0)
         {
@@ -1318,7 +1318,7 @@ internal sealed partial class ValueChecker
         var slots = new int[mapLen];
         Array.Fill(slots, UnusedSlot);
 
-        uint mask = _a.SupportAt(expr.Value, root.Flags);
+        uint mask = root.Support;
         if ((mask & ExprArena.SupportWideBit) == 0 && loose <= 31)
         {
             while (mask != 0)
@@ -1368,7 +1368,7 @@ internal sealed partial class ValueChecker
     private bool TryResolveSlot(ExprId e, int[] varMap, out int slot)
     {
         slot = 0;
-        ref readonly Node n = ref _a[e];
+        ref readonly Node n = ref TermAt(e);
         if (n.Tag != ExprKind.BVar || n.A >= (uint)varMap.Length) return false;
         int resolved = varMap[varMap.Length - 1 - (int)n.A];
         if (resolved == Hypothesis) return false;
@@ -1379,8 +1379,8 @@ internal sealed partial class ValueChecker
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private bool IsGroundClosed(ExprId e)
     {
-        ref readonly Node n = ref _a[e];
-        return n.LooseBVars == 0 && (n.Flags & ExprTraits.HasLevelParam) == 0 && !_a.HasFVar(e);
+        ref readonly Node n = ref TermAt(e);
+        return n.Loose == 0 && (n.Flags & ExprTraits.HasLevelParam) == 0 && !_a.HasFVar(e);
     }
 
     /// <summary>
@@ -1396,15 +1396,15 @@ internal sealed partial class ValueChecker
     private bool TryReduceCases(uint val, out uint result, byte deltaMode = 0)
     {
         result = 0;
-        ref readonly ValNode n = ref _store.Nodes[val];
+        ref readonly ValNode n = ref base.Nodes[val];
         if (n.Kind != ValKind.NeuApp) return false;
         uint headVal = n.A;
-        ref readonly ValNode hn = ref _store.Nodes[headVal];
+        ref readonly ValNode hn = ref base.Nodes[headVal];
         if (hn.Kind != ValKind.NeuConst) return false;
         ConstantInfo? info = FindConstant(new NameId((int)hn.A));
         if (info is null) return false;
         var args = new SpineCaseArgs((int)n.B, (int)n.C);
-        return TryReduceCasesCore(info, hn.B, ref args, [], out result, deltaMode, headVal, !_store.IsOpen(val));
+        return TryReduceCasesCore(info, hn.B, ref args, [], out result, deltaMode, headVal, !base.IsOpen(val));
     }
 
     private bool TryReduceCasesWithInfo(
@@ -1412,7 +1412,7 @@ internal sealed partial class ValueChecker
         out uint result, byte deltaMode = 0)
     {
         var args = new SpineCaseArgs(spineStart, spineLen);
-        return TryReduceCasesCore(info, levelListId, ref args, [], out result, deltaMode, headVal, !_store.IsOpen(val));
+        return TryReduceCasesCore(info, levelListId, ref args, [], out result, deltaMode, headVal, !base.IsOpen(val));
     }
 
     // The arguments of a cases-shaped call, read by position.
@@ -1425,7 +1425,7 @@ internal sealed partial class ValueChecker
     private readonly struct SpineCaseArgs(int start, int count) : ICaseArgs
     {
         public int Count => count;
-        public uint Get(ValueChecker checker, int index) => checker._store.SpinePool[start + index];
+        public uint Get(ValueChecker checker, int index) => checker.SpinePool[start + index];
     }
 
     // Arguments still in a definition body, evaluated lazily directly against the
@@ -1443,7 +1443,7 @@ internal sealed partial class ValueChecker
             if (place >= 0)
             {
                 checker.CountTraverse();
-                value = checker._store.SpinePool[spineStart + place];
+                value = checker.SpinePool[spineStart + place];
                 _values[index] = value + 1;
                 return value;
             }
@@ -1453,7 +1453,7 @@ internal sealed partial class ValueChecker
             {
                 checker.CountTraverse();
                 value = n.A < (uint)arity
-                    ? checker._store.SpinePool[spineStart + arity - 1 - (int)n.A]
+                    ? checker.SpinePool[spineStart + arity - 1 - (int)n.A]
                     : LooseArgument(n.A);
             }
             else if (n.Tag == ExprKind.Const)
@@ -1461,13 +1461,13 @@ internal sealed partial class ValueChecker
                 checker.CountTraverse();
                 value = checker.EvalConst(e, in n, sub);
             }
-            else if (n.LooseBVars == 0)
+            else if (n.Loose == 0)
             {
                 value = checker.Eval(e, ValueStore.EmptyEnv, sub);
             }
             else
             {
-                value = checker.EvalRev(e, checker._store.SpinePool.AsSpan(spineStart, arity), sub, checker.NextRevEpoch());
+                value = checker.EvalRev(e, checker.SpinePool.AsSpan(spineStart, arity), sub, checker.NextRevEpoch());
             }
             _values[index] = value + 1;
             return value;
@@ -1489,7 +1489,7 @@ internal sealed partial class ValueChecker
         ReadOnlySpan<uint> workArgs, uint fieldVal)
     {
         if (ownerHead == uint.MaxValue)
-            ownerHead = _store.MkConst(name, levelListId);
+            ownerHead = base.MkConst(name, levelListId);
         int arity = code.Arity;
         uint[]? rented = arity <= 16 ? null : ArrayPool<uint>.Shared.Rent(arity);
         Span<uint> ihArgs = rented is null ? stackalloc uint[arity] : rented.AsSpan(0, arity);
@@ -1497,7 +1497,7 @@ internal sealed partial class ValueChecker
         {
             workArgs[..arity].CopyWords(ihArgs);
             ihArgs[code.RecMajorPos] = fieldVal;
-            return _store.MkApp(ownerHead, ihArgs);
+            return base.MkApp(ownerHead, ihArgs);
         }
         finally
         {
@@ -1511,7 +1511,7 @@ internal sealed partial class ValueChecker
         where T : ICaseArgs, allows ref struct
     {
         if (ownerHead == uint.MaxValue)
-            ownerHead = _store.MkConst(name, levelListId);
+            ownerHead = base.MkConst(name, levelListId);
         int extra = spineLen - code.MinArity;
         int total = code.MinArity + extra + tail.Length;
         uint[]? rented = total <= 32 ? null : ArrayPool<uint>.Shared.Rent(total);
@@ -1523,7 +1523,7 @@ internal sealed partial class ValueChecker
             for (int i = 0; i < extra; i++)
                 callArgs[code.MinArity + i] = args.Get(this, code.MinArity + i);
             tail.CopyWords(callArgs[(code.MinArity + extra)..]);
-            return _store.MkApp(ownerHead, callArgs);
+            return base.MkApp(ownerHead, callArgs);
         }
         finally
         {
@@ -1538,7 +1538,7 @@ internal sealed partial class ValueChecker
         where T : ICaseArgs, allows ref struct
     {
         uint majorSub = node.MajorHasLevelParam && levelListId != ValueStore.EmptyLevelList
-            ? _store.InternSubForConst(code.Owner.Name, code.Owner.LevelParams, levelListId)
+            ? base.InternSubForConst(code.Owner.Name, code.Owner.LevelParams, levelListId)
             : ValueStore.EmptySub;
         int[] mSlots = node.MajorSlots!;
         if (mSlots.Length == 0)
@@ -1575,7 +1575,7 @@ internal sealed partial class ValueChecker
         ExprId[] tailExprs = leaf.TailArgExprs!;
         int[] tSlots = leaf.LeafSlots!;
         uint leafSub = leaf.LeafHasLevelParam && levelListId != ValueStore.EmptyLevelList
-            ? _store.InternSubForConst(code.Owner.Name, code.Owner.LevelParams, levelListId)
+            ? base.InternSubForConst(code.Owner.Name, code.Owner.LevelParams, levelListId)
             : ValueStore.EmptySub;
         uint[]? rentedEnv = tSlots.Length <= 32 ? null : ArrayPool<uint>.Shared.Rent(tSlots.Length);
         Unsafe.SkipInit(out Inline32<uint> revEnvFrame);
@@ -1615,7 +1615,7 @@ internal sealed partial class ValueChecker
         if (deltaMode == 1 && !code.IsOneDeltaCore) return false;
         if (deltaMode == 2 && !code.IsOneDeltaCore && !code.AllWrappersAbbrev) return false;
 
-        if (!ReferenceEquals(info, code.Owner) || _store.LevelListLen[levelListId] != info.LevelParams.Length)
+        if (!ReferenceEquals(info, code.Owner) || base.LevelListLen[levelListId] != info.LevelParams.Length)
             return false;
 
         NameId name = info.Name;
@@ -1678,7 +1678,7 @@ internal sealed partial class ValueChecker
                         if (node.ConstMinorSlot >= 0)
                         {
                             uint minorVal = ReadCaseSlot(node.ConstMinorSlot, minArity, isRec, ref args, workArgs, fieldSlots);
-                            ref readonly ValNode mv = ref _store.Nodes[minorVal];
+                            ref readonly ValNode mv = ref base.Nodes[minorVal];
                             if (mv.Kind == ValKind.Lam && node.Meta!.TryConstantMinor(_a, new ExprId(mv.A), out _))
                             {
                                 stuck = true;
@@ -1712,7 +1712,7 @@ internal sealed partial class ValueChecker
                     // Fast NatLit dispatch for Nat.rec without allocating Nat.succ/Nat.zero.
                     if (node.OnNat)
                     {
-                        ref readonly ValNode natNode = ref _store.Nodes[major];
+                        ref readonly ValNode natNode = ref base.Nodes[major];
                         if (natNode.Kind == ValKind.LitNatSmall)
                         {
                             ulong small = ((ulong)natNode.B << 32) | natNode.A;
@@ -1720,7 +1720,7 @@ internal sealed partial class ValueChecker
                             CasesBranch nBranch = node.Branches[nc];
                             if (nc == 0 ? node.StuckOnZero : node.StuckOnSuccessor) { stuck = true; break; }
                             if (nc == 1 && nBranch.FieldSlotStart >= 0)
-                                fieldSlots[nBranch.FieldSlotStart] = _store.MkNatSmall(small - 1);
+                                fieldSlots[nBranch.FieldSlotStart] = base.MkNatSmall(small - 1);
                             if (nBranch.Next is null) { leaf = nBranch; goto GotLeaf; }
                             node = nBranch.Next;
                             continue;
@@ -1730,7 +1730,7 @@ internal sealed partial class ValueChecker
                     if (KnownBranch(node, major, out int fieldsAt) is { } known)
                     {
                         if (known.CtorFields > 0 && known.FieldSlotStart >= 0)
-                            new ReadOnlySpan<uint>(_store.SpinePool, fieldsAt, known.CtorFields)
+                            new ReadOnlySpan<uint>(base.SpinePool, fieldsAt, known.CtorFields)
                                 .CopyWords(fieldSlots.Slice(known.FieldSlotStart, known.CtorFields));
                         if (known.Next is null) { leaf = known; goto GotLeaf; }
                         node = known.Next;
@@ -1745,7 +1745,7 @@ internal sealed partial class ValueChecker
                         && TryEtaExpandStructure(rec, major, out uint reassembled))
                         major = reassembled;
 
-                    ref readonly ValNode mn = ref _store.Nodes[major];
+                    ref readonly ValNode mn = ref base.Nodes[major];
                     uint ctorHead;
                     int ctorStart = 0;
                     int ctorLen = 0;
@@ -1755,11 +1755,11 @@ internal sealed partial class ValueChecker
                         ctorHead = mn.A;
                         ctorStart = (int)mn.B;
                         ctorLen = (int)mn.C;
-                        if (_store.Nodes[ctorHead].Kind != ValKind.NeuConst) { stuck = true; break; }
+                        if (base.Nodes[ctorHead].Kind != ValKind.NeuConst) { stuck = true; break; }
                     }
                     else { stuck = true; break; }
 
-                    ConstructorMeta? ctor = seen ?? FindVisibleConstructor(new NameId((int)_store.Nodes[ctorHead].A));
+                    ConstructorMeta? ctor = seen ?? FindVisibleConstructor(new NameId((int)base.Nodes[ctorHead].A));
                     if (ctor is null || ctor.InductiveName != rec.InductiveName
                         || (uint)ctorLen != ctor.NumParams + ctor.NumFields)
                     {
@@ -1784,7 +1784,7 @@ internal sealed partial class ValueChecker
 
                     KeepBranch(node, branch, ctor, ctorLen);
                     if (ctor.NumFields > 0 && branch.FieldSlotStart >= 0)
-                        new ReadOnlySpan<uint>(_store.SpinePool, ctorStart + (int)ctor.NumParams, (int)ctor.NumFields)
+                        new ReadOnlySpan<uint>(base.SpinePool, ctorStart + (int)ctor.NumParams, (int)ctor.NumFields)
                             .CopyWords(fieldSlots.Slice(branch.FieldSlotStart, (int)ctor.NumFields));
 
                     if (branch.Next is null)
@@ -1947,7 +1947,7 @@ internal sealed partial class ValueChecker
     private CasesBranch? KnownBranch(CasesNode node, uint major, out int fieldsAt)
     {
         fieldsAt = 0;
-        ref readonly ValNode n = ref _store.Nodes[major];
+        ref readonly ValNode n = ref base.Nodes[major];
         uint head = major;
         int length = 0, start = 0;
         if (n.Kind == ValKind.NeuApp)
@@ -1956,7 +1956,7 @@ internal sealed partial class ValueChecker
             start = (int)n.B;
             length = (int)n.C;
         }
-        ref readonly ValNode hn = ref _store.Nodes[head];
+        ref readonly ValNode hn = ref base.Nodes[head];
         if (hn.Kind != ValKind.NeuConst) return null;
         CasesBranch[] branches = node.Branches;
         if (branches.Length > MostKnownBranches) return null;
@@ -2020,7 +2020,7 @@ internal sealed partial class ValueChecker
         int extra = args.Count - minArity;
         int[] slots = leaf.LeafSlots!;
         uint leafSub = leaf.LeafHasLevelParam && levelListId != ValueStore.EmptyLevelList
-            ? _store.InternSubForConst(code.Owner.Name, code.Owner.LevelParams, levelListId)
+            ? base.InternSubForConst(code.Owner.Name, code.Owner.LevelParams, levelListId)
             : ValueStore.EmptySub;
         uint val;
         if (slots.Length == 0)
@@ -2117,7 +2117,7 @@ internal sealed partial class ValueChecker
             if (leaf.ExprArgs is not null)
             {
                 openSub = leaf.ExprArgsHaveLevelParam && levelListId != ValueStore.EmptyLevelList
-                    ? _store.InternSubForConst(code.Owner.Name, code.Owner.LevelParams, levelListId)
+                    ? base.InternSubForConst(code.Owner.Name, code.Owner.LevelParams, levelListId)
                     : ValueStore.EmptySub;
                 if (openLen > 0)
                 {
@@ -2249,10 +2249,10 @@ internal sealed partial class ValueChecker
 
     private bool ExprUsesBVar(ExprId expr, uint bvar)
     {
-        ref readonly Node n = ref _a[expr];
+        ref readonly Node n = ref TermAt(expr);
         uint loose = n.LooseBVars;
         if (loose <= bvar) return false;
-        uint mask = _a.SupportAt(expr.Value, n.Flags);
+        uint mask = n.Support;
         if ((mask & ExprArena.SupportWideBit) == 0 && loose <= 31)
             return ((mask >> (int)bvar) & 1u) != 0;
         ReadOnlySpan<ulong> wide = GetWideSupport(expr);
@@ -2287,18 +2287,18 @@ internal sealed partial class ValueChecker
             return new DefProjEntry(info, null, null);
         ExprId body = value;
         int arity = 0;
-        while (_a[body].Tag == ExprKind.Lam)
+        while (TermAt(body).Tag == ExprKind.Lam)
         {
-            body = new ExprId(_a[body].B);
+            body = new ExprId(TermAt(body).B);
             arity++;
         }
         ExprId record = body;
-        while (_a[record].Tag == ExprKind.LetE) record = new ExprId(_a[record].C);
-        ref readonly Node root = ref _a[record];
+        while (TermAt(record).Tag == ExprKind.LetE) record = new ExprId(TermAt(record).C);
+        ref readonly Node root = ref TermAt(record);
         if (root.Tag != ExprKind.App)
             return new DefProjEntry(info, null, null);
         ExprId headExpr = new(root.C);
-        ref readonly Node head = ref _a[headExpr];
+        ref readonly Node head = ref TermAt(headExpr);
         if (head.Tag != ExprKind.Const)
             return new DefProjEntry(info, null, null);
         NameId headName = new((int)head.A);
@@ -2321,7 +2321,7 @@ internal sealed partial class ValueChecker
             ExprId cursor = record;
             for (uint i = totalArgs; i != 0; i--)
             {
-                ref readonly Node arg = ref _a[cursor];
+                ref readonly Node arg = ref TermAt(cursor);
                 if (arg.Tag != ExprKind.App)
                     return new DefProjEntry(info, null, null);
                 if (i > ctor.NumParams)
@@ -2380,7 +2380,7 @@ internal sealed partial class ValueChecker
             walk = _a.AppFn(walk);
         }
 
-        ref readonly Node majorNode = ref _a[recArgs[rec.MajorPosition]];
+        ref readonly Node majorNode = ref TermAt(recArgs[rec.MajorPosition]);
         if (majorNode.Tag != ExprKind.BVar || majorNode.A >= (uint)arity) return null;
         uint majorBVar = majorNode.A;
         int majorPos = arity - 1 - (int)majorBVar;
@@ -2434,7 +2434,7 @@ internal sealed partial class ValueChecker
                 ctorArgCount++;
             }
             if (_a.Kind(ctorHead) != ExprKind.Const) return null;
-            NameId ctorName = new((int)_a[ctorHead].A);
+            NameId ctorName = new((int)TermAt(ctorHead).A);
             if (CasesDeclaration(ctorName) is null) return null;
             ConstructorMeta? ctor = _owner.FindConstructor(ctorName);
             if (ctor is null || CasesDeclaration(ctor.InductiveName) is null
@@ -2481,7 +2481,7 @@ internal sealed partial class ValueChecker
     private CasesCode? TryDecodeBrecOn(ConstantInfo info, ExprId body, int arity)
     {
         if (arity == 0) return null;
-        ref readonly Node bn = ref _a[body];
+        ref readonly Node bn = ref TermAt(body);
 
         // Case 1: direct `*.brecOn`: `λ^arity. Proj(struct, field, go arg0 ... arg_{k-1})`
         if (bn.Tag == ExprKind.Proj)
@@ -2493,7 +2493,7 @@ internal sealed partial class ValueChecker
             ExprId head = target;
             while (_a.Kind(head) == ExprKind.App) { head = _a.AppFn(head); count++; }
             if (count == 0 || _a.Kind(head) != ExprKind.Const) return null;
-            ref readonly Node hn = ref _a[head];
+            ref readonly Node hn = ref TermAt(head);
             ConstantInfo? goInfo = CasesDeclaration(new NameId((int)hn.A));
             if (goInfo is null || _a.ConstLevels(head).Length != goInfo.LevelParams.Length) return null;
             RecProjCode? goCode = RecProjFor(goInfo);
@@ -2505,7 +2505,7 @@ internal sealed partial class ValueChecker
             ExprId walk = target;
             for (int i = count - 1; i >= 0; i--)
             {
-                ref readonly Node an = ref _a[_a.AppArg(walk)];
+                ref readonly Node an = ref TermAt(_a.AppArg(walk));
                 walk = _a.AppFn(walk);
                 if (an.Tag != ExprKind.BVar || an.A >= (uint)arity) return null;
                 goSlots[i] = arity - 1 - (int)an.A;
@@ -2559,7 +2559,7 @@ internal sealed partial class ValueChecker
             && TryEtaExpandStructure(rec, major, out uint reassembled))
             major = reassembled;
 
-        ref readonly ValNode mn = ref _store.Nodes[major];
+        ref readonly ValNode mn = ref base.Nodes[major];
         uint ctorHead;
         int ctorStart = 0;
         int ctorLen = 0;
@@ -2569,11 +2569,11 @@ internal sealed partial class ValueChecker
             ctorHead = mn.A;
             ctorStart = (int)mn.B;
             ctorLen = (int)mn.C;
-            if (_store.Nodes[ctorHead].Kind != ValKind.NeuConst) return false;
+            if (base.Nodes[ctorHead].Kind != ValKind.NeuConst) return false;
         }
         else return false;
 
-        ConstructorMeta? ctor = seen ?? FindVisibleConstructor(new NameId((int)_store.Nodes[ctorHead].A));
+        ConstructorMeta? ctor = seen ?? FindVisibleConstructor(new NameId((int)base.Nodes[ctorHead].A));
         if (ctor is null || ctor.InductiveName != rec.InductiveName
             || (uint)ctorLen != ctor.NumParams + ctor.NumFields)
             return false;
@@ -2591,7 +2591,7 @@ internal sealed partial class ValueChecker
         if (rec.RecursiveFields[c].Length != hyps) return false;
 
         uint ownerSub = plan.HasLevelParam && levelListId != ValueStore.EmptyLevelList
-            ? _store.InternSubForConst(code.Owner.Name, code.Owner.LevelParams, levelListId)
+            ? base.InternSubForConst(code.Owner.Name, code.Owner.LevelParams, levelListId)
             : ValueStore.EmptySub;
         uint goLevelListId = EvalList(plan.GoSrcLevelListId, ownerSub);
 
@@ -2608,7 +2608,7 @@ internal sealed partial class ValueChecker
             for (int i = 0; i < goArity; i++)
                 revEnv[i] = i == goCode.MajorPos ? major : args.Get(this, plan.GoArgSlots[i]);
             if (fields > 0)
-                _store.SpinePool.AsSpan(ctorStart + (int)ctor.NumParams, fields).CopyWords(revEnv[goArity..]);
+                base.SpinePool.AsSpan(ctorStart + (int)ctor.NumParams, fields).CopyWords(revEnv[goArity..]);
 
             uint field = plan.Field;
             if (hyps > 0)
@@ -2626,16 +2626,16 @@ internal sealed partial class ValueChecker
                     {
                         if (goHead == uint.MaxValue)
                             goHead = goLevelListId == ValueStore.EmptyLevelList
-                                ? _store.MkConstMono(goInfo.Name)
-                                : _store.MkConst(goInfo.Name, goLevelListId);
+                                ? base.MkConstMono(goInfo.Name)
+                                : base.MkConst(goInfo.Name, goLevelListId);
                         ihArgs[goCode.MajorPos] = revEnv[goArity + branch.HypFields[j]];
-                        revEnv[goArity + fields + j] = _store.MkApp(goHead, ihArgs);
+                        revEnv[goArity + fields + j] = base.MkApp(goHead, ihArgs);
                     }
                 }
             }
 
             uint goSub = branch.FieldHasLevelParam[field] && goLevelListId != ValueStore.EmptyLevelList
-                ? _store.InternSubForConst(goInfo.Name, goInfo.LevelParams, goLevelListId)
+                ? base.InternSubForConst(goInfo.Name, goInfo.LevelParams, goLevelListId)
                 : ValueStore.EmptySub;
             uint val = EvalRev(branch.FieldExprs[field], revEnv, goSub, NextRevEpoch());
 
@@ -2694,7 +2694,7 @@ internal sealed partial class ValueChecker
         int argsStart = (int)app.B;
         Burn();
 
-        uint major = Whnf(_store.SpinePool[argsStart + code.MajorPos]);
+        uint major = Whnf(base.SpinePool[argsStart + code.MajorPos]);
         ConstructorMeta? seen = null;
         if (TryExpandNatLit(major, out uint expNat)) major = expNat;
         else if (TryExpandStrLit(major, out uint expStr)) major = Whnf(expStr);
@@ -2702,7 +2702,7 @@ internal sealed partial class ValueChecker
             && TryEtaExpandStructure(rec, major, out uint reassembled))
             major = reassembled;
 
-        ref readonly ValNode mn = ref _store.Nodes[major];
+        ref readonly ValNode mn = ref base.Nodes[major];
         uint ctorHead;
         int ctorStart = 0;
         int ctorLen = 0;
@@ -2712,11 +2712,11 @@ internal sealed partial class ValueChecker
             ctorHead = mn.A;
             ctorStart = (int)mn.B;
             ctorLen = (int)mn.C;
-            if (_store.Nodes[ctorHead].Kind != ValKind.NeuConst) return RecProjResult.StuckMajor;
+            if (base.Nodes[ctorHead].Kind != ValKind.NeuConst) return RecProjResult.StuckMajor;
         }
         else return RecProjResult.StuckMajor;
 
-        ConstructorMeta? ctor = seen ?? FindVisibleConstructor(new NameId((int)_store.Nodes[ctorHead].A));
+        ConstructorMeta? ctor = seen ?? FindVisibleConstructor(new NameId((int)base.Nodes[ctorHead].A));
         if (ctor is null || ctor.InductiveName != rec.InductiveName
             || (uint)ctorLen != ctor.NumParams + ctor.NumFields)
             return RecProjResult.StuckMajor;
@@ -2742,9 +2742,9 @@ internal sealed partial class ValueChecker
         Span<uint> ihArgs = hyps == 0 ? [] : (rentedIh is null ? ihArgsFrame[..code.Arity] : rentedIh.AsSpan(0, code.Arity));
         try
         {
-            _store.SpinePool.AsSpan(argsStart, code.Arity).CopyWords(revEnv);
+            base.SpinePool.AsSpan(argsStart, code.Arity).CopyWords(revEnv);
             if (fields > 0)
-                _store.SpinePool.AsSpan(ctorStart + (int)ctor.NumParams, fields).CopyWords(revEnv[code.Arity..]);
+                base.SpinePool.AsSpan(ctorStart + (int)ctor.NumParams, fields).CopyWords(revEnv[code.Arity..]);
             if (hyps > 0)
             {
                 uint hmask = branch.FieldHypMask[field];
@@ -2758,13 +2758,13 @@ internal sealed partial class ValueChecker
                     else
                     {
                         ihArgs[code.MajorPos] = revEnv[code.Arity + branch.HypFields[j]];
-                        revEnv[code.Arity + fields + j] = _store.MkApp(headVal, ihArgs);
+                        revEnv[code.Arity + fields + j] = base.MkApp(headVal, ihArgs);
                     }
                 }
             }
 
             uint sub = branch.FieldHasLevelParam[field]
-                ? _store.InternSubForConst(info.Name, info.LevelParams, _store.Nodes[headVal].B)
+                ? base.InternSubForConst(info.Name, info.LevelParams, base.Nodes[headVal].B)
                 : ValueStore.EmptySub;
             result = EvalRev(branch.FieldExprs[field], revEnv, sub, NextRevEpoch());
             return RecProjResult.Reduced;

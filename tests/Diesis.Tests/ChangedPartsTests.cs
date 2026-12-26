@@ -473,7 +473,7 @@ public sealed class ChangedPartsTests : IDisposable
         CheckExport.NamesKnownToKernel(names);
         int known = names.Count;
         BuiltinNames builtins = CheckExport.BuiltinNamesOf(names);
-        foreach (string[] parts in (string[][])[["eagerReduce"], ["Quot"], ["Quot", "mk"], ["Quot", "lift"], ["Quot", "ind"], ["Eq"], ["Eq", "refl"]])
+        foreach (string[] parts in (string[][])[["eagerReduce"], ["Quot"], ["Quot", "mk"], ["Quot", "lift"], ["Quot", "ind"], ["Eq"]])
             names.FromParts(parts);
         Assert.Equal(known, names.Count);
         // None of the built-ins was left without a name.
@@ -484,7 +484,7 @@ public sealed class ChangedPartsTests : IDisposable
         (uint, object)[] export = [(0, "x"), (0, "Nat"), (2, "add"), (1, "Nat"), (0, "Eq"), (5, "refl"), (4, "add")];
         uint[] ids = KnownNames.In(Parts(0, export));
         string[] all = [.. Enumerable.Range(1, known - 1).Select(i => names.Format(new NameId(i)))];
-        Assert.Equal(["Eq.refl=6", "Eq=5", "Nat.add=3", "Nat=2"],
+        Assert.Equal(["Eq=5", "Nat.add=3", "Nat=2"],
             all.Select((name, i) => (name, id: ids[i])).Where(p => p.id != 0).Select(p => $"{p.name}={p.id}").Order(StringComparer.Ordinal));
     }
 

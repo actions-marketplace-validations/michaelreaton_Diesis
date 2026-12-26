@@ -240,7 +240,7 @@ public sealed class ClosedDeclarationTests
         NameId u = w.N("v");
         var names = new QuotNames(
             w.N("Quot"), w.Names.Str(w.N("Quot"), "mk"), w.Names.Str(w.N("Quot"), "lift"),
-            w.Names.Str(w.N("Quot"), "ind"), w.N("Eq"), w.Names.Str(w.N("Eq"), "refl"));
+            w.Names.Str(w.N("Quot"), "ind"), w.N("Eq"));
 
         // {α : Sort v} → (α → α → Prop) → Sort v
         ExprId QuotType(ExprId prop)

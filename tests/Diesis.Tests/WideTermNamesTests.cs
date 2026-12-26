@@ -12,11 +12,12 @@ using System.Text;
 using System.Threading;
 using Diesis.Load;
 using Xunit;
+using static Diesis.Tests.TermArrays;
 
 namespace Diesis.Tests;
 
 /// <summary>
-/// The names and exact variables of terms that read a variable past the thirtieth, beside
+/// The names and exact variables of terms that read a variable past the 63rd, beside
 /// the plain account of <see cref="WideWords"/>, and what the checker does with them.
 /// </summary>
 public sealed class WideTermNamesTests
@@ -30,18 +31,7 @@ public sealed class WideTermNamesTests
 
         internal uint Add(ExprKind kind, uint a, uint b = 0, uint c = 0, BinderInfo binder = BinderInfo.Default)
         {
-            uint Of(uint part) => Terms[(int)part].LooseBVars;
-            uint Under(uint part) => Math.Max(Of(part), 1) - 1;
-            uint loose = kind switch
-            {
-                ExprKind.BVar => a + 1,
-                ExprKind.App => Math.Max(Of(a), Of(b)),
-                ExprKind.Lam or ExprKind.ForallE => Math.Max(Of(a), Under(b)),
-                ExprKind.LetE => Math.Max(Math.Max(Of(a), Of(b)), Under(c)),
-                ExprKind.Proj => Of(c),
-                _ => 0,
-            };
-            Terms.Add(new Node(kind, binder, default, loose, a, b, c));
+            PlainNodes.Add(Terms, kind, a, b, c, binder);
             return (uint)Terms.Count - 1;
         }
 
@@ -56,22 +46,22 @@ public sealed class WideTermNamesTests
             while (count-- > 0) Add(ExprKind.Const, 1);
         }
 
-        internal WideWords Check(out ulong[] words, out ShapeNumbers.WideNames wide)
+        internal WideWords Check(out uint[] words, out ShapeNumbers.WideNames wide)
         {
             // The sets of the far ones have as much room as there are terms.
             int open = Terms.Count(t => t.LooseBVars != 0);
             Pad(5 * open - Terms.Count);
             Node[] terms = [.. Terms];
-            words = ShapeNumbers.Number(terms, [], 0, ShapeNumbers.SlotsFor(terms.Length), out wide);
+            words = WideWords.Number(terms, out wide);
             var plain = new WideWords(terms);
-            plain.Near(words, wide, named: true);
+            plain.Near(words, wide);
             Assert.Equal(0, plain.Full);
             return plain;
         }
     }
 
-    private static uint NameOf(ulong[] words, ShapeNumbers.WideNames wide, uint id)
-        => (long)words[id] >= 0 ? (uint)words[id] & ShapeNumbers.Name : wide.Entries[(uint)words[id] & (ShapeNumbers.Named - 1)].Name;
+    private static uint NameOf(uint[] words, ShapeNumbers.WideNames wide, uint id)
+        => (words[id] & ShapeNumbers.Named) == 0 ? words[id] & ShapeNumbers.Name : wide.Entries[words[id] & (ShapeNumbers.Named - 1)].Name;
 
     // So many variables, one after another or with a hole, as an application, a projection, a binder
     // and a body with its own variable, at every distance from the border of a word.
@@ -106,9 +96,9 @@ public sealed class WideTermNamesTests
         uint g = f.Add(ExprKind.Const, 1), h = f.Add(ExprKind.Const, 2);
         var made = new List<uint[]>();
         int[] distances = [0, 1, 2, 29, 30, 31, 32, 33, 61, 62, 63, 64, 65, 66, 100, 126, 127, 128, 129, 200];
-        // A term whose variables fit one word is not named by an earlier one whose variables do not, and
-        // one that reads near variables only by no wide one. It keeps its own name. So these are all past the 64th.
-        if (farFirst) distances = [.. distances.Where(d => d >= 64).Reverse()];
+        // A term that reads near variables only is not named by a far one. It keeps its own name. So these
+        // are all past the 63rd.
+        if (farFirst) distances = [.. distances.Where(d => d >= 63).Reverse()];
         // The start of every body, which does read a near one.
         f.Spine(g, [0]);
         foreach (int far in distances)
@@ -129,7 +119,7 @@ public sealed class WideTermNamesTests
             // The copies of the next block are found as well.
             if (far == 63) f.Pad(Block);
         }
-        WideWords plain = f.Check(out ulong[] words, out ShapeNumbers.WideNames wide);
+        WideWords plain = f.Check(out uint[] words, out ShapeNumbers.WideNames wide);
         Assert.Equal(0, plain.Missed);
         for (int kind = 0; kind < made[0].Length; kind++)
         {
@@ -178,7 +168,7 @@ public sealed class WideTermNamesTests
             Both(b => f.Add(ExprKind.ForallE, one, b), f.Spine(g, [at + 1]), f.Spine(g, [at + 2]));
             Both(e => f.Add(ExprKind.LetE, h, one, e), one, one);
         }
-        WideWords plain = f.Check(out ulong[] words, out ShapeNumbers.WideNames wide);
+        WideWords plain = f.Check(out uint[] words, out ShapeNumbers.WideNames wide);
         Assert.Equal(0, plain.Unnamed);
         foreach (var (a, b) in pairs)
         {
@@ -202,7 +192,7 @@ public sealed class WideTermNamesTests
         uint[] first = [.. fields.Select(p => f.Add(ExprKind.Proj, p.Item1, p.Item2, one))];
         uint[] second = [.. fields.Select(p => f.Add(ExprKind.Proj, p.Item1, p.Item2, other))];
         f.Pad(Slots - f.Terms.Count);
-        WideWords plain = f.Check(out ulong[] words, out ShapeNumbers.WideNames wide);
+        WideWords plain = f.Check(out uint[] words, out ShapeNumbers.WideNames wide);
         Assert.Equal(Slots, words.Length);
         Assert.Equal(0, plain.Missed);
         for (int i = 0; i < fields.Length; i++)
@@ -213,8 +203,8 @@ public sealed class WideTermNamesTests
     }
 
     // The earlier term is the one that reads a variable at the border: the first of a word, the last
-    // one, or one in a word that the later term does not need. All read past the 64th: a term whose
-    // variables fit one word is not compared with an earlier one whose variables do not.
+    // one, or one in a word that the later term does not need. All read past the 63rd: a term that does
+    // not is not compared with an earlier one that does.
     [Theory]
     [InlineData(64, 101, 81, 101)]
     [InlineData(63, 101, 81, 101)]
@@ -222,6 +212,7 @@ public sealed class WideTermNamesTests
     [InlineData(100, 129, 90, 120)]
     [InlineData(100, 141, 90, 120)]
     [InlineData(64, 192, 66, 127)]
+    [InlineData(70, 90, 63, 65)]
     public void A_copy_of_a_term_at_a_border_is_found(int first, int second, int one, int other)
     {
         var f = new File();
@@ -232,7 +223,7 @@ public sealed class WideTermNamesTests
             return [f.Add(ExprKind.Lam, h, body), f.Add(ExprKind.ForallE, free, body), f.Add(ExprKind.Lam, h, free), f.Add(ExprKind.App, free, free), f.Add(ExprKind.App, h, free)];
         }
         uint[] earlier = Make(first, second), later = Make(one, other);
-        WideWords plain = f.Check(out ulong[] words, out ShapeNumbers.WideNames wide);
+        WideWords plain = f.Check(out uint[] words, out ShapeNumbers.WideNames wide);
         Assert.Equal(0, plain.Missed);
         Assert.Equal(earlier, later.Select(t => NameOf(words, wide, t)));
         Assert.Equal(earlier, earlier.Select(t => NameOf(words, wide, t)));
@@ -266,16 +257,15 @@ public sealed class WideTermNamesTests
         foreach (ExprKind kind in new[] { ExprKind.Lam, ExprKind.ForallE })
             foreach (uint type in types)
                 foreach (uint body in new[] { one, two }) made.Add(f.Add(kind, type, body));
-        WideWords plain = f.Check(out ulong[] words, out ShapeNumbers.WideNames wide);
-        Assert.True((long)words[one] < 0 && (long)words[two] < 0);
-        Assert.Equal(words[one], words[two]);
+        WideWords plain = f.Check(out uint[] words, out ShapeNumbers.WideNames wide);
+        Assert.Equal((ShapeNumbers.Named, ShapeNumbers.Named), (words[one], words[two]));
         Assert.Equal(ShapeNumbers.Named, NameOf(words, wide, one));
         foreach (uint t in made)
         {
             Assert.Equal((int)t, plain.First[t]);
             Assert.Equal(1U, (uint)f.Terms[(int)t].LooseBVars);
-            Assert.Equal(1UL, words[t] >> 32);
-            Assert.Equal(t, (uint)words[t] & ShapeNumbers.Name);
+            Assert.Equal(1UL, f.Terms[(int)t].Reads);
+            Assert.Equal(t, words[t] & ShapeNumbers.Name);
         }
     }
 
@@ -331,8 +321,8 @@ public sealed class WideTermNamesTests
     [InlineData(1, 0, 4)]
     [InlineData(2, 0, 20)]
     [InlineData(3, 0, 200)]
-    [InlineData(4, 34, 10)]
-    [InlineData(5, 48, 30)]
+    [InlineData(4, 69, 10)]
+    [InlineData(5, 74, 30)]
     [InlineData(6, 66, 6)]
     [InlineData(7, 80, 100)]
     [InlineData(8, 140, 8)]
@@ -368,15 +358,15 @@ public sealed class WideTermNamesTests
                     binders.Add(f.Add(ExprKind.ForallE, f.Add(ExprKind.BVar, 0), body));
                 }
             }
-        WideWords plain = f.Check(out ulong[] words, out ShapeNumbers.WideNames wide);
+        WideWords plain = f.Check(out uint[] words, out ShapeNumbers.WideNames wide);
         Assert.True(plain.Missed < 100, $"{plain.Missed} missed");
         foreach (uint one in binders)
             foreach (uint other in binders)
                 if (plain.First[one] != plain.First[other]) Assert.NotEqual(NameOf(words, wide, one), NameOf(words, wide, other));
     }
 
-    // The threads that number beside the reader give the words and the names that one call gives, however
-    // far each of them came.
+    // The thread that numbers beside the reader gives the numbers and the names that one call gives,
+    // however far it came.
     [Theory]
     [InlineData(0)]
     [InlineData(1)]
@@ -384,19 +374,19 @@ public sealed class WideTermNamesTests
     public void The_names_do_not_depend_on_who_makes_them(int more)
     {
         Node[] terms = [.. Random(11, 9 * Block + more, 80, 40).Terms];
-        ulong[] all = ShapeNumbers.Number(terms, [], 0, ShapeNumbers.SlotsFor(terms.Length), out ShapeNumbers.WideNames wide);
+        uint[] all = WideWords.Number(terms, out ShapeNumbers.WideNames wide);
         foreach (int step in new[] { 1000, Block, 3 * Block + 5 })
         {
-            var words = new ulong[terms.Length];
-            ShapeNumbers.Supports(terms, 0, words);
-            var follower = new ShapeNumbers.Follower(terms, words);
-            for (int done = step; done < terms.Length - 100; done += step) follower.Completed(done);
-            // One time they come to the end, and at other times they are stopped on the way.
-            FieldInfo reached = typeof(ShapeNumbers.Follower).GetField("_wideNumbered", Hidden)!;
+            TermUnit[] units = Numbered(terms);
+            var follower = new ShapeNumbers.Follower(units);
+            for (int done = step; done < terms.Length - 100; done += step) follower.Completed(done * TermNodes.Step);
+            // One time it comes to the end, and at other times it is stopped on the way.
+            FieldInfo reached = typeof(ShapeNumbers.Follower).GetField("_numbered", Hidden)!;
             if (step == Block) Assert.True(SpinWait.SpinUntil(() => (int)reached.GetValue(follower)! >= 8 * Block, 60_000));
             else SpinWait.SpinUntil(() => (int)reached.GetValue(follower)! >= 2 * Block, 1_000);
             follower.Stop();
-            ulong[] found = follower.Finish(terms, terms.Length, out ShapeNumbers.WideNames other);
+            uint[] found = PlacedNames(follower.Finish(units, out ShapeNumbers.WideNames other));
+            other = PlacedNames(other);
             for (int id = 0; id < all.Length; id++)
                 if (all[id] != found[id]) Assert.Fail($"{id}, {terms[id].Tag} by {step}: {all[id]:x} is expected and {found[id]:x} found");
             Assert.Equal((wide.Count, wide.FarCount), (other.Count, other.FarCount));
@@ -415,9 +405,9 @@ public sealed class WideTermNamesTests
     public void Without_room_for_a_set_there_is_no_name()
     {
         Node[] terms = [.. Random(12, 2 * Block, 300, 60).Terms];
-        ulong[] words = ShapeNumbers.Number(terms, [], 0, ShapeNumbers.SlotsFor(terms.Length), out ShapeNumbers.WideNames wide);
+        uint[] words = WideWords.Number(terms, out ShapeNumbers.WideNames wide);
         var plain = new WideWords(terms);
-        plain.Near(words, wide, named: true);
+        plain.Near(words, wide);
         Assert.True(plain.Full > 100 && plain.Copies > 100, $"{plain.Full} without room, {plain.Copies} copies");
         Assert.True(wide.FarCount <= terms.Length);
     }
@@ -427,18 +417,20 @@ public sealed class WideTermNamesTests
     {
         var f = new File();
         uint g = f.Add(ExprKind.Const, 1);
-        for (int i = 0; i < Block; i++) f.Add(ExprKind.App, g, f.Add(ExprKind.BVar, (uint)i % 31));
+        for (int i = 0; i < Block; i++) f.Add(ExprKind.App, g, f.Add(ExprKind.BVar, (uint)i % 63));
         f.Check(out _, out ShapeNumbers.WideNames wide);
         Assert.Equal((0L, 1), (wide.Bytes, wide.Count));
         // One is enough, in the last block and in the last place.
-        uint last = f.Add(ExprKind.App, g, f.Add(ExprKind.BVar, 31));
+        uint last = f.Add(ExprKind.App, g, f.Add(ExprKind.BVar, 63));
         f.Check(out _, out wide);
         Assert.Equal(3, wide.Count);
-        // With fewer slots than terms there are no such names.
+        // It has a name also with fewer slots than terms.
         Node[] terms = [.. f.Terms];
-        ulong[] words = ShapeNumbers.Number(terms, [], 0, 1 << 10, out wide);
-        Assert.Equal(0L, wide.Bytes);
-        Assert.Equal(ShapeNumbers.Unknown | last, words[last]);
+        uint[] words = Number(terms, 1 << 10, out wide);
+        Assert.Equal(3, wide.Count);
+        // A constant applied to any one variable is a copy of the first such term.
+        Assert.Equal(2, new WideWords(terms).First[last]);
+        Assert.Equal(2u, NameOf(words, wide, last));
     }
 
     // A fork reads the names with the words, and both go when a loaded term is taken back.
@@ -448,15 +440,15 @@ public sealed class WideTermNamesTests
         const int Terms = 1 << 19;
         var a = new ExprArena(new LevelArena());
         a.BeginBulkLoad();
-        for (int i = 0; i < Terms; i++) a.BVar((uint)i % 70);
+        for (int i = 0; i < Terms; i++) a.BVar((uint)i % 90);
         a.EndBulkLoad();
         Assert.True(a.CompactLoadedBlocks());
         ArenaRetention before = a.RetainedBytes;
         Assert.Same(ShapeNumbers.WideNames.None, a.LoadedWideShapes);
         Assert.True(a.NumberLoadedTerms());
         ShapeNumbers.WideNames wide = a.LoadedWideShapes;
-        Assert.Equal(1 + Enumerable.Range(0, Terms).Count(i => i % 70 >= 31), wide.Count);
-        Assert.Equal(before with { LevelSideTableBytes = before.LevelSideTableBytes + 8L * Terms + wide.Bytes }, a.RetainedBytes);
+        Assert.Equal(1 + Enumerable.Range(0, Terms).Count(i => i % 90 >= 63), wide.Count);
+        Assert.Equal(before with { LevelSideTableBytes = before.LevelSideTableBytes + 4L * Terms * TermNodes.Step + wide.Bytes }, a.RetainedBytes);
         ExprArena.ArenaMark all = a.Mark();
         a.Freeze();
         ExprArena fork = a.Fork(a.Levels.Fork());
@@ -473,7 +465,7 @@ public sealed class WideTermNamesTests
     // What a term says with the values of its variables written in.
     private static string Written(ExprArena a, uint id, uint[] captured, int depth)
     {
-        Node n = a[new ExprId(id)];
+        Node n = a.PlacedTerm(Nth(id));
         return n.Tag switch
         {
             ExprKind.BVar => n.A < depth ? $"b{n.A}" : $"v{captured[captured.Length - 1 - ((int)n.A - depth)]}",
@@ -518,6 +510,7 @@ public sealed class WideTermNamesTests
         if (names != 0) WideWords.Give(file.Exprs, named: names == 2);
         var store = new ValueStore();
         var checker = new ValueChecker(new TypeChecker(new Env(), file.Exprs), new Env(), file.Exprs, file.Levels, store);
+        store = checker; // It has taken over what the store held.
         T Method<T>(string name) where T : Delegate => typeof(ValueChecker).GetMethod(name, Hidden)!.CreateDelegate<T>(checker);
         void Set(string name, object value) => typeof(ValueChecker).GetField(name, Hidden)!.SetValue(checker, value);
         Method<Action>("SyncShapeLoaded")();
@@ -530,7 +523,7 @@ public sealed class WideTermNamesTests
         var open = Method<Open>("OpenClosure");
         var entries = new Dictionary<int, string>();
         var values = new Dictionary<uint, string>();
-        var copies = new WideWords(file.Exprs.LoadedNodes);
+        var copies = new WideWords(file.Exprs.PlacedTerms());
         var saying = new Dictionary<(int, string), HashSet<int>>();
         int met = 0;
         for (int seed = 0; seed < 4; seed++)
@@ -540,13 +533,13 @@ public sealed class WideTermNamesTests
             uint env = store.EnvFrame(registers.AsEnumerable().Reverse().ToArray());
             foreach (int term in seed % 2 == 0 ? terms : terms.AsEnumerable().Reverse())
             {
-                uint value = eval(new ExprId((uint)term), registers, ValueStore.EmptySub, epoch());
+                uint value = eval(Nth(term), registers, ValueStore.EmptySub, epoch());
                 string says = Written(file.Exprs, (uint)term, registers, 0);
                 if (values.TryGetValue(value, out string? known)) { Assert.Equal(known, says); met++; }
                 else values.Add(value, says);
-                int entry = open(new ExprId((uint)term), env, ValueStore.EmptySub, true);
+                int entry = open(Nth(term), env, ValueStore.EmptySub, true);
                 Assert.True(entry > 0);
-                Assert.Equal(entry, open(new ExprId((uint)term), env, ValueStore.EmptySub, false));
+                Assert.Equal(entry, open(Nth(term), env, ValueStore.EmptySub, false));
                 if (entries.TryGetValue(entry, out known)) Assert.Equal(known, says);
                 else entries.Add(entry, says);
                 var key = (copies.First[term], says);
