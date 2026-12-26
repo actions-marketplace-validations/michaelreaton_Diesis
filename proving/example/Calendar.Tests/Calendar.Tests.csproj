@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
+    <!-- In a project of your own: <PackageReference Include="Diesis.Proving" /> -->
+    <ProjectReference Include="..\..\Diesis.Proving\Diesis.Proving.csproj" />
+  </ItemGroup>
+
+  <!-- Not needed beside the package, which brings it. -->
+  <Import Project="..\..\Diesis.Proving\build\Diesis.Proving.targets" />
+
+</Project>

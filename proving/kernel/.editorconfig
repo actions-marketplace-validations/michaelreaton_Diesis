@@ -1,0 +1,4 @@
+# Added to the file of the repository. Tests have sentences for names there too, and the reason stands there.
+
+[*.cs]
+dotnet_diagnostic.CA1707.severity = none

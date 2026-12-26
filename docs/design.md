@@ -21,7 +21,7 @@ that were planned and not built are listed once, at the end. Measured results ar
 Line counts are physical lines of every `.cs` file outside `bin` and `obj`, comments and blank lines
 included (`cat | wc -l`), counted on 25 December 2026.
 
-All projects target `net11.0`, with the SDK pinned in `global.json`. Core, Load, Ref, Cli and Kernel
+All projects target `net11.0`, with the SDK pinned in `global.json`. The packages for programs and test projects also have a build for `net10.0`, which `-p:NetVersion=10.0` makes. Core, Load, Ref, Cli and Kernel
 have no package references. Tests reference xUnit and the .NET test SDK, and Bench references BenchmarkDotNet.
 `AllowUnsafeBlocks` is false everywhere. Warnings are errors, with the `latest-recommended` analyzer
 set. Core uses no LINQ, reflection or serialization, and nothing enforces that mechanically. The CLI

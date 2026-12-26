@@ -1,0 +1,11 @@
+# Written by diesis, which keeps the list of files up to date. Take this line away, and it leaves the file as it is.
+name = "proofs"
+defaultTargets = ["Proofs"]
+
+[[lean_lib]]
+name = "Library"
+roots = ["Dotnet", "DotnetProofs", "DotnetPatterns", "DotnetBits"]
+
+[[lean_lib]]
+name = "Proofs"
+roots = ["Compiled", "Claim", "Code", "Dates", "Rule", "Steps", "Years"]

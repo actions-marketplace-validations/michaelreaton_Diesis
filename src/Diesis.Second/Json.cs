@@ -177,7 +177,7 @@ internal sealed class Json(byte[] text, int rules)
     {
         int from = _at;
         count = Digits();
-        return BigInteger.Parse(text.AsSpan(from, count), NumberStyles.None, CultureInfo.InvariantCulture);
+        return BigInteger.Parse(Encoding.ASCII.GetString(text, from, count), NumberStyles.None, CultureInfo.InvariantCulture);
     }
 
     /// <summary>

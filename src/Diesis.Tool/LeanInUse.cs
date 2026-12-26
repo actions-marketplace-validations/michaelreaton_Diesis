@@ -27,7 +27,7 @@ internal static class LeanInUse
     {
         try
         {
-            return Export(args) is { } export ? OfExport(Path.Combine(folder, export)) : OfProject(Path.Combine(folder, ServedFolder(args) ?? ""), setting);
+            return Export(args) is { } export ? OfExport(Path.Combine(folder, export)) : OfProject(Path.Combine(folder, ServedFolder(args) ?? NamedFolder(args, folder) ?? ""), setting);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
         {
@@ -51,6 +51,13 @@ internal static class LeanInUse
     {
         ["mcp", "--jobs", _, var folder, ..] => folder,
         ["mcp", var folder, ..] when !folder.StartsWith('-') => folder,
+        _ => null,
+    };
+
+    // A command that only the program behind this one knows, and what it is about is a folder with a Lean project: that one counts, and not where the command is run.
+    private static string? NamedFolder(string[] args, string from) => args switch
+    {
+        [var command, var folder, ..] when command.StartsWith("--", StringComparison.Ordinal) && folder.Length > 0 && LeanProject.IsPackage(Path.Combine(from, folder)) => folder,
         _ => null,
     };
 

@@ -2,7 +2,14 @@
 
 The newest come first. Lines about speed are explained in [performance](performance.md).
 
-## Changes in 2.0.0 (not released)
+## Changes in 2.0.0
+
+Diesis can prove what a C# method does, for every input. `diesis --propose` reads the compiled condition of a test, looks for a value that breaks it, and tries to prove it.
+It proves claims about arithmetic and bits by itself, and some about loops.
+`diesis --model` writes what any method does in Lean, for proofs by hand. `diesis --prove` checks what is proved, and
+the new package `Diesis.Proving` compares the proof with the loaded code in every `dotnet test`, on .NET 10 and 11. `Diesis.Kernel` has a build for .NET 10 too. It is made for calculations over numbers, arrays, lists and objects. The
+translation is tested and not proved, and what has no model is refused by name. See [your first proof](../proving/docs/first-proof.md) and
+[what it can do, and what you trust](../proving/docs/compiled-code.md).
 
 Diesis now contains a second, small kernel, written from Lean's source without the first one's code. A verdict
 counts only if both agree, otherwise the file is declined and the report names the declaration and what each says. The

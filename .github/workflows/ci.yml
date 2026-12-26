@@ -5,10 +5,12 @@ name: CI
 #   pull request          Linux: one job for each Lean profile (build with warnings as errors, unit
 #                         tests, CLI smoke test), one more for each that runs the unit tests in
 #                         the build that notes places, one for the manifests between profiles, one
-#                         for the suppression and workflow checks and the packages, and one for the
-#                         proofs in proofs/. Check (Linux) passes only if all of them did. It is the
-#                         one required check.
-#   push to main          The same, and the profile and manifest jobs on Windows and macOS too.
+#                         for the suppression and workflow checks and the packages, one for the
+#                         proofs in proofs/, and those of proving.yml, the framework for proofs about
+#                         C# code. Check (Linux) passes only if all of them did. It is the one
+#                         required check.
+#   push to main          The same, and the profile, manifest and framework jobs on Windows and
+#                         macOS too.
 #   manual dispatch       As a push, but only Linux if `platforms` is `linux`.
 #                         Use it on a branch before merging a change that depends on the system.
 #
@@ -266,9 +268,17 @@ jobs:
             Reuse.may_name_new
             Reuse.lets_through_walk
 
+  csharp-proofs:
+    name: C# proofs
+    needs: changes
+    if: needs.changes.outputs.build == 'true'
+    uses: ./.github/workflows/proving.yml
+    with:
+      profiles: ${{ needs.changes.outputs.profiles }}
+
   linux:
     name: Check (Linux)
-    needs: [changes, linux-profiles, linux-manifests, linux-package, linux-proofs]
+    needs: [changes, linux-profiles, linux-manifests, linux-package, linux-proofs, csharp-proofs]
     # Without a condition this job would be skipped when a job it needs fails, and GitHub counts a
     # skipped required check as passed.
     if: ${{ !cancelled() }}
@@ -285,16 +295,17 @@ jobs:
           MANIFESTS: ${{ needs.linux-manifests.result }}
           PACKAGE: ${{ needs.linux-package.result }}
           PROOFS: ${{ needs.linux-proofs.result }}
+          CSHARP: ${{ needs.csharp-proofs.result }}
         run: |
           set -euo pipefail
-          echo "changes $CHANGES, build '$BUILD', profiles $PROFILES, manifests $MANIFESTS, package $PACKAGE, proofs $PROOFS"
+          echo "changes $CHANGES, build '$BUILD', profiles $PROFILES, manifests $MANIFESTS, package $PACKAGE, proofs $PROOFS, C# proofs $CSHARP"
           case "$BUILD" in
             true) want=success ;;
             false) want=skipped ;;
             *) echo "the change was not classified" >&2; exit 1 ;;
           esac
           [[ "$CHANGES" == success ]]
-          for result in "$PROFILES" "$MANIFESTS" "$PACKAGE" "$PROOFS"; do
+          for result in "$PROFILES" "$MANIFESTS" "$PACKAGE" "$PROOFS" "$CSHARP"; do
             [[ "$result" == "$want" ]]
           done
 
@@ -371,3 +382,14 @@ jobs:
       - name: Check unknown profile and cross-profile manifest refusal
         shell: bash
         run: bash scripts/check-lean-profiles.sh manifests
+
+  platform-csharp-proofs:
+    name: C# proofs on other systems
+    needs: changes
+    if: >-
+      needs.changes.outputs.build == 'true'
+      && (github.event_name == 'push' || inputs.platforms == 'all')
+    uses: ./.github/workflows/proving.yml
+    with:
+      profiles: '["4.37.1"]'
+      systems: '["Windows", "macOS"]'

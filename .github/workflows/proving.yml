@@ -1,0 +1,124 @@
+name: C# proofs
+
+# The framework in proving/, called by ci.yml: its build with warnings as errors and its tests, and on
+# Linux its packages, used by projects outside the repository, and Diesis built without it. The proofs
+# about the kernel itself are checked by Lean's own kernel too, so that Diesis is not its own judge.
+
+on:
+  workflow_call:
+    inputs:
+      profiles:
+        description: Lean profiles, a JSON list
+        type: string
+        required: true
+      systems:
+        description: Systems, a JSON list
+        type: string
+        default: '["Linux"]'
+
+permissions:
+  contents: read
+
+# A group beside that of ci.yml, which waits for this one.
+concurrency:
+  group: proving-${{ join(fromJSON(inputs.systems), '-') }}-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: ${{ matrix.system }}, Lean ${{ matrix.lean }}, .NET ${{ matrix.net }}
+    runs-on: ${{ matrix.system == 'Linux' && 'ubuntu-latest' || matrix.system == 'Windows' && (vars.CI_WINDOWS_RUNNER || 'windows-latest') || (vars.CI_MACOS_RUNNER || 'macos-latest') }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        system: ${{ fromJSON(inputs.systems) }}
+        lean: ${{ fromJSON(inputs.profiles) }}
+        net: ['11.0', '10.0']
+    env:
+      LEAN: ${{ matrix.lean }}
+      NET: ${{ matrix.net }}
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          dotnet-version: 10.0.x
+
+      - name: Build with warnings as errors
+        shell: bash
+        run: dotnet build proving/Diesis.Proving.slnx -c Release -p:LeanVersion="$LEAN" -p:NetVersion="$NET" -warnaserror
+
+      - name: Tests
+        shell: bash
+        run: dotnet test proving/Diesis.Proving.Tests -c Release -p:LeanVersion="$LEAN" -p:NetVersion="$NET" --no-build
+
+      # Four calculations of the kernel itself, proved with the framework.
+      - name: Proofs about the kernel
+        shell: bash
+        run: dotnet test proving/kernel -c Release -p:LeanVersion="$LEAN" -p:NetVersion="$NET" --no-build
+
+  kernel:
+    name: Lean checks the proofs about the kernel
+    if: contains(inputs.systems, 'Linux')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      PROFILES: ${{ inputs.profiles }}
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          dotnet-version: 10.0.x
+
+      # The version and the digest are those of action/diesis_action.py.
+      - name: Install elan
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o elan.tar.gz https://github.com/leanprover/elan/releases/download/v4.5.0/elan-x86_64-unknown-linux-gnu.tar.gz
+          echo "797beeb1244d07a6887942f85b32b5c03339c5a69adbb24ffa6ca747eb6bd5e4  elan.tar.gz" | sha256sum -c -
+          tar -xzf elan.tar.gz elan-init
+          ./elan-init -y --no-modify-path --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - name: Read the methods again and let Lean alone judge the proofs
+        run: |
+          mapfile -t versions < <(jq -r '.[]' <<< "$PROFILES")
+          bash proving/kernel/lean.sh check "${versions[@]}"
+
+  packages:
+    name: Packages
+    if: contains(inputs.systems, 'Linux')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          dotnet-version: 10.0.x
+
+      - name: Pack, and use the packages from separate projects
+        run: bash proving/scripts/pack.sh "$RUNNER_TEMP/proving"
+
+      - name: Build and pack Diesis without the framework
+        run: bash proving/scripts/check-separate.sh "$RUNNER_TEMP/separate" 4.38.0-rc1 FullyQualifiedName~LibraryTests

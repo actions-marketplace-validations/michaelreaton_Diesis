@@ -1,0 +1,199 @@
+// Copyright 2026 The Diesis contributors, https://github.com/michaelreaton/Diesis
+// SPDX-License-Identifier: Apache-2.0
+
+using System;
+using System.Linq;
+using System.Reflection.Metadata;
+
+namespace Diesis.Proving;
+
+/// <remarks>
+/// Of a <c>double</c> and a <c>decimal</c> the model says which calculations are made with them, and in which order. What a calculation gives is an unknown function of its
+/// operands: the same numbers give the same result, and nothing else is known. So nothing here is simplified either, not even <c>x == x</c>.
+/// </remarks>
+internal sealed partial class MethodTranslator
+{
+    private ModelValue CompareReals(ILOpCode question, ModelValue a, ModelValue b)
+    {
+        return question switch
+        {
+            ILOpCode.Ceq => Ask("eq", a, b),
+            ILOpCode.Clt => Ask("lt", a, b),
+            ILOpCode.Cgt => Ask("lt", b, a),
+            // These are also true when one of the two is not a number.
+            ILOpCode.Clt_un => _values.Or(Ask("lt", a, b), Ask("unordered", a, b)),
+            _ => _values.Or(Ask("lt", b, a), Ask("unordered", a, b)),
+        };
+
+        ModelValue Ask(string function, ModelValue x, ModelValue y) => _values.Calculate(RealFunction.Of(ModelType.Double, function), x, y);
+    }
+
+    private ModelValue Calculate(ModelType type, string name, CilInstruction instruction, params ModelValue[] arguments)
+    {
+        RealFunction function = RealFunction.Of(type, name);
+        return arguments.Select(static a => a.Type).SequenceEqual(function.Arguments) ? _values.Calculate(function, arguments) : throw Refuse("a value of another type than its place", instruction);
+    }
+
+    private void CalculateReal(ILOpCode operation, CodeState state, CilInstruction instruction)
+    {
+        ModelValue b = Pop(state, instruction);
+        if (operation == ILOpCode.Neg)
+        {
+            Push(state, _values.Calculate(RealFunction.Of(ModelType.Double, "neg"), b));
+            return;
+        }
+        ModelValue a = Pop(state, instruction);
+        if (a.Type != ModelType.Double) throw Refuse("arithmetic with numbers of two sizes", instruction);
+        Push(state, _values.Calculate(RealFunction.Of(ModelType.Double, operation switch
+        {
+            ILOpCode.Add => "add",
+            ILOpCode.Sub => "sub",
+            ILOpCode.Mul => "mul",
+            ILOpCode.Div => "div",
+            _ => "rem",
+        }), a, b));
+    }
+
+    private ModelValue ToDouble(ModelValue number, bool isUnsigned, CilInstruction instruction)
+    {
+        if (number.Type == ModelType.Double && !isUnsigned) return number;
+        if (!number.Type.IsBits) throw Refuse("arithmetic with objects", instruction);
+        return _values.Calculate(RealFunction.Of(ModelType.Double, isUnsigned ? "ofUInt64" : "ofInt64"), _values.Resize(number, 64, !isUnsigned));
+    }
+
+    // ---- decimal --------------------------------------------------------------------------
+
+    private static bool IsDecimal(CilMethod method) => method.TypeName == "System.Decimal" && method.Assembly.Name == "System.Private.CoreLib";
+
+    private static UInt128 BitsOf(decimal number)
+    {
+        int[] parts = decimal.GetBits(number);
+        return new UInt128(((ulong)(uint)parts[3] << 32) | (uint)parts[2], ((ulong)(uint)parts[1] << 32) | (uint)parts[0]);
+    }
+
+    private bool NewDecimal(CilMethod constructor, CilInstruction instruction, CodeState state)
+    {
+        if (constructor.Signature.ParameterTypes is [var only])
+        {
+            Push(state, ToDecimal(Pop(state, instruction), only, instruction));
+            return true;
+        }
+        var parts = new ModelValue[constructor.Signature.ParameterTypes.Length];
+        for (int i = parts.Length - 1; i >= 0; i--) parts[i] = PopNumber(state, instruction);
+        // So the compiler writes a constant: the digits in three parts, the sign, and the scale.
+        if (parts.Length != 5 || !parts.All(static p => p.IsLiteral) || parts[4].Literal > 28) throw Refuse($"the method {constructor.Display}", instruction);
+        Push(state, _values.Real(ModelType.Decimal, BitsOf(new decimal((int)parts[0].Literal, (int)parts[1].Literal, (int)parts[2].Literal, parts[3].Literal != 0, (byte)parts[4].Literal))));
+        return true;
+    }
+
+    private ModelValue ToDecimal(ModelValue number, CilType from, CilInstruction instruction)
+    {
+        if (!number.Type.IsBits || from.Kind != CilTypeKind.Primitive || from.Primitive is not (>= PrimitiveTypeCode.Char and <= PrimitiveTypeCode.UInt64)) throw Refuse($"the conversion of {from.Text} to decimal", instruction);
+        ModelValue whole = _values.Resize(number, 64, IsSigned(from));
+        bool isUnsigned = from.Is(PrimitiveTypeCode.UInt64);
+        if (whole.IsLiteral) return _values.Real(ModelType.Decimal, BitsOf(isUnsigned ? new decimal((ulong)whole.Literal) : new decimal((long)whole.Literal)));
+        return _values.Calculate(RealFunction.Of(ModelType.Decimal, isUnsigned ? "ofUInt64" : "ofInt64"), whole);
+    }
+
+    /// <summary>A call of a method that is a calculation with <c>double</c> or <c>decimal</c>. Null when it is anything else.</summary>
+    private bool? CallOfReals(CilMethod callee, CilInstruction instruction, CodeState state, ref StepPlace? place)
+    {
+        bool isOfDecimal = IsDecimal(callee);
+        if (!callee.IsStatic || (!isOfDecimal && (callee.TypeName is not ("System.Math" or "System.Double") || callee.Assembly.Name != "System.Private.CoreLib"))) return null;
+        CilType[] types = [.. callee.Signature.ParameterTypes];
+        if (isOfDecimal && callee.Name == "op_Implicit" && types[0].Kind == CilTypeKind.Primitive)
+        {
+            Push(state, ToDecimal(Pop(state, instruction), types[0], instruction));
+            return true;
+        }
+        if (types.Length == 0 || TypeOrNull(types[0]) is not { Kind: ModelTypeKind.Real } type) return isOfDecimal ? throw Refuse($"the method {callee.Display}", instruction) : null;
+        if (type == ModelType.Double && types.Length == 1 && callee.Name is "IsNaN" or "IsFinite" or "IsInfinity" or "IsPositiveInfinity" or "IsNegativeInfinity" or "IsInteger")
+        {
+            ModelValue asks = Pop(state, instruction);
+            Push(state, _values.FromBool(callee.Name switch
+            {
+                "IsNaN" => Calculate(type, "unordered", instruction, asks, asks),
+                "IsFinite" => Calculate(type, "isFinite", instruction, asks),
+                "IsInteger" => _values.And(Calculate(type, "isFinite", instruction, asks), Calculate(type, "eq", instruction, asks, Calculate(type, "truncate", instruction, asks))),
+                "IsInfinity" => _values.Not(_values.Or(Calculate(type, "isFinite", instruction, asks), Calculate(type, "unordered", instruction, asks, asks))),
+                _ => Calculate(type, "eq", instruction, asks, _values.Real(type, BitConverter.DoubleToUInt64Bits(callee.Name == "IsPositiveInfinity" ? double.PositiveInfinity : double.NegativeInfinity))),
+            }));
+            return true;
+        }
+        bool isPair = types.Length == 2 && TypeOrNull(types[1]) == type;
+        (string Name, bool Turned, bool Negated)? asked = (callee.Name, types.Length) switch
+        {
+            ("op_Addition" or "Add", 2) when isPair => ("add", false, false),
+            ("op_Subtraction" or "Subtract", 2) when isPair => ("sub", false, false),
+            ("op_Multiply" or "Multiply", 2) when isPair => ("mul", false, false),
+            ("op_Division" or "Divide", 2) when isPair => ("div", false, false),
+            ("op_Modulus" or "Remainder", 2) when isPair => ("rem", false, false),
+            ("op_UnaryNegation" or "Negate", 1) => ("neg", false, false),
+            ("op_Equality" or "Equals", 2) when isPair => ("eq", false, false),
+            ("op_Inequality", 2) when isPair => ("eq", false, true),
+            ("op_LessThan", 2) when isPair => ("lt", false, false),
+            ("op_GreaterThan", 2) when isPair => ("lt", true, false),
+            ("op_LessThanOrEqual", 2) when isPair => ("lt", true, true),
+            ("op_GreaterThanOrEqual", 2) when isPair => ("lt", false, true),
+            ("op_Explicit" or "ToInt32", 1) when callee.Signature.ReturnType.Is(PrimitiveTypeCode.Int32) => ("toInt32", false, false),
+            ("op_Explicit" or "ToInt64", 1) when callee.Signature.ReturnType.Is(PrimitiveTypeCode.Int64) => ("toInt64", false, false),
+            ("Abs", 1) => ("abs", false, false),
+            ("Sqrt", 1) => ("sqrt", false, false),
+            ("Floor", 1) => ("floor", false, false),
+            ("Ceiling", 1) => ("ceiling", false, false),
+            ("Truncate", 1) => ("truncate", false, false),
+            ("Round", 1) => ("round", false, false),
+            ("Round", 2) when types[1].Is(PrimitiveTypeCode.Int32) => ("roundTo", false, false),
+            ("Exp", 1) => ("exp", false, false),
+            ("Log", 1) => ("log", false, false),
+            ("Log10", 1) => ("log10", false, false),
+            ("Pow", 2) when isPair => ("pow", false, false),
+            ("Sin" or "Cos" or "Tan" or "Asin" or "Acos" or "Atan" or "Sinh" or "Cosh" or "Tanh" or "Cbrt" or "Log2", 1) when type == ModelType.Double => (callee.Name.ToLowerInvariant(), false, false),
+            ("Atan2", 2) when isPair => ("atan2", false, false),
+            ("Max" or "Min", 2) when isPair => (callee.Name == "Max" ? "max" : "min", false, false),
+            _ => null,
+        };
+        // What is not in this list has code of its own, such as Clamp, or is refused where that is read. The fields of a decimal have no model, so its methods have none either.
+        if (asked is not var (name, turned, negated)) return isOfDecimal ? throw Refuse($"the method {callee.Display}", instruction) : null;
+
+        if (type == ModelType.Decimal && name is "max" or "min")
+        {
+            // For two equal numbers, which may have two scales, the larger is the first and the smaller is the second.
+            ModelValue second = Pop(state, instruction);
+            ModelValue first = Pop(state, instruction);
+            ModelValue isLess = Calculate(type, "lt", instruction, first, second);
+            Push(state, name == "max" ? _values.Select(isLess, second, first) : _values.Select(isLess, first, second));
+            return true;
+        }
+        RealFunction function = RealFunction.Of(type, name);
+        var arguments = new ModelValue[types.Length];
+        for (int i = arguments.Length - 1; i >= 0; i--) arguments[i] = Pop(state, instruction);
+        if (turned) Array.Reverse(arguments);
+        if (!arguments.Select(static a => a.Type).SequenceEqual(function.Arguments)) throw Refuse("a value of another type than its place", instruction);
+        if (!function.CanFail)
+        {
+            ModelValue result = _values.Calculate(function, arguments);
+            Push(state, result.Type == ModelType.Bool ? _values.FromBool(negated ? _values.Not(result) : result) : result);
+            return true;
+        }
+        if (place is null) return false;
+        ModelValue given = _values.Variable(function.Result, null);
+        StepPlace rest = place.Below();
+        place.Step = new CallStep(null, arguments, given, rest) { Function = function };
+        place = rest;
+        Push(state, given);
+        return true;
+
+        static ModelType? TypeOrNull(CilType type)
+        {
+            try
+            {
+                return CodeTypes.Of(type);
+            }
+            catch (NotModeledException)
+            {
+                return null;
+            }
+        }
+    }
+}

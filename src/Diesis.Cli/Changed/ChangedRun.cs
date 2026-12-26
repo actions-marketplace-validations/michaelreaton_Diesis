@@ -35,7 +35,7 @@ internal sealed class ChangedRun(ChangedOptions options)
 
         string kernel = KernelIdentity.WithSettings();
         using SafeFileHandle export = File.OpenHandle(options.Path);
-        if (export.Type != FileHandleType.RegularFile)
+        if (!CanBeReadTwice(export))
         {
             // A check on several threads that comes to no end would have to read it again.
             _jobs = 1;
@@ -57,6 +57,23 @@ internal sealed class ChangedRun(ChangedOptions options)
         // The counts of a comparison that did not come to its end are not reported.
         Report = new ChangedReport();
         return CheckAll(reason, kernel);
+    }
+
+    private static bool CanBeReadTwice(SafeFileHandle export)
+    {
+#if NET11_0_OR_GREATER
+        return export.Type == FileHandleType.RegularFile;
+#else
+        // Only the library is built for .NET 10, and it has no command that comes here.
+        try
+        {
+            return RandomAccess.GetLength(export) >= 0;
+        }
+        catch (NotSupportedException)
+        {
+            return false;
+        }
+#endif
     }
 
     // What says that the comparison is not possible, and nothing about the export.

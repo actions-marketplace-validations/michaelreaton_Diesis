@@ -2,6 +2,15 @@
 
 *QED, PDQ.*
 
+**Prove your C# code right for every input.** A test tries some inputs. A proof is about all of them, and
+`dotnet test` checks it against the compiled method it has loaded. This one rounds to five cents, and its old test tried two
+billion amounts and passed. Diesis finds an amount for which it is wrong, and proves it right for every amount from -2,147,483,645 on:
+
+![A C# method that rounds to five cents. Its test tries two billion amounts and passes. Diesis answers that it is wrong for int.MinValue, and proves it right for every amount from -2147483645 on.](docs/demo-csharp.svg)
+
+This is the output of a real run ([script](proving/scripts/record-demo.py)).
+[See how, and what such a proof does not say](#is-your-c-method-right-for-every-input).
+
 **Your AI wrote a proof. Is it real?** Lean built it without an error, but that is the word of one
 program, and a build does not mention an axiom that slipped in three files away. Diesis is a second,
 independent proof checker for [Lean 4](https://lean-lang.org/). It checks every step again and names
@@ -18,6 +27,36 @@ the same type of machine, from runs on different days:
 
 This is the output of a real run on an example made for this page
 ([script](scripts/record-demo.py)). Lean shows the axiom too, if you ask it with `#print axioms`.
+
+## Is your C# method right for every input?
+
+A test looks at some inputs. Diesis can now answer for all of them. It reads your *compiled* C#, looks for a value that breaks what your test claims, and if there is none, tries to prove the claim in Lean. This
+test had tried two billion amounts, and was green. Nobody had thought of `int.MinValue`:
+
+```console
+$ diesis --propose Cash.Tests.dll Cash.Tests.RoundingTests.IsNearest --out Cash.Tests/Proofs
+For every int cents: RoundingTests.IsNearest(cents) returns true.
+  NO: RoundingTests.IsNearest(int.MinValue) returns false
+$ diesis --propose Cash.Tests.dll Cash.Tests.RoundingTests.IsNearest --given "-2147483645 <= cents" --out Cash.Tests/Proofs
+  PROVED after 3.9 s: IsNearest_holds in Cash.Tests/Proofs/IsNearest_holds.lean
+```
+
+`diesis --prove Cash.Tests/Proofs` then prints a test to paste. In every `dotnet test` it checks the proof, and compares it with the method that is loaded. When somebody changes the method, the proof no longer counts:
+the old test runs, with a warning, and on a build server the test fails until the new code is proved. Whoever runs the tests needs no Lean.
+**[Your first proof](proving/docs/first-proof.md)** is this example, step by step.
+
+**Diesis uses this on itself.** Four of the kernel's own calculations, such as the keys under which it remembers answers, are [proved for every input](proving/kernel/README.md), and every test run compares
+these proofs with the compiled kernel. Lean's own kernel checks them too, so Diesis is not its own judge. This is about four small calculations, and not Diesis as a whole.
+
+**What such a proof says, and what not.**
+
+- It covers the claim as it is written, about the compiled code of this method and what it calls. Whether the claim is what you mean, only you can say.
+- The translation from compiled code to Lean is ours. It is [tested and not proved](proving/docs/compiled-code.md#what-you-trust).
+- It does not look at the lines around the call. Keep [a cheap test](proving/docs/compiled-code.md#how-it-works) of these. In a trial on a real program the first proofs missed planted faults there, and with such a test they missed none that the old tests had found.
+- It is for calculations: whole numbers, arrays, lists, loops, and objects of your own. Most methods of a large program have no model: nothing with texts, files, dates that are made or threads, and of `double`
+  only which calculations are made, not how near the result is. Diesis then says so by name, and the test stays a test.
+- By itself Diesis proves claims about arithmetic and bits, and [some about loops](proving/docs/compiled-code.md#from-an-old-test-to-a-proof-with-one-command), such as that a calculation never looks ahead in its input. For other loops,
+  you or an AI agent have to write the proof. A short test runs faster than any proof.
 
 ## Try it
 
@@ -103,6 +142,7 @@ rule, not the code, and Diesis as a whole is not proved correct.
 
 | Question | Command |
 |---|---|
+| Is my C# method right for every input? | [`--propose`](#is-your-c-method-right-for-every-input) |
 | Does everything in this project hold? | [`diesis`](#check-the-project-you-are-in) |
 | Do my theorems still mean the same after a change? | [`--compare`](#compare-two-versions-of-a-library) |
 | What has to be checked again after an edit? | [`--changed`](#check-again-after-an-edit) |
@@ -597,8 +637,8 @@ checking their types. It reported zero failures and zero budget declines.
 The [experiment log](docs/experiment-log.md#round-23-on-the-arena) compares
 the 1.2.0 run with the estimate from the first 100,000 declarations.
 
-For 2.0.0, the builds for Lean 4.36.0, 4.37.0 and 4.37.1 passed 10,450 tests each, and the build for
-4.38.0-rc1 passed 10,490, with .NET SDK 11.0.100 on Linux.
+For 2.0.0, the builds for Lean 4.36.0, 4.37.0 and 4.37.1 passed 10,453 tests each, and the build for
+4.38.0-rc1 passed 10,493, with .NET SDK 11.0.100 on Linux.
 
 The [earlier results](docs/results.md) on Lean 4.36.0 cover eight libraries, with times and memory on
 one thread and on eight, and how they moved from build to build.

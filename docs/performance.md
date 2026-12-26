@@ -55,7 +55,7 @@ All 505 tests of the current Arena run give the expected outcome with the native
 the .NET build with every round handed out from its start. The default test suite has 4,141 tests and the V5
 suite for Lean 4.38.0-rc1 has 5,557. All pass.
 
-## Changes for 2.0.0 (not released)
+## Changes for 2.0.0
 
 Counts of whole runs of the native programs over Mathlib (Lean 4.38.0-rc1) in user mode, as they are published, with the compiler
 profile of each version.
@@ -66,6 +66,18 @@ profile of each version.
 | Mathlib, eight workers, mean of three | 107.04 billion | 86.44 billion | 19.2% |
 | First 100,000 declarations, one worker | 11.64 billion | 9.58 billion | 17.7% |
 | `Init`, one worker | 6.51 billion | 5.38 billion | 17.4% |
+
+In time, with eight workers, medians. The programs took turns on Mathlib and `Init`, and ran at the same moment on the 100,000 declarations, each on eight threads of one processor:
+
+| Run | Pairs | Time | CPU time | Peak memory |
+| --- | ---: | ---: | ---: | ---: |
+| Mathlib | 4 | 22.8 to 17.0 s | 82.6 to 83.0 s | 8.54 to 9.52 GiB |
+| First 100,000 declarations | 6 | 2.70 to 2.11 s | 12.6 to 10.0 s | 2.13 to 2.50 GiB |
+| `Init` | 6 | 1.52 to 1.20 s | 6.8 to 5.6 s | 1.63 to 2.13 GiB |
+
+2.0.0 was faster in all of these pairs. The machine had other work, so the times say more about the order than about the size of the gain. **Where it was slower:** in four earlier pairs on Mathlib,
+when other programs filled the machine, 2.0.0 took 24% longer in the median. The likely reason is that the system then has few free blocks of 2 MB and spends time making them.
+With 2.0.0 the system part of the CPU time rose from 9 to 25 s on Mathlib even in the pairs above, and the program's own part fell from 73 to 57 s.
 
 The run with one worker gives the same count each time. With eight the three counts lie within 2.1% of each other for 1.7.4 and within 0.1% for 2.0.0.
 The paragraphs below give what each change saved when it was made, most of them with one worker. They were measured against different versions, so

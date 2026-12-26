@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://schemas.microsoft.com/packaging/2012/06/nuspec.xsd">
+  <metadata>
+    <id>$id$</id>
+    <version>$version$</version>
+    <authors>Diesis contributors</authors>
+    <license type="expression">Apache-2.0</license>
+    <readme>README.md</readme>
+    <projectUrl>https://github.com/michaelreaton/Diesis</projectUrl>
+    <description>A test tries some inputs, a proof is about every input. Check Lean $lean$ proofs about your compiled C# in dotnet test: two independent checkers check the proof, which is compared with the code that is loaded, and the old test runs if that has changed. A proof covers the claim as it is written, about the code of the method. The translation from compiled code to Lean is tested, not proved. No Lean is needed on the machine that tests.</description>
+    <tags>Lean Lean4 proof formal-verification testing unit-tests xunit dotnet AI-agents</tags>
+    <repository type="git" url="https://github.com/michaelreaton/Diesis" commit="$commit$" />
+    <dependencies>
+      <group targetFramework="net10.0">
+        <dependency id="$kernel$" version="[$version$]" />
+      </group>
+      <group targetFramework="$framework$">
+        <!-- The very build it was tested with: it uses types that the package hides from a compiler. -->
+        <dependency id="$kernel$" version="[$version$]" />
+      </group>
+    </dependencies>
+  </metadata>
+  <files>
+    <file src="../../LICENSE" target="LICENSE" />
+    <file src="../../NOTICE" target="NOTICE" />
+    <file src="../docs/first-proof.md" target="README.md" />
+    <file src="$output$Diesis.Proving.dll" target="lib/$framework$/" />
+    <file src="$output10$Diesis.Proving.dll" target="lib/net10.0/" />
+    <file src="$output$Diesis.Proving.xml" target="lib/$framework$/" />
+    <file src="$output10$Diesis.Proving.xml" target="lib/net10.0/" />
+    <!-- NuGet only imports a file with the name of the package. -->
+    <file src="build/Diesis.Proving.targets" target="buildTransitive/$id$.targets" />
+  </files>
+</package>

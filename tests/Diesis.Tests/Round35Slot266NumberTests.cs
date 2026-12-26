@@ -15,7 +15,7 @@ using static Diesis.Tests.TermArrays;
 namespace Diesis.Tests;
 
 /// <summary>
-/// Round 35: the numbers of the loaded terms beside a plain account of the same rules, term by term,
+/// The numbers of the loaded terms beside a plain account of the same rules, term by term,
 /// where places are few, terms share their parts and searches end at their limit. And the
 /// variables that the reader writes into the terms, wherever a term comes from.
 /// </summary>

@@ -1,0 +1,486 @@
+// Copyright 2026 The Diesis contributors, https://github.com/michaelreaton/Diesis
+// SPDX-License-Identifier: Apache-2.0
+
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Reflection;
+using System.Reflection.Metadata.Ecma335;
+using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
+using System.Runtime.InteropServices;
+using System.Threading;
+using Diesis.Cli;
+using Diesis.Load;
+using Xunit;
+
+namespace Diesis.Proving.Tests;
+
+/// <summary>What the tests of compiled code share: the two builds of the samples and the Lean library for models.</summary>
+internal static class CompiledCodeSupport
+{
+    /// <summary>The tests about the samples, which stand beside them.</summary>
+    public static string OldTests(bool optimized) => Path.ChangeExtension(Samples(optimized), ".OldTests.dll");
+
+    /// <summary>The samples as the compiler writes them with optimization, and without.</summary>
+    public static string Samples(bool optimized) => Path.Combine(AppContext.BaseDirectory, "samples", optimized ? "optimized" : "plain", "Diesis.Samples.dll");
+
+    public static string Fixture(string name) => Path.Combine(AppContext.BaseDirectory, "fixtures", name);
+
+    /// <summary>The definitions that models are written with, exported by the version of Lean that this build is for.</summary>
+    public static string LibraryExport => Fixture($"library-{LeanProfile.Version}.ndjson.gz");
+
+    /// <summary>Checks an export and hands it over with the checker that holds its declarations.</summary>
+    public static void WithExport(string path, Action<AcceptedExport> then)
+    {
+        AcceptedExport? export = AcceptedExport.Check(path, () => new GZipStream(File.OpenRead(path), CompressionMode.Decompress), out string reason);
+        Assert.True(export is not null, $"{path}: {reason}");
+        Exception? failure = null;
+        // The kernel goes down into terms on the stack, and that of a test is small.
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                then(export);
+            }
+            catch (Exception problem)
+            {
+                failure = problem;
+            }
+        }, maxStackSize: 256 << 20);
+        thread.Start();
+        thread.Join();
+        if (failure is not null) ExceptionDispatchInfo.Throw(failure);
+    }
+
+    /// <summary>
+    /// The terms of a file in which a loop can be evaluated: at most so many rounds of it. The library proves that this is the loop itself whenever the
+    /// loop ends within them (<c>Dotnet.loop_of_rounds</c>). A loop that needs more ends as <c>unfinished</c>, which no compiled method gives.
+    /// </summary>
+    public static KernelTerms WithLoopsOfAtMost(int rounds, ExportFile file, TypeChecker checker)
+    {
+        var plain = new KernelTerms(file.Exprs, file.Names);
+        ExprArena e = file.Exprs;
+        ExprId type = e.Sort(e.Levels.Literal(1));
+        ExprId loop = file.Declarations.OfType<ExportedDefinition>().First(d => d.Name == plain.Name("Dotnet.loop")).Type;
+        ExprId limited = e.App(e.App(e.App(plain.Of(LeanTerm.Const("Dotnet.rounds")), e.BVar(1)), e.BVar(0)), plain.Of(LeanSyntax.Nat(rounds)));
+        checker.AddDeclaration(ConstantKind.Definition, plain.Name("Dotnet.loop.evaluated"), [], loop, e.Lam(plain.Name("state"), type, e.Lam(plain.Name("result"), type, limited)));
+        return new KernelTerms(file.Exprs, file.Names, new Dictionary<string, string> { ["Dotnet.loop"] = "Dotnet.loop.evaluated" });
+    }
+
+    /// <summary>Gives the structures of models to the checker, as Lean does: the type, and a function for each field.</summary>
+    public static void Declare(IEnumerable<LeanStructure> structures, KernelTerms terms, ExportFile file, TypeChecker checker)
+    {
+        foreach (LeanStructure structure in structures)
+        {
+            NameId name = terms.Name(structure.Name);
+            LeanTerm self = LeanTerm.Const(structure.Name);
+            LeanTerm constructor = LeanTerm.Arrow([.. structure.Fields.Select(static f => new LeanBinder(f.Name, f.Type))], self);
+            checker.AddInductive(
+                new InductiveDecl(name, [], file.Exprs.Sort(file.Exprs.Levels.Literal(1)), 0, 0, [new ConstructorDecl(terms.Name(structure.Name + ".mk"), terms.Of(constructor))]),
+                terms.Name(structure.Name + ".rec"));
+            for (int i = 0; i < structure.Fields.Count; i++)
+            {
+                ExprId type = terms.Of(LeanTerm.Arrow([new LeanBinder("self", self)], structure.Fields[i].Type));
+                ExprId reads = file.Exprs.Lam(terms.Name("self"), terms.Of(self), file.Exprs.Proj(name, (uint)i, file.Exprs.BVar(0)));
+                checker.AddDeclaration(ConstantKind.Definition, terms.Name($"{structure.Name}.{structure.Fields[i].Name}"), [], type, reads);
+            }
+        }
+    }
+
+    // ---- running a method and its model ------------------------------------------------------
+
+    /// <summary>
+    /// Runs a compiled method on values for the leaves of its parameters, and gives the call of its model and the way in which the compiled method ends, both as terms.
+    /// </summary>
+    /// <param name="changed">Is told of each place that the method has changed and the model says it does not.</param>
+    public static (LeanTerm Model, LeanTerm Compiled) Run(MethodModel model, string name, MethodBase compiled, IReadOnlyList<object?> leaves, Action<string> changed)
+    {
+        (ModelValue[] given, ModelValue? result, string? exception) = RunCompiled(model, compiled, leaves, changed);
+        return (LeanTerm.Apply(LeanTerm.Const(name), [.. given.Select(Term)]),
+            exception is not null ? LeanSyntax.Throws(model.Result, exception) : LeanSyntax.Value(model.Result, result is null ? null : Term(result)));
+    }
+
+    /// <summary>
+    /// Runs a compiled method on values for the leaves of its parameters: what its model is given for them, and the result or the name of the exception.
+    /// </summary>
+    /// <param name="changed">Is told of each place that the method has changed and the model says it does not.</param>
+    public static (ModelValue[] Given, ModelValue? Result, string? Exception) RunCompiled(MethodModel model, MethodBase compiled, IReadOnlyList<object?> leaves, Action<string> changed)
+    {
+        IReadOnlyList<CodeParameter> parameters = model.Method.Parameters;
+        var given = new object?[parameters.Count];
+        var before = new ModelValue?[parameters.Count];
+        var values = new ModelValues();
+        int next = 0;
+        // What a method that is given a delegate changes is in the object of it.
+        var delegates = new Dictionary<int, object>();
+        for (int i = 0; i < given.Length; i++)
+        {
+            Type type = TypeOfPlace(model, compiled, i);
+            if (HasNothing(parameters[i], model.Inputs[i])) given[i] = type == typeof(object) ? null : RuntimeHelpers.GetUninitializedObject(type);
+            else if (parameters[i] is { IsThis: true, IsOnlyWritten: true }) given[i] = RuntimeHelpers.GetUninitializedObject(type);
+            else if (model.Inputs[i] is not { } input) given[i] = parameters[i].IsPlace ? null : leaves[next++];
+            else before[i] = ValueOf(values, input.Type, given[i] = Make(input.Type, type, leaves, ref next)!);
+        }
+        ModelValue[] inputs = [.. before.OfType<ModelValue>()];
+        for (int i = 0; i < given.Length; i++)
+        {
+            if (parameters[i].Function is not { } function) continue;
+            Type wanted = compiled.GetParameters()[i - (compiled.IsStatic ? 0 : 1)].ParameterType;
+            delegates.Add(i, Delegate.CreateDelegate(wanted, function.Same is { } same ? given[same] : given[i], (MethodInfo)Loaded(HomeOf(function.Method, compiled), function.Method)));
+        }
+
+        bool hasThis = !compiled.IsStatic;
+        object?[] arguments = [.. given.Select((g, i) => delegates.GetValueOrDefault(i) ?? g).Skip(hasThis ? 1 : 0)];
+        List<ModelValue> results = [];
+        ModelType[] parts = model.Result.Kind == ModelTypeKind.Tuple ? [.. model.Result.Parts.Select(static p => p.Type)] : [model.Result];
+        try
+        {
+            object? result = compiled.Invoke(hasThis ? given[0] : null, arguments);
+            if (compiled is MethodInfo method && method.ReturnType != typeof(void)) results.Add(ValueOf(values, parts[0], result));
+        }
+        catch (TargetInvocationException thrown)
+        {
+            return (inputs, null, thrown.InnerException!.GetType().FullName!);
+        }
+        // What a call leaves in a place given by reference is in the array of the arguments.
+        for (int i = 0; i < arguments.Length; i++)
+            if (!delegates.ContainsKey(i + (hasThis ? 1 : 0))) given[i + (hasThis ? 1 : 0)] = arguments[i];
+        for (int i = 0; i < given.Length; i++)
+        {
+            if (model.Written.Contains(i)) results.Add(ValueOf(values, parts[results.Count], given[i]!));
+            else if (before[i] is { } was && ValueOf(values, was.Type, given[i]!) != was) changed(parameters[i].Name!);
+        }
+        return (inputs, values.Tuple(results), null);
+    }
+
+    public static MethodBase Loaded(Assembly assembly, CilMethod method)
+    {
+        MethodBase found = assembly.ManifestModule.ResolveMethod(MetadataTokens.GetToken(method.Handle))!;
+        if (method.Context.OfType.Count > 0)
+            found = MethodBase.GetMethodFromHandle(found.MethodHandle, found.DeclaringType!.MakeGenericType([.. method.Context.OfType.Select(TypeOf)]).TypeHandle)!;
+        return method.TypeArguments.Count > 0 ? ((MethodInfo)found).MakeGenericMethod([.. method.TypeArguments.Select(TypeOf)]) : found;
+    }
+
+    /// <summary>The numbers and <c>bool</c>, which are the only type arguments in the samples.</summary>
+    private static Type TypeOf(CilType type) => Type.GetType(type.Kind == CilTypeKind.Primitive ? "System." + type.Primitive : type.Text, throwOnError: true)!;
+
+    private static Type TypeOfPlace(MethodModel model, MethodBase compiled, int parameter)
+    {
+        CodeParameter asked = model.Method.Parameters[parameter];
+        if (asked.IsThis || (parameter == 0 && !compiled.IsStatic)) return compiled.DeclaringType!;
+        if (asked.Function is { } function) return function.Method.IsStatic || function.Same is not null ? typeof(object) : Loaded(HomeOf(function.Method, compiled), function.Method).DeclaringType!;
+        Type type = compiled.GetParameters()[parameter - (compiled.IsStatic ? 0 : 1)].ParameterType;
+        return type.IsByRef ? type.GetElementType()! : type;
+    }
+
+    /// <summary>Whether a parameter is a delegate without an object of its own, or the object of a lambda that has no fields.</summary>
+    private static bool HasNothing(CodeParameter parameter, ModelValue? input) => input is null && (parameter.Function is not null || (parameter.Name == "self" && !parameter.IsThis && !parameter.IsPlace));
+
+    private static Assembly HomeOf(CilMethod method, MethodBase caller) => method.Assembly.Name == caller.Module.Assembly.GetName().Name ? caller.Module.Assembly : Assembly.Load(method.Assembly.Name);
+
+    private static FieldInfo Field(Type type, ModelField field) => FieldsOf(type).Single(f => f.MetadataToken == MetadataTokens.GetToken(field.Handle));
+
+    /// <summary>The fields of a type and of its base classes, which .NET does not name when they are private there.</summary>
+    private static FieldInfo[] FieldsOf(Type type)
+    {
+        var fields = new List<FieldInfo>();
+        for (Type? of = type; of is not null; of = of.BaseType) fields.AddRange(of.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly));
+        return [.. fields];
+    }
+
+    /// <summary>Whether a model stands for a struct as <c>int?</c>. As an object it is the number itself or null, and has no fields.</summary>
+    private static bool IsNullable(ModelType model) => model.Record?.About.StartsWith("`struct System.Nullable<", StringComparison.Ordinal) == true;
+
+    /// <summary>The type of the elements of an array, a list, or an interface that both have.</summary>
+    private static Type ElementOf(Type list) => list.IsArray ? list.GetElementType()! : list.GetGenericArguments()[0];
+
+    /// <summary>What a method is given for a list: a copy, since it may write to it. An interface is sometimes an array and sometimes a list.</summary>
+    private static object ListFor(Type type, Array elements)
+        => type.IsArray || (type.IsInterface && elements.Length % 2 == 0) ? elements.Clone() : Activator.CreateInstance(typeof(List<>).MakeGenericType(ElementOf(type)), elements)!;
+
+    /// <summary>What a method is given for a dictionary: .NET's own, or for the interface one that notes each write, also a second one for the same key.</summary>
+    private static object DictionaryFor(Type type, Array pairs)
+    {
+        Type[] arguments = type.GetGenericArguments();
+        var made = (System.Collections.IEnumerable)Activator.CreateInstance((type.IsInterface ? typeof(WrittenPairs<,>) : typeof(Dictionary<,>)).MakeGenericType(arguments))!;
+        PropertyInfo item = typeof(IDictionary<,>).MakeGenericType(arguments).GetProperty("Item")!;
+        foreach (object pair in pairs) item.SetValue(made, CopyOf(PartOf(pair, "Value")), [PartOf(pair, "Key")]);
+        return made;
+
+        // The values serve again.
+        static object CopyOf(object value) => value is Array elements ? elements.Clone() : value;
+    }
+
+    private static object PartOf(object pair, string name) => pair.GetType().GetProperty(name)!.GetValue(pair)!;
+
+    /// <summary>Whether it is .NET's dictionary, or the interface by which a method writes to one.</summary>
+    private static bool IsDictionary(Type type) => type.IsGenericType && (type.GetGenericTypeDefinition() == typeof(Dictionary<,>) || type.GetGenericTypeDefinition() == typeof(IDictionary<,>));
+
+    private static bool IsPair(Type type) => type.IsGenericType && type.GetGenericTypeDefinition() == typeof(KeyValuePair<,>);
+
+    /// <summary>The type of the elements of what a model has as an array.</summary>
+    private static Type LeafOf(Type type) => IsDictionary(type) ? typeof(KeyValuePair<,>).MakeGenericType(type.GetGenericArguments()) : ElementOf(type);
+
+    private static object PairOf(Type type, object? key, object? value) => Activator.CreateInstance(type, key ?? "none", value)!;
+
+    /// <summary>A struct or an object whose fields have the next of some values.</summary>
+    private static object? Make(ModelType model, Type type, IReadOnlyList<object?> leaves, ref int next)
+    {
+        // The method may write to it, and the values serve again.
+        if (model.Kind == ModelTypeKind.Array) return IsDictionary(type) ? DictionaryFor(type, (Array)leaves[next++]!) : ListFor(type, (Array)leaves[next++]!);
+        if (model.Kind != ModelTypeKind.Record) return leaves[next++]!;
+        if (IsNullable(model))
+        {
+            bool isThere = (bool)leaves[next++]!;
+            object value = Make(model.Parts[1].Type, Nullable.GetUnderlyingType(type)!, leaves, ref next)!;
+            return isThere ? value : null;
+        }
+        object made = RuntimeHelpers.GetUninitializedObject(type);
+        foreach (ModelField part in model.Parts)
+        {
+            FieldInfo field = Field(type, part);
+            field.SetValue(made, Make(part.Type, field.FieldType, leaves, ref next));
+        }
+        return made;
+    }
+
+    private static ModelValue ValueOf(ModelValues values, ModelType model, object? value)
+    {
+        if (IsNullable(model)) return values.Whole(model, [values.Bool(value is not null), value is null ? values.Zero(model.Parts[1].Type) : ValueOf(values, model.Parts[1].Type, value)]);
+        ArgumentNullException.ThrowIfNull(value);
+        if (value is string text) return values.Text(ModelType.Text, text);
+        if (model.Kind == ModelTypeKind.Tuple) return values.Whole(model, [ValueOf(values, model.Parts[0].Type, PartOf(value, "Key")), ValueOf(values, model.Parts[1].Type, PartOf(value, "Value"))]);
+        if (model.Kind == ModelTypeKind.Record)
+            return values.Whole(model, [.. model.Parts.Select(p => ValueOf(values, p.Type, Field(value.GetType(), p).GetValue(value)!))]);
+        if (model.Kind == ModelTypeKind.Array)
+        {
+            object[] array = [.. ((System.Collections.IEnumerable)value).Cast<object>()];
+            ModelValue all = values.NewArray(model.Element!, values.Literal(32, (ulong)array.Length));
+            for (int i = 0; i < array.Length; i++) all = values.SetElement(all, values.Literal(32, (ulong)i), ValueOf(values, model.Element!, array[i]));
+            return all;
+        }
+        if (value is double real) return values.Real(model, BitConverter.DoubleToUInt64Bits(real));
+        if (value is decimal exact) return values.Real(model, BitsOf(exact));
+        return value is bool truth ? values.Bool(truth) : values.Literal(model.Width, Bits(value));
+    }
+
+    /// <summary>The sign with the scale, and then the three parts of the number.</summary>
+    private static UInt128 BitsOf(decimal number)
+        => decimal.GetBits(number) is [int low, int middle, int high, int flags] ? new UInt128((ulong)(uint)flags << 32 | (uint)high, (ulong)(uint)middle << 32 | (uint)low) : default;
+
+    private static LeanTerm Term(ModelValue value) => LeanSyntax.Of(value, [.. value.Arguments.Select(Term)]);
+
+    private static Type Plain(Type type) => type.IsEnum ? Enum.GetUnderlyingType(type) : type;
+
+    private static int WidthOf(Type type) => Plain(type) == typeof(char) ? 16 : IsWide(type) ? 128 : Marshal.SizeOf(Plain(type)) * 8;
+
+    private static bool IsWide(Type type) => type == typeof(Int128) || type == typeof(UInt128);
+
+    private static UInt128 Bits(object value) => value switch
+    {
+        Int128 wide => (UInt128)wide,
+        UInt128 wide => wide,
+        char letter => letter,
+        ulong number => number,
+        Enum named => Bits(System.Convert.ChangeType(named, Plain(named.GetType()), CultureInfo.InvariantCulture)),
+        _ => (ulong)System.Convert.ToInt64(value, CultureInfo.InvariantCulture),
+    };
+
+    // ---- inputs --------------------------------------------------------------------------------
+
+    /// <summary>The types of the numbers, bools and texts that the parameters of a method are made of.</summary>
+    public static IReadOnlyList<Type> LeavesOf(MethodModel model, MethodBase compiled)
+    {
+        var leaves = new List<Type>();
+        for (int i = 0; i < model.Inputs.Count; i++)
+        {
+            if (model.Inputs[i] is { } input) Add(input.Type, TypeOfPlace(model, compiled, i));
+            else if (!model.Method.Parameters[i].IsPlace && !HasNothing(model.Method.Parameters[i], null)) leaves.Add(TypeOfPlace(model, compiled, i));
+        }
+        return leaves;
+
+        void Add(ModelType part, Type type)
+        {
+            if (part.Kind == ModelTypeKind.Array) leaves.Add(LeafOf(type).MakeArrayType());
+            else if (part.Kind != ModelTypeKind.Record) leaves.Add(type);
+            else if (IsNullable(part))
+            {
+                leaves.Add(typeof(bool));
+                Add(part.Parts[1].Type, Nullable.GetUnderlyingType(type)!);
+            }
+            else foreach (ModelField field in part.Parts) Add(field.Type, Field(type, field).FieldType);
+        }
+    }
+
+    /// <summary>All combinations of edge values if there are at most so many, else that many of them; then a quarter as many of any values.</summary>
+    public static IEnumerable<object?[]> Inputs(IReadOnlyList<Type> types, Random random, int most)
+    {
+        object?[][] edges = [.. types.Select(Edges)];
+        long all = edges.Aggregate(1L, static (n, e) => Math.Min(n * e.Length, int.MaxValue));
+        for (long i = 0; i < Math.Min(all, most); i++)
+        {
+            long rest = i;
+            yield return [.. edges.Select(e =>
+            {
+                if (all > most) return e[random.Next(e.Length)];
+                object? value = e[rest % e.Length];
+                rest /= e.Length;
+                return value;
+            })];
+        }
+        if (all <= most && types.All(static t => t.IsEnum || t == typeof(bool))) yield break;
+        for (int i = 0; i < most / 4; i++) yield return [.. types.Select(t => Any(t, random))];
+    }
+
+    private static object? Any(Type type, Random random)
+        => type == typeof(string) ? "text" : Nullable.GetUnderlyingType(type) is { } maybe ? (random.Next(4) == 0 ? null : Any(maybe, random)) : type.IsArray ? ArrayOf(type, [.. Enumerable.Range(0, random.Next(6)).Select(_ => Any(type.GetElementType()!, random)!)])
+            : IsPair(type) && type.GetGenericArguments() is var arguments ? PairOf(type, arguments[0] == typeof(string) ? "text" + random.Next(9) : Any(arguments[0], random), Any(arguments[1], random))
+            : IsList(type) ? Activator.CreateInstance(type, Any(ElementOf(type).MakeArrayType(), random)) : IsStruct(type) ? Filled(type, _ => t => Any(t, random)) : type == typeof(double) ? AnyDouble(random) : type == typeof(decimal) ? AnyDecimal(random) : IsWide(type) ? AnyWide(type, random) : Of(type, (ulong)random.NextInt64(long.MinValue, long.MaxValue) >> (random.Next(4) == 0 ? random.Next(64) : 0));
+
+    /// <summary>Of any length: two long ones have no product that fits, and two short ones no interesting quotient.</summary>
+    private static object AnyWide(Type type, Random random)
+    {
+        UInt128 bits = new UInt128((ulong)random.NextInt64(long.MinValue, long.MaxValue), (ulong)random.NextInt64(long.MinValue, long.MaxValue)) >> random.Next(128);
+        return OfWide(type, random.Next(2) == 0 ? bits : 0 - bits);
+    }
+
+    private static object OfWide(Type type, UInt128 bits)
+    {
+        if (type == typeof(UInt128)) return bits;
+        Int128 signed = (Int128)bits;
+        return signed;
+    }
+
+    private static double AnyDouble(Random random) => random.Next(3) switch
+    {
+        0 => BitConverter.Int64BitsToDouble(random.NextInt64(long.MinValue, long.MaxValue)),
+        1 => random.Next(-20, 20),
+        _ => (random.NextDouble() - 0.5) * 1000,
+    };
+
+    private static decimal AnyDecimal(Random random) => random.Next(3) == 0
+        ? new decimal(random.Next(), random.Next(), random.Next(), random.Next(2) == 0, (byte)random.Next(29))
+        : new decimal(random.Next(-100000, 100000)) / 100m;
+
+    private static readonly object?[] DoubleEdges = [0.0, -0.0, 1.0, -1.5, 2.5, 3.5, 0.1, 1e300, -1e300, 2147483648.0, 9.3e18, double.Epsilon, double.PositiveInfinity, double.NegativeInfinity, double.NaN];
+    private static readonly object?[] DecimalEdges = [0m, 0.00m, -0.0m, 1m, 1.0m, -1.00m, 2.5m, 3.5m, -2.5m, 0.005m, 0.0000000000000000000000000001m, 2147483648m, 9223372036854775808m, decimal.MaxValue, decimal.MinValue];
+    private static readonly int[] ArrayLengths = [0, 1, 2, 5];
+
+    private static object?[] Edges(Type type)
+    {
+        if (type == typeof(string)) return ["text", null];
+        if (Nullable.GetUnderlyingType(type) is { } maybe) return [null, .. Edges(maybe)];
+        if (type == typeof(bool)) return [false, true];
+        if (type == typeof(double)) return DoubleEdges;
+        if (type == typeof(decimal)) return DecimalEdges;
+        if (IsWide(type))
+        {
+            UInt128 top = UInt128.One << 127, half = UInt128.One << 64;
+            UInt128[] wide = [0, 1, 2, 7, 10, 127, 128, 255, 256, 32767, 32768, 65535, 65536, int.MaxValue, 1U << 31, uint.MaxValue, half >> 1, (half >> 1) - 1, half - 1, half, half + 1, top - 1, top, top + 1];
+            return [.. wide.Concat(wide.Select(static n => 0 - n)).Distinct().Select(n => OfWide(type, n))];
+        }
+        if (type.IsArray)
+        {
+            object?[] of = Edges(type.GetElementType()!);
+            return [.. ArrayLengths.Select(n => ArrayOf(type, [.. Enumerable.Range(0, n).Select(i => of[(i * 7 + n) % of.Length]!)]))];
+        }
+        if (IsPair(type))
+        {
+            (object?[] keys, object?[] kept) = (Edges(type.GetGenericArguments()[0]), Edges(type.GetGenericArguments()[1]));
+            return [.. Enumerable.Range(0, 6).Select(n => PairOf(type, keys[(n * 5 + 1) % keys.Length], kept[(n * 3 + 1) % kept.Length]))];
+        }
+        // An object in an array can have a list of its own.
+        if (IsList(type)) return [.. Edges(ElementOf(type).MakeArrayType()).Select(elements => Activator.CreateInstance(type, elements))];
+        if (IsStruct(type)) return [.. Enumerable.Range(0, 6).Select(n => Filled(type, i => t => Edges(t) is var of ? of[(i * 5 + n) % of.Length] : null))];
+        if (type.IsEnum) return [.. Enum.GetValues(type).Cast<object?>(), Of(type, 99)];
+        ulong high = 1UL << (WidthOf(type) - 1);
+        ulong[] values = [0, 1, 2, 3, 10, 31, 32, 33, 63, 64, 97, 100, 122, high - 1, high, high + 1, ulong.MaxValue, ulong.MaxValue - 1, ulong.MaxValue - 9,
+            127, 128, 255, 256, 32767, 32768, 46341, 65535, 0x7fffffff, 0x80000000, 0xffffffff];
+        return [.. values.Select(v => Of(type, v)).Distinct()];
+    }
+
+    private static bool IsList(Type type) => type.IsGenericType && type.GetGenericTypeDefinition() == typeof(List<>);
+
+    /// <summary>Whether it is a struct or a class with fields.</summary>
+    private static bool IsStruct(Type type) => type is { IsPrimitive: false, IsEnum: false, IsArray: false } && type != typeof(string) && type != typeof(decimal) && !IsWide(type);
+
+    private static Array ArrayOf(Type type, object[] elements)
+    {
+        Array made = Array.CreateInstance(type.GetElementType()!, elements.Length);
+        for (int i = 0; i < elements.Length; i++) made.SetValue(elements[i], i);
+        return made;
+    }
+
+    private static object Filled(Type type, Func<int, Func<Type, object?>> value)
+    {
+        object made = RuntimeHelpers.GetUninitializedObject(type);
+        FieldInfo[] fields = FieldsOf(type);
+        for (int i = 0; i < fields.Length; i++) fields[i].SetValue(made, value(i)(fields[i].FieldType));
+        return made;
+    }
+
+    private static object Of(Type type, ulong bits)
+    {
+        object value = Type.GetTypeCode(Plain(type)) switch
+        {
+            TypeCode.Boolean => (bits & 1) != 0,
+            TypeCode.Byte => (byte)bits,
+            TypeCode.SByte => (sbyte)bits,
+            TypeCode.Int16 => (short)bits,
+            TypeCode.UInt16 => (ushort)bits,
+            TypeCode.Char => (char)bits,
+            TypeCode.Int32 => (int)bits,
+            TypeCode.UInt32 => (uint)bits,
+            TypeCode.Int64 => (long)bits,
+            TypeCode.UInt64 => bits,
+            _ => throw new ArgumentException($"No values for {type}.", nameof(type)),
+        };
+        return type.IsEnum ? Enum.ToObject(type, value) : value;
+    }
+}
+
+/// <summary>What a method writes into a dictionary that it is given, in its order. Nothing can be read from it but this.</summary>
+internal sealed class WrittenPairs<TKey, TValue> : IDictionary<TKey, TValue> where TKey : notnull
+{
+    private readonly List<KeyValuePair<TKey, TValue>> _pairs = [];
+
+    public TValue this[TKey key]
+    {
+        get => throw new NotSupportedException();
+        set => _pairs.Add(new(key, value));
+    }
+
+    public IEnumerator<KeyValuePair<TKey, TValue>> GetEnumerator() => _pairs.GetEnumerator();
+
+    System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+
+    public ICollection<TKey> Keys => throw new NotSupportedException();
+
+    public ICollection<TValue> Values => throw new NotSupportedException();
+
+    public int Count => throw new NotSupportedException();
+
+    public bool IsReadOnly => false;
+
+    public void Add(TKey key, TValue value) => throw new NotSupportedException();
+
+    public void Add(KeyValuePair<TKey, TValue> item) => throw new NotSupportedException();
+
+    public void Clear() => throw new NotSupportedException();
+
+    public bool Contains(KeyValuePair<TKey, TValue> item) => throw new NotSupportedException();
+
+    public bool ContainsKey(TKey key) => throw new NotSupportedException();
+
+    public void CopyTo(KeyValuePair<TKey, TValue>[] array, int arrayIndex) => throw new NotSupportedException();
+
+    public bool Remove(TKey key) => throw new NotSupportedException();
+
+    public bool Remove(KeyValuePair<TKey, TValue> item) => throw new NotSupportedException();
+
+    public bool TryGetValue(TKey key, [System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out TValue value) => throw new NotSupportedException();
+}

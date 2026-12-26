@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Methods of which Diesis makes models. The tests compile this project twice, with and without optimization
+    (SamplesOptimize), since both builds have to give the same models. Each build has its own folders.
+  -->
+  <PropertyGroup>
+    <RootNamespace>Diesis.Samples</RootNamespace>
+    <IsPackable>false</IsPackable>
+    <SamplesOptimize Condition="'$(SamplesOptimize)' == ''">true</SamplesOptimize>
+    <Optimize>$(SamplesOptimize)</Optimize>
+    <IntermediateOutputPath>$(BaseIntermediateOutputPath)samples-$(SamplesOptimize)/</IntermediateOutputPath>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Diesis.Samples.OldTests" />
+  </ItemGroup>
+
+</Project>

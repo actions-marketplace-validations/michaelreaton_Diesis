@@ -1,0 +1,29 @@
+<Project>
+
+  <!-- What the command prove of diesis writes into the folder Proofs goes beside the program, where the class Proofs looks for it. -->
+  <ItemGroup Condition="Exists('$(MSBuildProjectDirectory)/Proofs/proofs.ndjson.gz')">
+    <None Remove="Proofs/proofs.ndjson.gz" />
+    <None Include="$(MSBuildProjectDirectory)/Proofs/proofs.ndjson.gz" Link="proofs.ndjson.gz" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+    <!-- What its second kernel has said about this very file, so that it is not asked again on this machine. -->
+    <None Include="$(MSBuildProjectDirectory)/Proofs/.lake/diesis/diesis-second-kernel/*.txt" Link="diesis-second-kernel/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+  </ItemGroup>
+
+  <!--
+    A test whose code has changed since its proof was made runs its old form and may pass. A runner shows nothing of a test that passes.
+    So CodeProofs.Verify leaves a file for each such claim, and here it becomes a warning of dotnet test.
+  -->
+  <Target Name="DiesisForgetNotProved" BeforeTargets="VSTest" Condition="'$(TargetDir)' != ''">
+    <RemoveDir Directories="$(TargetDir)diesis-not-proved" />
+  </Target>
+
+  <Target Name="DiesisShowNotProved" AfterTargets="VSTest" Condition="'$(TargetDir)' != ''">
+    <ItemGroup>
+      <_DiesisNotProvedFile Include="$(TargetDir)diesis-not-proved/*.txt" />
+    </ItemGroup>
+    <ReadLinesFromFile File="%(_DiesisNotProvedFile.FullPath)" Condition="'@(_DiesisNotProvedFile)' != ''">
+      <Output TaskParameter="Lines" ItemName="_DiesisNotProved" />
+    </ReadLinesFromFile>
+    <Warning Code="DIESIS001" Text="%(_DiesisNotProved.Identity)" Condition="'@(_DiesisNotProved)' != ''" />
+  </Target>
+
+</Project>

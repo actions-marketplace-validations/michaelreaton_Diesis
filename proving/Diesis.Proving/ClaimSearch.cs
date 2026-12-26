@@ -1,0 +1,233 @@
+// Copyright 2026 The Diesis contributors, https://github.com/michaelreaton/Diesis
+// SPDX-License-Identifier: Apache-2.0
+
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Linq;
+using System.Numerics;
+
+namespace Diesis.Proving;
+
+/// <summary>
+/// Looks for values that break a claim: the edges of each type, the numbers that stand in the code and their neighbours, and chance. It follows the model, so no code of the
+/// user runs. That nothing is found says nothing.
+/// </summary>
+internal sealed class ClaimSearch
+{
+    /// <summary>No array of a search is longer, so that a loop in a loop still ends in time.</summary>
+    private const int LongestArray = 600;
+
+    private readonly MethodClaim _claim;
+    private readonly Random _random = new(20_26);
+    private readonly List<UInt128> _numbers = [];
+    private readonly List<double> _reals = [0, 1, -1, 0.5, 2, 100, -0.0, 1e-9, 1e9, double.MaxValue, double.NaN, double.PositiveInfinity];
+
+    public ClaimSearch(MethodClaim claim)
+    {
+        _claim = claim;
+        var numbers = new HashSet<UInt128>();
+        foreach (ModelValue value in claim.Models.Methods.Select(static m => m.Model).Append(claim.First).Concat(claim.Test?.Steps is { } steps ? [steps.Round] : []).Distinct().SelectMany(static m => ValuesIn(m.Root)))
+        {
+            if (value.IsLiteral) numbers.Add(value.Literal);
+            else if (value.Operation == ModelOperation.Real && value.Type == ModelType.Double) _reals.Add(BitConverter.UInt64BitsToDouble((ulong)value.Arguments[0].Literal));
+        }
+        foreach (ClaimLimit limit in claim.Limits)
+            if (limit.Edge is var (_, number)) numbers.Add((UInt128)(number & ((BigInteger.One << 128) - 1)));
+        _numbers.AddRange(numbers);
+    }
+
+    /// <summary>How many inputs were tried.</summary>
+    public long Tried { get; private set; }
+
+    private static IEnumerable<ModelValue> ValuesIn(StepPlace root)
+    {
+        var seen = new HashSet<ModelValue>();
+        var places = new Stack<StepPlace>([root]);
+        var open = new Stack<ModelValue>();
+        while (places.TryPop(out StepPlace? place))
+        {
+            foreach (ModelValue value in place.Step.Values) open.Push(value);
+            if (place.Step is LoopStep loop) places.Push(loop.Round);
+            foreach (StepPlace next in place.Step.Places) places.Push(next);
+            while (open.TryPop(out ModelValue? value))
+            {
+                if (!seen.Add(value)) continue;
+                yield return value;
+                foreach (ModelValue argument in value.Arguments) open.Push(argument);
+            }
+        }
+    }
+
+    /// <summary>Values that break the claim, as simple as could be found, with what goes wrong. Null when none were found in the time.</summary>
+    public (object[] Values, string Wrong)? Run(TimeSpan most)
+    {
+        var watch = Stopwatch.StartNew();
+        // A few shapes of each size first, then larger ones.
+        for (long i = 0; watch.Elapsed < most; i++)
+        {
+            int size = i < 200 ? 3 : (i % 50) switch { 0 => _claim.Kind == ClaimKind.FirstPart ? LongestArray / 4 : LongestArray, < 6 => 40, _ => 6 };
+            object[] values = new object[_claim.Inputs.Count];
+            for (int k = 0; k < values.Length; k++) values[k] = Any(_claim.Inputs[k].Type, size, k, values);
+            if (!_claim.IsMeant(values)) continue;
+            Tried++;
+            if (_claim.Breaks(values) is { } wrong) return Simplest(values, wrong, watch.Elapsed + TimeSpan.FromSeconds(2), watch);
+        }
+        return null;
+    }
+
+    // ---- values ---------------------------------------------------------------------------
+
+    /// <summary>Some value of a type.</summary>
+    public object Any(ModelType type) => Any(type, 6, -1, null);
+
+    /// <param name="type">What kind of value.</param>
+    /// <param name="size">How long an array may be.</param>
+    /// <param name="number">Which input it is for, or -1 for a part of one.</param>
+    /// <param name="before">The inputs that have a value already. A claim often breaks when two of them are equal or neighbours.</param>
+    private object Any(ModelType type, int size, int number, object[]? before)
+    {
+        switch (type.Kind)
+        {
+            case ModelTypeKind.Bool:
+                return _random.Next(2) == 0;
+            case ModelTypeKind.Real when type == ModelType.Double:
+                return _random.Next(4) switch { 0 => _reals[_random.Next(_reals.Count)], 1 => _random.NextDouble() * 200 - 100, _ => (double)_random.Next(-10, 100) };
+            case ModelTypeKind.Real:
+                return _random.Next(3) == 0 ? new decimal(_random.Next(-100_000, 100_000)) / 100 : (decimal)_random.Next(-10, 100);
+            case ModelTypeKind.Array:
+            {
+                int length = _random.Next(5) == 0 ? LengthLikeANumber(size) : _random.Next(size + 1);
+                // Two arrays of one length are what most methods want.
+                if (before is not null && _random.Next(4) != 0 && before.Take(Math.Max(number, 0)).OfType<object[]>().FirstOrDefault() is { } other) length = other.Length;
+                var elements = new object[length];
+                for (int i = 0; i < length; i++) elements[i] = i > 0 && _random.Next(6) == 0 ? elements[_random.Next(i)] : Any(type.Element!, Math.Min(size, 4), -1, null);
+                return elements;
+            }
+            case ModelTypeKind.Record or ModelTypeKind.Tuple:
+                return type.Parts.Select(p => Any(p.Type, Math.Min(size, 4), -1, null)).ToArray();
+            case ModelTypeKind.Bits:
+                return Bits(type.Width, number, before);
+            case ModelTypeKind.Unit:
+                return Array.Empty<object>();
+            default:
+                throw new InvalidOperationException($"No value of the kind {type.Kind}.");
+        }
+    }
+
+    private int LengthLikeANumber(int size)
+    {
+        if (_numbers.Count == 0) return size;
+        UInt128 number = _numbers[_random.Next(_numbers.Count)];
+        return number <= LongestArray ? Math.Clamp((int)number + _random.Next(-1, 2), 0, LongestArray) : size;
+    }
+
+    private UInt128 Bits(int width, int number, object[]? before)
+    {
+        UInt128 all = width == 128 ? UInt128.MaxValue : (UInt128.One << width) - 1;
+        UInt128 value;
+        if (before is not null && _random.Next(6) == 0 && before.Take(number).Where((_, i) => _claim.Inputs[i].Type.IsBits).ToArray() is { Length: > 0 } others)
+            value = (UInt128)others[_random.Next(others.Length)] + (UInt128)(Int128)_random.Next(-2, 3);
+        else if (_claim.Limits.Count > 0 && _random.Next(3) == 0 && Between(number) is { } inside) value = inside;
+        else
+        {
+            value = _random.Next(6) switch
+            {
+                0 => (UInt128)(Int128)_random.Next(-3, 4),
+                1 => (UInt128)(Int128)_random.Next(-200, 201),
+                2 => (UInt128.One << (width - 1)) + (UInt128)(Int128)_random.Next(-2, 3),
+                3 when _numbers.Count > 0 => _numbers[_random.Next(_numbers.Count)] + (UInt128)(Int128)_random.Next(-1, 2),
+                // As many bits as chance will have it, so that numbers of every size come.
+                4 => Whole() >> _random.Next(128 - width, 128),
+                _ => Whole(),
+            };
+            if (_random.Next(8) == 0) value = UInt128.Zero - value;
+        }
+        return value & all;
+    }
+
+    private UInt128 Whole() => new((ulong)_random.NextInt64(long.MinValue, long.MaxValue), (ulong)_random.NextInt64(long.MinValue, long.MaxValue));
+
+    /// <summary>A number between the limits of an input.</summary>
+    private UInt128? Between(int input)
+    {
+        if (input < 0) return null;
+        BigInteger[] edges = [.. _claim.Limits.Select(static l => l.Edge).OfType<(int Input, BigInteger Number)>().Where(e => e.Input == input).Select(static e => e.Number)];
+        if (edges.Length < 2) return null;
+        BigInteger low = edges.Min(), wide = edges.Max() - low + 1;
+        return (UInt128)((low + (BigInteger)Whole() % wide) & ((BigInteger.One << 128) - 1));
+    }
+
+    // ---- simpler ones ---------------------------------------------------------------------
+
+    private (object[] Values, string Wrong) Simplest(object[] values, string wrong, TimeSpan until, Stopwatch watch)
+    {
+        bool better = true;
+        while (better && watch.Elapsed < until)
+        {
+            better = false;
+            for (int k = 0; k < values.Length && !better; k++)
+            {
+                foreach (object simpler in Simpler(values[k], _claim.Inputs[k].Type))
+                {
+                    object[] changed = [.. values];
+                    changed[k] = simpler;
+                    if (!_claim.IsMeant(changed) || _claim.Breaks(changed) is not { } still) continue;
+                    (values, wrong, better) = (changed, still, true);
+                    break;
+                }
+            }
+        }
+        return (values, wrong);
+    }
+
+    /// <summary>Values that a person reads more easily than this one, the simplest first.</summary>
+    private static IEnumerable<object> Simpler(object value, ModelType type)
+    {
+        switch (value)
+        {
+            case true:
+                yield return false;
+                break;
+            case double real when real != 0:
+                yield return 0.0;
+                if (real != 1) yield return 1.0;
+                if (double.IsFinite(real) && real != Math.Truncate(real)) yield return Math.Truncate(real);
+                if (Math.Abs(real) > 2 && double.IsFinite(real)) yield return Math.Truncate(real / 2);
+                break;
+            case decimal real when real != 0:
+                yield return 0m;
+                if (real != 1) yield return 1m;
+                if (real != Math.Truncate(real)) yield return Math.Truncate(real);
+                if (Math.Abs(real) > 2) yield return Math.Truncate(real / 2);
+                break;
+            case UInt128 bits:
+            {
+                // Smaller is simpler, on both sides of zero.
+                UInt128 all = type.Width == 128 ? UInt128.MaxValue : (UInt128.One << type.Width) - 1;
+                Int128 number = (Int128)(bits << (128 - type.Width)) >> (128 - type.Width);
+                for (Int128 part = number; part != 0; part /= 2) yield return (UInt128)(number - part) & all;
+                break;
+            }
+            case object[] elements when type.Kind == ModelTypeKind.Array:
+                for (int count = elements.Length; count > 0; count /= 2)
+                    for (int from = 0; from + count <= elements.Length; from += count)
+                        yield return (object[])[.. elements[..from], .. elements[(from + count)..]];
+                // All elements the same: that shows at once whether they matter at all.
+                if (elements.Length > 1 && Simpler(elements[^1], type.Element!).Append(elements[^1]).First() is var plain && elements.Any(e => ModelRunner.Text(e) != ModelRunner.Text(plain)))
+                {
+                    yield return Enumerable.Repeat(plain, elements.Length).ToArray();
+                    yield return (object[])[.. Enumerable.Repeat(plain, elements.Length - 1), elements[^1]];
+                }
+                for (int i = 0; i < Math.Min(elements.Length, 40); i++)
+                    foreach (object simpler in Simpler(elements[i], type.Element!))
+                        yield return (object[])[.. elements[..i], simpler, .. elements[(i + 1)..]];
+                break;
+            case object[] parts:
+                for (int i = 0; i < parts.Length; i++)
+                    foreach (object simpler in Simpler(parts[i], type.Parts[i].Type))
+                        yield return (object[])[.. parts[..i], simpler, .. parts[(i + 1)..]];
+                break;
+        }
+    }
+}

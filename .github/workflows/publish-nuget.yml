@@ -42,6 +42,8 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
+          # The packages for programs and test projects are tried on .NET 10 too.
+          dotnet-version: 10.0.x
       - id: sdk
         run: echo "version=$(dotnet --version)" >> "$GITHUB_OUTPUT"
       - name: Pack and test the installed commands
@@ -52,10 +54,21 @@ jobs:
         env:
           PROFILE: ${{ inputs.profile }}
         run: bash scripts/pack-library.sh "$RUNNER_TEMP/packages/library" "$PROFILE"
+      # Its script always makes the packages for every version of Lean, and a `diesis` that has the
+      # commands for C# code too. That one takes the place of the one made above.
+      - name: Pack the framework for C# proofs and test it from separate projects
+        if: inputs.profile == 'all'
+        run: |
+          bash proving/scripts/pack.sh "$RUNNER_TEMP/proving"
+          mkdir "$RUNNER_TEMP/packages/proving"
+          cp "$RUNNER_TEMP"/proving/Diesis.Proving*.nupkg "$RUNNER_TEMP/packages/proving/"
+          version="$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' src/Diesis.Tool/Diesis.Tool.csproj)"
+          test -f "$RUNNER_TEMP/packages/Diesis.$version.nupkg"
+          cp "$RUNNER_TEMP/proving/Diesis.$version.nupkg" "$RUNNER_TEMP/packages/"
       - name: Record the digests of the tested packages
         run: |
           cd "$RUNNER_TEMP/packages"
-          sha256sum *.nupkg library/*.nupkg > SHA256SUMS
+          find . -name '*.nupkg' -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
           cat SHA256SUMS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -84,12 +97,14 @@ jobs:
         id: login
         with:
           user: ${{ inputs.nuget_user }}
-      # The library comes last, so a refusal of its names does not hold back the tools.
+      # The library comes after the tools, so a refusal of its names does not hold them back, and the
+      # framework after the library, which it needs.
       # A repeated job passes over what is already on NuGet and uploads the rest.
       - name: Publish to NuGet.org
         env:
           NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
         run: |
-          for package in packages/*.nupkg packages/library/*.nupkg; do
+          shopt -s nullglob
+          for package in packages/*.nupkg packages/library/*.nupkg packages/proving/*.nupkg; do
             dotnet nuget push "$package" --source https://api.nuget.org/v3/index.json --api-key "$NUGET_API_KEY" --skip-duplicate
           done

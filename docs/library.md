@@ -6,7 +6,7 @@ declaration in it, and which axioms your theorems rest on. It runs the same chec
 
 ## Install
 
-You need .NET 11. Choose the package for the Lean version that wrote the export.
+You need .NET 10 or 11. Both builds are in each package, and each release runs a program with both. Choose the package for the Lean version that wrote the export.
 
 | Lean | Package |
 |---|---|

@@ -42,7 +42,8 @@ done
 if (( failed )); then exit 1; fi
 
 # Outside the repository, so that nothing of its build settings reaches the program. Only the
-# feed just packed can satisfy the reference.
+# feed just packed can satisfy the reference. What .NET 10 is compiled against comes from nuget.org
+# where it is not installed. The program is built for .NET 10 and 11 and runs on both.
 use() {
     local v="$1" id="Diesis.Kernel.Lean.$1" dir="$tmp/use-$1"
     if [[ "$v" == 4.36.0 ]]; then id=Diesis.Kernel; fi
@@ -51,14 +52,18 @@ use() {
     cat > "$dir/nuget.config" <<XML
 <configuration>
   <config><add key="globalPackagesFolder" value="$dir/packages" /></config>
-  <packageSources><clear /><add key="local" value="$feed" /></packageSources>
+  <packageSources><clear /><add key="local" value="$feed" /><add key="public" value="https://api.nuget.org/v3/index.json" /></packageSources>
+  <packageSourceMapping>
+    <packageSource key="local"><package pattern="Diesis.*" /></packageSource>
+    <packageSource key="public"><package pattern="Microsoft.*" /></packageSource>
+  </packageSourceMapping>
 </configuration>
 XML
     cat > "$dir/use.csproj" <<XML
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFramework>net11.0</TargetFramework>
+    <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
     <Nullable>enable</Nullable>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <UseAppHost>false</UseAppHost>
@@ -71,6 +76,7 @@ using System;
 using System.Linq;
 using Diesis.Kernel;
 
+if ($"net{Environment.Version.ToString(2)}" != args[3]) throw new Exception($"This is .NET {Environment.Version}.");
 if (ProofChecker.LeanVersion != args[0]) throw new Exception($"The package is for Lean {ProofChecker.LeanVersion}.");
 foreach (int threads in new[] { 1, 2 })
 {
@@ -84,7 +90,7 @@ CheckResult bad = ProofChecker.Check(args[2]);
 if (bad.Verdict != CheckVerdict.Rejected) throw new Exception($"{bad.Verdict}: {bad.Reason}");
 Console.WriteLine($"rejected: {bad.Reason}");
 CS
-    dotnet build "$dir" -c Release -o "$dir/out"
+    dotnet build "$dir" -c Release
 
     if [[ "$v" == 4.38.0-rc1 ]]; then
         gzip -dc tests/fixtures/profiles/438-gate-a.ndjson.gz > "$dir/good.ndjson"
@@ -93,19 +99,24 @@ CS
         tail -n +2 tests/fixtures/gate/gate-a.ndjson >> "$dir/good.ndjson"
     fi
     { cat "$dir/good.ndjson"; echo '{'; } > "$dir/bad.ndjson"
-    dotnet "$dir/out/use.dll" "$v" "$dir/good.ndjson" "$dir/bad.ndjson"
-    dotnet publish "$dir" -c Release -o "$dir/published"
-    dotnet "$dir/published/use.dll" "$v" "$dir/good.ndjson" "$dir/bad.ndjson"
+    local net
+    for net in net10.0 net11.0; do
+        dotnet "$dir/bin/Release/$net/use.dll" "$v" "$dir/good.ndjson" "$dir/bad.ndjson" "$net"
+        dotnet publish "$dir" -c Release -f "$net" -o "$dir/published/$net"
+        dotnet "$dir/published/$net/use.dll" "$v" "$dir/good.ndjson" "$dir/bad.ndjson" "$net"
+    done
 
     # What is behind the interface cannot be named.
     mkdir "$dir/inside"
     cp "$dir/global.json" "$dir/nuget.config" "$dir/use.csproj" "$dir/inside/"
     echo 'System.Console.WriteLine(typeof(Diesis.TypeChecker));' > "$dir/inside/Program.cs"
-    if dotnet build "$dir/inside" -c Release -o "$dir/inside/out" > "$dir/inside.log" 2>&1; then
-        echo "A program can name the kernel's own types." >&2
-        return 1
-    fi
-    grep -Eq 'error CS0(234|246)' "$dir/inside.log"
+    for net in net10.0 net11.0; do
+        if dotnet build "$dir/inside" -c Release -f "$net" > "$dir/inside.log" 2>&1; then
+            echo "A program can name the kernel's own types." >&2
+            return 1
+        fi
+        grep -Eq 'error CS0(234|246)' "$dir/inside.log"
+    done
 }
 pids=()
 for v in "${versions[@]}"; do
