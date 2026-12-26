@@ -9,7 +9,7 @@ from pathlib import Path
 
 # lean-jl on Lean 4.36.0, Arena f4fb1316. An absolute goal across rounds.
 TARGET = 292_585_874_888
-EVIDENCE = Path(__file__).resolve().parents[1] / "docs" / "arena-438"
+EVIDENCE = Path(__file__).resolve().parents[1] / "docs" / "history" / "arena-438"
 
 
 def check_replay(tests, rows):

@@ -70,7 +70,7 @@ Round 26 was the frozen starting point for Round 27. In a separate one-worker ce
 
 ## Price the next experiment without rebuilding
 
-Run [argument-runs.py](../scripts/argument-runs.py) on the [recorded window counts](argument-runs.csv). It counts opportunities and computes the gross saving each covered step would need to deliver a specified net gain. The successful route is known **after** the original check. Coverage is an optimistic bound for this design and says nothing by itself about how many instructions can be removed.
+Run [argument-runs.py](../../scripts/argument-runs.py) on the [recorded window counts](argument-runs.csv). It counts opportunities and computes the gross saving each covered step would need to deliver a specified net gain. The successful route is known **after** the original check. Coverage is an optimistic bound for this design and says nothing by itself about how many instructions can be removed.
 
 ```sh
 python3 -B scripts/argument-runs.py --scope prefix

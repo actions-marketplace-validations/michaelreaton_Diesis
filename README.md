@@ -9,12 +9,14 @@
 [![CI](https://github.com/michaelreaton/Diesis/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/michaelreaton/Diesis/actions/workflows/ci.yml)
 [![Lean 4.35 to 4.38](https://img.shields.io/badge/Lean-4.35_to_4.38-6d4aff)](docs/lean-versions.md)
 [![Licence: Apache-2.0](https://img.shields.io/badge/licence-Apache--2.0-6d4aff)](LICENSE)
+[![AI and agents welcome](https://img.shields.io/badge/%F0%9F%A4%96_AI_%26_agents-welcome-1a7f37)](#ai-is-welcome-here)
 
 **[Prove a C# method](#prove-a-c-method)** ·
 **[Check a Lean project](#check-a-lean-project)** ·
 **[Speed](#speed)** ·
 **[What it does not tell you](#what-it-does-not-tell-you)** ·
-**[Documentation](#documentation)**
+**[Documentation](#documentation)** ·
+**[Discussions](https://github.com/michaelreaton/Diesis/discussions)**
 
 </div>
 
@@ -202,13 +204,32 @@ have no wrong verdict either and use fewer instructions; by time on the clock, t
 
 | | |
 |---|---|
-| **Prove C#** | [Your first proof](proving/docs/first-proof.md) · [Compiled code and its models](proving/docs/compiled-code.md) · [A calendar proved for every tick](proving/docs/calendar.md) |
+| **Prove C#** | [Your first proof](proving/docs/first-proof.md) · [Compiled code and its models](proving/docs/compiled-code.md) · [A calendar proved for every tick](proving/docs/calendar.md) · [Two example projects](proving/example/README.md) |
 | **Check Lean** | [All commands](docs/commands.md) · [GitHub Action](docs/github-action.md) · [Lean versions](docs/lean-versions.md) · [The tools on NuGet](docs/nuget.md) |
+| **For AI agents** | [llms.txt](llms.txt), to use Diesis · [AGENTS.md](AGENTS.md), to work on it |
 | **Build on it** | [.NET library](docs/library.md) · [Build from source](docs/building.md) · [Contributing](CONTRIBUTING.md) · [Changes in each release](docs/changes.md) |
 | **Trust it** | [What it checks, and known gaps](docs/what-it-checks.md) · [The second kernel](docs/second.md) · [A proof about reuse](proofs/reuse/README.md) · [How the adversarial tests are written](docs/calibration.md) · [Defects found while scaling](docs/findings.md) |
 | **How it works** | [Design](docs/design.md) · [The type theory and the export format](docs/kernel-spec.md) · [Performance](docs/performance.md) · [Tracing the kernel](docs/kernel-tracing.md) |
-| **Results** | [Lean Kernel Arena](docs/arena.md) · [Libraries on Lean 4.36.0](docs/results.md) |
-| **Around it** | [Other checkers and projects](docs/related-projects.md) · [Why a second .NET kernel](docs/positioning.md) · [A certificate for one .NET method](docs/dotnet-gate.md), with [an example](examples/dotnet-gate) |
+| **Results** | [Lean Kernel Arena](docs/arena.md) · [Libraries on Lean 4.36.0](docs/results.md) · [How it got faster](docs/history/README.md) |
+| **Around it** | [Other checkers and projects](docs/related-projects.md) · [A certificate for one .NET method](docs/dotnet-gate.md), with [an example](examples/dotnet-gate) |
+
+## AI is welcome here
+
+We are very pro AI. Most of Diesis was [written by AI assistants](#how-this-was-written), directed and reviewed by a person.
+
+- **Your agent writes the proof, and you need not take its word.** Two kernels check every step. What is left for
+  you is to read the claim. Agents begin with [llms.txt](llms.txt).
+- **Pull requests from agents are welcome,** as those from people are, and the bar is the same: a repair comes with a
+  test that fails without it. Agents begin with [AGENTS.md](AGENTS.md).
+- **Please cross-check with more than one frontier model.** Let one write and another, best from a different maker,
+  look for what is wrong. They miss different things.
+
+## Take part
+
+Ask, show what you proved, or suggest something in the [Discussions](https://github.com/michaelreaton/Diesis/discussions). Found a method
+that Diesis cannot read, or a right proof that it refuses? [Open an issue](https://github.com/michaelreaton/Diesis/issues/new/choose), and if it
+*accepts* something wrong, please [tell us in private](SECURITY.md). To change something yourself, begin with
+[CONTRIBUTING.md](CONTRIBUTING.md) and the [good first issues](https://github.com/michaelreaton/Diesis/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22).
 
 ## How this was written
 

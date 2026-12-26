@@ -52,7 +52,7 @@ seven. There were no declines or timeouts.
 On [Mathlib](https://github.com/leanprover/lean-kernel-arena/actions/runs/51921097405/job/160528745743),
 the kernel checked 812,809 declarations and admitted four axioms after
 checking their types. It reported zero failures and zero budget declines.
-The [experiment log](experiment-log.md#round-23-on-the-arena) compares
+The [experiment log](history/experiment-log.md#round-23-on-the-arena) compares
 the 1.2.0 run with the estimate from the first 100,000 declarations.
 
 For 2.0.0, the builds for Lean 4.36.0, 4.37.0 and 4.37.1 passed 10,453 tests each, and the build for

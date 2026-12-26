@@ -1077,7 +1077,7 @@ optimization while retaining tiered compilation. This reduces compilation
 work during short runs. The Arena launcher uses the same runtime settings
 as the packaged tools.
 
-One cold [Init.Prelude](arena-438/README.md#local-init-comparison) replay
+One cold [Init.Prelude](history/arena-438/README.md#local-init-comparison) replay
 with the standard launcher took 2,612,416,185 guest instructions in
 1.3.0 and 4,039,798,179 in the public 1.2.0 tool, a reduction of
 35.33%. Cachegrind counted both the launcher and the checker. Both
@@ -9956,8 +9956,8 @@ for both session reset and scratch compaction.
 
 ### Screening V3 kernel edits before counting instructions
 
-See the [V3 experiment log](experiment-log.md) for individual trials and
-[progress since submission](submission-progress.md) for cumulative effects.
+See the [V3 experiment log](history/experiment-log.md) for individual trials and
+[progress since submission](history/submission-progress.md) for cumulative effects.
 Use `python3 -B scripts/submission-progress.py --historical` to compare each retained
 build with the submitted checker on matched runs.
 

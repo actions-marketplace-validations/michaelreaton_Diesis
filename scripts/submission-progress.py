@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 from statistics import mean
 
-DOCS = Path(__file__).resolve().parents[1] / "docs"
+DOCS = Path(__file__).resolve().parents[1] / "docs" / "history"
 RELEASE = ("41071dcf59e0c18adb3100787b0e6b77a197bb4b", "nuget-1.2.0")
 PREVIOUS = ("0d9cbb2ad5a0b0508a9885f9b600656afb8b7ec3", "nuget-1.1.0")
 HISTORICAL = ("79909545d04f46b3d272158dc49e0e3017534d5c", "default")

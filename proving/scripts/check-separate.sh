@@ -14,7 +14,7 @@ cd "$1"
 tar -C "$source" --exclude=./.git --exclude=./proving --exclude=bin --exclude=obj --exclude=./artifacts -c . | tar -x
 # What readers and releases see may name it. Code, tests and scripts may not.
 if grep -rnIE 'proving/|Diesis\.Proving|CodeProofs|CompiledCode|compiled-code|proved-tests|Diesis\.Samples|--claims|--prove|diesis --model' . \
-    | grep -vE '^\./(README\.md|docs/(changes|nuget)\.md|\.github/workflows/(proving|publish-nuget)\.yml):'; then
+    | grep -vE '^\./((README|AGENTS|CONTRIBUTING)\.md|llms\.txt|\.github/ISSUE_TEMPLATE/method-without-model\.md|docs/(changes|nuget)\.md|\.github/workflows/(proving|publish-nuget)\.yml):'; then
     echo "Diesis names the framework in these places." >&2
     exit 1
 fi

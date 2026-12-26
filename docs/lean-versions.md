@@ -71,7 +71,7 @@ type that the present rules accept. Diesis has no build for these.
 The 4.38.0-rc1 profile validates five explicit inductive feature flags.
 It supports byte array literals, the changed universe of `Quot`, nested
 unit-like types and eta for partially applied recursors. The ordinary checker
-and gate enforce the exact build identity. See the [Arena replay](arena-438/README.md)
+and gate enforce the exact build identity. See the [Arena replay](history/arena-438/README.md)
 for the separate historical input mode and measurements. The release candidate
 is a source build only.
 
@@ -179,7 +179,7 @@ The release version stands in the CLI project and in `src/Diesis.Tool`, and the 
 Keep the package ID and command for each supported toolchain stable. Use a fresh directory to
 build and install all of them locally, or name one profile as the second argument. 4.36.0 has no tool of its own, and stands for `Diesis`.
 The packaging script enables V5 for each profile, matching the checker
-configuration used by the [Arena launcher](arena-438/README.md) for all four versions.
+configuration used by the [Arena launcher](history/arena-438/README.md) for all four versions.
 
 ```bash
 bash scripts/pack-nuget.sh local-feed

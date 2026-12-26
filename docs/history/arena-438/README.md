@@ -37,7 +37,7 @@ After scoring, confirm that the Diesis entry in
 ## Historical target
 
 **Target roughly 293 billion retired instructions.** The previous round's
-[lean-jl result](../performance.md#full-mathlib) was 292,585,874,888.
+[lean-jl result](../../performance.md#full-mathlib) was 292,585,874,888.
 V5 took **534,076,667,851** locally on the new export. Reaching the target
 requires removing 241,490,792,963 instructions (45.22%, a 1.825× speedup).
 The exports differ. This is an absolute engineering goal across rounds.

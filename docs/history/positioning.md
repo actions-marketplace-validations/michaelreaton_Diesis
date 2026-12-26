@@ -29,7 +29,7 @@ first one's. For Diesis that holds in part.
 
 - **Independent code.** Diesis shares no source with Tenet or with any other kernel. Its term
   store, substitution, caches and inductive checking were written separately. It differs from
-  Lean's kernel in the ways listed in [design.md](design.md): it decides universe level
+  Lean's kernel in the ways listed in [design.md](../design.md): it decides universe level
   inequality completely where Lean's comparison is incomplete, and it derives every recursor and
   its reduction rules itself and compares them with the ones the export states.
 - **Not an independent reading of the theory, and since December 2026 not an independent

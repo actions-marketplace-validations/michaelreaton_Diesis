@@ -6,7 +6,7 @@ terms. It also separates comparison requests from calls past the conversion
 cache. Use a small accepted export before running full Mathlib.
 
 For an offline comparison of argument grouping strategies, see the
-[optimization study](optimization-patterns.md#price-the-next-experiment-without-rebuilding).
+[optimization study](history/optimization-patterns.md#price-the-next-experiment-without-rebuilding).
 It includes recorded 25k and 100k samples and a cost model for testing
 which shapes and run lengths could justify a specialized path.
 
@@ -186,7 +186,7 @@ accepting changes.
   save work. A removed path appears with zero current events. Look for
   large increases as well as decreases.
 
-The [experiment log](experiment-log.md#where-the-97-million-values-come-from)
+The [experiment log](history/experiment-log.md#where-the-97-million-values-come-from)
 has a worked example. On 25k, disabling direct unfolding created 53,902
 more lambdas under `Eval` but only 23,765 more nodes overall. The full
 application comparison report also shows why ranking by uncached work
@@ -201,12 +201,12 @@ keeps all rows from a single run in a new file. Outside a session, use
 The tool checks input hashes, Lean profile, instrumentation and declaration
 counts. Do not edit a session's files or share a writable session across
 agents. Record the hypothesis, controls, tradeoffs and decision in the
-[experiment log](experiment-log.md). Clean up private scratch after retaining
+[experiment log](history/experiment-log.md). Clean up private scratch after retaining
 required evidence.
 
 The instrumentation changes execution costs. Confirm promising changes with
 [untraced measurements](performance.md) and update
-[release progress](submission-progress.md) on acceptance. Use
+[release progress](history/submission-progress.md) on acceptance. Use
 `python3 -B scripts/test_trace_kernel.py` to test the reporter and cache guards.
 
 To rank a saved trace or compare two saved traces without any build or
@@ -476,7 +476,7 @@ The checks directory contains no performance scores.
 Use the warm counts to compare patches on the same input. A prefix run
 measures the second check in one process on one worker with tiering off.
 Arena counts a fresh process on the full export with eight workers and
-tiering enabled. The [1.2.0 result](experiment-log.md#round-23-on-the-arena)
+tiering enabled. The [1.2.0 result](history/experiment-log.md#round-23-on-the-arena)
 showed why the distinction matters. The 100k saving was 44.16% against
 1.1.0, while the full Mathlib saving was 36.35%.
 
@@ -606,7 +606,7 @@ Reserve this check for finalists. Valgrind serializes threads, and the
 runtime may compile different methods or spend different amounts of time
 spinning between passes. Repeat close results. These guest counts measure
 a different workload from the warm meter and have no Arena calibration.
-The [Init comparison](experiment-log.md#round-24-measurement-check-on-the-full-init-export)
+The [Init comparison](history/experiment-log.md#round-24-measurement-check-on-the-full-init-export)
 shows how far even an eight-worker cold measurement can miss.
 
 ### Run every Arena test before a release
@@ -1203,7 +1203,7 @@ strings or comments, and it never excludes a patch from recovery.
 
 ```sh
 python3 scripts/rescue-batch.py "$work/fragments" --source "$snapshot" \
-  --survey --legacy docs/experiment-log.csv "$archive" --patch earlier.diff
+  --survey --legacy docs/history/experiment-log.csv "$archive" --patch earlier.diff
 ```
 
 Use `--survey` to read a clean snapshot and index matching C# hunks in
@@ -1291,7 +1291,7 @@ These are leads for further investigation, never permission to omit checks.
 ```sh
 python3 scripts/kernel-history.py "$work/history.json" history \
   --plan "$mined/plan.json" --patch new.diff --source "$snapshot" \
-  --legacy docs/experiment-log.csv "$archive"
+  --legacy docs/history/experiment-log.csv "$archive"
 python3 scripts/kernel-history.py "$work/paired.json" compare --paired paired.detail
 python3 scripts/kernel-history.py "$work/events.json" compare --census diesis.json leck.json
 ```

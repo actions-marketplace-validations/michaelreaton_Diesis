@@ -1,0 +1,49 @@
+# Diesis
+
+> Proves what a compiled C# method does, for every input, and is an independent proof checker for Lean 4. Written in C#. Not affiliated with the makers of Lean.
+
+Needs the .NET 11 SDK:
+
+    dotnet tool install --global Diesis
+
+## Prove a C# method
+
+Write the claim as a method that returns true when all is well, build, and ask:
+
+    dotnet add My.Tests package Diesis.Proving
+    dotnet build My.Tests -c Release
+    diesis --propose My.Tests/bin/Release/net11.0/My.Tests.dll My.Tests.PricingTests.IsRight --out My.Tests/Proofs
+
+The answer is NO with an input that breaks the claim, or PROVED, or that no proof was found, or the name of what has no model (texts, files, threads and most of a large program have none). Limit the inputs with `--given "0 <= x"`, and only if the limit is meant. Then:
+
+    diesis --prove My.Tests/Proofs
+
+checks the proof and prints a test to paste. `dotnet test` compares the proof with the loaded method from then on. Making a proof needs elan, running the tests does not. All steps: https://github.com/michaelreaton/Diesis/blob/main/proving/docs/first-proof.md
+
+A proof covers the claim as it is written. Keep a cheap test of the lines around the method.
+
+## Check a Lean project
+
+For projects built with Lean 4.35.0, 4.36.0, 4.37.0, 4.37.1 or 4.38.0-rc1. Build first; there is nothing to export:
+
+    lake build
+    diesis                     # all theorems; the first word is the verdict, the last line the next step
+    diesis MyProject.Basic     # one module and those below it
+    diesis --json -            # the same facts as JSON
+
+Exit status: 0 PASS. 1 REJECTED, a declaration is wrong. 2 DECLINED, no verdict. 3 REFUSED, something is unproved, or the build is out of date. 64 and up: the check did not run or finish. Only 0 is a pass.
+
+As a Model Context Protocol server over standard input and output, with the tools `check` (the project), `try` (one compiled file beside it) and `about` (what a constant states and rests on):
+
+    claude mcp add diesis -- diesis mcp /path/to/MyProject
+
+A pass does not say that a statement means what its author intended. Do not change a statement to get a pass. Use Diesis beside Lean's kernel, not in its place.
+
+## More
+
+- [All commands](https://github.com/michaelreaton/Diesis/blob/main/docs/commands.md)
+- [What C# has a model, and what you trust](https://github.com/michaelreaton/Diesis/blob/main/proving/docs/compiled-code.md)
+- [What it checks, and known gaps](https://github.com/michaelreaton/Diesis/blob/main/docs/what-it-checks.md)
+- [GitHub Action](https://github.com/michaelreaton/Diesis/blob/main/docs/github-action.md)
+- [.NET library](https://github.com/michaelreaton/Diesis/blob/main/docs/library.md)
+- [Report a problem](https://github.com/michaelreaton/Diesis/issues)

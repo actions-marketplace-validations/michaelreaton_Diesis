@@ -1,5 +1,26 @@
 # Contributing
 
+Help is welcome, also small help: a C# method that Diesis cannot read, a Lean file on which it is wrong, a page that is hard to follow.
+
+- **You found something.** [Open an issue](https://github.com/michaelreaton/Diesis/issues/new/choose). If Diesis *accepts* something wrong,
+  please [report it in private](SECURITY.md).
+- **You want to change something.** For more than a small repair, say so in an issue first, so that nobody does the work twice. Then:
+
+  ```bash
+  dotnet build Diesis.slnx -c Release      # with exactly the .NET SDK of global.json
+  bash scripts/run-tests.sh
+  ```
+
+  A repair comes with a test that fails without it. Your contribution is under the project's licence, [Apache-2.0](LICENSE).
+- **AI is welcome.** Use as much of it as you like, or let an agent do all of it. Say what was run and what was not. The rules are the same for all.
+- **Please cross-check your work with more than one frontier model,** best from different makers: one writes, another gets the change without
+  the first one's opinion and looks for what is wrong. Say in the pull request which ones looked, and what they found. We prefer this, and do not
+  require it. It does not replace a test.
+- **Good places to begin** are the [tasks for newcomers](https://github.com/michaelreaton/Diesis/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22), the C# methods [without a model](proving/docs/compiled-code.md#what-a-model-is) and the
+  [known gaps](docs/what-it-checks.md#known-gaps). [AGENTS.md](AGENTS.md) says where things are, for people too.
+
+The rest of this page has the rules in detail.
+
 ## No warnings, and no suppressed warnings
 
 **Both halves are the rule.** The build must be warning-free, and it must not contain a single
@@ -157,7 +178,7 @@ more than it gains.
 
 ## Everything else
 
-Read [`README.md`](README.md) first — it carries the measured state and the known gaps.
+[`docs/what-it-checks.md`](docs/what-it-checks.md) has the known gaps, and [`docs/arena.md`](docs/arena.md) the measured state.
 [`docs/findings.md`](docs/findings.md) records the defects found in this kernel so far and how
 each was found, and [`docs/performance.md`](docs/performance.md) carries the benchmarking method,
 including the ones that produced wrong answers.
