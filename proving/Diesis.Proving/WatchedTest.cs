@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Diagnostics.CodeAnalysis;
 using System.Diagnostics.Tracing;
 using System.IO;
@@ -12,6 +13,7 @@ using System.Reflection;
 using System.Reflection.Emit;
 using System.Runtime.CompilerServices;
 using System.Runtime.Loader;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace Diesis.Proving;
@@ -24,6 +26,9 @@ internal static class WatchedTest
 {
     // Long enough for a machine that does ten other things. When it is over there is an exception and no answer.
     private static readonly TimeSpan s_patience = TimeSpan.FromMinutes(1);
+
+    // For methods that .NET is still compiling when the old test has ended.
+    private static readonly TimeSpan s_courtesy = TimeSpan.FromSeconds(5);
 
     /// <returns>The methods, as they are in the assemblies that are loaded already.</returns>
     /// <exception cref="CodeNotReadException">The test cannot be run in this way.</exception>
@@ -44,8 +49,10 @@ internal static class WatchedTest
             using Events events = Listen();
             again.Invoke(self, BindingFlags.DoNotWrapExceptions, null, [reason], null);
             events.WaitForMark(s_patience);
+            Assembly[] ofTheProject = [.. copy.Assemblies.Where(a => project.Contains(a))];
+            Compiled[] compiled = events.UntilNow(name => ofTheProject.Any(a => TypeOf(a, name) is not null), s_courtesy);
             AssemblyLoadContext original = AssemblyLoadContext.GetLoadContext(tests) ?? AssemblyLoadContext.Default;
-            return [.. MethodsOf([.. copy.Assemblies.Where(a => project.Contains(a))], original, events).Distinct()];
+            return [.. MethodsOf([.. copy.Assemblies], ofTheProject, original, compiled, events).Distinct()];
         }
         finally
         {
@@ -103,18 +110,19 @@ internal static class WatchedTest
     /// </summary>
     [RequiresDynamicCode("It compiles a method.")]
     [RequiresUnreferencedCode("It looks for methods by their names.")]
-    private static IEnumerable<MethodBase> MethodsOf(Assembly[] copies, AssemblyLoadContext original, Events events)
+    private static IEnumerable<MethodBase> MethodsOf(Assembly[] copies, Assembly[] ofTheProject, AssemblyLoadContext original, Compiled[] compiled, Events events)
     {
-        Compiled[] compiled = events.UntilNow();
-        Assembly[] named = [.. copies.Where(a => compiled.Any(m => TypeOf(a, m.Type) is not null))];
-        ulong[] modules = [.. named.Select(a => events.ModuleOf(a, compiled))];
+        // The assembly of the tests is one of them. A method of the project can have become part of a method there.
+        Assembly[] used = [.. copies.Where(a => compiled.Any(m => TypeOf(a, m.Type) is not null))], named = [.. used.Intersect(ofTheProject)];
+        ulong[] modules = [.. used.Select(a => events.ModuleOf(a, compiled))];
+        Assembly[] shared = [.. AppDomain.CurrentDomain.GetAssemblies().Where(a => !a.IsDynamic && !copies.Any(c => c.GetName().Name == a.GetName().Name))];
         // Without the number of a module, the names decide alone. That can only be too much.
         bool isExact = !modules.Contains(0UL);
         foreach (Compiled method in compiled)
         {
             bool isOfOthers = isExact && method.Module != 0 && !modules.Contains(method.Module);
-            // Code of .NET can have a method of the project in it. Its module says nothing.
-            if (isOfOthers && (method.Within is null || named.Any(a => TypeOf(a, method.Within) is not null))) continue;
+            // Code of .NET, which all tests share, can have a method of the project in it. Its module does not say for whom.
+            if (isOfOthers && (method.Within is null || (used.Any(a => TypeOf(a, method.Within) is not null) && !shared.Any(a => TypeOf(a, method.Within) is not null)))) continue;
             foreach (Assembly copy in named)
             {
                 if (TypeOf(copy, method.Type) is not { } declaring || original.LoadFromAssemblyName(copy.GetName()).GetType(declaring.FullName!) is not { } known) continue;
@@ -140,6 +148,14 @@ internal static class WatchedTest
     /// <param name="Within">The type of the method that it became part of.</param>
     private readonly record struct Compiled(string Type, string Name, int Token, ulong Method, ulong Module, string? Within);
 
+    /// <summary>A method that became part of one that is still being compiled. It is a class, for a thread can compile the same twice.</summary>
+    private sealed class Open(string type, string name, Compiled part)
+    {
+        public string Type { get; } = type;
+        public string Name { get; } = name;
+        public Compiled Part { get; } = part;
+    }
+
     /// <summary>What .NET compiles from now on, in this whole process.</summary>
     private sealed class Events : EventListener
     {
@@ -148,7 +164,7 @@ internal static class WatchedTest
         private readonly ConcurrentQueue<Compiled> _compiled = [];
 
         /// <summary>For each thread, what became part of the method that it compiles. Which module that one is in, only the event at its end says.</summary>
-        private readonly ConcurrentDictionary<long, ConcurrentQueue<(string Type, string Name, Compiled Part)>> _open = [];
+        private readonly ConcurrentDictionary<long, ImmutableList<Open>> _open = [];
         private readonly ConcurrentDictionary<string, TaskCompletionSource> _marks = [];
 
         public Events()
@@ -184,17 +200,31 @@ internal static class WatchedTest
                 ulong module = Value("ModuleID") as ulong? ?? 0;
                 _compiled.Enqueue(new(type, name, (int)(Value("MethodToken") as uint? ?? 0), Value("MethodID") as ulong? ?? 0, module, null));
                 if (!_open.TryGetValue(eventData.OSThreadId, out var parts)) return;
-                while (parts.TryDequeue(out var part))
-                    _compiled.Enqueue(part.Part with { Module = part.Type == type && part.Name == name ? module : 0 });
+                // To compile a method, .NET may have to run others first, and compile them on the same thread. Their end is not the end of this one.
+                foreach (var part in parts)
+                    if (part.Type == type && part.Name == name) _compiled.Enqueue(part.Part with { Module = module });
+                _open[eventData.OSThreadId] = parts.RemoveAll(p => p.Type == type && p.Name == name);
             }
             else if (eventData.EventName?.StartsWith("MethodJitInliningSucceeded", StringComparison.Ordinal) == true)
             {
                 string within = Text("MethodBeingCompiledNamespace");
-                _open.GetOrAdd(eventData.OSThreadId, static _ => []).Enqueue((within, Text("MethodBeingCompiledName"), new(Text("InlineeNamespace"), Text("InlineeName"), 0, 0, 0, within)));
+                var part = new Open(within, Text("MethodBeingCompiledName"), new(Text("InlineeNamespace"), Text("InlineeName"), 0, 0, 0, within));
+                _open.AddOrUpdate(eventData.OSThreadId, _ => [part], (_, parts) => parts.Add(part));
             }
         }
 
-        public Compiled[] UntilNow() => [.. _compiled, .. _open.Values.SelectMany(static q => q).Select(static p => p.Part)];
+        /// <summary>
+        /// All of now. Some methods are still being compiled and already have a part of the project in them. Another test may have called them, and only the event at the end says so, so it waits
+        /// for these, and not for those that begin meanwhile. When an end does not come in time, the names decide, which can only be too much.
+        /// </summary>
+        public Compiled[] UntilNow(Func<string, bool> isOfTheProject, TimeSpan patience)
+        {
+            (long Thread, Open Part)[] open = [.. _open.SelectMany(static t => t.Value.Select(p => (t.Key, p))).Where(p => isOfTheProject(p.p.Part.Type))];
+            bool IsStillOpen((long Thread, Open Part) one) => _open[one.Thread].Contains(one.Part);
+            if (open.Length > 0) SpinWait.SpinUntil(() => !open.Any(IsStillOpen), patience);
+            // In this order, so that one that ends just now is here twice and not missing.
+            return [.. open.Where(IsStillOpen).Select(static p => p.Part.Part), .. _compiled];
+        }
 
         /// <summary>The number that .NET has given to the module of an assembly, 0 when that cannot be found out. A method tells it, and if none was compiled, one is.</summary>
         [RequiresUnreferencedCode("It looks at the methods of an assembly.")]
