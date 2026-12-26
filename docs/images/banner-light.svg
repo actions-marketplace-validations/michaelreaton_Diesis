@@ -6,7 +6,7 @@
 <path stroke-width="11" d="M142 72L194 60"/>
 <path stroke-width="11" d="M142 92L157 105L196 80"/>
 </g>
-<text x="252" y="76" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif" font-size="58" font-weight="700" fill="#1f2328" text-anchor="start" letter-spacing="-1.5">Diesis</text>
+<text x="252" y="76" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif" font-size="58" font-weight="700" fill="#1f2328" text-anchor="start" textLength="166">Diesis</text>
 <text x="442" y="76" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif" font-size="22" font-weight="400" fill="#59636e" text-anchor="start" font-style="italic">QED, PDQ.</text>
 <text x="254" y="119" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif" font-size="25" font-weight="600" fill="#1f2328" text-anchor="start">Prove your C# code right for every input.</text>
 </svg>

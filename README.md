@@ -18,6 +18,10 @@
 
 </div>
 
+```sh
+dotnet tool install --global Diesis    # needs the .NET 11 SDK
+```
+
 A test tries some inputs. A proof is about all of them, and `dotnet test` checks it against the compiled
 method it has loaded. This method rounds to five cents, and its test tried two billion amounts and passed.
 Diesis finds an amount for which it is wrong, and proves it right for every amount from -2,147,483,645 on:
@@ -30,10 +34,6 @@ Diesis finds an amount for which it is wrong, and proves it right for every amou
 
 Diesis is two things in one tool: **a prover for C# methods**, and the **independent proof checker for
 [Lean 4](https://lean-lang.org/)** that it stands on, which checks all of Mathlib in 16 seconds.
-
-```sh
-dotnet tool install --global Diesis    # needs the .NET 11 SDK
-```
 
 > [!IMPORTANT]
 > Please update from any version before 1.7.4. They accept some invalid files made by hand, those before 1.7.1 even
@@ -48,12 +48,15 @@ dotnet tool install --global Diesis    # needs the .NET 11 SDK
   <img alt="From your compiled C# to a model and a proof in Lean, checked by two kernels, and compared by dotnet test with the code it has loaded." src="docs/images/how-it-works-light.svg" width="816">
 </picture>
 
+<br>
+
 **1. Ask.** Name a method that returns `true` when all is well. Diesis reads the *compiled* code, looks for a
 value that breaks it, and if there is none, tries to prove it.
 
 ```sh
 dotnet add Cash.Tests package Diesis.Proving
-diesis --propose Cash.Tests.dll Cash.Tests.RoundingTests.IsNearest --given "-2147483645 <= cents" --out Cash.Tests/Proofs
+diesis --propose Cash.Tests.dll Cash.Tests.RoundingTests.IsNearest \
+    --given "-2147483645 <= cents" --out Cash.Tests/Proofs
 ```
 
 **2. Paste.** `diesis --prove Cash.Tests/Proofs` checks the proof and prints a test:
@@ -120,7 +123,8 @@ In the folder of a Lean project that is built, there is nothing to set up:
 
 ```console
 $ diesis
-PASS  4 theorems in Demo, Demo.Basic and Demo.Thms: two kernels checked them and all they rest on, 2,296 declarations. Only Lean's own axioms: Classical.choice, Quot.sound, propext.
+PASS  4 theorems in Demo, Demo.Basic and Demo.Thms: two kernels checked them and all they
+rest on, 2,296 declarations. Only Lean's own axioms: Classical.choice, Quot.sound, propext.
 ```
 
 It refuses to say PASS when a file was edited after the build or a proof is unfinished. It has a kernel for
@@ -145,7 +149,8 @@ claude mcp add diesis -- diesis mcp /path/to/MyProject
 <a id="use-it-from-a-net-program"></a>**From a .NET program**, with the [`Diesis.Kernel` package](docs/library.md):
 
 ```csharp
-CheckResult result = ProofChecker.Check("proof.ndjson", new CheckOptions { Names = ["my_theorem"] });
+CheckResult result = ProofChecker.Check("proof.ndjson",
+    new CheckOptions { Names = ["my_theorem"] });
 ```
 
 <a id="what-else-it-can-do"></a>

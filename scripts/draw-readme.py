@@ -50,7 +50,7 @@ def banner(c):
     ]
     return picture(816, 156, "Diesis. Prove your C# code right for every input.", [
         *sign,
-        text(252, 76, "Diesis", 58, c["ink"], 700, more=' letter-spacing="-1.5"'),
+        text(252, 76, "Diesis", 58, c["ink"], 700, more=' textLength="166"'),
         text(442, 76, "QED, PDQ.", 22, c["soft"], more=' font-style="italic"'),
         text(254, 119, "Prove your C# code right for every input.", 25, c["ink"], 600),
     ])
