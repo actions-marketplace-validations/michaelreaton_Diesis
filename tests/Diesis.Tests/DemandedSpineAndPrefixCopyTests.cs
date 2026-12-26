@@ -249,6 +249,7 @@ public sealed class DemandedSpineAndPrefixCopyTests
     [Fact]
     public void Environment_binding_copy_and_lookups_preserve_exact_order_across_flat_frame_and_sparse_paths()
     {
+        if (!ProcessorParts.FramesByBlocks) return;
         var store = new ValueStore(initialCapacity: 2048);
         uint[] atoms = new uint[40];
         for (int i = 0; i < atoms.Length; i++)
@@ -360,6 +361,7 @@ public sealed class DemandedSpineAndPrefixCopyTests
     [Fact]
     public void Two_bindings_of_a_sparse_frame_are_read_past_the_places_it_has_bits_for()
     {
+        if (!ProcessorParts.FramesByBlocks) return;
         var store = new ValueStore(initialCapacity: 2048);
         uint env = ValueStore.EmptyEnv;
         for (int i = 0; i < 48; i++) env = store.EnvPush(env, store.MkConstMono(new NameId(100 + i)));

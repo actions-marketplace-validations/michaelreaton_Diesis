@@ -104,6 +104,7 @@ public sealed class OpenApplicationKeyTests
     [InlineData(2)]
     public void An_application_has_one_entry_for_each_choice_of_all_its_values(int names)
     {
+        if (names != 0 && !ProcessorParts.NamesOfTerms) return;
         const int Width = 100;
         var lines = new List<string> { ProfileFixtures.Header, """{"il":1,"succ":0}""", """{"in":1,"str":{"pre":0,"str":"g"}}""" };
         int next = 0;

@@ -155,6 +155,7 @@ public sealed class Round33Slot249Tests
     [InlineData(12, 72, 64)]
     public void A_name_is_a_copy_and_a_support_is_exact(int seed, int width, int slots)
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         Export t = Random(seed, width > 63 ? 6_000 : 3_000, width);
         ExprArena a = t.Load(1).Exprs;
         uint[] numbers = Number(a.PlacedTerms(), slots != 0 ? slots : ShapeNumbers.SlotsFor(a.LoadedCount), out ShapeNumbers.WideNames wide);
@@ -212,6 +213,7 @@ public sealed class Round33Slot249Tests
     [Fact]
     public void Two_applications_of_the_same_parts_stay_apart()
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         const int Each = 14, All = 20;
         var t = new Export();
         int g = t.Const("g"), h = t.Const("h");
@@ -249,6 +251,7 @@ public sealed class Round33Slot249Tests
     [Fact]
     public void No_class_is_split_while_slots_are_free()
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         var t = new Export();
         int g = t.Const("g");
         var ids = new List<(int First, int Second)>();
@@ -265,6 +268,7 @@ public sealed class Round33Slot249Tests
     [Fact]
     public void The_last_bit_stands_for_all_later_variables()
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         var t = new Export();
         int g = t.Const("g"), b = t.Const("B");
         int last = t.App(g, t.Var(62)), far = t.App(g, t.Var(63));
@@ -283,6 +287,7 @@ public sealed class Round33Slot249Tests
     [Fact]
     public void Only_a_large_file_is_numbered_and_a_fork_shares_the_words()
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         Assert.Empty(Kept(Random(1, 100, 6).Load(1).Exprs));
         ExprArena a = Random(1, 100, 6).Load().Exprs;
         Assert.Equal(a.LoadedNodes.Length, Kept(a).Length);
@@ -296,6 +301,7 @@ public sealed class Round33Slot249Tests
     [Fact]
     public void Only_numbering_adds_its_words_to_what_is_kept()
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         const int Terms = 1 << 19;
         var a = new ExprArena(new LevelArena());
         a.BeginBulkLoad();
@@ -358,6 +364,7 @@ public sealed class Round33Slot249Tests
     [InlineData(4, 1_100_000, 160)]
     public void A_second_thread_gives_the_same_words(int seed, int terms, int padding)
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         byte[] text = Large(seed, terms, padding);
         ExprArena alone = ReadLarge(text, false).Exprs;
         uint[] expected = PlacedNames(Kept(alone));
@@ -397,6 +404,7 @@ public sealed class Round33Slot249Tests
     [InlineData(true)]
     public void The_second_thread_ends_before_its_storage_changes(bool rollback)
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         const int Terms = 3 << 18;
         var a = new ExprArena(new LevelArena(), blockShift: 18);
         a.BeginBulkLoad(Terms);
@@ -515,7 +523,7 @@ public sealed class Round33Slot249Tests
                 cases.Add((Pis(binders, b), Lams(binders, body), (x, y, z) == (top, 1, 0), $"{binders}: {x} {y} {z}"));
             }
         ExportFile file = t.Load(numbered ? 2 : 1);
-        Assert.Equal(numbered, Kept(file.Exprs).Length != 0);
+        Assert.Equal(numbered && ShapeNumbers.IsSupported, Kept(file.Exprs).Length != 0);
         var tc = new TypeChecker(new Env(), file.Exprs) { UseValueChecker = true };
         foreach (var (name, axiom) in axioms)
             tc.AddDeclaration(ConstantKind.Axiom, file.Names.FromParts(name), [], Nth(axiom), null);

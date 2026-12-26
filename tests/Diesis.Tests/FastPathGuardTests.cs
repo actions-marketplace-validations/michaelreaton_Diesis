@@ -427,6 +427,7 @@ public sealed class FastPathGuardTests
     [Fact]
     public void Wide_copied_lambda_past_31_preserves_high_variable_bindings()
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         const BindingFlags Hidden = BindingFlags.Instance | BindingFlags.NonPublic;
         var lines = new List<string>
         {

@@ -84,6 +84,7 @@ public sealed class BinderNamesInCopiesTests
     [InlineData(16)]
     public void Only_the_name_of_a_binder_may_differ(int slots)
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         var t = new Export();
         int b = t.Const("B"), c = t.Const("C"), g = t.Const("g");
         int Body(int free) => t.App(g, t.Var(0), t.Var(free + 1));
@@ -192,7 +193,7 @@ public sealed class BinderNamesInCopiesTests
                     cases.Add((Pis(binders, b), Lams(binders, body), code == 0, $"{binders}: {outer} {inner} {code}"));
                 }
         ExportFile file = t.Load(numbered ? 2 : 1);
-        Assert.Equal(numbered, ((uint[])typeof(ExprArena).GetField("_shapeNumbers", Hidden)!.GetValue(file.Exprs)!).Length != 0);
+        Assert.Equal(numbered && ShapeNumbers.IsSupported, ((uint[])typeof(ExprArena).GetField("_shapeNumbers", Hidden)!.GetValue(file.Exprs)!).Length != 0);
         foreach (bool goodFirst in new[] { true, false })
         {
             var tc = new TypeChecker(new Env(), file.Exprs) { UseValueChecker = true };

@@ -153,6 +153,7 @@ public sealed class Round38Slot291Tests
     [InlineData(11, 80, 200)]
     public void The_places_name_what_a_dictionary_does(int seed, int width, int near)
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         Node[] terms = Random(seed, 12_000, width, near);
         uint[] expected = Plain(terms);
         Assert.True(Enumerable.Range(0, terms.Length).Count(id => (expected[id] & ShapeNumbers.Name) != (uint)id) > 500);
@@ -166,6 +167,7 @@ public sealed class Round38Slot291Tests
     [Fact]
     public void Parents_of_one_part_are_told_apart_in_every_order()
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         var random = new Random(291);
         for (int n = 0; n < 400; n++)
         {

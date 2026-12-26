@@ -196,6 +196,7 @@ public sealed class Round33ShapeSupportTests
     [InlineData(true, true)]
     public void Every_kind_of_term_stands_for_itself_or_for_a_copy(bool numbered, bool named)
     {
+        if (numbered && !ProcessorParts.NamesOfTerms) return;
         var t = new Terms();
         int s = t.Name("S"), x = t.Name("x");
         Terms.Term g = t.Const(t.Name("g"));
@@ -250,6 +251,7 @@ public sealed class Round33ShapeSupportTests
     [InlineData(63, 62, true, true)]
     public void A_part_has_one_name_on_both_sides_of_the_last_near_variable(int shift, int width, bool farFirst, bool named)
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         var t = new Terms();
         int s = t.Name("S"), x = t.Name("x");
         Terms.Term g = t.Const(t.Name("g")), h = t.Const(t.Name("h"));
@@ -289,6 +291,7 @@ public sealed class Round33ShapeSupportTests
     [InlineData(62, true)]
     public void A_far_copy_takes_the_name_its_near_copies_have(int far, bool named)
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         var t = new Terms();
         int x = t.Name("x");
         Terms.Term g = t.Const(t.Name("g")), h = t.Const(t.Name("h"));

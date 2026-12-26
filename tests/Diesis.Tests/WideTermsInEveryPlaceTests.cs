@@ -47,6 +47,7 @@ public sealed class WideTermsInEveryPlaceTests
     [Fact]
     public void A_copy_is_found_at_every_distance()
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         const int Length = 80;
         for (int first = 3; first < Length; first++)
         {

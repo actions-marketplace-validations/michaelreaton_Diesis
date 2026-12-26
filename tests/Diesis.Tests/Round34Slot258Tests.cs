@@ -94,6 +94,7 @@ public sealed class Round34Slot258Tests
     [InlineData(6, 900_000, 70, 160, true)]
     public void A_term_holds_its_mask_beside_its_number(int seed, int terms, int width, int padding, bool ahead)
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         ExprArena a = Read(Text(seed, terms, width, padding), ahead);
         Assert.Equal(terms, a.Count);
         uint[] expected = Masks(a, terms);
@@ -117,6 +118,7 @@ public sealed class Round34Slot258Tests
     [InlineData(10, 2 * Block, 33, 160)]
     public void Masks_outlive_words_that_are_given_back(int seed, int terms, int width, int padding)
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         ExprArena a = Read(Text(seed, terms, width, padding), true);
         uint[] expected = Masks(a, terms);
         Node[] nodes = [.. Enumerable.Range(0, terms).Select(id => a[Nth(id)])];
@@ -149,6 +151,7 @@ public sealed class Round34Slot258Tests
     [InlineData(777)]
     public void Masks_outlive_the_words(int keep)
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         ExprArena a = Read(Text(7, 600_000, 75, 900), true);
         uint[] expected = Masks(a, keep);
         Assert.NotEmpty(a.LoadedShapes);

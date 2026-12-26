@@ -92,6 +92,7 @@ public sealed class WideTermNamesTests
     [InlineData(129, true)]
     public void Copies_at_every_distance_have_one_name(int variables, bool farFirst)
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         var f = new File();
         uint g = f.Add(ExprKind.Const, 1), h = f.Add(ExprKind.Const, 2);
         var made = new List<uint[]>();
@@ -137,6 +138,7 @@ public sealed class WideTermNamesTests
     [Fact]
     public void Terms_that_differ_in_one_part_have_two_names()
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         var f = new File();
         uint g = f.Add(ExprKind.Const, 1), h = f.Add(ExprKind.Const, 2);
         var pairs = new List<(uint, uint)>();
@@ -185,6 +187,7 @@ public sealed class WideTermNamesTests
     [InlineData(130)]
     public void Projections_in_one_place_are_told_apart(int at)
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         const int Slots = 1 << 12, Round = 2 * Slots / 8;
         var f = new File();
         uint one = f.Spine(f.Add(ExprKind.Const, 1), [at, at + 2]), other = f.Spine(0, [at + 3, at + 40]);
@@ -215,6 +218,7 @@ public sealed class WideTermNamesTests
     [InlineData(70, 90, 63, 65)]
     public void A_copy_of_a_term_at_a_border_is_found(int first, int second, int one, int other)
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         var f = new File();
         uint g = f.Add(ExprKind.Const, 1), h = f.Add(ExprKind.Const, 2);
         uint[] Make(int a, int b)
@@ -235,6 +239,7 @@ public sealed class WideTermNamesTests
     [Fact]
     public void A_function_over_a_body_without_a_name_keeps_its_own()
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         const int Parts = 40;
         var f = new File();
         f.Pad(Parts);
@@ -273,6 +278,7 @@ public sealed class WideTermNamesTests
     [Fact]
     public void No_variable_is_lost_under_a_binder()
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         var f = new File();
         uint g = f.Add(ExprKind.Const, 1);
         for (int v = 1; v < 200; v++)
@@ -330,6 +336,7 @@ public sealed class WideTermNamesTests
     [InlineData(10, 300, 40)]
     public void Every_name_is_a_copy_and_every_set_is_exact(int seed, int width, int near)
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         File f = Random(seed, 2 * Block + 9_000, width, near);
         WideWords plain = f.Check(out _, out _);
         Assert.True(plain.Wide > 5_000, $"{plain.Wide} wide");
@@ -341,6 +348,7 @@ public sealed class WideTermNamesTests
     [Fact]
     public void A_body_past_a_border_is_told_apart_in_a_binder_that_is_not()
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         var f = new File();
         uint g = f.Add(ExprKind.Const, 1);
         var binders = new List<uint>();
@@ -373,6 +381,7 @@ public sealed class WideTermNamesTests
     [InlineData(Block - 1)]
     public void The_names_do_not_depend_on_who_makes_them(int more)
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         Node[] terms = [.. Random(11, 9 * Block + more, 80, 40).Terms];
         uint[] all = WideWords.Number(terms, out ShapeNumbers.WideNames wide);
         foreach (int step in new[] { 1000, Block, 3 * Block + 5 })
@@ -404,6 +413,7 @@ public sealed class WideTermNamesTests
     [Fact]
     public void Without_room_for_a_set_there_is_no_name()
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         Node[] terms = [.. Random(12, 2 * Block, 300, 60).Terms];
         uint[] words = WideWords.Number(terms, out ShapeNumbers.WideNames wide);
         var plain = new WideWords(terms);
@@ -415,6 +425,7 @@ public sealed class WideTermNamesTests
     [Fact]
     public void A_file_without_such_terms_has_no_room_for_them()
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         var f = new File();
         uint g = f.Add(ExprKind.Const, 1);
         for (int i = 0; i < Block; i++) f.Add(ExprKind.App, g, f.Add(ExprKind.BVar, (uint)i % 63));
@@ -437,6 +448,7 @@ public sealed class WideTermNamesTests
     [Fact]
     public void The_names_stay_and_go_with_the_words()
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         const int Terms = 1 << 19;
         var a = new ExprArena(new LevelArena());
         a.BeginBulkLoad();
@@ -484,6 +496,7 @@ public sealed class WideTermNamesTests
     [InlineData(2)]
     public void Values_are_shared_by_terms_that_say_the_same(int names)
     {
+        if (names != 0 && !ProcessorParts.NamesOfTerms) return;
         const int Width = 140;
         var lines = new List<string> { ProfileFixtures.Header, """{"il":1,"succ":0}""", """{"in":1,"str":{"pre":0,"str":"g"}}""", """{"in":2,"str":{"pre":0,"str":"x"}}""" };
         int next = 0;

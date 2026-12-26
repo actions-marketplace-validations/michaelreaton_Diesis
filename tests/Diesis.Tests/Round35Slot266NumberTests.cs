@@ -172,6 +172,7 @@ public sealed class Round35Slot266NumberTests
     [InlineData(6, 72)]
     public void The_words_are_those_of_the_plain_rules(int seed, int width)
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         Node[] terms = Random(seed, 6_000, width);
         foreach (int slots in new[] { 1, 2, 64, 1024, 4096, 8192 })
         {
@@ -191,6 +192,7 @@ public sealed class Round35Slot266NumberTests
     [InlineData(ExprKind.ForallE)]
     public void The_same_parts_are_not_one_term(ExprKind kind)
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         const int All = 20, Each = 14;
         var random = new Random(266);
         var terms = new List<Node>();
@@ -317,6 +319,7 @@ public sealed class Round35Slot266NumberTests
     [InlineData(4, 3 * Block - 1, true)]
     public void The_words_have_the_supports_of_all_terms(int seed, int terms, bool stated)
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         byte[] text = Text(seed, terms, stated);
         ExprArena general = Read(text, ahead: false, plain: false);
         Node[] nodes = [.. Enumerable.Range(0, terms).Select(id => general.PlacedTerm(Nth(id)))];
@@ -355,6 +358,7 @@ public sealed class Round35Slot266NumberTests
     [InlineData(6, false, Block + 9, true)]
     public void Supports_are_known_before_and_without_the_names(int blocks, bool ahead, int back, bool longer)
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         int terms = blocks * Block;
         var a = new ExprArena(new LevelArena(), blockShift: 18);
         a.BeginBulkLoad(terms);
@@ -428,6 +432,7 @@ public sealed class Round35Slot266NumberTests
     [InlineData(true, Block + 3000)]
     public void Masks_are_forgotten_where_the_count_goes_down(bool ahead, int back)
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         const int Terms = 2 * Block + 5000;
         var a = new ExprArena(new LevelArena(), blockShift: 18);
         a.BeginBulkLoad(3 * Block);

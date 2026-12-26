@@ -347,6 +347,7 @@ public sealed class ParameterRowsAndShortCopyTests
     [Fact]
     public void Levels_are_learned_as_far_as_their_bracket_and_no_further()
     {
+        if (!ProcessorParts.ReaderByBlocks) return;
         var learn = typeof(ExportReader).GetMethod("LearnLevels", Hidden)!.CreateDelegate<Learn>();
         FieldInfo kept = typeof(ExportReader).GetField("_levelTexts", Hidden)!;
         for (int before = 0; before <= 125; before++)

@@ -198,6 +198,7 @@ public sealed class Round38Slot294Tests
     [Fact]
     public void A_remembered_value_is_the_one_made_by_hand()
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         var r = new Rig();
         for (int session = 0; session < 3; session++)
         {
@@ -226,6 +227,7 @@ public sealed class Round38Slot294Tests
     [InlineData(40)]
     public void After_the_last_entry_the_values_and_the_sharing_stay(int entries)
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         var r = new Rig();
         for (int seed = 0; seed < 5; seed++)
         {
@@ -245,6 +247,7 @@ public sealed class Round38Slot294Tests
     [InlineData(true, 190)]
     public void Values_that_share_a_place_keep_apart(bool wide, int atoms)
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         var r = new Rig();
         Term term = r.Terms.First(x => !x.Levels && x.Variables.SequenceEqual(Enumerable.Range(0, wide ? 5 : 2)));
         uint[] registers = r.Registers(1);
@@ -264,6 +267,7 @@ public sealed class Round38Slot294Tests
     [Fact]
     public void An_entry_that_differs_in_one_word_gives_no_answer()
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         var r = new Rig();
         uint[] registers = r.Registers(3);
         foreach (Term term in r.Terms)
@@ -304,6 +308,7 @@ public sealed class Round38Slot294Tests
     [Fact]
     public void A_mark_is_no_answer_and_is_replaced()
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         var r = new Rig();
         uint[] registers = r.Registers(4);
         foreach (Term term in r.Terms.Where(Remembered))
@@ -331,6 +336,7 @@ public sealed class Round38Slot294Tests
     [Fact]
     public void An_evaluation_that_throws_leaves_no_answer()
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         var r = new Rig();
         int marks = 0;
         long none = (long)r.Get("_maxTraverseSteps");
@@ -365,6 +371,7 @@ public sealed class Round38Slot294Tests
     [InlineData(true, 6)]
     public void A_part_that_takes_the_place_keeps_its_own_value(bool wide, int captures)
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         var r = new Rig();
         Term outer = r.Terms.First(x => !x.Levels && x.Variables.SequenceEqual(Enumerable.Range(0, captures)));
         Term part = new(r.File.Exprs.AppArg(r.File.Exprs.AppFn(outer.Id)), outer.Variables[..^1], false);
@@ -394,6 +401,7 @@ public sealed class Round38Slot294Tests
     [Fact]
     public void A_substitution_counts_where_the_term_reads_it()
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         var r = new Rig();
         uint[] registers = r.Registers(6);
         uint one = r.Substitution(1), two = r.Substitution(2);
@@ -410,6 +418,7 @@ public sealed class Round38Slot294Tests
     [Fact]
     public void A_generation_that_wraps_empties_both_tables()
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         var r = new Rig();
         r.Table(false).Fill(1);
         r.Table(true).Fill(1);
@@ -423,6 +432,7 @@ public sealed class Round38Slot294Tests
     [Fact]
     public void A_value_stored_after_the_epochs_wrapped_does_not_outlive_the_session()
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         var r = new Rig();
         foreach (Term term in r.Terms.Where(t => !t.Levels))
         {
@@ -464,6 +474,7 @@ public sealed class Round38Slot294Tests
     [Fact]
     public void Exact_closures_of_one_place_keep_apart()
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         var r = new Rig();
         var hash = Hash<Func<uint, uint, uint>>("ExactClosureHash");
         for (uint env = 1; env < 200; env++)
@@ -501,6 +512,7 @@ public sealed class Round38Slot294Tests
     [Fact]
     public void A_register_too_few_is_refused_also_after_an_answer()
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         var r = new Rig();
         uint[] registers = r.Registers(2);
         foreach (Term term in r.Terms)
@@ -522,6 +534,7 @@ public sealed class Round38Slot294Tests
     [InlineData(13)]
     public void A_domain_accepts_only_its_own_values(int n)
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         var t = new Round30CapturedClosureTestsBase.Terms();
         foreach (string s in new[] { "B", "g", "E", "F", "K", "r" }) t.Name(s);
         int type = t.Sort(1), b = t.Const("B"), g = t.Const("g"), e = t.Const("E"), f = t.Const("F"), k = t.Const("K"), r = t.Const("r");

@@ -301,6 +301,7 @@ public sealed class Round39Slot315Tests
     [InlineData(32_768)]
     public void A_remembered_function_is_the_one_made_anew(int places)
     {
+        if (!ProcessorParts.NamesOfTerms) return;
         int[][] captured = [[0], [1], [0, 1], [1, 0], [2, 4], [4, 2], [0, 1, 2], [2, 1, 0], [0, 2, 3, 5], [5, 3, 2, 0], [3, 3], [0, 1, 2, 3, 4]];
         var lines = new List<string> { ProfileFixtures.Header, """{"il":1,"succ":0}""" };
         int next = 0;

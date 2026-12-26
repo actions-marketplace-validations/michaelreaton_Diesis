@@ -48,6 +48,7 @@ public sealed class ReaderTablesTests
     [Fact]
     public void Only_digits_are_taken_for_digits()
     {
+        if (!ProcessorParts.ReaderByBlocks) return;
         var text = new byte[48];
         foreach (byte fill in "09\0\u007f"u8)
         {
@@ -69,6 +70,7 @@ public sealed class ReaderTablesTests
     [Fact]
     public void The_text_of_a_name_ends_at_the_first_byte_that_does_not_stand_for_itself()
     {
+        if (!ProcessorParts.ReaderByBlocks) return;
         var text = new byte[160];
         for (int start = 24; start < 57; start += 4)
         {
@@ -120,6 +122,7 @@ public sealed class ReaderTablesTests
     [Fact]
     public void Numbers_have_their_value_in_every_place()
     {
+        if (!ProcessorParts.ReaderByBlocks) return;
         Span<byte> text = stackalloc byte[24];
         // Every number of one to five digits, and of the longer ones those a prime step apart, with the first and the last.
         for (int width = 1, from = 0, to = 10; width <= 8; width++, from = to, to *= 10)
@@ -215,6 +218,7 @@ public sealed class ReaderTablesTests
     [InlineData(true)]
     public void Every_entry_of_the_layouts_is_the_layout_of_two_numbers(bool nine)
     {
+        if (!ProcessorParts.ReaderByBlocks) return;
         byte[] all = Layouts(nine);
         int most = nine ? 9 : 8;
         for (int i = 0; i < (nine ? 1024 : 512); i++)
@@ -253,6 +257,7 @@ public sealed class ReaderTablesTests
     [InlineData(true)]
     public void Every_entry_for_the_text_of_a_binder_has_one_of_the_four_texts(bool nine)
     {
+        if (!ProcessorParts.ReaderByBlocks) return;
         byte[] all = Layouts(nine);
         foreach ((string at, ExprKind kind) in ((string, ExprKind)[])[("OfLam", ExprKind.Lam), ("OfForall", ExprKind.ForallE)])
         {
@@ -286,6 +291,7 @@ public sealed class ReaderTablesTests
     [InlineData(true, "ConstNames", ",\"us\":[", 4)]
     public void Every_entry_for_the_digits_before_an_end_asks_for_that_many(bool nine, string at, string end, int bit)
     {
+        if (!ProcessorParts.ReaderByBlocks) return;
         byte[] all = Layouts(nine);
         // The names of constants have one table for both.
         bool wide = nine && at != "ConstNames";

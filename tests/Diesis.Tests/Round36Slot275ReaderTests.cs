@@ -115,6 +115,7 @@ public sealed class Round36Slot275ReaderTests
     [Fact]
     public void Level_lists_of_one_slot_are_told_apart()
     {
+        if (!ProcessorParts.ReaderByBlocks) return;
         // What the slot is worked out from, by the same hash.
         static uint Slot(string text)
         {
