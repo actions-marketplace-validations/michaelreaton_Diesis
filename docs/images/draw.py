@@ -3,14 +3,14 @@
 # SPDX-License-Identifier: Apache-2.0
 """Draws the banner, the way of a proof and the times of the README, each for a light and for a dark page.
 
-  python3 scripts/draw-readme.py
+  python3 docs/images/draw.py
 
 The times are those of docs/arena.md. Change them here when they change there.
 """
 import html
 from pathlib import Path
 
-OUT = Path(__file__).resolve().parent.parent / "docs/images"
+OUT = Path(__file__).resolve().parent
 SANS = "-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif"
 MONO = "ui-monospace,SFMono-Regular,Menlo,Consolas,'DejaVu Sans Mono',monospace"
 THEMES = {
@@ -88,7 +88,6 @@ def times(c):
 
 
 def main():
-    OUT.mkdir(exist_ok=True)
     for theme, colours in THEMES.items():
         for name, draw in (("banner", banner), ("how-it-works", way), ("mathlib", times)):
             (OUT / f"{name}-{theme}.svg").write_text(draw(colours), encoding="utf-8")
