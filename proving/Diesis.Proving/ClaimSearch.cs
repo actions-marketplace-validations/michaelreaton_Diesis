@@ -3,7 +3,6 @@
 
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Linq;
 using System.Numerics;
 
@@ -17,6 +16,8 @@ internal sealed class ClaimSearch
 {
     /// <summary>No array of a search is longer, so that a loop in a loop still ends in time.</summary>
     private const int LongestArray = 600;
+
+    private const int MostSimpler = 1_000;
 
     private readonly MethodClaim _claim;
     private readonly Random _random = new(20_26);
@@ -59,19 +60,19 @@ internal sealed class ClaimSearch
         }
     }
 
-    /// <summary>Values that break the claim, as simple as could be found, with what goes wrong. Null when none were found in the time.</summary>
-    public (object[] Values, string Wrong)? Run(TimeSpan most)
+    /// <summary>Values that break the claim, as simple as could be found, with what goes wrong. Null when none of so many inputs breaks it.</summary>
+    /// <param name="most">A number and not a time, so that a slow machine answers the same as a fast one.</param>
+    public (object[] Values, string Wrong)? Run(int most)
     {
-        var watch = Stopwatch.StartNew();
         // A few shapes of each size first, then larger ones.
-        for (long i = 0; watch.Elapsed < most; i++)
+        for (int i = 0; i < most; i++)
         {
             int size = i < 200 ? 3 : (i % 50) switch { 0 => _claim.Kind == ClaimKind.FirstPart ? LongestArray / 4 : LongestArray, < 6 => 40, _ => 6 };
             object[] values = new object[_claim.Inputs.Count];
             for (int k = 0; k < values.Length; k++) values[k] = Any(_claim.Inputs[k].Type, size, k, values);
             if (!_claim.IsMeant(values)) continue;
             Tried++;
-            if (_claim.Breaks(values) is { } wrong) return Simplest(values, wrong, watch.Elapsed + TimeSpan.FromSeconds(2), watch);
+            if (_claim.Breaks(values) is { } wrong) return Simplest(values, wrong);
         }
         return null;
     }
@@ -160,16 +161,18 @@ internal sealed class ClaimSearch
 
     // ---- simpler ones ---------------------------------------------------------------------
 
-    private (object[] Values, string Wrong) Simplest(object[] values, string wrong, TimeSpan until, Stopwatch watch)
+    private (object[] Values, string Wrong) Simplest(object[] values, string wrong)
     {
         bool better = true;
-        while (better && watch.Elapsed < until)
+        int tries = 0;
+        while (better && tries < MostSimpler)
         {
             better = false;
             for (int k = 0; k < values.Length && !better; k++)
             {
                 foreach (object simpler in Simpler(values[k], _claim.Inputs[k].Type))
                 {
+                    if (++tries > MostSimpler) break;
                     object[] changed = [.. values];
                     changed[k] = simpler;
                     if (!_claim.IsMeant(changed) || _claim.Breaks(changed) is not { } still) continue;

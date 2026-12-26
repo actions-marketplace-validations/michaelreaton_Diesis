@@ -342,7 +342,7 @@ public sealed class ProposeTests
     public void Two_methods_that_differ_somewhere_get_values_for_which_they_do(string first, string second, string kind)
     {
         MethodClaim claim = Claim(kind == "same" ? ClaimKind.Same : ClaimKind.Back, first, second, null);
-        (object[] values, string wrong) = Assert.NotNull(new ClaimSearch(claim).Run(TimeSpan.FromSeconds(20)));
+        (object[] values, string wrong) = Assert.NotNull(new ClaimSearch(claim).Run(100_000));
         object?[] given = [.. values.Select(Value)];
         object? one = Call(first, given), two = Call(second, kind == "same" ? given : [one]);
         Assert.NotEqual(kind == "same" ? one : given[0], two);
@@ -356,15 +356,15 @@ public sealed class ProposeTests
     public void There_is_no_example_against_what_is_true(string first, string second, string kind)
     {
         var search = new ClaimSearch(Claim(kind == "same" ? ClaimKind.Same : ClaimKind.Back, first, second, null));
-        Assert.Null(search.Run(TimeSpan.FromMilliseconds(700)));
+        Assert.Null(search.Run(2_000));
         Assert.True(search.Tried > 100, $"only {search.Tried} inputs");
     }
 
     [Fact]
     public void The_first_part_of_the_input_is_told_from_the_whole()
     {
-        Assert.Null(new ClaimSearch(Claim(ClaimKind.FirstPart, "Running", null, null)).Run(TimeSpan.FromMilliseconds(700)));
-        (object[] values, string wrong) = Assert.NotNull(new ClaimSearch(Claim(ClaimKind.FirstPart, "FromLast", null, null)).Run(TimeSpan.FromSeconds(20)));
+        Assert.Null(new ClaimSearch(Claim(ClaimKind.FirstPart, "Running", null, null)).Run(2_000));
+        (object[] values, string wrong) = Assert.NotNull(new ClaimSearch(Claim(ClaimKind.FirstPart, "FromLast", null, null)).Run(100_000));
         int[] all = (int[])Value(values[0])!;
         Assert.Contains(Enumerable.Range(0, all.Length), n => !Proposed.FromLast(all[..n]).SequenceEqual(Proposed.FromLast(all).Take(n)));
         Assert.Contains("when only the first", wrong, StringComparison.Ordinal);
@@ -515,9 +515,9 @@ public sealed class ProposeTests
     [Fact]
     public void A_rule_for_the_rounds_is_found_only_where_there_is_one()
     {
-        Assert.NotNull(new RoundRule(Read("OldTank")).Find(TimeSpan.FromSeconds(5)));
-        Assert.NotNull(new RoundRule(Read("OldReceipt")).Find(TimeSpan.FromSeconds(5)));
-        Assert.Null(new RoundRule(Read("OldLeakyTank")).Find(TimeSpan.FromSeconds(5)));
+        Assert.NotNull(new RoundRule(Read("OldTank")).Find());
+        Assert.NotNull(new RoundRule(Read("OldReceipt")).Find());
+        Assert.Null(new RoundRule(Read("OldLeakyTank")).Find());
 
         static MethodClaim Read(string test)
         {
