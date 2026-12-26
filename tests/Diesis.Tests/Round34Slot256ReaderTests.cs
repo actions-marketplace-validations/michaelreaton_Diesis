@@ -88,6 +88,9 @@ public sealed class Round34Slot256ReaderTests
             _direct = direct;
             Reader = new ExportReader(new ExportReaderOptions { InternLoadedNodes = false, ReadPlainRecords = direct, DecodeAhead = false });
             Terms = Arena(Reader);
+            // The store takes this room only where half of the free memory holds it, and the collector counts what
+            // earlier tests left behind: with 16 GB in all that was enough to refuse it.
+            GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: false);
             Terms.BeginBulkLoad(tail ? TermsIn(BlockOf(from), 18) : from + 4L * Block);
             Assert.NotNull(Contiguous(Terms));
             var lines = new List<string>
