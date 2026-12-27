@@ -25,9 +25,6 @@ internal sealed partial class MethodTranslator
     /// <summary>Variables created as slices, variables that had a slice taken from them, and variables backed by immutable data (strings, RVA constants, empty read-only spans).</summary>
     private readonly HashSet<int> _slices = [], _slicedFrom = [], _immutableArrays = [];
 
-    /// <summary>The variables for read-only spans that a method without parameters gives, as <c>static ReadOnlySpan&lt;byte&gt; Days => [31, 28, ...]</c>. Each is the same at any time.</summary>
-    private readonly HashSet<int> _tables = [];
-
     /// <summary>A part of an array is a copy in the model, and would not see a change. In which order the two happen is not asked.</summary>
     private void RequireUnchangedParts()
     {

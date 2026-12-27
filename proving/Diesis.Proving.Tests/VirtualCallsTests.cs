@@ -177,7 +177,6 @@ public class VirtualCallsTests
     [InlineData("OfAChangedName", Another)]
     [InlineData("OfAStaticField", Another)]
     [InlineData("OfAPlainStaticField", Another)]
-    [InlineData("NewOrBelow", "a choice between places")]
     [InlineData("NewOrGivenOfOnePlace", "a reference that is changed")]
     [InlineData("OfARecordBelow", Another)]
     [InlineData("ThrowsWithoutSaying", "the type object")]

@@ -215,14 +215,27 @@ internal sealed partial class MethodTranslator
     }
 
     /// <summary>
-    /// Which exceptions a state has, where it has null in place of an array or object, and where one of the tables that the compiler has written down. Two ways with different ones are followed one after the other, since what comes then depends on which it is.
+    /// Which exceptions, arrays, objects, places and delegates a state has, and where it has null in place of one. Two ways with different ones are followed one after the other, since what comes then
+    /// depends on which it is.
     /// </summary>
     private string WhatKeepsApart(CodeState state, int target)
     {
         int variables = state.Arguments.Length + state.Locals.Length;
         return string.Join(' ', state.Arguments.Concat(state.Locals).Concat(state.Stack).Select((v, i) => v is null ? null
             : v.Type.Kind == ModelTypeKind.Exception ? $"{i} {v.Type.Name}" : v == _null && (i >= variables || _blocks.IsLive(target, i)) ? $"{i} null"
-            : v.Place is { } place && _tables.Contains(place.Variable) && (i >= variables || _blocks.IsLive(target, i)) ? $"{i} table {place.Variable}" : null).OfType<string>());
+            : IsOneOfMany(v) ? $"{i} {v.Id}" : null).OfType<string>());
+    }
+
+    /// <summary>What a variable of Lean cannot be, and what is known on each way: to which place a reference leads, or which method a delegate has.</summary>
+    private static bool IsOneOfMany(ModelValue value) => value.Type == ModelType.Address || IsFunction(value);
+
+    /// <summary>With every choice that is still open, the ways to follow can be twice as many. Where each way ends at once, or knows its answer, there is nothing to follow twice.</summary>
+    private void RequireFewChoices(int target, List<StepPlace> places)
+    {
+        const int Most = 16;
+        if (places.Count <= Most || IsPlainEnd(target, places[0].Root)) return;
+        ModelValue[][] chosen = [.. places.Where(p => _blocks.BeginsLoop(target) || !KnowsItsWay(target, p)).Select(static p => ((JumpStep)p.Step).State).Select(static s => s.Arguments.Concat(s.Locals).Concat(s.Stack).OfType<ModelValue>().Where(IsOneOfMany).ToArray())];
+        if (chosen.DistinctBy(static c => string.Join(' ', c.Select(static v => v.Id))).Count() > Most) throw Refuse(ChoiceOf(chosen.SelectMany(static c => c).First()));
     }
 
     // ---- what a model does not say --------------------------------------------------------

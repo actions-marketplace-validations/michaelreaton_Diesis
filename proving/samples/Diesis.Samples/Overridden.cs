@@ -337,7 +337,6 @@ internal static class RefusedOverridden
     public static int OfAChangedName(GoldMedal gold, Medal coin) { int worth = coin.Value(); Medal other = AsCoin(gold); return worth + other.Value(); }
     public static int OfAStaticField() => Known.Value();
     public static int OfAPlainStaticField(Medal coin) => coin.Value() + Plain.Value();
-    public static int NewOrBelow(bool below, int amount) { Tariff tariff = new() { Base = 2 }; if (below) tariff = new NightTariff(); return tariff.Price(amount); }
     public static int NewOrGivenOfOnePlace(Tariff tariff, bool isNew) { if (isNew) tariff = new Tariff { Base = 1 }; return tariff.Price(3); }
     public static int OpenAndGiven(Outline figure) => figure.Report(1);
     public static int ThrowsWithoutSaying(Tariff tariff) => tariff.Fee > 1 ? throw (Exception)tariff.Hint(1) : 1;

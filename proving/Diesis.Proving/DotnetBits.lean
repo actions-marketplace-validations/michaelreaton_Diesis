@@ -1667,11 +1667,14 @@ macro "by_its_numbers" : tactic => `(tactic| (way_by_way <;> numbers))
 theorem set_same {α : Type} {a b : Array α} {i j : Nat} {x y : α} (arrays : a = b) (places : i = j) (values : x = y) : a.setIfInBounds i x = b.setIfInBounds j y := by
   rw [arrays, places, values]
 theorem push_same {α : Type} {a b : Array α} {x y : α} (arrays : a = b) (values : x = y) : a.push x = b.push y := by rw [arrays, values]
-/-- Arrays are the same when the same values were written to the same places, one after the other. -/
+theorem read_same {α : Type} {a b : Array α} {i j : Nat} {h : i < a.size} {k : j < b.size} (arrays : a = b) (places : i = j) : a.getInternal i h = b.getInternal j k := by subst arrays; subst places; rfl
+theorem same_below {w n : Nat} {x y : BitVec w} (below : x.toNat < n) (above : ¬ y.toNat < n) (same : x = y) : False := by subst same; exact above below
+/-- Arrays are the same when the same values were written to the same places, one after the other. What is read is the same when the places are. -/
 macro "part_by_part" : tactic => `(tactic|
-  repeat' (first | rfl | (with_reducible refine And.intro ?_ ?_) | (with_reducible refine set_same ?_ ?_ ?_) | (with_reducible refine push_same ?_ ?_)))
-/-- For two methods that write to arrays, with values that are calculated in two ways. -/
-macro "by_its_places" : tactic => `(tactic| (way_by_way <;> part_by_part <;> first | by_its_bits | by_its_numbers))
+  repeat' (first | rfl | (with_reducible refine And.intro ?_ ?_) | (with_reducible refine set_same ?_ ?_ ?_) | (with_reducible refine push_same ?_ ?_) | (with_reducible refine read_same ?_ ?_) |
+    (with_reducible refine congrArg BitVec.toNat ?_)))
+/-- For two methods that write to arrays or read from them, with values and places that are calculated in two ways. -/
+macro "by_its_places" : tactic => `(tactic| (way_by_way <;> part_by_part <;> first | by_its_bits | by_its_numbers | (with_reducible refine same_below ‹_› ‹_› ?_; by_its_bits)))
 /-- The same with masks, claims of the form "if and only if", and division by unknown numbers. -/
 macro "by_its_quotients" : tactic => `(tactic|
   (way_by_way <;> masks <;> both_ways <;> (try as_numbers) <;> (repeat' split) <;> (try as_numbers) <;> (try omega) <;> ranges <;> unwrap <;> (repeat' split) <;> (try omega) <;>

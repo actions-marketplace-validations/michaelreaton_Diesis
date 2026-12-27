@@ -62,7 +62,7 @@ public class CompiledCodeTests
     private const string ArrayMethods = "Diesis.Samples.ArrayMethods";
 
     /// <summary>Fields that are written once, and arrays that begin with bytes of the file.</summary>
-    private const string Statics = "Diesis.Samples.StaticFields Diesis.Samples.StaticNumbers Diesis.Samples.Exact";
+    private const string Statics = "Diesis.Samples.StaticFields Diesis.Samples.StaticNumbers Diesis.Samples.Exact Diesis.Samples.ChosenTables";
 
     /// <summary>Texts that are handed on, compared, and read character by character.</summary>
     private const string Texts = "Diesis.Samples.Payment.new Diesis.Samples.Payment.Plus Diesis.Samples.Payment.IsIn Diesis.Samples.Label Diesis.Samples.Named Diesis.Samples.Texts Diesis.Samples.Refused.OfText Diesis.Samples.Refused.Text";
@@ -506,12 +506,10 @@ public class CompiledCodeTests
     [InlineData("KeepsAnother", "a field for an array or object that others have")]
     [InlineData("IsShared", "a field for an array or object that others have")]
     [InlineData("TwoDimensions", "a reference, a pointer or a type parameter")]
-    [InlineData("Either", "a choice between places")]
     [InlineData("Alternating", "a reference that is changed")]
     [InlineData("Overlaid", "a type with a layout of its own")]
     [InlineData("Owner", "the field Owner (the type object)")]
     [InlineData("Written", "the instruction stind.ref")]
-    [InlineData("ChoiceOfPlaces", "a choice between places")]
     [InlineData("Boxed", "the type object")]
     [InlineData("Native", "the type nint")]
     public void What_has_no_exact_model_is_refused_by_name(string method, string construct)
@@ -587,15 +585,6 @@ public class CompiledCodeTests
     {
         foreach (bool optimized in new[] { true, false })
             Assert.Equal(construct, Assert.Throws<NotModeledException>(() => ModelsOf(CompiledCodeSupport.Samples(optimized), "Diesis.Samples.RefusedLists." + method)).Construct);
-    }
-
-    [Theory]
-    [InlineData("Second", "a choice between places")]
-    [InlineData("Sum", "a choice between places")]
-    public void A_span_of_nothing_or_of_an_array_is_refused_where_its_place_matters(string method, string construct)
-    {
-        foreach (bool optimized in new[] { true, false })
-            Assert.Equal(construct, Assert.Throws<NotModeledException>(() => ModelsOf(CompiledCodeSupport.Samples(optimized), "Diesis.Samples.RefusedReservoir." + method)).Construct);
     }
 
     [Theory]
@@ -757,7 +746,7 @@ public class CompiledCodeTests
     [InlineData("TwoKeys", "an array or object that others have in a list or dictionary")]
     [InlineData("ChangedLater", "a change in an array or object that a list or dictionary has")]
     [InlineData("ChangedNextRound", "a loop that changes which array or object a variable has")]
-    [InlineData("MaybeChangedLater", "a choice between places")]
+    [InlineData("MaybeChangedLater", "a change in an array or object that a list or dictionary has")]
     [InlineData("ChangedByACall", "a change in an array or object that a list or dictionary has")]
     [InlineData("ChangedInAField", "a field for an array or object that others have")]
     [InlineData("Nothing", "a null in a list or dictionary")]
@@ -804,7 +793,6 @@ public class CompiledCodeTests
     [InlineData("RefusedFunctions.KeptForLater", "a static field that can change")]
     [InlineData("RefusedFunctions.SharedByAll", "a static field that can change")]
     [InlineData("RefusedFunctions.Given", "a delegate that is given back")]
-    [InlineData("RefusedFunctions.Either", "a choice between delegates")]
     [InlineData("RefusedFunctions.ChangesInTheLoop", "a loop that changes which array or object a variable has")]
     [InlineData("RefusedFunctions.WithAnArrayOfTheCaller", "a field for an array or object that others have")]
     [InlineData("RefusedFunctions.OfAStruct", "a delegate for a method of a struct or of no object")]
@@ -900,6 +888,19 @@ public class CompiledCodeTests
     [InlineData("RefusedStatics.OfTwice", "a static field for an array that other code can change")]
     [InlineData("RefusedStatics.CopyInto", "a static field for an array that other code can change")]
     [InlineData("RefusedStatics.OfTarget", "a static field for an array that other code can change")]
+    [InlineData("RefusedTables.Change", "a static field for an array that other code can change")]
+    [InlineData("RefusedTables.OfOne", "a static field for an array that other code can change")]
+    [InlineData("RefusedTables.OfTwo", "a static field for an array that other code can change")]
+    [InlineData("RefusedTables.Give", "a static field for an array that other code can change")]
+    [InlineData("RefusedTables.OfThree", "a static field for an array that other code can change")]
+    [InlineData("RefusedTables.Raise", "a static field for an array that other code can change")]
+    [InlineData("RefusedTables.OfFour", "a static field for an array that other code can change")]
+    [InlineData("RefusedTables.SortSome", "a static field for an array that other code can change")]
+    [InlineData("RefusedTables.OfFive", "a static field for an array that other code can change")]
+    [InlineData("RefusedTables.Place", "a static field for an array that other code can change")]
+    [InlineData("RefusedTables.OfSix", "a static field for an array that other code can change")]
+    [InlineData("RefusedTables.Twice", "a static field for an array that other code can change")]
+    [InlineData("RefusedTables.OfSeven", "a static field for an array that other code can change")]
     [InlineData("RefusedConstructors.Thread.Of", "a static field whose value takes more than a calculation")]
     [InlineData("RefusedConstructors.Parses.Of", "a static constructor with an argument that is null")]
     [InlineData("RefusedConstructors.Parses.OfParsed", "a static constructor with an argument that is null")]

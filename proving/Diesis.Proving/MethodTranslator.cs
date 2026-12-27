@@ -1104,6 +1104,7 @@ internal sealed partial class MethodTranslator
 
     private void FollowJumps(int target, List<StepPlace> places)
     {
+        RequireFewChoices(target, places);
         foreach (IGrouping<string, StepPlace> same in places.GroupBy(p => WhatKeepsApart(((JumpStep)p.Step).State, target)).ToArray()) FollowTogether(target, [.. same]);
     }
 
@@ -1112,14 +1113,18 @@ internal sealed partial class MethodTranslator
         // The end of the method is no meeting place: every way has its own.
         // A test whose answer is known on one way sends that way on at once.
         List<StepPlace> together = places.Count == 1 || IsPlainEnd(target, places[0].Root) ? [] : _blocks.BeginsLoop(target) ? places
-            : [.. places.Where(p => !(Try(target, StateAt(p)) is { Condition: { } c } && (c == _values.True || c == _values.False)))];
+            : [.. places.Where(p => !KnowsItsWay(target, p))];
         if (together.Count == 1) together = [];
         foreach (StepPlace place in places)
             if (!together.Contains(place)) Enter(target, StateAt(place), place);
         if (together.Count > 0) Join(target, together);
 
-        static CodeState StateAt(StepPlace place) => ((JumpStep)place.Step).State.Copy();
     }
+
+    private static CodeState StateAt(StepPlace place) => ((JumpStep)place.Step).State.Copy();
+
+    /// <summary>Whether a block begins with a test whose answer is known on this way.</summary>
+    private bool KnowsItsWay(int target, StepPlace place) => Try(target, StateAt(place)) is { Condition: { } c } && (c == _values.True || c == _values.False);
 
     /// <summary>Whether a block does nothing but return a value it was given, or begin the next round of a loop that a place is in.</summary>
     private bool IsPlainEnd(int block, StepPlace root)
@@ -2769,7 +2774,6 @@ internal sealed partial class MethodTranslator
         }
         else if (returns.IsReference)
         {
-            if (given.Length == 0 && CodeTypes.ElementOfSpan(returns) is not null) _tables.Add(MadeAt(instruction, state));
             NoteResult(returned, resultThere);
             // An object that nothing can change is a value. Only a new one has a place, since what follows with sets its fields.
             if (returned.Type is { CanBeNull: true, IsReference: false } && resultThere is not { There: [], Whole: [] }) Push(state, returned);
