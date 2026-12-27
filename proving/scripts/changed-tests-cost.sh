@@ -53,9 +53,9 @@ for push in $(git -C "$source" log --first-parent --format=%H -n "$pushes" | tac
   rm -f "$source/global.json"
   short=${push:0:10} logs=$folder/logs/${push:0:10}
   mkdir -p "$logs"
-  read -r status built <<< "$(timed "$logs/build" dotnet build "$source/$project" -c Release "${build[@]}")"
+  read -r status built <<< "$(timed "$logs/build" dotnet build "$source/$project" -c Release -nodeReuse:false "${build[@]}")"
   if [ "$status" != 0 ]; then printf '%s\tdoes not build\n' "$short" | tee -a "$results"; continue; fi
-  dll=$(dotnet msbuild "$source/$project" -p:Configuration=Release "${build[@]}" ${FRAMEWORK:+"-p:TargetFramework=$FRAMEWORK"} -getProperty:TargetPath)
+  dll=$("${on[@]}" dotnet msbuild "$source/$project" -p:Configuration=Release "${build[@]}" ${FRAMEWORK:+"-p:TargetFramework=$FRAMEWORK"} -nodeReuse:false -getProperty:TargetPath)
   [ -f "$dll" ] || { echo "The build made no $dll. If the project has several targets, name one with FRAMEWORK, such as FRAMEWORK=net10.0." >&2; exit 3; }
   turn=$((turn + 1))
   ways=(all new)
