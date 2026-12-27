@@ -139,6 +139,25 @@ that overrides it, and then runs everything around it on every input. That is ch
 them, and you add the types of the parameters or the assembly: `"Shop.Pricing.Clamp(int, int), Shop"`. A name that fits nothing is an error too, and no old test covers it up. An old test can only
 reach an internal method of .NET by reflection, which cannot be read off its code. Leave `Otherwise` out for such a claim, and let the old test be a test of its own.
 
+## Which slow tests a proof could replace
+
+```sh
+dotnet test Shop.Tests -c Release --logger "trx;LogFileName=times.trx"
+diesis --slow-tests Shop.Tests/TestResults/times.trx Shop.Tests/bin/Release/net11.0/Shop.Tests.dll
+```
+
+It reads how long each test took, and from the compiled tests what they call of your project. It runs no test. For each of the slowest tests, and with `--all` for each test, it says one of these:
+
+- `CLAIM`: the test itself can be read as a claim. The command for [the next step](#from-an-old-test-to-a-proof-with-one-command) stands beside it.
+- `MODELS`: everything that it calls has a model. The claim is yours to write.
+- `NO MODEL`, with the methods and what stands in the way.
+- `NOTHING TO PROVE`: it calls no method of the project, such as a test that goes through reflection alone.
+
+At the end come the seconds of each group. The first two together are **the most that proofs can save**, and the check of the proofs [takes time too](#what-it-costs). That something has a model does not say that a proof is easy.
+
+**Expect little from an ordinary suite.** We asked about the suites of twelve public libraries, 11,539 test methods that took 2,183 seconds together. Of these, 3 seconds were in tests of the first two groups. The slow tests there start
+many threads, write and read files, play whole games or work with objects that have no model. Proofs lower the cost of a suite that tries very many inputs of one calculation. If yours has none of these, a proof is worth it for what it says, and not for the time.
+
 ## From an old test to a proof with one command
 
 ```sh

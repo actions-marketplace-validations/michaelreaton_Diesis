@@ -14,6 +14,7 @@ code of this method and what it calls. The translation from compiled code to Lea
 | `diesis --model` | Reads compiled methods and writes their models in Lean |
 | `diesis --prove` | Builds a folder with proofs, checks them with both kernels, and prints the tests |
 | `diesis --claims` | Prints the tests for a proof file that is there |
+| `diesis --slow-tests` | Reads how long the tests took, and says for each slow one whether a proof could take its place, or what stands in the way |
 | `diesis --proved` | Says which methods of a program are proved, and how long the proofs and the old tests take |
 
 Everything about it is in this folder. It stands on Diesis and uses its public types only. No code, test or script outside this folder knows it, so Diesis builds, packs and
@@ -25,7 +26,7 @@ dotnet test proving/Diesis.Proving.Tests -c Release -p:DiesisV5=true --no-build
 dotnet run --project proving/Diesis.Proving -c Release -- --model Shop.dll Shop.Pricing
 ```
 
-The program knows every command of `diesis` besides its own five. `scripts/pack.sh` makes the packages for test projects, one for each version of Lean,
+The program knows every command of `diesis` besides its own six. `scripts/pack.sh` makes the packages for test projects, one for each version of Lean,
 and a `diesis` for all versions with these commands. **This `diesis` is the one to publish**, and not the one that Diesis makes without this folder.
 
 | Folder | What is in it |

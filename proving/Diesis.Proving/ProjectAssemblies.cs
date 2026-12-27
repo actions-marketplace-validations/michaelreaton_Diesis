@@ -7,6 +7,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 
 namespace Diesis.Proving;
@@ -32,12 +33,31 @@ internal sealed class ProjectAssemblies
         _tests = NameOf(tests);
         _dotnet = Path.GetDirectoryName(typeof(object).Assembly.Location) ?? "";
         _always = [.. always.Select(NameOf).Concat(named.Where(n => !IsOfDotnet(n))).Where(n => n != _tests)];
-        string path = Path.ChangeExtension(tests.Location, ".deps.json");
-        if (tests.Location.Length == 0 || !File.Exists(path)) return;
+        _listed = ReadList(tests.Location);
+    }
+
+    private ProjectAssemblies(string tests)
+    {
+        _tests = Path.GetFileNameWithoutExtension(tests);
+        _dotnet = RuntimeEnvironment.GetRuntimeDirectory();
+        _always = [];
+        _listed = ReadList(tests);
+    }
+
+    /// <summary>For tests that are read and not loaded.</summary>
+    /// <param name="tests">The file with the tests.</param>
+    /// <exception cref="CodeNotReadException">There is a list and it cannot be read.</exception>
+    public static ProjectAssemblies Beside(string tests) => new(tests);
+
+    /// <returns>What the list beside a file names, or null when there is none.</returns>
+    private static HashSet<string>? ReadList(string tests)
+    {
+        string path = Path.ChangeExtension(tests, ".deps.json");
+        if (tests.Length == 0 || !File.Exists(path)) return null;
         try
         {
             using JsonDocument list = JsonDocument.Parse(File.ReadAllBytes(path));
-            _listed = [.. ReadList(list.RootElement)];
+            return [.. ReadList(list.RootElement)];
         }
         catch (Exception problem) when (problem is IOException or UnauthorizedAccessException or JsonException or KeyNotFoundException or InvalidOperationException)
         {

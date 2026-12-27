@@ -23,6 +23,12 @@ internal sealed record CodeUse(string Text, string? Model, string Owner)
     /// <summary>For a method, the token of its declaration.</summary>
     public int Token { get; init; }
 
+    /// <summary>The method, where the call says which one it is.</summary>
+    public CilMethod? Method { get; init; }
+
+    /// <summary>For a call that cannot be followed to a method: why.</summary>
+    public string? Refusal { get; init; }
+
     /// <summary>For a method that ran: whether it is generic. Then .NET does not say what stood for the type parameters.</summary>
     public bool IsOpen { get; init; }
 
@@ -246,11 +252,11 @@ internal sealed class ReplacedTest
         {
             called = CilMethod.Resolve(_own, whole, CilContext.None);
         }
-        catch (NotModeledException)
+        catch (NotModeledException problem)
         {
             // There is no model of it, but it has a name.
             string text = $"{assembly.NameOf(owner)}.{(name == ".ctor" ? "new" : name)}";
-            Add(new CodeUse(text, null, OwnerOf(assembly, owner)));
+            Add(new CodeUse(text, null, OwnerOf(assembly, owner)) { Refusal = problem.Construct });
             _calledByName.Add((name, parameters));
             if (assembly.Metadata.GetTypeDefinition(owner).GetMethods().Select(assembly.Metadata.GetMethodDefinition)
                 .Any(m => m.RelativeVirtualAddress == 0 && assembly.Metadata.StringComparer.Equals(m.Name, name))) _abstract[text] = (name, parameters);
@@ -273,7 +279,7 @@ internal sealed class ReplacedTest
             // A name that Lean cannot write.
         }
         int token = MetadataTokens.GetToken(method.Handle);
-        return new CodeUse(method.Display, model, OwnerOf(method.Assembly, method.DeclaringType)) { Token = token };
+        return new CodeUse(method.Display, model, OwnerOf(method.Assembly, method.DeclaringType)) { Token = token, Method = method };
     }
 
     private CodeUse Use(CilMethod method)

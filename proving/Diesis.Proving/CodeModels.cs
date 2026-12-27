@@ -151,6 +151,8 @@ internal sealed class CodeModels
         else foreach (ModelField part in type.Parts) Add(part.Type);
     }
 
+    private const string TooDeep = "calls that are nested too deep";
+
     /// <summary>The model of a method, without a place for it in a file.</summary>
     public static MethodModel ModelOf(CilMethod method)
     {
@@ -158,7 +160,9 @@ internal sealed class CodeModels
         if (models.TryGetValue(method, out MethodModel? known)) return known ?? throw new NotModeledException(
             // The code of these is a call of itself, for which the runtime puts in the answer.
             method is { Name: "get_IsSupported", Assembly.Name: "System.Private.CoreLib" } ? "a question about the processor" : "a method that calls itself", method.Display);
-        if (!RuntimeHelpers.TryEnsureSufficientExecutionStack()) throw new NotModeledException("calls that are nested too deep", method.Display);
+        Dictionary<CilMethod, NotModeledException>? refusals = method.Assembly.Library.Refusals;
+        if (refusals is not null && refusals.TryGetValue(method, out NotModeledException? refusal)) throw refusal;
+        if (!RuntimeHelpers.TryEnsureSufficientExecutionStack()) throw new NotModeledException(TooDeep, method.Display);
         models.Add(method, null);
         try
         {
@@ -169,6 +173,12 @@ internal sealed class CodeModels
         catch (BadImageFormatException)
         {
             throw new NotModeledException("code that cannot be read", method.Display);
+        }
+        // One that is only too deep here may be asked for in another place.
+        catch (NotModeledException problem) when (refusals is not null && problem.Construct != TooDeep)
+        {
+            refusals[method] = problem;
+            throw;
         }
         finally
         {

@@ -379,19 +379,33 @@ internal sealed partial class CodeAssembly : IDisposable
     private (CodeAssembly Assembly, TypeDefinitionHandle Type) FindOrFollow(string name)
     {
         if (TryFindType(name, out TypeDefinitionHandle here)) return (this, here);
-        foreach (ExportedTypeHandle handle in Metadata.ExportedTypes)
+        // A nested type moves with the outermost one.
+        foreach (string assembly in Outer(name).SelectMany(n => MovedTypes[n]))
         {
-            ExportedType moved = Metadata.GetExportedType(handle);
-            if (moved.Implementation.Kind != HandleKind.AssemblyReference) continue;
-            string space = Metadata.GetString(moved.Namespace);
-            string full = space.Length == 0 ? Metadata.GetString(moved.Name) : $"{space}.{Metadata.GetString(moved.Name)}";
-            // A nested type moves with the outermost one.
-            if (name != full && !name.StartsWith(full + ".", StringComparison.Ordinal)) continue;
-            string assembly = Metadata.GetString(Metadata.GetAssemblyReference((AssemblyReferenceHandle)moved.Implementation).Name);
             CodeAssembly target = Library.Load(assembly);
             if (target != this) return target.FindOrFollow(name);
         }
         throw new NotModeledException($"the missing type {name}");
+
+        // The name itself, and those of the types that it may be nested in.
+        static IEnumerable<string> Outer(string name)
+        {
+            for (int end = name.Length; end > 0; end = name.LastIndexOf('.', end - 1)) yield return name[..end];
+        }
+    }
+
+    /// <summary>For the name of each type that has moved: the assemblies that it is said to be in now.</summary>
+    private ILookup<string, string> MovedTypes => field ??= Metadata.ExportedTypes.Select(Metadata.GetExportedType).Where(static t => t.Implementation.Kind == HandleKind.AssemblyReference)
+        .ToLookup(t => t.Namespace.IsNil ? Metadata.GetString(t.Name) : $"{Metadata.GetString(t.Namespace)}.{Metadata.GetString(t.Name)}",
+            t => Metadata.GetString(Metadata.GetAssemblyReference((AssemblyReferenceHandle)t.Implementation).Name));
+
+    private readonly Dictionary<MethodDefinitionHandle, CilMethod> _declared = [];
+
+    /// <summary>A method as it is declared, with its type parameters open. Its signature is read once.</summary>
+    public CilMethod Declared(MethodDefinitionHandle handle)
+    {
+        if (!_declared.TryGetValue(handle, out CilMethod? method)) _declared.Add(handle, method = new CilMethod(this, handle));
+        return method;
     }
 
     public bool HasAttribute(CustomAttributeHandleCollection attributes, string name)
@@ -468,6 +482,12 @@ internal sealed class CodeLibrary(Func<string, string?> find, Action<CodeAssembl
 
     /// <summary>What was made of each method so far. Null while it is being translated.</summary>
     public Dictionary<CilMethod, MethodModel?> Models { get; } = [];
+
+    /// <summary>
+    /// Why methods have no model, or null when that is not kept. Whoever asks about many methods that call the same ones wants it. A method in a circle of calls may be told another place
+    /// in the circle than without it.
+    /// </summary>
+    public Dictionary<CilMethod, NotModeledException>? Refusals { get; set; }
 
     /// <summary>What is known of the static fields.</summary>
     public StaticFields StaticFields { get; } = new();
@@ -819,7 +839,7 @@ internal sealed partial class CilMethod : IEquatable<CilMethod>
     }
 
     public static IEnumerable<CilMethod> OfType(CodeAssembly assembly, TypeDefinitionHandle type)
-        => assembly.Metadata.GetTypeDefinition(type).GetMethods().Select(m => new CilMethod(assembly, m));
+        => assembly.Metadata.GetTypeDefinition(type).GetMethods().Select(assembly.Declared);
 
     private static bool SameSignature(MethodSignature<CilType> a, MethodSignature<CilType> b)
         => a.Header == b.Header && a.GenericParameterCount == b.GenericParameterCount && a.ReturnType.SameAs(b.ReturnType)
