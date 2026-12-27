@@ -166,6 +166,12 @@ internal sealed partial class MethodTranslator
     private readonly CilMethod _method;
     private readonly ModelValues _values;
     private readonly ModelValue _opaque;
+
+    /// <summary>The culture that is the same everywhere, for texts that a program reads again.</summary>
+    private readonly ModelValue _invariantCulture;
+
+    /// <summary>The culture of the thread. Of .NET it is, but which one it is nobody knows.</summary>
+    private readonly ModelValue _culture;
     private readonly CodeAssembly _assembly;
     private readonly CodeBlocks _blocks;
     private readonly IReadOnlyList<CodeParameter> _parameters;
@@ -217,6 +223,8 @@ internal sealed partial class MethodTranslator
         _values = values;
         _assembly = method.Assembly;
         _opaque = values.Variable(ModelType.Opaque, null);
+        _invariantCulture = values.Variable(ModelType.Opaque, null);
+        _culture = values.Variable(ModelType.Opaque, null);
         _null = values.Variable(ModelType.Opaque, null);
         _comparer = values.Variable(ModelType.Opaque, null);
 
@@ -250,6 +258,7 @@ internal sealed partial class MethodTranslator
         ReadRegions(body, code);
         foreach (CilInstruction instruction in code)
             if (instruction.Operation is ILOpCode.Newarr or ILOpCode.Newobj or ILOpCode.Call or ILOpCode.Callvirt or ILOpCode.Stfld or ILOpCode.Ldflda or ILOpCode.Ldsfld or ILOpCode.Ldsflda or ILOpCode.Initobj) _madeAt.Add(instruction.Offset, _parameters.Count + _madeAt.Count);
+        FindArraysOfParts(code);
         HashSet<int>? directOnly = null;
         if (!_localTypes.Any(static t => t.IsPlace))
         {
@@ -680,13 +689,16 @@ internal sealed partial class MethodTranslator
 
     // ---- arrays and objects ---------------------------------------------------------------
 
+    /// <summary>The number of the place for what an instruction makes.</summary>
+    private int PlaceMadeAt(CilInstruction instruction) => _parameters.Count + _localTypes.Length + _madeAt[instruction.Offset];
+
     /// <summary>The number of the first place of an array or object that is made here.</summary>
     private int FirstMade => 2 * _parameters.Count + _localTypes.Length;
 
     /// <summary>The variable for what an instruction makes. No variable may have a reference to what it made in an earlier round.</summary>
     private int MadeAt(CilInstruction instruction, CodeState state)
     {
-        int variable = _parameters.Count + _localTypes.Length + _madeAt[instruction.Offset];
+        int variable = PlaceMadeAt(instruction);
         if (HoldersOf(new ModelPlace(variable, []), state)) throw Refuse("an array or object of an earlier round", instruction);
         return variable;
     }
@@ -1189,6 +1201,7 @@ internal sealed partial class MethodTranslator
         ModelValue InRound(ModelValue value, string? name, int number, ImmutableArray<int> path)
         {
             if (IsAnyText(value) || IsBoxedValue(value)) return _blocks.ChangesInLoop(block, number) ? _opaque : value;
+            if ((value == _culture || value == _invariantCulture) && !_blocks.ChangesInLoop(block, number)) return value;
             if (IsKnownType(value) || IsTypeHandle(value))
             {
                 loop.References.Add((number, path, value));
@@ -1292,7 +1305,7 @@ internal sealed partial class MethodTranslator
         }
         var step = new NextStep(loop, [.. loop.State.Select(v =>
             state.Variable(v.Number) is { } whole && _values.At(whole, v.Path.AsSpan()) is var value && value.Type == v.Variable.Type ? Checked(value, v.Variable)
-                : throw Refuse("a variable that is read before it is written"))]);
+                : throw Refuse(state.Variable(v.Number) == _opaque ? "a text that is not known" : "a variable that is read before it is written"))]);
         NoteNextRound(loop, state);
         return step;
 
@@ -2088,6 +2101,7 @@ internal sealed partial class MethodTranslator
                 if (operation == ILOpCode.Stelem_ref && _inThrowOnly && TryStoreFormatArray(instruction, state)) return true;
                 ModelValue value = Pop(state, instruction);
                 if (operation == ILOpCode.Stelem) RequireExactArrayBelow(state, 1);
+                if (operation == ILOpCode.Stelem_ref && IsStoredAsPart(value, state)) return true;
                 if (ElementPlace(state, instruction, ref place) is not { } element) return false;
                 if (operation == ILOpCode.Stelem_ref) return StoreText(element, value);
                 if (operation != ILOpCode.Stelem) return Store(element, value);
@@ -2266,7 +2280,9 @@ internal sealed partial class MethodTranslator
             Variable(number, state.Locals);
             ModelValue value = Pop(state, instruction);
             state.LocalHasEffect[number] = _instructionHasEffect;
-            if (TryStoreMessageHandler(number, value, state, instruction)) return true;
+            if (TryStoreMessageHandler(number, value, state)) return true;
+            // What is put together for a text is nowhere read as a value.
+            if (value == _opaque && _localTypes[number].Text == Interpolation) return true;
             // A query that has no end yet, and an exception (or null in an exception local), stay what they are.
             bool isQuery = value.Pipeline is not null && CodeTypes.ElementOfList(_localTypes[number]) is not null;
             bool isException = (value.Type.Kind == ModelTypeKind.Exception && _localTypes[number].IsReference)
@@ -2439,6 +2455,7 @@ internal sealed partial class MethodTranslator
             return true;
         }
         if (NewText(constructor, instruction, state) is { } text) return text;
+        if (NewInterpolation(constructor, instruction, state)) return true;
         if (IsDecimal(constructor)) return NewDecimal(constructor, instruction, state);
         if (IsWide(constructor)) return NewWide(constructor, instruction, state);
         if (IsBigInteger(constructor)) return NewBigInteger(constructor, instruction, state, ref place);
@@ -2457,7 +2474,7 @@ internal sealed partial class MethodTranslator
     {
         CilType? constrained = _constrained;
         _constrained = null;
-        if (constrained is not null && CallOfConstrainedEnumHasFlag(constrained, instruction, state) is true) return true;
+        if (constrained is not null && (CallOfConstrainedEnumHasFlag(constrained, instruction, state) is true || CallOfWrittenEnum(constrained, instruction, state))) return true;
         CilMethod callee;
         try
         {
@@ -2472,7 +2489,9 @@ internal sealed partial class MethodTranslator
         if (instruction.Operation == ILOpCode.Callvirt && !isOfValue && !callee.IsStatic && IsNullAt(callee.Signature.ParameterTypes.Length, state)) return Fails(_values.True, "System.NullReferenceException", ref place);
         if (CallOfTest(callee, instruction, state, ref place) is { } asked) return asked;
         if ((CallOfTypeObject(callee, instruction, state) ?? CallOfNullQuestion(callee, instruction, state) ?? CallOfEnumHasFlag(callee, instruction, state) ?? CallOfKnownType(callee, instruction, state, ref place)) is { } answered) return answered;
-        if (CallOfMessage(callee, instruction, state) || CallOfThrowMessage(callee, instruction, state, place) || CallOfReferenceQuestion(callee, state)) return true;
+        if (CallOfMessage(callee, instruction, state) || CallOfThrowMessage(callee, instruction, state, place) || CallOfInterpolation(callee, instruction, state) || CallOfWrittenNumber(callee, instruction, state)
+            || CallOfCulture(callee, instruction, state) || CallOfReferenceQuestion(callee, state))
+            return true;
         // Every object begins with this call, and it does nothing.
         if (callee.TypeName == "System.Object" && callee.IsConstructor)
         {
@@ -2842,6 +2861,7 @@ internal sealed partial class MethodTranslator
         if (CodeTypes.IsEnumerator(type) && (value.Type == ModelType.Enumerator || value.Type == ModelType.Address)) return value;
         if (value.Place is not null && CodeTypes.IsFixed(type)) value = Settle(state, value, instruction);
         if (NarrowText(value, type) is { } text) return text;
+        if ((value == _culture || value == _invariantCulture) && type.Text is (Culture or FormatProvider)) return value;
         if (_open is not null && (IsText(type) || value == _opaque)) return _opaque;
         if (IsText(type) && value.Type == ModelType.Opaque) return value;
         if (IsExceptionType(type) && (value.Type.Kind == ModelTypeKind.Exception || value == _null || value == _opaque)) return _opaque;

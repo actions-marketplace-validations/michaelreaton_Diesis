@@ -24,7 +24,6 @@ internal sealed partial class MethodTranslator
     private int[] _mustThrowBefore = [];
     private bool _inThrowOnly;
     private bool _usedThrowOnlyMessages;
-    private ModelValue? _invariantCulture;
     private readonly Dictionary<ModelValue, (string Format, ModelValue?[] Arguments)> _formattableStrings = [];
     private readonly Dictionary<ModelValue, bool> _handlerCarriers = [];
 
@@ -254,8 +253,6 @@ internal sealed partial class MethodTranslator
             return type.Kind == CilTypeKind.Array && type.Element!.Is(PrimitiveTypeCode.Object);
         if (_formattableStrings.ContainsKey(value))
             return type.Kind == CilTypeKind.Named && type.Text == "System.FormattableString" && IsCoreNamed(type);
-        if (_invariantCulture is not null && value == _invariantCulture)
-            return type.Kind == CilTypeKind.Named && type.Text is "System.Globalization.CultureInfo" or "System.IFormatProvider" && IsCoreNamed(type);
         return false;
     }
 
@@ -294,13 +291,6 @@ internal sealed partial class MethodTranslator
 
         if (callee.Assembly.Name == "System.Private.CoreLib")
         {
-            if (callee is { TypeName: "System.Globalization.CultureInfo", Name: "get_InvariantCulture", IsStatic: true, Signature.ParameterTypes.Length: 0 })
-            {
-                _invariantCulture ??= _values.Variable(ModelType.Opaque, null);
-                Push(state, _invariantCulture);
-                _usedThrowOnlyMessages = true;
-                return true;
-            }
             if (callee is { TypeName: "System.Runtime.CompilerServices.FormattableStringFactory", Name: "Create", IsStatic: true })
                 return CallOfFormattableCreate(callee, instruction, state);
             if (callee is { TypeName: "System.FormattableString", Name: "Invariant" or "CurrentCulture", IsStatic: true })
@@ -309,9 +299,9 @@ internal sealed partial class MethodTranslator
                 return CallOfStringFormat(callee, instruction, state);
             if (callee is { TypeName: "System.String", Name: "Create", IsStatic: true } && callee.Signature.ParameterTypes.Length == 2
                 && callee.Signature.ParameterTypes[0].Text == "System.IFormatProvider"
-                && callee.Signature.ParameterTypes[1] is { IsPlace: true, Element: { } hElem } && IsInterpolatedStringHandler(hElem))
+                && callee.Signature.ParameterTypes[1] is { IsPlace: true, Element: { } hElem } && IsInterpolatedStringHandler(hElem) && IsKnownHandler(state, 0))
                 return CallOfStringCreateInterpolated(instruction, state);
-            if (callee.TypeName == "System.Runtime.CompilerServices.DefaultInterpolatedStringHandler")
+            if (callee.TypeName == Interpolation && (callee.IsConstructor || IsKnownHandler(state, callee.Signature.ParameterTypes.Length)))
                 return CallOfInterpolatedHandler(callee, instruction, state, place);
         }
 
@@ -323,6 +313,10 @@ internal sealed partial class MethodTranslator
         }
         return false;
     }
+
+    /// <summary>Whether an interpolated text was begun on a way that only throws. All others are followed step by step, see <see cref="CallOfInterpolation"/>.</summary>
+    private static bool IsKnownHandler(CodeState state, int above)
+        => state.Stack.Count > above && state.Stack[^(above + 1)].Place is { } place && state.MessageHandlers is not null && state.MessageHandlers.ContainsKey(place.Variable);
 
     private bool CallOfFormattableCreate(CilMethod callee, CilInstruction instruction, CodeState state)
     {
@@ -368,8 +362,8 @@ internal sealed partial class MethodTranslator
         if (hasProvider)
         {
             ModelValue provider = popped[0];
-            if (provider == _null) isInvariant = false;
-            else if (_invariantCulture is not null && provider == _invariantCulture) isInvariant = true;
+            if (provider == _null || provider == _culture) isInvariant = false;
+            else if (provider == _invariantCulture) isInvariant = true;
             else throw Refuse($"the method {callee.Display} with another provider than InvariantCulture", instruction);
         }
 
@@ -507,11 +501,9 @@ internal sealed partial class MethodTranslator
         return true;
     }
 
-    private bool TryStoreMessageHandler(int localIndex, ModelValue value, CodeState state, CilInstruction instruction)
+    private bool TryStoreMessageHandler(int localIndex, ModelValue value, CodeState state)
     {
-        if (!IsInterpolatedStringHandler(_localTypes[localIndex])) return false;
-        if (!_handlerCarriers.TryGetValue(value, out bool isInvariant))
-            throw Refuse("an interpolated string handler that is not known", instruction);
+        if (!IsInterpolatedStringHandler(_localTypes[localIndex]) || !_handlerCarriers.TryGetValue(value, out bool isInvariant)) return false;
         (state.MessageHandlers ??= [])[_parameters.Count + localIndex] = isInvariant;
         state.Locals[localIndex] = value;
         return true;
@@ -528,8 +520,8 @@ internal sealed partial class MethodTranslator
         if (!literalLength.IsLiteral || literalLength.Type != ModelType.Bits32 || literalLength.Literal > MostHandlerInitialCount
             || !formattedCount.IsLiteral || formattedCount.Type != ModelType.Bits32 || formattedCount.Literal > MostHandlerInitialCount)
             throw Refuse($"the method {callee.Display}", instruction);
-        if (provider is null || provider == _null) return false;
-        if (_invariantCulture is not null && provider == _invariantCulture) return true;
+        if (provider is null || provider == _null || provider == _culture) return false;
+        if (provider == _invariantCulture) return true;
         throw Refuse($"the method {callee.Display} with another provider than InvariantCulture", instruction);
     }
 
@@ -537,7 +529,7 @@ internal sealed partial class MethodTranslator
     {
         ModelValue handlerAddr = Pop(state, instruction);
         ModelValue provider = Pop(state, instruction);
-        if (provider != _null && (_invariantCulture is null || provider != _invariantCulture))
+        if (!IsCulture(provider))
             throw Refuse("System.String.Create with another provider than InvariantCulture", instruction);
         if (handlerAddr.Place is not { Path.IsEmpty: true } place || state.MessageHandlers is null || !state.MessageHandlers.ContainsKey(place.Variable))
             throw Refuse("System.String.Create with an interpolated string handler that is not known", instruction);
@@ -607,15 +599,11 @@ internal sealed partial class MethodTranslator
             {
                 if (types[i].Is(PrimitiveTypeCode.Int32))
                 {
-                    if (!args[i].IsLiteral) throw Refuse($"the method {callee.Display} with a non-constant alignment", instruction);
-                    int align = unchecked((int)args[i].Literal);
-                    if (align is < -MostFormatAlignment or > MostFormatAlignment)
-                        throw Refuse($"the method {callee.Display} with a large alignment", instruction);
+                    RequireWidth(args[i], instruction);
                 }
                 else if (IsString(types[i]))
                 {
-                    if (args[i] != _null && args[i] is not { Operation: ModelOperation.Text, Name: "" })
-                        throw Refuse($"the method {callee.Display} with a format string", instruction);
+                    RequireKnownFormat(callee.TypeArguments is [var written] ? written : types[0], args[i], instruction);
                 }
                 else
                 {
@@ -637,7 +625,7 @@ internal sealed partial class MethodTranslator
                 ok = KnownType.TryFrom(_assembly, valueType) is { } known && IsHarmlessFormatType(known, isInvariant, allowString: !CatchesEndOfMemory(instruction));
 
             if (!ok)
-                throw Refuse($"the method {callee.Display} with an argument whose text may fail or change state", instruction);
+                throw Refuse($"the text of a value of the type {valueType.Text}", instruction);
             _usedThrowOnlyMessages = true;
             return true;
         }

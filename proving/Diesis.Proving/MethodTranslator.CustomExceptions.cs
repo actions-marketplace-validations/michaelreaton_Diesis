@@ -210,6 +210,9 @@ internal sealed partial class MethodTranslator
                 case ILOpCode.Ldloca or ILOpCode.Ldloca_s:
                     stack.Add(new CtorSlot(CtorSlotKind.LocalAddress));
                     break;
+                case ILOpCode.Ldarga or ILOpCode.Ldarga_s when ins.Operand != 0:
+                    stack.Add(new CtorSlot(CtorSlotKind.LocalAddress));
+                    break;
                 case >= ILOpCode.Ldc_i4_m1 and <= ILOpCode.Ldc_r8:
                     stack.Add(default);
                     break;
@@ -307,7 +310,9 @@ internal sealed partial class MethodTranslator
                         receiver = stack[^1];
                         stack.RemoveAt(stack.Count - 1);
                     }
-                    if (!TrySafeExceptionCtorCall(ctor, called, receiver, callArgs, ins.Operation == ILOpCode.Callvirt, visited, depth, out CtorSlot returned))
+                    CtorSlot returned = default;
+                    if (!OnlyWritesText(called, receiver.Kind == CtorSlotKind.LocalAddress, callArgs is [.., { Kind: CtorSlotKind.Literal } literal] ? literal.Text : null)
+                        && !TrySafeExceptionCtorCall(ctor, called, receiver, callArgs, ins.Operation == ILOpCode.Callvirt, visited, depth, out returned))
                         return false;
                     if (!called.IsConstructor && !called.Signature.ReturnType.Is(PrimitiveTypeCode.Void))
                         stack.Add(returned);

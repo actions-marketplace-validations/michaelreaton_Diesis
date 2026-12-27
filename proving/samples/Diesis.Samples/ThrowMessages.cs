@@ -398,6 +398,28 @@ public static class ThrowMessages
             return a[0];
         }
     }
+
+    public static int MessageBuiltBeforeBranch(int x, bool fail)
+    {
+        string msg = $"x={x}";
+        if (fail)
+            throw new ArgumentException(msg);
+        return x;
+    }
+
+    public static int FormatWithCurrentCulture(int x)
+    {
+        if (x < 0)
+            throw new ArgumentException(string.Format(CultureInfo.CurrentCulture, "{0}", x));
+        return x;
+    }
+
+    public static int InterpolatedWithFormatSpecifier(int x)
+    {
+        if (x < 0)
+            throw new ArgumentException($"bad {x:D}");
+        return x;
+    }
 }
 
 internal sealed class ThrowingFormatter(int value)
@@ -488,13 +510,6 @@ public static class RefusedThrowMessages
         return x;
     }
 
-    public static int FormatWithCurrentCulture(int x)
-    {
-        if (x < 0)
-            throw new ArgumentException(string.Format(CultureInfo.CurrentCulture, "{0}", x));
-        return x;
-    }
-
     public static int FormatDateTimeWithoutInvariant(int year)
     {
         var dt = new DateTime(year, 1, 1);
@@ -538,13 +553,6 @@ public static class RefusedThrowMessages
     {
         if (x < 0)
             throw new ArgumentException($"bad {new ThrowingStruct(x)}");
-        return x;
-    }
-
-    public static int InterpolatedWithFormatSpecifier(int x)
-    {
-        if (x < 0)
-            throw new ArgumentException($"bad {x:D}");
         return x;
     }
 
@@ -603,17 +611,6 @@ public static class RefusedThrowMessages
         if (x < 0)
             throw new ArgumentException($"bad {new MutatingFormatter(a)}");
         return a[0];
-    }
-
-    public static int LoopAfterMessageBeforeThrow(int x)
-    {
-        if (x < 0)
-        {
-            string msg = $"bad {x}";
-            while (x < 0) { }
-            throw new ArgumentException(msg);
-        }
-        return x;
     }
 
     public static int NonTerminatingUserToString(int x)
@@ -787,14 +784,6 @@ public static class RefusedThrowMessages
         return x;
     }
 
-    public static int MessageBuiltBeforeBranch(int x, bool fail)
-    {
-        string msg = $"x={x}";
-        if (fail)
-            throw new ArgumentException(msg);
-        return x;
-    }
-
     public static string? ResourceReturnedDirectly()
         => PublicThrowResources.NegativeValue;
 
@@ -811,6 +800,21 @@ public static class RefusedThrowMessages
         object[] values = [x];
         if (x < 0)
             throw new ArgumentException(values.Length.ToString(CultureInfo.InvariantCulture));
+        return x;
+    }
+}
+
+/// <summary>A message for an exception that never comes, since the loop before it has no end.</summary>
+internal static class ThrowMessagesAfterALoop
+{
+    public static int LoopAfterMessageBeforeThrow(int x)
+    {
+        if (x < 0)
+        {
+            string msg = $"bad {x}";
+            while (x < 0) { }
+            throw new ArgumentException(msg);
+        }
         return x;
     }
 }

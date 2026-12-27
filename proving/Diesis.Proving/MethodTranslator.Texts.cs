@@ -155,6 +155,18 @@ internal sealed partial class MethodTranslator
                 Push(state, _values.TextOf(_values.Copy(units, start, _values.NewArray(ModelType.Bits16, many), _values.Literal(32, 0), many)));
                 return true;
             }
+            case "Concat" when callee.IsStatic && types.All(IsString) && state.Stack.TakeLast(types.Length).Any(IsAnyText):
+            {
+                foreach (CilType _ in types)
+                    if (OrNull(Pop(state, instruction)) is var part && !IsAnyText(part) && !IsCharacters(part)) throw Refuse("a text that is not known", instruction);
+                Push(state, _opaque);
+                return true;
+            }
+            case "Concat" when callee.IsStatic && types.Length == 1 && state.Stack[^1].Place is { } parts && _arraysOfParts.Contains(parts.Variable):
+            {
+                Push(state, Joined(Read(state, Pop(state, instruction), instruction), parts.Variable, instruction));
+                return true;
+            }
             case "Concat" when callee.IsStatic && types.All(IsString):
             {
                 // A null among them adds nothing, and the result is never null.

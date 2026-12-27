@@ -87,7 +87,7 @@ public class ThrowMessageTests
         }
         context.Unload();
         Assert.True(wrong.Count == 0, $"{wrong.Count} of {runs}: {string.Join("\n", wrong.Take(5))}");
-        Assert.Equal(30, methods);
+        Assert.Equal(33, methods);
         Assert.True(runs > 1000, $"only {runs} runs");
     }
 
@@ -96,6 +96,17 @@ public class ThrowMessageTests
         => Assert.Equal(
             CompiledCodeTests.ModelsOf(CompiledCodeSupport.Samples(true), Samples).Write(),
             CompiledCodeTests.ModelsOf(CompiledCodeSupport.Samples(false), Samples).Write());
+
+    [Fact]
+    public void A_message_before_a_loop_without_an_end_does_not_end_the_method()
+    {
+        foreach (bool optimized in new[] { true, false })
+        {
+            string text = CompiledCodeTests.ModelsOf(CompiledCodeSupport.Samples(optimized), "Diesis.Samples.ThrowMessagesAfterALoop.LoopAfterMessageBeforeThrow").Write();
+            Assert.Contains("if x.slt 0#32 then .value (.next ())", text, StringComparison.Ordinal);
+            Assert.Contains("Dotnet.loop", text, StringComparison.Ordinal);
+        }
+    }
 
     [Fact]
     public void A_throwing_message_argument_produces_its_own_exception_before_the_outer_throw()
@@ -127,14 +138,12 @@ public class ThrowMessageTests
     [InlineData("FormatWithUserStruct")]
     [InlineData("FormatWithUntrackedObject")]
     [InlineData("FormatWithCustomProvider")]
-    [InlineData("FormatWithCurrentCulture")]
     [InlineData("FormatDateTimeWithoutInvariant")]
     [InlineData("FormatDateOnlyWithoutInvariant")]
     [InlineData("FormatTimeOnlyWithoutInvariant")]
     [InlineData("FormatDateTimeOffsetWithoutInvariant")]
     [InlineData("InterpolatedWithUserClass")]
     [InlineData("InterpolatedWithUserStruct")]
-    [InlineData("InterpolatedWithFormatSpecifier")]
     [InlineData("InterpolatedDateOnlyWithoutInvariant")]
     [InlineData("InterpolatedTimeOnlyWithoutInvariant")]
     [InlineData("InterpolatedWithCustomProvider")]
@@ -142,7 +151,6 @@ public class ThrowMessageTests
     [InlineData("FormattableWithUserStruct")]
     [InlineData("ResourceMissingManifest")]
     [InlineData("MutatingUserToString")]
-    [InlineData("LoopAfterMessageBeforeThrow")]
     [InlineData("NonTerminatingUserToString")]
     [InlineData("ContractFailedEvent")]
     [InlineData("CatchSameMethodReadsMessage")]
@@ -157,7 +165,6 @@ public class ThrowMessageTests
     [InlineData("CatchCallerCallReadsParamName")]
     [InlineData("CatchCallerCallWithFilter")]
     [InlineData("MessageOnNonThrowPathUnused")]
-    [InlineData("MessageBuiltBeforeBranch")]
     [InlineData("ResourceReturnedDirectly")]
     [InlineData("ResourceBuiltBeforeBranch")]
     [InlineData("ObjectArrayEscapes")]

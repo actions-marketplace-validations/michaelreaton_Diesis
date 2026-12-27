@@ -72,7 +72,7 @@ internal sealed partial class MethodTranslator
             if (known.Type.HasReferences || initializer is null || (known.Type.Kind != ModelTypeKind.Array && known.Type.Record is not { IsFixed: true })) throw Refuse("a static field for an object that can change", instruction);
             if (!_staticFields.TryGetValue((home, field), out int variable))
             {
-                _staticFields.Add((home, field), variable = _parameters.Count + _localTypes.Length + _madeAt[instruction.Offset]);
+                _staticFields.Add((home, field), variable = PlaceMadeAt(instruction));
                 _madeTypes[variable] = type;
                 _givenAway.Add(variable);
             }
