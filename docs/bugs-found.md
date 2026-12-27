@@ -3,8 +3,20 @@
 What the search for bugs in public .NET libraries with Diesis has found so far. Each line links to the public report, which has a small
 example. We repeated each bug in the running library, in its newest version of that day, before reporting it.
 
+So far there are 21 reports. Two are repaired, and the other 19, all from 27 December 2026, have no answer yet.
+
 **State** says what the maintainers have answered: *open* means that nobody has confirmed the report yet, *confirmed* that a maintainer
-agrees, *fixed* that a version with the repair is out, and *declined* that they see it as intended.
+agrees, *repaired* that the repair is in their source, *released* that a version with it is out, and *declined* that they see it as intended.
+
+## Found in a model that Diesis wrote
+
+An AI agent read what `diesis --model` had written in Lean about the compiled methods of the blockchain [Neo](https://github.com/neo-project/neo) and
+saw what they do wrong. For the first one Diesis then found an example by itself, in the shipped library.
+
+| Library | What happens | Reported | State |
+|---|---|---|---|
+| Neo | [An amount loses digits without an error when it is negative](https://github.com/neo-project/neo/issues/5014) | 27 Dec 2026 | [repaired](https://github.com/neo-project/neo/pull/5018) the same day. Somebody else had [proposed the same repair](https://github.com/neo-project/neo/pull/4746) before |
+| Neo | [Asking for a Murmur hash twice gives two different ones](https://github.com/neo-project/neo/issues/5016) | 27 Dec 2026 | [repaired](https://github.com/neo-project/neo/pull/5017) the same day |
 
 ## Found by Diesis itself
 

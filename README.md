@@ -142,8 +142,11 @@ eight libraries it answered NO by itself, with an input for which the method is 
 | Math.NET Numerics | [A remainder is wrong for large divisors, because a sum overflows](https://github.com/mathnet/mathnet-numerics/issues/1176) |
 | essentialMix | [The least common multiple of 1 and 6 is 1, and four more. Diesis found four of the five](https://github.com/asm2025/essentialMix/issues/9) |
 
-**[All 19 reports, and what became of them](docs/bugs-found.md).** The other eleven came out of the same search, by running the methods in
-.NET. We repeated each in the running library before reporting it on 27 December 2026. The maintainers have not confirmed any yet.
+These eight were reported on 27 December 2026, and their maintainers have not answered yet. Two bugs in the blockchain Neo, which an AI
+agent saw in the models that Diesis writes, are repaired already: Neo merged [both](https://github.com/neo-project/neo/pull/5018)
+[repairs](https://github.com/neo-project/neo/pull/5017) within six hours.
+
+**[All 21 reports, and what became of them](docs/bugs-found.md)**, also those that came out of the same search without Diesis.
 
 **Diesis uses this on itself.** Four of the kernel's own calculations, such as the keys under which it
 remembers answers, are [proved for every input](proving/kernel/README.md). Every test run compares these
