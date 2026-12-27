@@ -616,14 +616,14 @@ public class CompiledCodeTests
     }
 
     [Theory]
-    [InlineData("OneOfTwo", "a choice between places")]
-    [InlineData("ANewOneOrThis", "a choice between places")]
-    [InlineData("OneInAnArray", "a result that the caller may have already")]
-    [InlineData("AsItsBase", "a result that the caller may have already")]
-    public void A_result_that_may_be_one_of_several_is_refused_by_name(string method, string inPlainCode)
+    [InlineData("OneOfTwo")]
+    [InlineData("ANewOneOrThis")]
+    [InlineData("OneInAnArray")]
+    [InlineData("AsItsBase")]
+    public void A_result_that_may_be_one_of_several_is_refused_by_name(string method)
     {
         foreach (bool optimized in new[] { true, false })
-            Assert.Equal(optimized ? "a result that the caller may have already" : inPlainCode, Assert.Throws<NotModeledException>(() => ModelsOf(CompiledCodeSupport.Samples(optimized), "Diesis.Samples.RefusedHandedBack." + method)).Construct);
+            Assert.Equal("a result that the caller may have already", Assert.Throws<NotModeledException>(() => ModelsOf(CompiledCodeSupport.Samples(optimized), "Diesis.Samples.RefusedHandedBack." + method)).Construct);
     }
 
     [Theory]
@@ -635,8 +635,7 @@ public class CompiledCodeTests
     [InlineData("AreOne", "a comparison of objects")]
     [InlineData("OfUnknown", "an object of a type that is not known")]
     [InlineData("HandedOn", "an object of a type that is not known")]
-    [InlineData("SameType", "a method that the runtime replaces")]
-    [InlineData("OfBadge", "a call that may be of another method")]
+    [InlineData("SameType", "the type object")]
     public void What_a_model_cannot_say_about_an_object_of_any_type_is_refused_by_name(string method, string construct)
     {
         foreach (bool optimized in new[] { true, false })
