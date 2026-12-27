@@ -108,7 +108,12 @@ group() ( # NAME
             # Only for different places: with one for both, the two methods of the first claim do something else.
             try PROVED ProposedPlaces.Exchange ProposedPlaces.ExchangeByACopy --claim same
             try PROVED ProposedPlaces.Raise ProposedPlaces.RaiseTurned --claim same
-            theorems=(Exchange_same_as_ExchangeByACopy Raise_same_as_RaiseTurned)
+            # What is written to an array is calculated in two ways, once, twice, in a loop, and for a new list.
+            try PROVED ProposedPlaces.Raise ProposedPlaces.RaiseByASum --claim same
+            try PROVED ProposedWrites.Mark ProposedWrites.MarkTurned --claim same
+            try PROVED ProposedWrites.Doubled ProposedWrites.DoubledBySum --claim same
+            try PROVED ProposedWrites.Differences ProposedWrites.DifferencesTurned --claim same
+            theorems=(Exchange_same_as_ExchangeByACopy Raise_same_as_RaiseTurned Raise_same_as_RaiseByASum Mark_same_as_MarkTurned Doubled_same_as_DoubledBySum Differences_same_as_DifferencesTurned)
             ;;
         interfaces)
             # Only for objects whose properties give the same each time: a class can count how often it is asked.
@@ -129,6 +134,8 @@ group() ( # NAME
             for name in HasPartsWrong OneLengthIsEqualWrong NoTextHasASpaceWrong NothingIsQuotedWrong SameBeginningIsEqualWrong; do try NO "ProposedTexts.$name"; done
             for name in ALongHasLessThan64Ones ThereIsAlwaysAnEnd ThePowerIsNeverBelow; do try NO "ProposedBits.$name"; done
             try NO ProposedPlaces.Exchange ProposedPlaces.ExchangeAlmost --claim same
+            try NO ProposedPlaces.Raise ProposedPlaces.RaiseByLess --claim same
+            try NO ProposedWrites.Mark ProposedWrites.MarkBackwards --claim same
             try NO ProposedPrices.Spread ProposedPrices.SpreadAlways --claim same
             try NO ProposedInvoices.Open ProposedInvoices.OpenWithoutTax --claim same
             try NO ProposedTexts.Sum ProposedTexts.SumWrong

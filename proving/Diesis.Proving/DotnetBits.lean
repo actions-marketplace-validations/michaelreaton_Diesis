@@ -1664,6 +1664,14 @@ elab "quotients" : tactic => withMainContext do
 macro "both_ways" : tactic => `(tactic| first | refine Bool.eq_iff_iff.mpr ?_ | skip)
 /-- For claims about sums, limits and division by known numbers. -/
 macro "by_its_numbers" : tactic => `(tactic| (way_by_way <;> numbers))
+theorem set_same {α : Type} {a b : Array α} {i j : Nat} {x y : α} (arrays : a = b) (places : i = j) (values : x = y) : a.setIfInBounds i x = b.setIfInBounds j y := by
+  rw [arrays, places, values]
+theorem push_same {α : Type} {a b : Array α} {x y : α} (arrays : a = b) (values : x = y) : a.push x = b.push y := by rw [arrays, values]
+/-- Arrays are the same when the same values were written to the same places, one after the other. -/
+macro "part_by_part" : tactic => `(tactic|
+  repeat' (first | rfl | (with_reducible refine And.intro ?_ ?_) | (with_reducible refine set_same ?_ ?_ ?_) | (with_reducible refine push_same ?_ ?_)))
+/-- For two methods that write to arrays, with values that are calculated in two ways. -/
+macro "by_its_places" : tactic => `(tactic| (way_by_way <;> part_by_part <;> first | by_its_bits | by_its_numbers))
 /-- The same with masks, claims of the form "if and only if", and division by unknown numbers. -/
 macro "by_its_quotients" : tactic => `(tactic|
   (way_by_way <;> masks <;> both_ways <;> (try as_numbers) <;> (repeat' split) <;> (try as_numbers) <;> (try omega) <;> ranges <;> unwrap <;> (repeat' split) <;> (try omega) <;>
@@ -1678,7 +1686,7 @@ elab "look_at_every " x:ident low:term:max count:num k:num " with " rule:ident :
 macro "steps_agree" : tactic => `(tactic|
   first
   | rfl
-  | (refine folds_same (fun s x => ?_) _ ?_ <;> first | rfl | by_its_bits | by_its_numbers)
+  | (refine folds_same (fun s x => ?_) _ ?_ <;> first | rfl | by_its_bits | by_its_numbers | by_its_places)
   | by_its_bits)
 theorem neg_nat {w : Nat} (x : BitVec w) (h : x.toNat ≠ 0) : (-x).toNat = 2 ^ w - x.toNat := by
   rw [BitVec.toNat_neg, Nat.mod_eq_of_lt]; have := x.isLt; omega
