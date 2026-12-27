@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 121 20" width="121" height="20" role="img" aria-label="licence: Apache-2.0">
+<clipPath id="r"><rect width="121" height="20" rx="3"/></clipPath>
+<g clip-path="url(#r)"><path fill="#555" d="M0 0h49v20H0z"/><path fill="#6d4aff" d="M49 0h72v20H49z"/></g>
+<text x="5" y="14" font-family="Verdana,'DejaVu Sans',Geneva,sans-serif" font-size="11" font-weight="400" fill="#fff" text-anchor="start" textLength="39">licence</text>
+<text x="54" y="14" font-family="Verdana,'DejaVu Sans',Geneva,sans-serif" font-size="11" font-weight="400" fill="#fff" text-anchor="start" textLength="62">Apache-2.0</text>
+</svg>

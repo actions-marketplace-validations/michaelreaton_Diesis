@@ -5,11 +5,11 @@
   <img alt="Diesis. QED, PDQ. Prove your C# code right for every input." src="docs/images/banner-light.svg" width="816">
 </picture>
 
-[![NuGet](https://img.shields.io/badge/NuGet-Diesis-6d4aff)](https://www.nuget.org/packages/Diesis)
+[![NuGet](docs/images/badge-nuget.svg)](https://www.nuget.org/packages/Diesis)
 [![CI](https://github.com/michaelreaton/Diesis/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/michaelreaton/Diesis/actions/workflows/ci.yml)
-[![Lean 4.35 to 4.38](https://img.shields.io/badge/Lean-4.35_to_4.38-6d4aff)](docs/lean-versions.md)
-[![Licence: Apache-2.0](https://img.shields.io/badge/licence-Apache--2.0-6d4aff)](LICENSE)
-[![AI and agents welcome](https://img.shields.io/badge/%F0%9F%A4%96_AI_%26_agents-welcome-1a7f37)](#ai-is-welcome-here)
+[![Lean 4.35 to 4.38](docs/images/badge-lean.svg)](docs/lean-versions.md)
+[![Licence: Apache-2.0](docs/images/badge-licence.svg)](LICENSE)
+[![AI and agents welcome](docs/images/badge-agents.svg)](#ai-is-welcome-here)
 
 **[Prove a C# method](#prove-a-c-method)** ·
 **[Bugs it found](#bugs-found-with-diesis)** ·
