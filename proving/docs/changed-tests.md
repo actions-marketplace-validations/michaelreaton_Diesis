@@ -12,7 +12,7 @@ It works for calculating code: parsers, geometry, number formats, rules of a gam
 
 ## What it saves
 
-We went through the last pushes of two public libraries whose tests calculate much. For each push all tests ran, and this command ran, in alternating order, on four processors of a busy machine. The builds are not in these times.
+We went through the last pushes of two public libraries whose tests calculate much. For each push all tests ran, and this command ran, in alternating order, on four cores with eight threads of a busy machine. The builds are not in these times.
 
 | | Pushes | All tests | With this command | On the clock | Processor time |
 |---|---:|---:|---:|---:|---:|
@@ -21,7 +21,7 @@ We went through the last pushes of two public libraries whose tests calculate mu
 
 In all 26 pairs of runs both ways said the same. One real push of ChessLib breaks 78 tests, and the command names the same 78. One test of it, which fails on our machine before any change, was left out of both ways.
 
-On two processors, as GitHub's smallest machine for private projects has, the same ten pushes of ChessLib took 1,099 s with all tests and 534 s with the command. **The build stays**: with 30 s of it for each push, the saving for build and tests together was
+On one core with two threads, which is what GitHub counts as two processors, the same ten pushes of ChessLib took 1,099 s with all tests and 534 s with the command. **The build stays**: with 30 s of it for each push, the saving for build and tests together was
 40 percent. GitHub counts whole minutes for each job and has its own steps before the build, so the bill falls by less.
 
 **It is all or little.** Where a push did not touch what the slow tests can reach, 82 s became 4 s. Where it did, everything slow ran, and the command costs some seconds of its own. In ChessLib five of ten pushes saved nearly everything, and in FixedMathSharp
