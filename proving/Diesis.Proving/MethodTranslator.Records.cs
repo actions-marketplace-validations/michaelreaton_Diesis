@@ -36,6 +36,8 @@ internal sealed partial class MethodTranslator
     /// </summary>
     private bool AsksForOneObject(ModelValue a, ModelValue b)
     {
+        // Two numbers are compared as numbers.
+        if (a.Type.IsBits && b.Type.IsBits) return false;
         if (_given is not [{ } one, { } other] || !IsOneType(one, other) || !_method.Signature.ReturnType.Is(PrimitiveTypeCode.Boolean)) return false;
         if (!(IsParameter(a, 0) && IsParameter(b, 1)) && !(IsParameter(a, 1) && IsParameter(b, 0))) return false;
         return _tookAsTwo = true;
