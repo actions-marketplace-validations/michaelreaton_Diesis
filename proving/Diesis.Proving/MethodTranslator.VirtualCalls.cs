@@ -98,17 +98,9 @@ internal sealed partial class MethodTranslator
             foreach (int j in same)
             {
                 ModelType into = CodeTypes.Of(_localTypes[j]);
-                Mix(content.Type, into);
                 state.Locals[j] = AsBase(content, into, null) ?? throw Refuse("a value of another type than its variable");
             }
         }
-    }
-
-    /// <summary>Notes that an object is from now on known by the name of a class that its own is derived from.</summary>
-    private void Mix(ModelType own, ModelType into)
-    {
-        (own, into) = (ContentOf(own), ContentOf(into));
-        if (own != into && into.Record is { IsObject: true, IsInterface: false } known) _mixed.Add(known);
     }
 
     /// <summary>Notes that nobody knows of which classes the objects in a value are.</summary>
@@ -116,27 +108,6 @@ internal sealed partial class MethodTranslator
     {
         foreach (ModelRecord record in ClassesIn([type]))
             if (record.Definition is not { } from || !from.Assembly.IsLast(from.Type)) _mixed.Add(record);
-    }
-
-    /// <summary>The object that a method is called on, as one of the class that the method knows it by. That class is noted when the object has another one.</summary>
-    private ModelValue AsThisOf(CilMethod callee, ModelValue there, List<ModelType> handed, CilInstruction instruction)
-    {
-        ModelType known = CodeTypes.OfThis(callee);
-        if (there.Type != known) handed.Add(known);
-        return AsBase(there, known, instruction) ?? throw Refuse("a method of a base class", instruction);
-    }
-
-    /// <summary>What a method is given, as the model of the method takes it: an object as one of the class that the method knows it by, or tests it for.</summary>
-    private ModelValue AsInputOf(CodeParameter parameter, ModelType known, ModelValue argument, List<ModelType> handed, CilInstruction instruction)
-    {
-        ModelType content = ContentOf(known);
-        if (!IsNoObjectOfType(argument) && ContentOf(argument.Type) != content)
-        {
-            handed.Add(content);
-            // An object that cannot change may be kept by the method that is called.
-            if (!content.IsReference) Mix(argument.Type, content);
-        }
-        return HandedOver(argument, parameter, known, instruction);
     }
 
     /// <summary>What a method that is called needs to be true of the classes of its objects is needed here as well.</summary>
@@ -149,7 +120,14 @@ internal sealed partial class MethodTranslator
         _mixed.UnionWith(model.Mixed);
         var asked = new HashSet<ModelRecord>(model.ExactClasses);
         if (model.IsOfItsOwnClass && !isNew) asked.Add(CodeTypes.OfThis(model.Method).Record!);
-        if (handed.Any(h => h.Record is { } known && asked.Contains(known))) throw Refuse(AnotherMethod, instruction);
+        ModelRecord[] known = [.. handed.Select(static h => h.Record).OfType<ModelRecord>()];
+        if (known.Any(asked.Contains)) throw Refuse(AnotherMethod, instruction);
+        // A method can give an object back that nothing can change, or put it into something that it writes. Both are in what its model gives. One that can change it may not keep. When it gives that back,
+        // the caller goes on with its own place, and only when the object has the same class there.
+        ModelType[] gives = model.Result.Kind == ModelTypeKind.Tuple ? [.. model.Result.Parts.Select(static p => p.Type)] : [model.Result];
+        // What a constructor of a base class fills is the object of the constructor that calls it.
+        if (model.Method.IsConstructor && model.Written.Contains(0)) gives = [.. gives.Where((_, i) => i != model.Written.TakeWhile(static w => w != 0).Count())];
+        _mixed.UnionWith(known.Where(static k => k.IsFixed).Intersect(ClassesIn(gives)));
         _exact.UnionWith(asked);
     }
 

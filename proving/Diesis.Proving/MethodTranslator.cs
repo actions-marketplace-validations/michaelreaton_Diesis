@@ -1631,7 +1631,6 @@ internal sealed partial class MethodTranslator
             _givesOwn |= made.Variable < FirstMade || _givenAway.Contains(made.Variable) || IsOutOfAContainer(made, state);
             ModelValue content = Read(state, result, instruction);
             NoteGivenBack(made, ContentOf(content.Type) == TypeOf(type, instruction), content.Type.IsOptional);
-            Mix(content.Type, TypeOf(type, instruction));
             result = AsBase(content, TypeOf(type, instruction), instruction) ?? throw Refuse("a result of another type than the method says", instruction);
         }
         else if (result == _null && !IsString(type))
@@ -2700,7 +2699,7 @@ internal sealed partial class MethodTranslator
             {
                 if (parameters[i] is { IsOnlyWritten: true, IsThis: false }) continue;
                 ModelValue there = address.Place is null ? address : Read(state, address, instruction);
-                if (parameters[i].IsThis) there = AsThisOf(callee, there, handed, instruction);
+                if (parameters[i].IsThis) there = AsBase(there, CodeTypes.OfThis(callee), instruction, handed) ?? throw Refuse("a method of a base class", instruction);
                 // One constructor of a class calls another one, or one of the base class, before anything is written there.
                 if (parameters[i].IsOnlyWritten && !CodeTypes.IsStruct(callee.Assembly, callee.DeclaringType) && !IsUntouched(there))
                     throw Refuse("a constructor that is called again", instruction);
@@ -2714,7 +2713,7 @@ internal sealed partial class MethodTranslator
         Reason? resultThere = For(model.ResultThere, given, arguments.Values, state, instruction), resultWhole = For(model.ResultWhole, given, arguments.Values, state, instruction);
         for (int i = 0; i < given.Length; i++)
             if (model.Inputs[i] is { } input && arguments.TryGetValue(input, out ModelValue? argument))
-                arguments[input] = AsInputOf(parameters[i], input.Type, argument, handed, instruction);
+                arguments[input] = HandedOver(argument, parameters[i], input.Type, handed, instruction);
         RequireClasses(model, isNew, handed, instruction);
 
         CilType returns = callee.Signature.ReturnType;
@@ -2826,13 +2825,19 @@ internal sealed partial class MethodTranslator
     /// <summary>
     /// An object as one of a class that its own is derived from: the fields of that class, which are the first ones. Null when it is no such object.
     /// </summary>
-    private ModelValue? AsBase(ModelValue value, ModelType type, CilInstruction? instruction)
+    /// <param name="value">The object.</param>
+    /// <param name="type">The class.</param>
+    /// <param name="instruction">What asks for it.</param>
+    /// <param name="handed">For an object that a called method is given: gets the class. <see cref="RequireClasses"/> looks at what the method can do with it. In all other cases it is known by that name from now on.</param>
+    private ModelValue? AsBase(ModelValue value, ModelType type, CilInstruction? instruction, List<ModelType>? handed = null)
     {
         if (value.Type == type) return value;
         if (AsAskedFor(value, type, instruction) is { } asked) return asked;
         if (type.Record is not { IsObject: true } wanted || value.Type.Record is not { } own || !own.IsOrDerivesFrom(wanted)) return null;
         // What may be null is known by its own type, and would not be found any more behind another one.
         NotNull(value, instruction);
+        if (handed is null) _mixed.Add(wanted);
+        else handed.Add(type);
         return OneOf(type, [.. type.Parts.Select((_, i) => _values.Part(value, i))], value);
     }
 
@@ -2951,11 +2956,7 @@ internal sealed partial class MethodTranslator
         ModelType into = TypeOf(type, instruction);
         if ((into.HasParts || into.Kind == ModelTypeKind.Real) && value.Type == into) return value;
         if (into == ModelType.Characters) throw Refuse("a text that is not known", instruction);
-        if (into.HasParts && AsBase(value, into, instruction) is { } known)
-        {
-            Mix(value.Type, into);
-            return known;
-        }
+        if (into.HasParts && AsBase(value, into, instruction) is { } known) return known;
         if (!into.IsBits && into != ModelType.Bool) throw Refuse("a value of another type than its variable", instruction);
         if (!value.Type.IsBits || value.Type.Width != Math.Max(into.Width, 32)) throw Refuse("a value of another type than its variable", instruction);
         if (into != ModelType.Bool) return _values.Resize(value, into.Width, signed: false);

@@ -526,7 +526,7 @@ internal sealed partial class MethodTranslator
             {
                 if (parameters[i] is { IsOnlyWritten: true, IsThis: false }) continue;
                 ModelValue there = address.Place is null ? address : Read(state, address, instruction);
-                if (parameters[i].IsThis) there = AsThisOf(callee, there, handed, instruction);
+                if (parameters[i].IsThis) there = AsBase(there, CodeTypes.OfThis(callee), instruction, handed) ?? throw Refuse("a method of a base class", instruction);
                 if (model.Inputs[i] is { } place1) arguments.Add(place1, there);
             }
             else if (model.Inputs[i] is { } input)
@@ -536,7 +536,7 @@ internal sealed partial class MethodTranslator
         }
         RequireAnswers(model, given, [.. arguments.Values], state, instruction);
         for (int i = 0; i < given.Length; i++)
-            if (model.Inputs[i] is { } input && arguments.TryGetValue(input, out ModelValue? argument)) arguments[input] = AsInputOf(parameters[i], input.Type, argument, handed, instruction);
+            if (model.Inputs[i] is { } input && arguments.TryGetValue(input, out ModelValue? argument)) arguments[input] = HandedOver(argument, parameters[i], input.Type, handed, instruction);
         RequireClasses(model, false, handed, instruction);
         if (model.FollowsFields && NullsIn([.. arguments.Values]).Count > 0) throw Refuse("the use of a field that may be null", instruction);
         _followsFields |= model.FollowsFields;

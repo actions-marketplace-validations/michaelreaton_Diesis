@@ -12,7 +12,7 @@ namespace Diesis.Proving.Tests;
 /// <summary>Which array, object, place or delegate a variable has can depend on the input. The ways are followed one after the other then.</summary>
 public class ChoicesTests
 {
-    private static readonly string[] Types = ["Diesis.Samples.Choices", "Diesis.Samples.Spares"], Awkward = ["Diesis.Samples.AwkwardChoices", "Diesis.Samples.Yoke"];
+    private static readonly string[] Types = ["Diesis.Samples.Choices", "Diesis.Samples.Spares"], Awkward = ["Diesis.Samples.AwkwardChoices", "Diesis.Samples.Yoke", "Diesis.Samples.ChoicesWithin"];
 
     [Theory]
     [InlineData(true)]
@@ -103,18 +103,37 @@ public class ChoicesTests
         Assert.True(wrong.Count == 0, $"{wrong.Count}: {string.Join("\n", wrong.Take(8))}");
         Assert.Equal(
             """
+            ByAGenericMethod: a result that the caller may have already
             CalleeGetsNewOnes: two references that may be to one place
             CalleeReadsTheOther: two references that may be to one place
+            Chosen: a generic method or type without its type arguments
             DelegateOfAnObject: a field for an array or object that others have
+            FunctionThatWrites: a field for an array or object that others have
             IntoAnArrayOfArrays: a new array of objects
             KeepWhatIsGiven: a field for an array or object that others have
+            OfAList: a change of an object in an array
             OfAPart: a part of an array in a method that changes such an array
+            OfAnArray: a change of an object in an array
+            OfAnArrayOrGiven: a change of an object in an array
+            OfRows: a change of an object in an array
+            OfRowsAtPlaces: a change of an object in an array
+            OfTwoParts: a part of an array in a method that changes such an array
             ParameterChanged: a reference that is changed
+            PutBack: two references that may be to one place
+            PutBackInAnArray: two references that may be to one place
+            PutBackInAnElement: two references that may be to one place
+            PutBackOfAField: two references that may be to one place
+            PutBackOfNew: two references that may be to one place
+            PutBackTheSame: two references that may be to one place
+            PutIntoAList: a change in an array or object that a list or dictionary has
             ReadsWhatComesBack: a result that the caller may have already
             TakeOver: a field for an array or object that others have
+            TwoPlaces: two references that may be to one place
+            TwoPlacesOfOneBucket: two references that may be to one place
             UsesWhatComesBack: a result that the caller may have already
             WithBothTheSame: two references that may be to one place
-            Different places: AddAndRead BothTurned ByCondition CalleeFills CalleeWrites FourWays GotoAfterAChoice InTwoLoops IntoAnother MakeNew MakeNewWithAName Mark OfTwoTariffs OverALoop Pour ReplacedLater ToADelegate WholeOrPart WithNull WritesBeforeItFails WritesInEachRound
+            WrittenThroughAPart: a part of an array in a method that changes such an array
+            Different places: AddAndRead AddedToTheOther AfterACaughtFault Both BothTurned ByCondition CalleeFills CalleeWrites FourWays GotoAfterAChoice InTwoLoops IntoAnother MakeNew MakeNewWithAName Mark OfAFieldThatMayBeNull OfTwoLists OfTwoListsWalked OfTwoTariffs OverALoop OverPairsOfLoops Peek PeekAt Pour PouredTwice PutBackBoth ReplacedByNull ReplacedLater ToADelegate TwoPlacesOfTwoBuckets WholeOrPart WholeSpans WithNull WritesBeforeItFails WritesInEachRound
             """, string.Join("\n", refused.Select(static r => $"{r.Key}: {r.Value}").Append("Different places: " + string.Join(' ', conditions))), ignoreLineEndingDifferences: true);
     }
 }
