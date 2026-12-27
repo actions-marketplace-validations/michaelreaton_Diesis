@@ -1,0 +1,42 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Methods in which two names may be for one object. WaysIn.txt has the ways of an object into a container, and WaysOut.txt has those out of it. The build writes one method for each pair,
+    for each that may have the same object, and for each method that writes to it: a list of what to try, in place of ten thousand lines.
+  -->
+  <PropertyGroup>
+    <RootNamespace>Diesis.Samples.Ways</RootNamespace>
+    <IsPackable>false</IsPackable>
+    <SamplesOptimize Condition="'$(SamplesOptimize)' == ''">true</SamplesOptimize>
+    <Optimize>$(SamplesOptimize)</Optimize>
+    <IntermediateOutputPath>$(BaseIntermediateOutputPath)samples-$(SamplesOptimize)/</IntermediateOutputPath>
+    <WrittenWays>$(IntermediateOutputPath)Ways.g.cs</WrittenWays>
+  </PropertyGroup>
+
+  <UsingTask TaskName="WriteWays" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <In ParameterType="System.String" Required="true" />
+      <Out ParameterType="System.String" Required="true" />
+      <To ParameterType="System.String" Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Code Type="Class" Language="cs" Source="$(MSBuildThisFileDirectory)WriteWays.cs" />
+    </Task>
+  </UsingTask>
+
+  <Target Name="WriteWays" BeforeTargets="CoreCompile" Inputs="WaysIn.txt;WaysOut.txt;WriteWays.cs;$(MSBuildProjectFullPath)" Outputs="$(WrittenWays)">
+    <WriteWays In="WaysIn.txt" Out="WaysOut.txt" To="$(WrittenWays)" />
+  </Target>
+
+  <ItemGroup>
+    <Compile Remove="WriteWays.cs" />
+  </ItemGroup>
+
+  <!-- Also when the file is there already and nothing has to be written. -->
+  <Target Name="CompileWays" BeforeTargets="CoreCompile" DependsOnTargets="WriteWays">
+    <ItemGroup>
+      <Compile Include="$(WrittenWays)" />
+    </ItemGroup>
+  </Target>
+
+</Project>

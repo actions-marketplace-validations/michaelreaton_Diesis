@@ -100,6 +100,8 @@ internal static class RuntimeOrderSamples
     public static double MinNullableBox(DoubleBox? box) => Math.Min(box!.Value, double.NaN);
     public static double MinNullableArrayLength(double[]? a) => Math.Max(a!.Length, double.NaN);
     public static double MinHeldNaN(double[] a, int i) => Math.Min(a[i], HeldNaN);
+    public static double MinNaNOfBits(double[] a, int i) => Math.Min(a[i], BitConverter.Int64BitsToDouble(-1));
+    public static double MaxNaNOfUnsignedBits(double[] a, int i) => Math.Max(BitConverter.UInt64BitsToDouble(0x7ff0000000000001), a[i]);
     public static double MinLocalArr(double[] a, int i)
     {
         double d = a[i];
@@ -132,6 +134,7 @@ internal static class RuntimeOrderSamples
 
     public static double MinParamWithNaN(double x) => Math.Min(x, double.NaN);
     public static double MaxNaNWithExpr(double x) => Math.Max(double.NaN, x + 1.0);
+    public static double MinArrWithNumberOfBits(double[] a, int i) => Math.Min(a[i], BitConverter.Int64BitsToDouble(1));
     public static double MinArrWithVar(double[] a, int i, double y) => Math.Min(a[i], y);
     public static double MinWriteWithVar(CounterBox box, double y) => Math.Min(Bump(box), y);
     public static double MinAfterSeparateRead(double[] a, int i, double x)
@@ -240,6 +243,8 @@ public class RuntimeOrderTests
     [InlineData(nameof(RuntimeOrderSamples.MinNullableBox))]
     [InlineData(nameof(RuntimeOrderSamples.MinNullableArrayLength))]
     [InlineData(nameof(RuntimeOrderSamples.MinHeldNaN))]
+    [InlineData(nameof(RuntimeOrderSamples.MinNaNOfBits))]
+    [InlineData(nameof(RuntimeOrderSamples.MaxNaNOfUnsignedBits))]
     [InlineData(nameof(RuntimeOrderSamples.MinLocalArr))]
     [InlineData(nameof(RuntimeOrderSamples.MinUnusedResult))]
     [InlineData(nameof(RuntimeOrderSamples.MinWriteFirst))]
@@ -284,6 +289,7 @@ public class RuntimeOrderTests
     [Theory]
     [InlineData(nameof(RuntimeOrderSamples.MinParamWithNaN))]
     [InlineData(nameof(RuntimeOrderSamples.MaxNaNWithExpr))]
+    [InlineData(nameof(RuntimeOrderSamples.MinArrWithNumberOfBits))]
     [InlineData(nameof(RuntimeOrderSamples.MinArrWithVar))]
     [InlineData(nameof(RuntimeOrderSamples.MinWriteWithVar))]
     [InlineData(nameof(RuntimeOrderSamples.MinAfterSeparateRead))]

@@ -455,7 +455,9 @@ public class CustomExceptionTests
         }, path =>
         {
             var context = new AssemblyLoadContext("written", isCollectible: true);
-            Type user = context.LoadFromAssemblyPath(path).GetType("Written.User")!;
+            // From memory, since Windows does not delete the file of an assembly that is loaded.
+            using var file = new MemoryStream(File.ReadAllBytes(path));
+            Type user = context.LoadFromStream(file).GetType("Written.User")!;
             int modeled = 0, another = 0;
             for (int i = 0; i < all.Length; i++)
             {

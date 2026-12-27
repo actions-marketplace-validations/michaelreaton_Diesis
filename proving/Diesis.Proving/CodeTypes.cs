@@ -408,13 +408,55 @@ internal static partial class CodeTypes
     }
 
     /// <summary>
-    /// Whether two references can be to the same thing. An array of <c>int</c> can also be taken as one of <c>uint</c>, and an object as one of the class it is derived from.
+    /// Whether what <c>ref</c>, <c>in</c> or <c>out</c> refers to can be one variable, field or element for both. It does not matter what stands there: a number, a text and an object that never changes are
+    /// values in a model, but the place where they stand is given another one. That a place can also have null is a mark of C#, and no other place.
+    /// </summary>
+    public static bool MayBeOnePlace(ModelType a, ModelType b) => WithoutNull(a) == WithoutNull(b);
+
+    /// <summary>
+    /// Whether what <c>ref</c>, <c>in</c> or <c>out</c> refers to can be a field or an element of an array, object or struct. What is in another array or object that is kept there is asked for that one.
+    /// .NET also gives references to the elements of a list and to the values of a dictionary.
+    /// </summary>
+    public static bool MayHavePlaceFor(ModelType whole, ModelType wanted)
+    {
+        whole = WithoutNull(whole);
+        if (whole.Element is { } element) return Has(element);
+        // A key and a value of a dictionary. There is no reference to a key.
+        if (whole.Kind == ModelTypeKind.Tuple) return Has(whole.Parts[^1].Type);
+        // What a property of an interface gives has no place.
+        return whole.Parts.Any(f => f.Getter is null && f.Home is not null && MayBeReferredTo(f.Home, f.Handle) && Has(f.Type));
+
+        bool Has(ModelType there) => MayBeOnePlace(there, wanted) || (WithoutNull(there) is { CanBeNull: false } inside && MayHavePlaceFor(inside, wanted));
+    }
+
+    private static ModelType WithoutNull(ModelType type) => type.IsOptional ? type.Element! : type;
+
+    /// <summary>
+    /// Whether two references can be to the same thing. An array of <c>int</c> can also be taken as one of <c>uint</c>, and an object as one of the class it is derived from, or as one behind an interface.
     /// </summary>
     public static bool MayBeOne(ModelType a, ModelType b)
     {
         if (a == b) return true;
         if (a.Element is { } inFirst && b.Element is { } inSecond) return MayBeOne(inFirst, inSecond);
-        return a.Record is { IsObject: true, Definition: { } first } && b.Record is { IsObject: true, Definition: { } second } && (Derives(first, second) || Derives(second, first));
+        return a.Record is { IsObject: true, Definition: { } first } one && b.Record is { IsObject: true, Definition: { } second } other
+            && (one.IsInterface ? other.IsInterface || MayImplement(second, first) : other.IsInterface ? MayImplement(first, second) : Derives(first, second) || Derives(second, first));
+
+        // A class that is not sealed can have one derived from it that has any interface.
+        static bool MayImplement((CodeAssembly Assembly, TypeDefinitionHandle Type) from, (CodeAssembly, TypeDefinitionHandle) wanted)
+        {
+            if ((from.Assembly.Metadata.GetTypeDefinition(from.Type).Attributes & TypeAttributes.Sealed) == 0) return true;
+            var seen = new HashSet<(CodeAssembly, TypeDefinitionHandle)>();
+            var open = new Stack<(CodeAssembly Assembly, TypeDefinitionHandle Type)>([from]);
+            while (open.TryPop(out (CodeAssembly Assembly, TypeDefinitionHandle Type) next))
+            {
+                if (next == wanted) return true;
+                if (!seen.Add(next)) continue;
+                TypeDefinition type = next.Assembly.Metadata.GetTypeDefinition(next.Type);
+                foreach (EntityHandle above in type.GetInterfaceImplementations().Select(i => next.Assembly.Metadata.GetInterfaceImplementation(i).Interface).Append(type.BaseType))
+                    if (!above.IsNil) open.Push(DefinitionOf(next.Assembly, above));
+            }
+            return false;
+        }
 
         static bool Derives((CodeAssembly Assembly, TypeDefinitionHandle Type) from, (CodeAssembly, TypeDefinitionHandle) wanted)
         {
@@ -422,11 +464,23 @@ internal static partial class CodeTypes
             {
                 EntityHandle of = from.Assembly.Metadata.GetTypeDefinition(from.Type).BaseType;
                 if (of.IsNil) return false;
-                // Behind a generic class there may be any other.
-                if (of.Kind == HandleKind.TypeSpecification) return true;
-                from = from.Assembly.Resolve(of);
+                from = DefinitionOf(from.Assembly, of);
                 if (from == wanted) return true;
             }
+        }
+
+        // What stands for the type parameters is not looked at: with others it is another type, but that is rare and only asks for a condition too many.
+        static (CodeAssembly Assembly, TypeDefinitionHandle Type) DefinitionOf(CodeAssembly assembly, EntityHandle type)
+        {
+            if (type.Kind == HandleKind.TypeSpecification)
+            {
+                BlobReader signature = assembly.Metadata.GetBlobReader(assembly.Metadata.GetTypeSpecification((TypeSpecificationHandle)type).Signature);
+                // A generic type, whether it is a class or a struct, and its name.
+                if (signature.ReadSignatureTypeCode() != SignatureTypeCode.GenericTypeInstance) throw new NotModeledException("a base class that is no class");
+                signature.ReadCompressedInteger();
+                type = signature.ReadTypeHandle();
+            }
+            return assembly.Resolve(type);
         }
     }
 

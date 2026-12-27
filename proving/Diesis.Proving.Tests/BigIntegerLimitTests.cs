@@ -382,7 +382,9 @@ public class BigIntegerLimitTests
             Assert.Equal(1, BigIntegerLimitSamples.GcdInTry(large));
             Assert.True(BigIntegerLimitSamples.BytesNegate(large).GetBitLength() > mostBits);
             Assert.True(BigIntegerLimitSamples.BytesGcd(large).GetBitLength() > mostBits);
-            Assert.True(BigIntegerLimitSamples.ShiftUpBitLength() > mostBits);
+            // 11.0.0 shifts past the limit, and 11.0.1 throws. A model says nothing about either, for its condition is that no number is so large.
+            if (Environment.Version >= new Version(11, 0, 1)) Assert.Throws<OverflowException>(() => BigIntegerLimitSamples.ShiftUpBitLength());
+            else Assert.True(BigIntegerLimitSamples.ShiftUpBitLength() > mostBits);
         }
         else
         {

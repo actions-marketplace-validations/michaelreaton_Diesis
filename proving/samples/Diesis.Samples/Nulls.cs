@@ -147,7 +147,6 @@ internal static class RefusedNulls
 
     public static int Unmarked(OldCrate crate) => crate.Things == null ? 0 : crate.Things.Length;
     public static int UnmarkedAny(Crate<int[]> crate) => crate.Thing is null ? 0 : 1;
-    public static int AlsoNull(Crate crate) => crate.Perhaps is null ? 0 : 1;
 }
 
 internal sealed class Crate

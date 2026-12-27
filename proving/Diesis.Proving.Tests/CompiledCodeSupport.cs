@@ -114,7 +114,8 @@ internal static class CompiledCodeSupport
     /// </summary>
     /// <param name="changed">Is told of each place that the method has changed and the model says it does not.</param>
     /// <param name="sharing">Puts one object into two places before the call. Where it finds none, nothing runs.</param>
-    public static (ModelValue[] Given, ModelValue? Result, string? Exception) RunCompiled(MethodModel model, MethodBase compiled, IReadOnlyList<object?> leaves, Action<string> changed, SameObjects? sharing = null)
+    /// <param name="instead">Gives another object in place of one of those that the method is given.</param>
+    public static (ModelValue[] Given, ModelValue? Result, string? Exception) RunCompiled(MethodModel model, MethodBase compiled, IReadOnlyList<object?> leaves, Action<string> changed, SameObjects? sharing = null, Func<object?, object?>? instead = null)
     {
         IReadOnlyList<CodeParameter> parameters = model.Method.Parameters;
         var given = new object?[parameters.Count];
@@ -126,11 +127,12 @@ internal static class CompiledCodeSupport
         for (int i = 0; i < given.Length; i++)
         {
             Type type = TypeOfPlace(model, compiled, i);
-            if (HasNothing(parameters[i], model.Inputs[i])) given[i] = type == typeof(object) ? null : RuntimeHelpers.GetUninitializedObject(type);
-            else if (parameters[i] is { IsThis: true, IsOnlyWritten: true }) given[i] = RuntimeHelpers.GetUninitializedObject(type);
+            if (HasNothing(parameters[i], model.Inputs[i])) given[i] = type == typeof(object) ? null : Empty(type);
+            else if (parameters[i] is { IsThis: true, IsOnlyWritten: true }) given[i] = Empty(type);
             else if (model.Inputs[i] is not { } input) given[i] = parameters[i].IsPlace ? null : leaves[next++];
             else given[i] = Make(input.Type, type, leaves, ref next);
         }
+        if (instead is not null) given = [.. given.Select(instead)];
         Type[] declared = [.. (compiled.IsStatic ? [] : (Type[])[compiled.DeclaringType!.IsValueType ? compiled.DeclaringType.MakeByRefType() : compiled.DeclaringType]), .. compiled.GetParameters().Select(static p => p.ParameterType)];
         if (sharing is not null)
         {
@@ -275,7 +277,9 @@ internal static class CompiledCodeSupport
         if (IsNullable(model))
         {
             bool isThere = (bool)leaves[next++]!;
-            object value = Make(model.Parts[1].Type, Nullable.GetUnderlyingType(type)!, leaves, ref next)!;
+            Type underlying = Nullable.GetUnderlyingType(type)!;
+            // The model knows only whether there is something, when what is there has no model.
+            object value = model.Parts.Count == 1 ? RuntimeHelpers.GetUninitializedObject(underlying) : Make(model.Parts[1].Type, underlying, leaves, ref next)!;
             return isThere ? value : null;
         }
         if (model.Record!.IsInterface)
@@ -288,7 +292,7 @@ internal static class CompiledCodeSupport
             }
             return SteadyObject.For(type, given);
         }
-        object made = RuntimeHelpers.GetUninitializedObject(type);
+        object made = Empty(type);
         foreach (ModelField part in model.Parts)
         {
             FieldInfo field = Field(type, part);
@@ -297,9 +301,13 @@ internal static class CompiledCodeSupport
         return made;
     }
 
+    /// <summary>An object with nothing in it. Of an abstract class there is none, but one of a class that is derived from it.</summary>
+    private static object Empty(Type type)
+        => RuntimeHelpers.GetUninitializedObject(type.IsAbstract ? type.Assembly.GetTypes().First(t => !t.IsAbstract && !t.ContainsGenericParameters && t.IsSubclassOf(type)) : type);
+
     private static ModelValue ValueOf(ModelValues values, ModelType model, object? value)
     {
-        if (IsNullable(model)) return values.Whole(model, [values.Bool(value is not null), value is null ? values.Zero(model.Parts[1].Type) : ValueOf(values, model.Parts[1].Type, value)]);
+        if (IsNullable(model)) return model.Parts.Count == 1 ? values.Whole(model, [values.Bool(value is not null)]) : values.Whole(model, [values.Bool(value is not null), value is null ? values.Zero(model.Parts[1].Type) : ValueOf(values, model.Parts[1].Type, value)]);
         if (model.IsOptional) return value is null ? values.None(model) : values.Some(ValueOf(values, model.Element!, value));
         if (model == ModelType.Characters) return values.Characters((string?)value);
         ArgumentNullException.ThrowIfNull(value);
@@ -372,7 +380,7 @@ internal static class CompiledCodeSupport
         else if (IsNullable(part))
         {
             leaves.Add(typeof(bool));
-            AddLeaves(leaves, part.Parts[1].Type, Nullable.GetUnderlyingType(type)!);
+            if (part.Parts.Count > 1) AddLeaves(leaves, part.Parts[1].Type, Nullable.GetUnderlyingType(type)!);
         }
         else foreach (ModelField field in part.Parts) AddLeaves(leaves, field.Type, part.Record!.IsInterface ? GetterOf(type, field).ReturnType : Field(type, field).FieldType);
     }
@@ -415,6 +423,7 @@ internal static class CompiledCodeSupport
     private static object? Any(Type type, Random random)
         => type == typeof(string) ? AnyText(random) : Nullable.GetUnderlyingType(type) is { } maybe ? (random.Next(4) == 0 ? null : Any(maybe, random)) : type.IsArray ? ArrayOf(type, [.. Enumerable.Range(0, random.Next(6)).Select(_ => Any(type.GetElementType()!, random))])
             : IsPair(type) && type.GetGenericArguments() is var arguments ? PairOf(type, arguments[0] == typeof(string) ? "text" + random.Next(9) : Any(arguments[0], random), Any(arguments[1], random))
+            : IsMemory(type) ? PartOf(type, (Array)Any(type.GetGenericArguments()[0].MakeArrayType(), random)!, random.Next(3))
             : IsList(type) ? Activator.CreateInstance(type, Any(ElementOf(type).MakeArrayType(), random)) : IsStruct(type) ? Filled(type, _ => t => Any(t, random)) : type == typeof(double) ? AnyDouble(random) : type == typeof(decimal) ? AnyDecimal(random) : type == typeof(BigInteger) ? AnyBigInteger(random) : IsWide(type) ? AnyWide(type, random) : Of(type, (ulong)random.NextInt64(long.MinValue, long.MaxValue) >> (random.Next(4) == 0 ? random.Next(64) : 0));
 
     /// <summary>Null, short ones of few letters so that two of them are often equal or differ in one place, and any characters at all, also halves of letters.</summary>
@@ -501,6 +510,7 @@ internal static class CompiledCodeSupport
         }
         // An object in an array can have a list of its own.
         if (IsList(type)) return [.. Edges(ElementOf(type).MakeArrayType()).Select(elements => Activator.CreateInstance(type, elements))];
+        if (IsMemory(type)) return [.. Edges(type.GetGenericArguments()[0].MakeArrayType()).SelectMany(elements => Enumerable.Range(0, 2).Select(start => PartOf(type, (Array)elements!, start)))];
         if (IsStruct(type)) return [.. Enumerable.Range(0, 6).Select(n => Filled(type, i => t => Edges(t) is var of ? of[(i * 5 + n) % of.Length] : null))];
         if (type.IsEnum) return [.. Enum.GetValues(type).Cast<object?>(), Of(type, 99)];
         ulong high = 1UL << (WidthOf(type) - 1);
@@ -510,6 +520,15 @@ internal static class CompiledCodeSupport
     }
 
     private static bool IsList(Type type) => type.IsGenericType && type.GetGenericTypeDefinition() == typeof(List<>);
+
+    private static bool IsMemory(Type type) => type.IsGenericType && (type.GetGenericTypeDefinition() == typeof(Memory<>) || type.GetGenericTypeDefinition() == typeof(ReadOnlyMemory<>));
+
+    /// <summary>What an array has from an element on. Its fields must not be filled with any numbers: .NET would read behind the array.</summary>
+    private static object PartOf(Type type, Array elements, int start)
+    {
+        start = Math.Min(start, elements.Length);
+        return Activator.CreateInstance(type, elements, start, elements.Length - start)!;
+    }
 
     /// <summary>Whether it is a struct or a class with fields.</summary>
     private static bool IsStruct(Type type) => type is { IsPrimitive: false, IsEnum: false, IsArray: false } && type != typeof(string) && type != typeof(decimal) && type != typeof(BigInteger) && !IsWide(type);

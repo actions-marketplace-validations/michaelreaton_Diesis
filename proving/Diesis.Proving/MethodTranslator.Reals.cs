@@ -21,7 +21,7 @@ internal sealed partial class MethodTranslator
             ILOpCode.Ceq => Ask("eq", a, b),
             ILOpCode.Clt => Ask("lt", a, b),
             ILOpCode.Cgt => Ask("lt", b, a),
-            // These are also true when one of the two is not a number.
+            // These are also true when one of the two is not a number. So "not greater" is asked with them, and never as "not less" the other way around.
             ILOpCode.Clt_un => _values.Or(Ask("lt", a, b), Ask("unordered", a, b)),
             _ => _values.Or(Ask("lt", b, a), Ask("unordered", a, b)),
         };
@@ -122,6 +122,15 @@ internal sealed partial class MethodTranslator
             return true;
         }
         bool isPair = types.Length == 2 && TypeOrNull(types[1]) == type;
+        if (type == ModelType.Double && isPair && callee.Name is "op_LessThanOrEqual" or "op_GreaterThanOrEqual")
+        {
+            // Both are false when one of the two is not a number: what the compiler writes for a <= b asks whether a > b does not hold, with the comparison that is true there.
+            ModelValue right = Pop(state, instruction);
+            ModelValue left = Pop(state, instruction);
+            if (left.Type != type || right.Type != type) throw Refuse("a value of another type than its place", instruction);
+            Push(state, _values.FromBool(_values.Not(CompareReals(callee.Name == "op_LessThanOrEqual" ? ILOpCode.Cgt_un : ILOpCode.Clt_un, left, right))));
+            return true;
+        }
         (string Name, bool Turned, bool Negated)? asked = (callee.Name, types.Length) switch
         {
             ("op_Addition" or "Add", 2) when isPair => ("add", false, false),
@@ -134,8 +143,9 @@ internal sealed partial class MethodTranslator
             ("op_Inequality", 2) when isPair => ("eq", false, true),
             ("op_LessThan", 2) when isPair => ("lt", false, false),
             ("op_GreaterThan", 2) when isPair => ("lt", true, false),
-            ("op_LessThanOrEqual", 2) when isPair => ("lt", true, true),
-            ("op_GreaterThanOrEqual", 2) when isPair => ("lt", false, true),
+            // A decimal is always a number. Those of a double are above.
+            ("op_LessThanOrEqual", 2) when isPair && isOfDecimal => ("lt", true, true),
+            ("op_GreaterThanOrEqual", 2) when isPair && isOfDecimal => ("lt", false, true),
             ("op_Explicit" or "ToInt32", 1) when callee.Signature.ReturnType.Is(PrimitiveTypeCode.Int32) => ("toInt32", false, false),
             ("op_Explicit" or "ToInt64", 1) when callee.Signature.ReturnType.Is(PrimitiveTypeCode.Int64) => ("toInt64", false, false),
             ("Abs", 1) => ("abs", false, false),
@@ -200,8 +210,10 @@ internal sealed partial class MethodTranslator
         Push(state, given);
         return true;
 
+        // As a number in the code, or made of bits that stand there.
         static bool IsDoubleNaN(ModelValue value)
-            => value.Operation == ModelOperation.Real && value.Type == ModelType.Double
+            => value.Type == ModelType.Double
+                && (value.Operation == ModelOperation.Real || (value.Operation == ModelOperation.Calculate && RealFunction.All[(int)value.Literal] == RealFunction.Of(ModelType.Double, "ofBits") && value.Arguments[0].IsLiteral))
                 && double.IsNaN(BitConverter.UInt64BitsToDouble((ulong)value.Arguments[0].Literal));
 
         static ModelType? TypeOrNull(CilType type)

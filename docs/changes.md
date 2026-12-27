@@ -8,7 +8,7 @@ This version is mainly about [proofs of C# methods](../proving/docs/compiled-cod
 were wrong for certain calls are repaired.
 
 **Please update if you prove C# methods with 2.0.0.** In these cases its model did not say what .NET does, so a proof could say something false.
-All were found by comparing models with the running .NET, and each has a test now:
+All were found by comparing models with the running .NET or by reading the translator, and each has a test now:
 
 - **One object handed in twice.** A method with two parameters of one class, or two `ref` parameters of one type, that writes to one of them and puts
   the old value back, or ends with an exception after the write. The model was right for two different objects only and did not say so
@@ -19,6 +19,14 @@ All were found by comparing models with the running .NET, and each has a test no
   ([167](https://github.com/michaelreaton/Diesis/issues/167)). Both are refused now. `uint.Log2`, `ulong.Log2` and `BitOperations.Log2` are not affected.
 - **`Math.Max` and `Math.Min` with the constant `double.NaN`.** .NET leaves out what the other operand does, so `Math.Max(a[i], double.NaN)` does not throw
   for an `i` outside of the array, and the model said that it does. Such a call is refused now when the other operand can throw or change something.
+- **One object with two names inside of a method.** An object that is taken out of a list or a copy of it and handed to a helper that writes to it and puts the old value back, and an object that
+  has itself in a field of a base type ([181](https://github.com/michaelreaton/Diesis/issues/181)).
+- **Null where the model had an object.** After `Array.Clear(boxes)` the elements are null ([182](https://github.com/michaelreaton/Diesis/issues/182)). So is an object in `x.GetValueOrDefault()` when `x` is null, one in a property with `[AllowNull]` or
+  `[MaybeNull]` or with a getter like `field ??= Load()` ([186](https://github.com/michaelreaton/Diesis/issues/186)), and one that a call returns, such as `default(KeyValuePair<int, Item?>).Value` ([187](https://github.com/michaelreaton/Diesis/issues/187)). The model gave a number where .NET throws a `NullReferenceException`.
+- **A write into an array of a derived type.** `Array.Fill` and generic code throw an `ArrayTypeMismatchException` when a `Base` goes into what really is a `Derived[]`. The model wrote it.
+- **`<=` and `>=` of `double` in generic code**, as with `INumber<T>`. The model said true when one of the two is not a number ([183](https://github.com/michaelreaton/Diesis/issues/183)).
+- **A class whose static constructor fails**, for example because it makes a delegate from null. .NET ends every use of the class with a `TypeInitializationException`, and the model gave a value ([184](https://github.com/michaelreaton/Diesis/issues/184)).
+- **A call through an interface in generic code**, when the class has a method that only looks like the one of the interface. The model took that one ([185](https://github.com/michaelreaton/Diesis/issues/185)).
 
 The verdicts of the kernel are not affected by any of this.
 
@@ -43,6 +51,7 @@ ends in `.when`, and every theorem about it states the condition. `diesis --prop
 - A field that is a `string` is in the model now, and has no line among the fields that were left out.
 - A property of an interface with a body in the interface can give anything, since a class may fill it in another way.
 - A method that needs one of the conditions above has to be named with `.when`.
+- A few methods that had a model are refused now, because it was wrong or could not be told to be right. The message names what stands in the way.
 
 `diesis --prove` names each finished theorem that it does not count, and says why. Before, it said nothing about a theorem that names a method only through
 a definition of its own ([170](https://github.com/michaelreaton/Diesis/issues/170)). `--version` says which versions of Lean are supported.

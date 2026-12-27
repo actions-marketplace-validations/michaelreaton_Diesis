@@ -25,7 +25,7 @@ internal sealed record StaticInitializer(FieldDefinitionHandle Field, int From, 
 /// <remarks>
 /// If any part of it could fail, every use of the type would fail, too, whatever part that is. So a type is refused unless each part is followed to its end, or consists of calls that never fail.
 /// </remarks>
-internal sealed class StaticFields
+internal sealed partial class StaticFields
 {
     private const string Unknown = "a static field whose value takes more than a calculation";
 
@@ -155,7 +155,7 @@ internal sealed class StaticFields
             }
             catch (NotModeledException problem)
             {
-                if (!NeverFails(home, part)) throw new NotModeledException(problem.Construct == Unknown ? Unknown : $"a static constructor with {problem.Construct}");
+                if (!NeverFails(home, type, part, models)) throw new NotModeledException(problem.Construct == Unknown ? Unknown : $"a static constructor with {problem.Construct}");
                 fields.Problems.TryAdd(field, problem.Construct);
             }
         }
@@ -446,129 +446,6 @@ internal sealed class StaticFields
         object[] elements => values.Elements(type.Element!, [.. elements.Select(e => Constant(values, type.Element!, e))]),
         _ => values.Literal(type.Width, (UInt128)known),
     };
-
-    // ---- parts without a value ------------------------------------------------------------
-
-    /// <summary>What the runtime's own code does without ever failing, whatever it is given: it makes something empty, or gives something that is there.</summary>
-    private static readonly HashSet<string> NeverFailing =
-    [
-        "System.Object.new()", "System.Threading.Lock.new()", "System.Text.StringBuilder.new()", "System.Text.UTF8Encoding.new()", "System.Text.UTF8Encoding.new(bool)", "System.Text.UTF8Encoding.new(bool, bool)",
-        "System.StringComparer.get_Ordinal()", "System.StringComparer.get_OrdinalIgnoreCase()", "System.StringComparer.get_InvariantCulture()", "System.StringComparer.get_InvariantCultureIgnoreCase()",
-        "System.Globalization.CultureInfo.get_InvariantCulture()", "System.Text.Encoding.get_UTF8()", "System.Text.Encoding.get_ASCII()", "System.Text.Encoding.get_Unicode()",
-    ];
-
-    private static readonly HashSet<string> Collections =
-    [
-        "System.Collections.Generic.List", "System.Collections.Generic.Dictionary", "System.Collections.Generic.HashSet", "System.Collections.Generic.Queue", "System.Collections.Generic.Stack",
-        "System.Collections.Concurrent.ConcurrentDictionary", "System.Collections.Concurrent.ConcurrentQueue", "System.Collections.Concurrent.ConcurrentBag",
-    ];
-
-    /// <summary>
-    /// Whether a part does nothing but make things of which a model does not speak: an empty collection, one with texts, a delegate, an object to lock. It goes straight through, and none of its
-    /// instructions can fail.
-    /// </summary>
-    private static bool NeverFails(CodeAssembly home, CilInstruction[] part)
-    {
-        // What is on the stack: a number that is known, an array of texts by its length, a text, null, or anything else.
-        var stack = new Stack<object?>();
-        for (int i = 0; i < part.Length; i++)
-        {
-            CilInstruction instruction = part[i];
-            switch (instruction.Operation)
-            {
-                case ILOpCode.Nop:
-                    break;
-                case >= ILOpCode.Ldc_i4_m1 and <= ILOpCode.Ldc_i4_8:
-                    stack.Push((int)instruction.Operation - (int)ILOpCode.Ldc_i4_0);
-                    break;
-                case ILOpCode.Ldc_i4 or ILOpCode.Ldc_i4_s:
-                    stack.Push((int)instruction.Operand);
-                    break;
-                case ILOpCode.Ldstr:
-                    stack.Push("text");
-                    break;
-                case ILOpCode.Ldnull:
-                    stack.Push(null);
-                    break;
-                case ILOpCode.Dup:
-                    stack.Push(stack.Peek());
-                    break;
-                case ILOpCode.Pop or ILOpCode.Stsfld:
-                    stack.Pop();
-                    break;
-                case ILOpCode.Newarr when stack.Peek() is int length and >= 0 && CilMethod.TypeAt(home, CilStack.TokenOf(instruction), CilContext.None) is { Text: "System.String" or "string" }:
-                    stack.Pop();
-                    stack.Push(new ArrayOfTexts(length));
-                    break;
-                case ILOpCode.Stelem_ref:
-                    if (stack.Pop() is not (null or string) || stack.Pop() is not int at || stack.Pop() is not ArrayOfTexts array || at < 0 || at >= array.Length) return false;
-                    break;
-                // The object without fields of which the lambdas are methods, and the field in which the compiler keeps a delegate.
-                case ILOpCode.Ldsfld when IsOfLambdas(instruction):
-                    stack.Push(new object());
-                    // The delegate is not there yet, since nothing has run this before.
-                    if (i + 2 < part.Length && part[i + 1].Operation == ILOpCode.Dup && part[i + 2].Operation is ILOpCode.Brtrue or ILOpCode.Brtrue_s) i += 2;
-                    break;
-                case ILOpCode.Ldftn:
-                    stack.Push(new object());
-                    break;
-                case ILOpCode.Ldtoken:
-                {
-                    EntityHandle token = CilStack.TokenOf(instruction);
-                    if (token.Kind is not (HandleKind.TypeDefinition or HandleKind.TypeReference or HandleKind.TypeSpecification)) return false;
-                    try
-                    {
-                        if (KnownType.TryFrom(home, CilMethod.TypeAt(home, token, CilContext.None)) is null) return false;
-                    }
-                    catch (NotModeledException)
-                    {
-                        return false;
-                    }
-                    stack.Push(new TypeToken());
-                    break;
-                }
-                case ILOpCode.Call or ILOpCode.Callvirt or ILOpCode.Newobj:
-                {
-                    CilMethod called = CilMethod.Resolve(home, CilStack.TokenOf(instruction), CilContext.None);
-                    var given = new object?[called.Signature.ParameterTypes.Length + (called.IsStatic || called.IsConstructor ? 0 : 1)];
-                    for (int k = given.Length - 1; k >= 0; k--) given[k] = stack.Pop();
-                    if (!NeverFails(called, given)) return false;
-                    if (called.IsConstructor || !called.Signature.ReturnType.Is(PrimitiveTypeCode.Void)) stack.Push(new object());
-                    break;
-                }
-                default:
-                    return false;
-            }
-        }
-        return stack.Count == 0;
-
-        bool IsOfLambdas(CilInstruction instruction)
-        {
-            (CodeAssembly owner, FieldDefinitionHandle field) = CodeTypes.FieldOf(home, CilStack.TokenOf(instruction));
-            TypeDefinitionHandle type = owner.Metadata.GetFieldDefinition(field).GetDeclaringType();
-            return owner == home && owner.Metadata.GetString(owner.Metadata.GetTypeDefinition(type).Name).StartsWith("<>c", StringComparison.Ordinal);
-        }
-    }
-
-    private sealed record ArrayOfTexts(int Length);
-
-    private sealed record TypeToken;
-
-    private static bool NeverFails(CilMethod called, object?[] given)
-    {
-        if (CodeTypes.IsDelegate(called.Assembly, called.DeclaringType)) return called.IsConstructor;
-        string type = CodeTypes.WithoutNumbers(called.Assembly.NameOf(called.DeclaringType));
-        string parameters = string.Join(", ", called.Signature.ParameterTypes.Select(static p => p.Text));
-        // What a program of its own puts in the place of a name of the runtime is not the runtime's.
-        if (called.Assembly.Name is not ("System.Private.CoreLib" or "System.Collections" or "System.Collections.Concurrent")) return false;
-        if (type == "System.Type" && called.Name == "GetTypeFromHandle" && given is [TypeToken]) return true;
-        if (NeverFailing.Contains($"{type}.{(called.IsConstructor ? "new" : called.Name)}({parameters})")) return true;
-        if (type == "System.Array" && called.Name == "Empty") return true;
-        if (!Collections.Contains(type)) return false;
-        // With a comparer or without one. A capacity could be too large.
-        if (called.IsConstructor) return given.Length == 0 || (given.Length == 1 && called.Signature.ParameterTypes[0].Text.StartsWith("System.Collections.Generic.IEqualityComparer", StringComparison.Ordinal));
-        return type is "System.Collections.Generic.List" or "System.Collections.Generic.HashSet" && called.Name == "Add" && given[0] is not null && given[1] is string or int;
-    }
 
     // ---- arrays that nobody changes -------------------------------------------------------
 

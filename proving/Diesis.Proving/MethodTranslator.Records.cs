@@ -77,10 +77,13 @@ internal sealed partial class MethodTranslator
     {
         if (callee is not { IsStatic: true, IsMadeByCompiler: true, Name: "op_Equality" or "op_Inequality" } || CodeTypes.IsStruct(callee.Assembly, callee.DeclaringType)
             || state.Stack.Count < 2 || (state.Stack[^1] != _null && state.Stack[^2] != _null)) return null;
-        // With a value on the left, the operator asks the Equals of the class, which a person may have written.
-        if (state.Stack[^2] != _null && !CilMethod.OfType(callee.Assembly, callee.DeclaringType).Any(IsEqualityOfRecordWithThis)) return null;
+        // With a value on the left, the operator asks the Equals of the class, and what the compiler writes there asks that of the base class first. A person may have written any of them, with an answer of its own.
+        CilMethod?[] asked = state.Stack[^2] == _null ? [] : [.. CilMethod.OfClassAndBases(callee).Select(static own => own.FirstOrDefault(IsEqualityOfRecordWithThis))];
+        if (asked.Any(static own => own is null)) return null;
         ModelValue right = Pop(state, instruction), left = Pop(state, instruction);
         bool areOne = !Exists(left == _null ? right : left, state, instruction);
+        // An object of a derived record has the Equals of that one, and a person may have written it.
+        if (!areOne && asked is [{ IsOverridable: true }, ..]) throw Refuse("a call that may be of another method", instruction);
         Push(state, _values.FromBool(_values.Bool(areOne == (callee.Name == "op_Equality"))));
         return true;
 

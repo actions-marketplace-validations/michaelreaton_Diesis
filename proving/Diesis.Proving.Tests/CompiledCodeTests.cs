@@ -8,6 +8,7 @@ using System.Linq;
 using System.Reflection;
 using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -527,6 +528,8 @@ public class CompiledCodeTests
     [InlineData("OfNumber", "a static field that can change")]
     public void What_a_model_cannot_say_about_texts_is_refused_by_name(string method, string construct)
     {
+        // The code of .NET that makes the letters large is another one on Windows, with a buffer that is not cleared in its static constructor.
+        if (OperatingSystem.IsWindows() && method == "UpperOfOne") construct = "a static constructor with memory that is not cleared";
         foreach (bool optimized in new[] { true, false })
             Assert.Equal(construct, Assert.Throws<NotModeledException>(() => ModelsOf(CompiledCodeSupport.Samples(optimized), "Diesis.Samples.RefusedTexts." + method)).Construct);
     }
@@ -588,7 +591,6 @@ public class CompiledCodeTests
     [InlineData("Shared", "a field for an array or object that others have")]
     [InlineData("Unmarked", "a test whether a field is null")]
     [InlineData("UnmarkedAny", "a test whether a field is null")]
-    [InlineData("AlsoNull", "a test whether a field is null")]
     public void What_a_model_cannot_say_about_null_is_refused_by_name(string method, string construct)
     {
         foreach (bool optimized in new[] { true, false })
@@ -648,12 +650,13 @@ public class CompiledCodeTests
         }
     }
 
-    /// <summary>In .NET itself these are instructions of the processor, and their code says only that they are themselves.</summary>
+    /// <summary>In .NET itself these are instructions of the processor, and their code says only that they are themselves. The .NET of another processor throws there.</summary>
     [Fact]
     public void A_method_of_dotnet_that_calls_itself_has_no_model()
     {
         using CodeLibrary library = CodeLibrary.Beside(CompiledCodeSupport.Samples(true));
-        IReadOnlyList<CilMethod> found = CodeModels.Find(library.Open(CompiledCodeSupport.Samples(true)), "System.Runtime.Intrinsics.X86.Bmi1.AndNot, System.Private.CoreLib");
+        IReadOnlyList<CilMethod> found = CodeModels.Find(library.Open(CompiledCodeSupport.Samples(true)), RuntimeInformation.ProcessArchitecture == Architecture.Arm64
+            ? "System.Runtime.Intrinsics.Arm.ArmBase.LeadingZeroCount, System.Private.CoreLib" : "System.Runtime.Intrinsics.X86.Bmi1.AndNot, System.Private.CoreLib");
         Assert.NotEmpty(found);
         Assert.All(found, static m => Assert.Equal("a method that calls itself", Assert.Throws<NotModeledException>(() => new CodeModels().Add(m)).Construct));
     }
@@ -979,12 +982,14 @@ public class CompiledCodeTests
     }
 
     /// <summary>A damaged file may have a model or none, but the translator has to end, and to say which method it could not read.</summary>
-    [Fact]
-    public void Damaged_code_is_refused_and_never_ends_in_another_error()
+    [Theory]
+    [InlineData(3)]
+    [InlineData(24)]
+    public void Damaged_code_is_refused_and_never_ends_in_another_error(int seed)
     {
         byte[] whole = File.ReadAllBytes(CompiledCodeSupport.Samples(true));
         (string Type, int Start, int Length)[] bodies = BodiesOf(whole);
-        var random = new Random(3);
+        var random = new Random(seed);
         // What is damaged is drawn here, so that it does not depend on which file is read first.
         (string Type, (int At, byte Value)[] Damage)[] rounds = [.. Enumerable.Range(0, 800).Select(round =>
         {

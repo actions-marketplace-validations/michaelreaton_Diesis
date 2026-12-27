@@ -82,6 +82,13 @@ internal interface IMail
     Stamp Lost { get; }
 }
 
+/// <summary>An interface with a property that takes null and never says that it gives it back.</summary>
+internal interface IDrawer
+{
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    Stamp Kept { get; set; }
+}
+
 #nullable disable
 /// <summary>Says nothing about null.</summary>
 internal interface IOldMail
@@ -106,6 +113,12 @@ internal static class Interfaces
     public static int ByItsOwn(IRules rules) => rules.Largest - rules.Twice;
 
     public static decimal Price(IRules rules, decimal amount) => amount * rules.Rate;
+
+    public static bool LostIsThere(IMail mail) => mail.Lost is not null;
+
+    public static bool KeptIsNull(IDrawer drawer) => drawer.Kept is null;
+
+    public static int KeptDay(IDrawer drawer) => drawer.Kept is null ? -1 : drawer.Kept.Day;
 
     public static bool IsOpen(IRules rules, DayOfWeek day) => day != rules.Closed;
 
@@ -210,8 +223,6 @@ internal sealed class FixedLimit(long limit) : IHasLimit
 internal static class RefusedInterfaces
 {
     public static bool OldIsThere(IOldMail mail) => mail.First is not null;
-
-    public static bool LostIsThere(IMail mail) => mail.Lost is not null;
 
     public static bool OneOfAPairIsThere(IPair<Stamp> pair) => pair.First is not null;
 

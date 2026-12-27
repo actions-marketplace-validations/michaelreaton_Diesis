@@ -95,7 +95,7 @@ internal sealed class ReplacedTest
         foreach (CilInstruction instruction in CilCode.Read(body.GetILReader(), Metadata.GetString(method.Name)))
         {
             if (!HasToken(instruction.Operation)) continue;
-            EntityHandle token = MetadataTokens.EntityHandle((int)instruction.Operand);
+            EntityHandle token = CilStack.TokenOf(instruction);
             switch (token.Kind)
             {
                 case HandleKind.TypeDefinition or HandleKind.TypeReference or HandleKind.TypeSpecification:

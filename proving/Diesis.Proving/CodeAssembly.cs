@@ -15,7 +15,7 @@ using System.Runtime.Versioning;
 namespace Diesis.Proving;
 
 /// <summary>A compiled assembly, read as a file. Nothing in it is run.</summary>
-internal sealed class CodeAssembly : IDisposable
+internal sealed partial class CodeAssembly : IDisposable
 {
     private readonly PEReader _file;
     private Dictionary<string, TypeDefinitionHandle>? _types;
@@ -318,63 +318,6 @@ internal sealed class CodeAssembly : IDisposable
     public bool HasAttribute(CustomAttributeHandleCollection attributes, string name)
         => attributes.Any(a => AttributeName(Metadata.GetCustomAttribute(a).Constructor) == name);
 
-    /// <summary>
-    /// What C# says about null in a field: 1 for never, 2 for a type with <c>?</c>, and 0 for code that says nothing. The mark stands at the field, or once for all in its type or in one around that.
-    /// Of an array or a generic type with several marks the first is that of the whole.
-    /// </summary>
-    public int NullMarkOf(FieldDefinitionHandle field)
-    {
-        FieldDefinition definition = Metadata.GetFieldDefinition(field);
-        CustomAttributeHandleCollection attributes = definition.GetCustomAttributes();
-        // What is read or written there may be null all the same.
-        if (HasAttribute(attributes, "System.Diagnostics.CodeAnalysis.MaybeNullAttribute") || HasAttribute(attributes, "System.Diagnostics.CodeAnalysis.AllowNullAttribute")) return 0;
-        return MarkIn(attributes, "System.Runtime.CompilerServices.NullableAttribute") ?? MarkAround(definition.GetDeclaringType());
-    }
-
-    /// <summary>The same for what a property gives. The mark is at the result of its getter.</summary>
-    public int NullMarkOf(MethodDefinitionHandle getter)
-    {
-        MethodDefinition method = Metadata.GetMethodDefinition(getter);
-        foreach (ParameterHandle handle in method.GetParameters())
-        {
-            Parameter parameter = Metadata.GetParameter(handle);
-            if (parameter.SequenceNumber != 0) continue;
-            CustomAttributeHandleCollection attributes = parameter.GetCustomAttributes();
-            if (HasAttribute(attributes, "System.Diagnostics.CodeAnalysis.MaybeNullAttribute")) return 0;
-            if (MarkIn(attributes, "System.Runtime.CompilerServices.NullableAttribute") is { } own) return own;
-        }
-        return MarkIn(method.GetCustomAttributes(), "System.Runtime.CompilerServices.NullableContextAttribute") ?? MarkAround(method.GetDeclaringType());
-    }
-
-    /// <summary>The same for a parameter. With <c>[AllowNull]</c>, callers may give null although the type has no <c>?</c>.</summary>
-    public int NullMarkOf(Parameter parameter, MethodDefinition method)
-        => HasAttribute(parameter.GetCustomAttributes(), "System.Diagnostics.CodeAnalysis.AllowNullAttribute") ? 2
-            : MarkIn(parameter.GetCustomAttributes(), "System.Runtime.CompilerServices.NullableAttribute")
-            ?? MarkIn(method.GetCustomAttributes(), "System.Runtime.CompilerServices.NullableContextAttribute") ?? MarkAround(method.GetDeclaringType());
-
-    /// <summary>What a type, or one around it, says for everything in it that has no mark of its own.</summary>
-    private int MarkAround(TypeDefinitionHandle type)
-    {
-        for (; !type.IsNil; type = Metadata.GetTypeDefinition(type).GetDeclaringType())
-            if (MarkIn(Metadata.GetTypeDefinition(type).GetCustomAttributes(), "System.Runtime.CompilerServices.NullableContextAttribute") is { } all) return all;
-        return 0;
-    }
-
-    private int? MarkIn(CustomAttributeHandleCollection attributes, string name)
-    {
-        foreach (CustomAttributeHandle handle in attributes)
-        {
-            CustomAttribute attribute = Metadata.GetCustomAttribute(handle);
-            if (AttributeName(attribute.Constructor) != name) continue;
-            // Two bytes that every attribute begins with, then one mark, or four bytes with their number and the marks, then the number of named arguments in two bytes.
-            BlobReader value = Metadata.GetBlobReader(attribute.Value);
-            if (value.Length < 5 || value.ReadUInt16() != 1) return 0;
-            if (value.Length > 5 && (value.Length < 9 || value.ReadInt32() < 1)) return 0;
-            return value.ReadByte() is var mark and <= 2 ? mark : 0;
-        }
-        return null;
-    }
-
     /// <summary>Whether a type is one that the compiler has written, such as that behind an iterator, or stands inside of one.</summary>
     public bool IsMadeByCompiler(TypeDefinitionHandle type)
     {
@@ -570,7 +513,7 @@ internal sealed class CodeLibrary(Func<string, string?> find, Action<CodeAssembl
 }
 
 /// <summary>A method of an assembly, with what its signature says.</summary>
-internal sealed class CilMethod : IEquatable<CilMethod>
+internal sealed partial class CilMethod : IEquatable<CilMethod>
 {
     private readonly MethodDefinition _definition;
     private readonly string? _about;
@@ -740,53 +683,12 @@ internal sealed class CilMethod : IEquatable<CilMethod>
         MethodSignature<CilType> signature = reference.DecodeMethodSignature(from.Types, CilContext.None);
         CilType owner = CodeTypes.AsInSignature(TypeAt(from, reference.Parent, context));
         (CodeAssembly assembly, TypeDefinitionHandle type) = DefinitionOf(owner, from);
-        CilMethod found = OfType(assembly, type).FirstOrDefault(m => m.Name == name && SameSignature(m.Signature, signature))
-            ?? throw new NotModeledException($"the missing method {assembly.NameOf(type)}.{name}");
+        CilMethod[] all = [.. OfType(assembly, type).Where(m => m.Name == name && SameSignature(m.Signature, signature))];
+        if (all.Length == 0) throw new NotModeledException($"the missing method {assembly.NameOf(type)}.{name}");
+        // Their types have one name, and stand in different assemblies.
+        if (all.Length > 1) throw new NotModeledException($"one of two methods {assembly.NameOf(type)}.{name} with types of the same names");
+        CilMethod found = all[0];
         return owner.Arguments.IsEmpty ? found : new CilMethod(assembly, found.Handle, new CilContext(owner.Arguments, []));
-    }
-
-    /// <summary>
-    /// The method with which a type fills a place in an interface, for a call that names the interface and the type. Only a method that the
-    /// type names for this place is found: a static one always is.
-    /// </summary>
-    public static CilMethod ResolveIn(CilType type, CodeAssembly from, EntityHandle token, CilContext context)
-    {
-        if (token.Kind != HandleKind.MemberReference) throw new NotModeledException("a call through an interface");
-        MemberReference wanted = from.Metadata.GetMemberReference((MemberReferenceHandle)token);
-        string name = from.Metadata.GetString(wanted.Name);
-        string place = Parent(from, wanted.Parent, context);
-        MethodSignature<CilType> signature = wanted.DecodeMethodSignature(from.Types, CilContext.None);
-        (CodeAssembly assembly, TypeDefinitionHandle definition) = DefinitionOf(type, from);
-        MetadataReader metadata = assembly.Metadata;
-        // An object of a class derived from this one may fill the place in its own way.
-        if (signature.Header.IsInstance && !CodeTypes.IsStruct(assembly, definition) && (metadata.GetTypeDefinition(definition).Attributes & TypeAttributes.Sealed) == 0)
-            throw new NotModeledException($"a call of {name} through an interface");
-        foreach (MethodImplementationHandle handle in metadata.GetTypeDefinition(definition).GetMethodImplementations())
-        {
-            MethodImplementation filled = metadata.GetMethodImplementation(handle);
-            if (filled.MethodDeclaration.Kind != HandleKind.MemberReference || filled.MethodBody.Kind != HandleKind.MethodDefinition) continue;
-            MemberReference declared = metadata.GetMemberReference((MemberReferenceHandle)filled.MethodDeclaration);
-            if (metadata.GetString(declared.Name) == name && Parent(assembly, declared.Parent, new CilContext(type.Arguments, [])) == place
-                && SameSignature(declared.DecodeMethodSignature(assembly.Types, CilContext.None), signature))
-                return new CilMethod(assembly, (MethodDefinitionHandle)filled.MethodBody, new CilContext(type.Arguments, []));
-        }
-        // A method that the type has for everybody fills the place, too, when it has the name and the types that the interface asks for.
-        MethodSignature<CilType> asked = wanted.DecodeMethodSignature(from.Types, wanted.Parent.Kind == HandleKind.TypeSpecification
-            ? new CilContext(TypeAt(from, wanted.Parent, context).Arguments, []) : CilContext.None);
-        if (asked.GenericParameterCount == 0 && signature.Header.IsInstance)
-        {
-            foreach (CilMethod own in OfType(assembly, definition))
-            {
-                if (own.Name != name || !own.IsVirtual || own.IsOverridable || (own._definition.Attributes & MethodAttributes.MemberAccessMask) != MethodAttributes.Public) continue;
-                var filled = new CilMethod(assembly, own.Handle, new CilContext(type.Arguments, []));
-                if (SameSignature(filled.Signature, asked)) return filled;
-            }
-        }
-        throw new NotModeledException($"a call of {name} through an interface");
-
-        static string Parent(CodeAssembly assembly, EntityHandle parent, CilContext context)
-            => parent.Kind == HandleKind.TypeSpecification
-                ? assembly.Metadata.GetTypeSpecification((TypeSpecificationHandle)parent).DecodeSignature(assembly.Types, context).Text : assembly.NameOf(parent);
     }
 
     /// <summary>Where a type is defined. The numbers and <c>bool</c> have a definition in .NET's own core.</summary>

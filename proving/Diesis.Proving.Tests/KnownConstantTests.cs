@@ -114,6 +114,13 @@ public class KnownConstantTests
 
     private static void Compare(string method, IEnumerable<object?[]> inputs)
     {
+        // With a time of day, .NET on Windows first asks the system whether it counts leap seconds. Nothing is known about the answer.
+        if (OperatingSystem.IsWindows() && method is (nameof(KnownDates.InJanuaryAtNoon) or nameof(KnownDates.AtMidnight) or nameof(KnownDates.AtATime)))
+        {
+            NotModeledException refused = Assert.Throws<NotModeledException>(() => CompiledCodeTests.ModelsOf(Here, $"{typeof(KnownDates).FullName}.{method}"));
+            Assert.Contains("System.DateTime.get_SystemSupportsLeapSeconds()", refused.Message, StringComparison.Ordinal);
+            return;
+        }
         CodeModels models = CompiledCodeTests.ModelsOf(Here, $"{typeof(KnownDates).FullName}.{method}");
         MethodModel model = models.Methods.Single(m => m.Model.Method.Name == method).Model;
         MethodBase compiled = typeof(KnownDates).GetMethod(method)!;

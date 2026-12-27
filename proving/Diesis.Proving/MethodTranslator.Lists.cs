@@ -206,6 +206,7 @@ internal sealed partial class MethodTranslator
             case "ToArray":
                 Pop(state, instruction);
                 Make(content, callee.Signature.ReturnType, instruction, state);
+                NoteExactType(state);
                 return true;
             case "GetEnumerator":
             {
@@ -241,6 +242,7 @@ internal sealed partial class MethodTranslator
                 ModelValue content = Elements(first);
                 value = Narrow(state, value, element, instruction);
                 if (value.Type != content.Type.Element) throw Refuse("a value of another type than its place", instruction);
+                RequireExactArray(first, content, instruction);
                 Pop(state, instruction);
                 if (start is null || many is null)
                 {
@@ -256,7 +258,7 @@ internal sealed partial class MethodTranslator
             }
             case ("Clear", 1):
                 Pop(state, instruction);
-                Write(state, first, _values.Fill(Elements(first), _values.Zero(Elements(first).Type.Element!)), instruction);
+                Write(state, first, _values.Fill(Elements(first), Cleared(Elements(first).Type.Element!, instruction)), instruction);
                 return true;
             case ("Copy", 3) when types[2].Is(PrimitiveTypeCode.Int32):
             {
@@ -310,6 +312,8 @@ internal sealed partial class MethodTranslator
             ModelValue source = Elements(from), content = Elements(into);
             // An int[] can be copied into a long[], and .NET makes longer numbers of them then.
             if (source.Type != content.Type || !TypeAt(from, instruction).Element!.SameAs(TypeAt(into, instruction).Element!)) throw Refuse("a copy into an array of another type", instruction);
+            // What one array has fits into itself.
+            if (from != into) RequireExactArray(into, content, instruction);
             // .NET is done with the first array before it looks at the place in the second one. Two numbers that are not negative have a sum below 2 to the 32nd.
             if (!Fails(_values.Or(IsNegative(many), IsNegative(start)), outside, ref place)) return false;
             ModelValue tooLong = IsShorter(source, start), negative = IsNegative(at);

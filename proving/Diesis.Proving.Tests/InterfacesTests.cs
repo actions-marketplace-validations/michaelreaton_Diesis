@@ -80,6 +80,17 @@ public class InterfacesTests
         Assert.Contains("Nothing is said here about: Next (an object that can lead back here) -/\nstructure Compiled.Diesis.Samples.IBranch where\n  Root : Compiled.Diesis.Samples.IHasLimit\n", written, StringComparison.Ordinal);
     }
 
+    /// <summary>Whoever fills a property that takes null may give it back, although C# writes no mark at what it gives.</summary>
+    [Theory]
+    [InlineData("KeptIsNull")]
+    [InlineData("KeptDay")]
+    public void A_property_that_takes_null_may_give_it_back(string method)
+    {
+        (CodeModels models, CodeLibrary library) = ModelsOf(CompiledCodeSupport.Samples(true), $"{Samples}.{method}");
+        using CodeLibrary _ = library;
+        Assert.Contains("  Kept : Option Compiled.Diesis.Samples.Stamp\n", string.Concat(models.Structures.Select(static s => s.Write())), StringComparison.Ordinal);
+    }
+
     /// <summary>A class keeps the model that it had: what is said about it needs no condition.</summary>
     [Fact]
     public void A_class_with_such_an_object_in_a_field_is_silent_about_it()
@@ -93,7 +104,6 @@ public class InterfacesTests
 
     [Theory]
     [InlineData("OldIsThere", "a test of an object")]
-    [InlineData("LostIsThere", "a test of an object")]
     [InlineData("OneOfAPairIsThere", "a test of an object")]
     [InlineData("WeightsOf", "the property Weights (an array or object that can change)")]
     [InlineData("Writes", "a call that may be of another method")]

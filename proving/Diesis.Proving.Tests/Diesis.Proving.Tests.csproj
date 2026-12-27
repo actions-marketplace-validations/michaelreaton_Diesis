@@ -25,11 +25,14 @@
     <!-- Only restored here. The target below compiles them, once in each way. -->
     <ProjectReference Include="..\samples\Diesis.Samples\Diesis.Samples.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="..\samples\Diesis.Samples.OldTests\Diesis.Samples.OldTests.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\samples\Diesis.Samples.Ways\Diesis.Samples.Ways.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
 
   <Target Name="BuildSamples" AfterTargets="Build">
     <MSBuild Projects="..\samples\Diesis.Samples.OldTests\Diesis.Samples.OldTests.csproj" Properties="SamplesOptimize=true;OutDir=$([System.IO.Path]::GetFullPath('$(OutDir)'))samples/optimized/" />
+    <MSBuild Projects="..\samples\Diesis.Samples.Ways\Diesis.Samples.Ways.csproj" Properties="SamplesOptimize=true;OutDir=$([System.IO.Path]::GetFullPath('$(OutDir)'))samples/optimized/" />
     <MSBuild Projects="..\samples\Diesis.Samples.OldTests\Diesis.Samples.OldTests.csproj" Properties="SamplesOptimize=false;OutDir=$([System.IO.Path]::GetFullPath('$(OutDir)'))samples/plain/" />
+    <MSBuild Projects="..\samples\Diesis.Samples.Ways\Diesis.Samples.Ways.csproj" Properties="SamplesOptimize=false;OutDir=$([System.IO.Path]::GetFullPath('$(OutDir)'))samples/plain/" />
   </Target>
 
 </Project>

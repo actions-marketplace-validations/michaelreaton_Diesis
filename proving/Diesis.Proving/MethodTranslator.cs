@@ -309,6 +309,7 @@ internal sealed partial class MethodTranslator
         }
 
         RequireUnchangedParts();
+        RequireNewObjects();
         int[] written = PackResults(places);
         foreach (StepPlace root in Roots()) MergeEnds(root);
         RequireNoLoopAroundItself();
@@ -321,6 +322,7 @@ internal sealed partial class MethodTranslator
         List<ModelType> results = returns.Is(PrimitiveTypeCode.Void) ? []
             : [IsExceptionType(returns) ? ModelType.NewException("") : _givesNull ? ModelType.OptionalOf(TypeOf(returns, null)) : TypeOf(returns, null)];
         results.AddRange(written.Select(i => TypeOfPlace(_parameters[i])));
+        RequireNoPartLeaves(written);
         bool needsBigIntegerLimit = NeedsBigIntegerLimit(inputs);
         return new MethodModel(_method, [.. inputs.OfType<ModelValue>()], ModelType.TupleOf(results), _root, inputs, written, _followsFields, _givesOwn, [.. _apart], SteadyInterfaces(inputs),
             _exceptionTypes.Count == 0 ? null : new Dictionary<string, (CodeAssembly, TypeDefinitionHandle)>(_exceptionTypes))
@@ -496,6 +498,8 @@ internal sealed partial class MethodTranslator
     /// </summary>
     private void RequirePlacesApart()
     {
+        // A model has the content of an object that can change, and not which one is in the caller's variable. Two variables that are different places can have the same.
+        if (_method.Signature.ParameterTypes.Any(p => p.IsPlace && TypeOf(p.Element!, null).LeadsToReference)) throw Refuse("a reference to a reference");
         var all = new List<Reached>();
         for (int i = 0; i < _parameters.Count; i++)
         {
@@ -506,7 +510,8 @@ internal sealed partial class MethodTranslator
             if (parameter is { IsThis: true, IsOnlyWritten: true } && type.CanBeNull) continue;
             // Null is no place, so what is said here is about what is there.
             if (type.IsOptional) type = type.Element!;
-            if (parameter.IsPlace && !(type.CanBeNull && parameter.IsOnlyWritten)) all.Add(new Reached(i, [], type, parameter.Type, !type.CanBeNull));
+            // Behind ref, in and out is a variable, a field or an element, whatever it has. No model has one for an object that can change.
+            if (parameter.IsPlace) all.Add(new Reached(i, [], type, parameter.Type, !type.IsReference && !(parameter.IsThis && type.CanBeNull)));
             Nested(i, [], type, parameter.Type, false);
         }
 
@@ -517,8 +522,10 @@ internal sealed partial class MethodTranslator
             for (int j = i + 1; j < all.Count; j++)
             {
                 (Reached a, Reached b) = (all[i], all[j]);
-                if (!(changed[i] || changed[j]) || (!b.IsElement && a.Parameter == b.Parameter && b.Path.AsSpan().StartsWith(a.Path.AsSpan()))) continue;
-                if ((CodeTypes.MayBeOne(a.Type, b.Type) && !CodeTypes.AreApart(a.Code, b.Code)) || (a.IsWithin && MayBeInside(a.Type, b.Type)) || (b.IsWithin && MayBeInside(b.Type, a.Type)))
+                // An object can also be in a field of its own, when the field is for a class that its own is derived from.
+                if (!(changed[i] || changed[j])) continue;
+                bool mayBeOne = a.IsWithin && b.IsWithin ? CodeTypes.MayBeOnePlace(a.Type, b.Type) : !a.IsWithin && !b.IsWithin && CodeTypes.MayBeOne(a.Type, b.Type) && !CodeTypes.AreApart(a.Code, b.Code);
+                if (mayBeOne || (a.IsWithin && CodeTypes.MayHavePlaceFor(b.Type, a.Type)) || (b.IsWithin && CodeTypes.MayHavePlaceFor(a.Type, b.Type)))
                 {
                     // Which object of an array it is, nobody can say.
                     if (a.IsElement || b.IsElement) throw Refuse(OnePlace);
@@ -555,11 +562,6 @@ internal sealed partial class MethodTranslator
                 Nested(parameter, below, type.Parts[i].Type, type.Parts[i].Code!, isElement);
             }
         }
-
-        static bool MayBeInside(ModelType inner, ModelType outer) => outer.IsOptional ? false : outer.Element is { } element ? element == inner || MayBeInside(inner, element)
-            : outer.Kind == ModelTypeKind.Record && outer.Parts.Any(f => !f.Type.CanBeNull
-                // What a property of an interface gives has no place.
-                && f.Getter is null && CodeTypes.MayBeReferredTo(f.Home!, f.Handle) && (f.Type == inner || MayBeInside(inner, f.Type)));
     }
 
     /// <summary>Why a method has no model that is right for all calls when it has one for those with different places.</summary>
@@ -577,12 +579,20 @@ internal sealed partial class MethodTranslator
         // Nobody has a struct that is being made, and null is no place.
         if (given[asked.First] is not { } one || given[asked.Second] is not { } other || one == _null || other == _null) return;
         ModelPlace a = Below(one, PathOf(asked.First, asked.FirstPath)), b = Below(other, PathOf(asked.Second, asked.SecondPath));
+        if (IsOutOfAContainer(a, state) is var isOutA && IsOutOfAContainer(b, state) is var isOutB && (isOutA || isOutB))
+        {
+            RequireApartInContainers(a, isOutA, b, isOutB, state, instruction);
+            return;
+        }
         if (a.Variable == b.Variable)
         {
             // Two fields of an object that was made here never have the same thing: a field is only given what nobody else has.
             int same = 0;
             while (same < a.Path.Length && same < b.Path.Length && a.Path[same] == b.Path[same]) same++;
-            if (same == a.Path.Length || same == b.Path.Length || a.Path[same].Index is not null || b.Path[same].Index is not null) throw Refuse(OnePlace, instruction);
+            bool isWithin = same == a.Path.Length || same == b.Path.Length;
+            // An object and one in a field of it are two when they were made here. When they were given, they can be one, and the callers have to say that they are not.
+            if (isWithin && (a.Path.Length == b.Path.Length || !IsObjectAt(a, state) || !IsObjectAt(b, state))) throw Refuse(OnePlace, instruction);
+            if (!isWithin && (a.Path[same].Index is not null || b.Path[same].Index is not null)) throw Refuse(OnePlace, instruction);
         }
         if (_aside.Contains(a.Variable) || _aside.Contains(b.Variable)) throw Refuse(OnePlace, instruction);
         // What a variable has, and what was made here, nobody can have brought along.
@@ -599,7 +609,12 @@ internal sealed partial class MethodTranslator
         ModelPlace Below(ModelValue whole, ImmutableArray<int> path)
         {
             ModelPlace place = PlaceOf(whole, instruction);
-            foreach (int field in path) place = place.Below(field);
+            foreach (int field in path)
+            {
+                // Only damaged code hands over an object that does not have the fields of the parameter's type.
+                if (TypeIn(place, state) is { IsOptional: false } type && field >= type.Parts.Count) throw Refuse("a value of another type than its place", instruction);
+                place = place.Below(field);
+            }
             return place;
         }
 
@@ -621,6 +636,10 @@ internal sealed partial class MethodTranslator
         return variable;
     }
 
+    /// <param name="content">What is in it.</param>
+    /// <param name="type">Its type in the code.</param>
+    /// <param name="instruction">What makes it.</param>
+    /// <param name="state">What the variables and the stack hold. The stack gets the reference.</param>
     private void Make(ModelValue content, CilType type, CilInstruction instruction, CodeState state)
     {
         int variable = MadeAt(instruction, state);
@@ -1033,6 +1052,7 @@ internal sealed partial class MethodTranslator
             bool isBool = type != ModelType.Bool && !bools.Contains(null);
             ModelValue parameter = VariableFor(isBool ? ModelType.Bool : type, name, ways);
             join.Parameters.Add(parameter);
+            _standsFor.Add(parameter, [.. ways]);
             for (int i = 0; i < ways.Length; i++) arguments[i].Add(isBool ? bools[i]! : ways[i]);
             return isBool ? _values.FromBool(parameter) : parameter;
         }
@@ -1104,6 +1124,7 @@ internal sealed partial class MethodTranslator
             if (!value.Type.IsWritable) throw Refuse("a loop that changes which array or object a variable has");
             if (value.Type.HasParts) return _values.Whole(value.Type, [.. value.Type.Parts.Select((p, i) => InRound(_values.Part(value, i), p.Name, number, path.Add(i)))]);
             ModelValue variable = VariableFor(value.Type, name, value);
+            _standsFor.Add(variable, [value]);
             (_blocks.ChangesInLoop(block, number) ? loop.State : loop.Kept).Add(new LoopVariable(variable, value, number, path));
             return variable;
         }
@@ -1112,6 +1133,7 @@ internal sealed partial class MethodTranslator
         {
             if (value.Type.HasParts) return _values.Whole(value.Type, [.. value.Type.Parts.Select((_, i) => ValueInRound(_values.Part(value, i), number))]);
             ModelValue variable = VariableFor(value.Type, null, value);
+            _standsFor.Add(variable, [value]);
             loop.Kept.Add(new LoopVariable(variable, value, number, []));
             return variable;
         }
@@ -1166,7 +1188,11 @@ internal sealed partial class MethodTranslator
 
         // The round was followed as if nothing in this variable were null that was not so before the first one.
         ModelValue Checked(ModelValue value, ModelValue variable)
-            => NullsIn(value).IsSubsetOf(NullsIn(variable)) ? value : throw Refuse("a loop that gives a field the value null");
+        {
+            if (!NullsIn(value).IsSubsetOf(NullsIn(variable))) throw Refuse("a loop that gives a field the value null");
+            _standsFor[variable].Add(value);
+            return value;
+        }
     }
 
     // ---- when all blocks are followed -----------------------------------------------------
@@ -1387,7 +1413,8 @@ internal sealed partial class MethodTranslator
         else if (result?.Place is { } made && CodeTypes.HasPlace(type))
         {
             // When the method ends, nobody has the variables that it made.
-            _givesOwn |= made.Variable < FirstMade || _givenAway.Contains(made.Variable);
+            // What is in a new list may have come from a list of the caller.
+            _givesOwn |= made.Variable < FirstMade || _givenAway.Contains(made.Variable) || IsOutOfAContainer(made, state);
             result = AsBase(Read(state, result, instruction), TypeOf(type, instruction), instruction) ?? throw Refuse("a result of another type than the method says", instruction);
         }
         else if (result == _null && !IsString(type))
@@ -1811,14 +1838,20 @@ internal sealed partial class MethodTranslator
             case ILOpCode.Ldobj:
             {
                 ModelValue from = Pop(state, instruction);
-                Push(state, Widen(ReadAs(NamedType(), from), TypeAt(from, instruction), instruction));
+                ModelValue there = ReadAs(NamedType(), from);
+                // What is read is the reference, and the content of the object would be a copy of it.
+                if (there.Type.LeadsToReference) throw Refuse("a reference to a reference", instruction);
+                Push(state, Widen(there, TypeAt(from, instruction), instruction));
                 return true;
             }
             case ILOpCode.Stobj:
             {
                 ModelValue value = Pop(state, instruction);
                 ModelValue into = Pop(state, instruction);
-                if (TypeOf(NamedType(), instruction) != TypeOfValueAt(into)) throw Refuse("a value of another type than its place", instruction);
+                ModelType type = TypeOf(NamedType(), instruction);
+                if (type != TypeOfValueAt(into)) throw Refuse("a value of another type than its place", instruction);
+                // The place would have another object, and not another content.
+                if (type.LeadsToReference) throw Refuse("a reference to a reference", instruction);
                 Write(state, into, Narrow(state, value, TypeAt(into, instruction), instruction), instruction);
                 return true;
             }
@@ -1875,7 +1908,9 @@ internal sealed partial class MethodTranslator
                 return true;
             case ILOpCode.Ldelema:
             {
+                bool isReadOnly = _readonlyElement;
                 _readonlyElement = false;
+                if (!isReadOnly) RequireExactArrayBelow(state, 1);
                 if (ElementPlace(state, instruction, ref place) is not { } element) return false;
                 if (TypeAt(element, instruction).IsReference) throw Refuse("a reference to a reference", instruction);
                 Push(state, element);
@@ -1902,6 +1937,7 @@ internal sealed partial class MethodTranslator
             case ILOpCode.Stelem or ILOpCode.Stelem_ref or ILOpCode.Stelem_i1 or ILOpCode.Stelem_i2 or ILOpCode.Stelem_i4 or ILOpCode.Stelem_i8:
             {
                 ModelValue value = Pop(state, instruction);
+                if (operation == ILOpCode.Stelem) RequireExactArrayBelow(state, 1);
                 if (ElementPlace(state, instruction, ref place) is not { } element) return false;
                 if (operation == ILOpCode.Stelem_ref) return StoreText(element, value);
                 if (operation != ILOpCode.Stelem) return Store(element, value);
@@ -2027,6 +2063,12 @@ internal sealed partial class MethodTranslator
             return true;
         }
 
+        // The array that an instruction is about, below its other values on the stack.
+        void RequireExactArrayBelow(CodeState now, int below)
+        {
+            if (now.Stack.Count > below && now.Stack[^(below + 1)] is { Place: not null } array && Read(now, array, instruction) is { Type.Kind: ModelTypeKind.Array } content) RequireExactArray(array, content, instruction);
+        }
+
         CilType NamedType()
         {
             try
@@ -2040,7 +2082,7 @@ internal sealed partial class MethodTranslator
         }
 
         ModelType TypeOfValueAt(ModelValue address)
-            => PlaceOf(address, instruction) is { Path.IsEmpty: true } whole && whole.Variable == _parameters.Count + _localTypes.Length && _parameters[0].IsThis
+            => PlaceOf(address, instruction) is { Path.IsEmpty: true } whole && whole.Variable == _parameters.Count + _localTypes.Length && _parameters is [{ IsThis: true }, ..]
                 ? TypeOfPlace(_parameters[0]) : TypeOf(TypeAt(address, instruction), instruction);
 
         ModelValue ReadAs(CilType type, ModelValue address)
@@ -2233,7 +2275,7 @@ internal sealed partial class MethodTranslator
     {
         CilMethod constructor = Resolve(instruction);
         if (!constructor.IsConstructor) throw Refuse("a new object without a constructor", instruction);
-        if (CodeTypes.IsDelegate(constructor.Assembly, constructor.DeclaringType)) return NewDelegate(constructor, instruction, state);
+        if (CodeTypes.IsDelegate(constructor.Assembly, constructor.DeclaringType)) return NewDelegate(constructor, instruction, state, ref place);
         if (IsForVariables(constructor))
         {
             Make(Nothing(CodeTypes.OfThis(constructor)), constructor.Parameters[0].Type, instruction, state);
@@ -2304,6 +2346,7 @@ internal sealed partial class MethodTranslator
         if (callee is { TypeName: "System.Array", Name: "Empty", TypeArguments: [var element] } && callee.Assembly.Name == "System.Private.CoreLib")
         {
             Make(_values.EmptyArray(TypeOf(element, instruction)), callee.Signature.ReturnType, instruction, state);
+            NoteExactType(state);
             return true;
         }
         // Its only question is whether its first argument is null.
@@ -2381,6 +2424,7 @@ internal sealed partial class MethodTranslator
             return true;
         }
         if (given.Length > 0 && (GivesOwnField(callee, given[0], instruction, state) || SetsOwnField(callee, given, instruction, state))) return true;
+        if (given is [{ } nullable]) RequireAskedWhetherThere(callee, nullable, state, place, instruction);
         MethodModel model = _models(callee);
         if (model.GivesOwn) throw Refuse("a result that the caller may have already", instruction);
         if (HasEffect(model, isNew)) _instructionHasEffect = true;
@@ -2395,6 +2439,8 @@ internal sealed partial class MethodTranslator
             Make(nothing, parameters[0].Type, instruction, state);
             given[0] = Pop(state, instruction);
         }
+        // What a method makes can have in its containers what others have, when it was given anything with an object in it.
+        bool knowsOthers = given.Where((_, i) => !isNew || i > 0).Any(g => g is not null && g != _null && (g.Place is not null || g.Type.IsReference || g.Type.HasReferences || IsFunction(g)));
         var arguments = new Dictionary<ModelValue, ModelValue>();
         for (int i = 0; i < given.Length; i++)
         {
@@ -2430,6 +2476,7 @@ internal sealed partial class MethodTranslator
             if (_handled.Count > 0) RequireNothingCaught(ThrownBy(model), instruction);
             if (_handled.Count > 0) RequireRoom(model, instruction);
             result = _values.Variable(model.Result, null);
+            if (!knowsOthers) _madeOfNothingGiven.Add(result);
             StepPlace rest = place.Below();
             place.Step = new CallStep(callee, [.. model.Parameters.Select(p => arguments[p])], result, rest);
             place = rest;
@@ -2531,7 +2578,7 @@ internal sealed partial class MethodTranslator
         if (!isField || self.Place is not { } place) return false;
         ModelValue content = Read(state, self, instruction);
         if (content.Type.Record is not { } own || CodeTypes.OfThis(callee).Record is not { } declaring || !own.IsOrDerivesFrom(declaring)) throw Refuse("a method of a base class", instruction);
-        (int number, ModelField field) = FieldAt(content.Type, callee.Assembly, System.Reflection.Metadata.Ecma335.MetadataTokens.EntityHandle((int)code[1].Operand), instruction);
+        (int number, ModelField field) = FieldAt(content.Type, callee.Assembly, CilStack.TokenOf(code[1]), instruction);
         if (!field.Type.LeadsToReference) return false;
         Push(state, _values.Address(place.Below(number)));
         return true;

@@ -227,7 +227,8 @@ public sealed class NumbersFromCallersTests
             arena.EndBulkLoad();
             Assert.True(arena.CompactLoadedBlocks());
 #if DIESIS_V5
-            WideWords.Give(arena);
+            // Without these instructions no term has a number.
+            if (ShapeNumbers.IsSupported) WideWords.Give(arena);
 #endif
         }
         var checker = new TypeChecker(new Env(), arena) { UseValueChecker = useValueChecker };

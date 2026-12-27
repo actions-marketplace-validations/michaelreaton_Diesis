@@ -37,9 +37,20 @@ internal sealed partial class MethodTranslator
         foreach ((int variable, ModelType type) in _changedEntries)
             if (!IsApart(variable, type)) _changed.Add(type);
         foreach (ModelType array in _partsOf)
-            if (_changed.Any(changed => Has(changed, array))) throw Refuse("a part of an array in a method that changes such an array");
+            if (_changed.Any(changed => CodeTypes.Has(changed, array))) throw Refuse("a part of an array in a method that changes such an array");
+    }
 
-        static bool Has(ModelType type, ModelType wanted) => type == wanted || (type.Element is { } element && Has(element, wanted)) || type.Parts.Any(p => Has(p.Type, wanted));
+    /// <summary>
+    /// A part of an array must not leave the method in anything either: not in its result, and not in what it writes to. Who calls it could change the array afterwards, and has a copy in the model.
+    /// </summary>
+    private void RequireNoPartLeaves(IEnumerable<int> written)
+    {
+        if (_partsOf.Count == 0) return;
+        CilType returns = _method.Signature.ReturnType;
+        // An exception has nothing but its message.
+        bool givesNone = returns.Is(PrimitiveTypeCode.Void) || IsExceptionType(returns);
+        if ((!givesNone && CodeTypes.MayHavePart(returns, _partsOf)) || written.Any(i => CodeTypes.MayHavePart(_parameters[i].Type, _partsOf)))
+            throw Refuse("a part of an array in something that is given back");
     }
 
     /// <summary>
@@ -82,9 +93,17 @@ internal sealed partial class MethodTranslator
     /// <summary>Converts an array (or <c>null</c>, which .NET turns into an empty span/memory) into a span/memory place.</summary>
     private ModelValue NullOrSpanOf(ModelValue value, CilType resultType, CodeState state, CilInstruction instruction)
     {
-        if (value != _null) return SpanOf(value, state, instruction);
+        if (value != _null) return ExactSpanOf(value, resultType, state, instruction);
         Make(_values.EmptyArray(EmptyElementOf(resultType, instruction)), resultType, instruction, state);
         return Pop(state, instruction);
+    }
+
+    /// <summary>The same for an array, of which .NET makes a span or memory that can be written only when it is exactly of the type of the elements. For one that can only be read, .NET does not ask.</summary>
+    private ModelValue ExactSpanOf(ModelValue value, CilType resultType, CodeState state, CilInstruction instruction)
+    {
+        ModelValue span = SpanOf(value, state, instruction);
+        if (resultType.Element?.Text is "System.Span`1" or "System.Memory`1" && TypeAt(span, instruction).Kind == CilTypeKind.Array) RequireExactArray(span, Read(state, span, instruction), instruction);
+        return span;
     }
 
     private ModelType EmptyElementOf(CilType resultType, CilInstruction instruction)
@@ -108,7 +127,7 @@ internal sealed partial class MethodTranslator
     {
         if (raw == _null)
             return PartOfContent(_values.EmptyArray(EmptyElementOf(type, instruction)), sourceImmutable: true, sourceVar: null, start, length, type, instruction, state, ref place);
-        return PartOf(SpanOf(raw, state, instruction), start, length, type, instruction, state, ref place);
+        return PartOf(ExactSpanOf(raw, type, state, instruction), start, length, type, instruction, state, ref place);
     }
 
     private bool PartOfContent(ModelValue content, bool sourceImmutable, int? sourceVar, ModelValue start, ModelValue? length, CilType type, CilInstruction instruction, CodeState state, ref StepPlace? place)
@@ -314,6 +333,7 @@ internal sealed partial class MethodTranslator
             }
             case ("ToArray", 0):
                 Make(Read(state, Self(), instruction), returns, instruction, state);
+                NoteExactType(state);
                 return true;
             case ("ToString", 0) when selfElem.Is(PrimitiveTypeCode.Char):
                 Push(state, _values.TextOf(Read(state, Self(), instruction)));
@@ -321,7 +341,7 @@ internal sealed partial class MethodTranslator
             case ("Clear", 0) when isSpan:
             {
                 ModelValue span = Self(), content = Read(state, span, instruction);
-                Write(state, span, _values.Fill(content, _values.Zero(content.Type.Element!)), instruction);
+                Write(state, span, _values.Fill(content, Cleared(content.Type.Element!, instruction)), instruction);
                 return true;
             }
             case ("Fill", 1) when isSpan:
