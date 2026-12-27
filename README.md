@@ -146,7 +146,7 @@ These eight were reported on 27 December 2026, and their maintainers have not an
 agent saw in the models that Diesis writes, are repaired already: Neo merged [both](https://github.com/neo-project/neo/pull/5018)
 [repairs](https://github.com/neo-project/neo/pull/5017) within six hours.
 
-**[All 21 reports, and what became of them](docs/bugs-found.md)**, also those that came out of the same search without Diesis.
+**[All 21 reports, and what became of them](proving/docs/bugs-found.md)**, also those that came out of the same search without Diesis.
 
 **Diesis uses this on itself.** Four of the kernel's own calculations, such as the keys under which it
 remembers answers, are [proved for every input](proving/kernel/README.md). Every test run compares these
@@ -255,7 +255,7 @@ have no wrong verdict either and use fewer instructions; by time on the clock, f
 | **Build on it** | [.NET library](docs/library.md) · [Build from source](docs/building.md) · [Contributing](CONTRIBUTING.md) · [Changes in each release](docs/changes.md) |
 | **Trust it** | [What it checks, and known gaps](docs/what-it-checks.md) · [The second kernel](docs/second.md) · [A proof about reuse](proofs/reuse/README.md) · [How the adversarial tests are written](docs/calibration.md) · [Defects found while scaling](docs/findings.md) |
 | **How it works** | [Design](docs/design.md) · [The type theory and the export format](docs/kernel-spec.md) · [Performance](docs/performance.md) · [Tracing the kernel](docs/kernel-tracing.md) |
-| **Results** | [Bugs found in other libraries](docs/bugs-found.md) · [Lean Kernel Arena](docs/arena.md) · [Libraries on Lean 4.36.0](docs/results.md) · [How it got faster](docs/history/README.md) |
+| **Results** | [Bugs found in other libraries](proving/docs/bugs-found.md) · [Lean Kernel Arena](docs/arena.md) · [Libraries on Lean 4.36.0](docs/results.md) · [How it got faster](docs/history/README.md) |
 | **Around it** | [Other checkers and projects](docs/related-projects.md) · [A certificate for one .NET method](docs/dotnet-gate.md), with [an example](examples/dotnet-gate) |
 
 ## AI is welcome here

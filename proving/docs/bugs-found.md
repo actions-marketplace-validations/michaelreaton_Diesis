@@ -21,7 +21,7 @@ saw what they do wrong. For the first one Diesis then found an example by itself
 ## Found by Diesis itself
 
 We wrote down what a method should do, going by its name and parameters and before reading its code, and asked
-[`diesis --propose`](../proving/docs/first-proof.md). It answered NO with an input for which the method is wrong. .NET then gave
+[`diesis --propose`](first-proof.md). It answered NO with an input for which the method is wrong. .NET then gave
 the same wrong answer.
 
 | Library | What happens | Reported | State |
