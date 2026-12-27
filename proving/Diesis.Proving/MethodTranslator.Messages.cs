@@ -467,16 +467,16 @@ internal sealed partial class MethodTranslator
         if (arg is null || arg == _null) return true;
         if (IsCharacters(arg)) return !CatchesEndOfMemory(instruction) || (arg.Name is not null && arg.Name.Length <= MostFormatAlignment);
         if (_boxed.TryGetValue(arg, out (ModelValue Value, KnownType Type) boxed))
-            return IsHarmlessFormatType(boxed.Type, isInvariant, instruction);
+            return IsHarmlessFormatType(boxed.Type, isInvariant, allowString: !CatchesEndOfMemory(instruction));
         if (_boxedNullables.TryGetValue(arg, out KnownType? nullable))
-            return IsHarmlessFormatType(nullable, isInvariant, instruction);
+            return IsHarmlessFormatType(nullable, isInvariant, allowString: !CatchesEndOfMemory(instruction));
         return false;
     }
 
-    private bool IsHarmlessFormatType(KnownType type, bool isInvariant, CilInstruction instruction)
+    private static bool IsHarmlessFormatType(KnownType type, bool isInvariant, bool allowString)
     {
         if (type.IsEnum) return true;
-        if (type.IsNullable) return type.Arguments is [var inner] && IsHarmlessFormatType(inner, isInvariant, instruction);
+        if (type.IsNullable) return type.Arguments is [var inner] && IsHarmlessFormatType(inner, isInvariant, allowString);
         if (type.Element is not null || type.Assembly?.Name != "System.Private.CoreLib") return false;
         return type.Assembly.NameOf(type.Handle) switch
         {
@@ -486,7 +486,7 @@ internal sealed partial class MethodTranslator
                 or "System.IntPtr" or "System.UIntPtr" or "System.Int128" or "System.UInt128"
                 or "System.Half" or "System.Single" or "System.Double" or "System.Decimal"
                 or "System.TimeSpan" => true,
-            "System.String" => !CatchesEndOfMemory(instruction),
+            "System.String" => allowString,
             "System.DateTime" or "System.DateOnly" or "System.TimeOnly" or "System.DateTimeOffset" => isInvariant,
             _ => false,
         };
@@ -634,7 +634,7 @@ internal sealed partial class MethodTranslator
             else if (valueType.Is(PrimitiveTypeCode.Object))
                 ok = IsHarmlessFormatArg(formatted, isInvariant, instruction);
             else
-                ok = KnownType.TryFrom(_assembly, valueType) is { } known && IsHarmlessFormatType(known, isInvariant, instruction);
+                ok = KnownType.TryFrom(_assembly, valueType) is { } known && IsHarmlessFormatType(known, isInvariant, allowString: !CatchesEndOfMemory(instruction));
 
             if (!ok)
                 throw Refuse($"the method {callee.Display} with an argument whose text may fail or change state", instruction);

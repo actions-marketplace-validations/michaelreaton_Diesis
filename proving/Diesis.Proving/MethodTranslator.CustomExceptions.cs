@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using System.Reflection.Metadata;
+using System.Reflection.Metadata.Ecma335;
 
 namespace Diesis.Proving;
 
@@ -109,7 +110,9 @@ internal sealed partial class MethodTranslator
     private static bool HasSerializationParameter(CilMethod method)
         => method.Signature.ParameterTypes.Any(static p => p.Text == "System.Runtime.Serialization.SerializationInfo");
 
-    private enum CtorSlot { Other, This, LocalAddress }
+    private enum CtorSlotKind { Other, This, LocalAddress, Null, Literal, InvariantCulture, Boxed }
+
+    private readonly record struct CtorSlot(CtorSlotKind Kind, string? Text = null, KnownType? Boxed = null);
 
     /// <summary>
     /// Verifies that a custom exception constructor and every base/chained constructor it invokes are acyclic, non-throwing, free of static-constructor side effects, and mutate only
@@ -150,14 +153,20 @@ internal sealed partial class MethodTranslator
         }
         if (code.Count == 0) return false;
 
+        int localCount = body.LocalSignature.IsNil ? 0 : ctor.Assembly.Metadata.GetStandaloneSignature(body.LocalSignature).DecodeLocalSignature(ctor.Assembly.Types, CilContext.None).Length;
+
         // Forward dataflow over strictly acyclic IL.
         HashSet<int> validOffsets = [.. code.Select(static i => i.Offset)];
-        var atOffset = new Dictionary<int, CtorSlot[]> { [code[0].Offset] = [] };
+        var atOffset = new Dictionary<int, (CtorSlot[] Stack, CtorSlot[] Locals)>
+        {
+            [code[0].Offset] = ([], new CtorSlot[localCount]),
+        };
         for (int idx = 0; idx < code.Count; idx++)
         {
             CilInstruction ins = code[idx];
-            if (!atOffset.TryGetValue(ins.Offset, out CtorSlot[]? start)) continue;
-            var stack = new List<CtorSlot>(start);
+            if (!atOffset.TryGetValue(ins.Offset, out (CtorSlot[] Stack, CtorSlot[] Locals) start)) continue;
+            var stack = new List<CtorSlot>(start.Stack);
+            var locals = (CtorSlot[])start.Locals.Clone();
             bool fallsThrough = true;
             switch (ins.Operation)
             {
@@ -175,73 +184,101 @@ internal sealed partial class MethodTranslator
                     fallsThrough = false;
                     break;
                 case ILOpCode.Ldarg_0:
-                    stack.Add(CtorSlot.This);
+                    stack.Add(new CtorSlot(CtorSlotKind.This));
                     break;
                 case >= ILOpCode.Ldarg_1 and <= ILOpCode.Ldarg_3:
-                    stack.Add(CtorSlot.Other);
+                    stack.Add(default);
                     break;
                 case ILOpCode.Ldarg or ILOpCode.Ldarg_s:
-                    stack.Add((int)ins.Operand == 0 ? CtorSlot.This : CtorSlot.Other);
+                    stack.Add((int)ins.Operand == 0 ? new CtorSlot(CtorSlotKind.This) : default);
                     break;
                 case >= ILOpCode.Ldloc_0 and <= ILOpCode.Ldloc_3 or ILOpCode.Ldloc or ILOpCode.Ldloc_s:
-                    stack.Add(CtorSlot.Other);
+                {
+                    int n = ins.Operation is >= ILOpCode.Ldloc_0 and <= ILOpCode.Ldloc_3 ? ins.Operation - ILOpCode.Ldloc_0 : (int)ins.Operand;
+                    if (n < 0 || n >= locals.Length) return false;
+                    stack.Add(locals[n]);
                     break;
+                }
                 case >= ILOpCode.Stloc_0 and <= ILOpCode.Stloc_3 or ILOpCode.Stloc or ILOpCode.Stloc_s:
-                    if (!PopSlots(stack, 1)) return false;
+                {
+                    int n = ins.Operation is >= ILOpCode.Stloc_0 and <= ILOpCode.Stloc_3 ? ins.Operation - ILOpCode.Stloc_0 : (int)ins.Operand;
+                    if (stack.Count < 1 || n < 0 || n >= locals.Length) return false;
+                    locals[n] = stack[^1];
+                    stack.RemoveAt(stack.Count - 1);
                     break;
+                }
                 case ILOpCode.Ldloca or ILOpCode.Ldloca_s:
-                    stack.Add(CtorSlot.LocalAddress);
+                    stack.Add(new CtorSlot(CtorSlotKind.LocalAddress));
                     break;
-                case (>= ILOpCode.Ldc_i4_m1 and <= ILOpCode.Ldc_r8) or ILOpCode.Ldnull or ILOpCode.Ldstr:
-                    stack.Add(CtorSlot.Other);
+                case >= ILOpCode.Ldc_i4_m1 and <= ILOpCode.Ldc_r8:
+                    stack.Add(default);
+                    break;
+                case ILOpCode.Ldnull:
+                    stack.Add(new CtorSlot(CtorSlotKind.Null));
+                    break;
+                case ILOpCode.Ldstr:
+                    stack.Add(new CtorSlot(CtorSlotKind.Literal, ctor.Assembly.Metadata.GetUserString(MetadataTokens.UserStringHandle((int)ins.Operand & 0xffffff))));
                     break;
                 case ILOpCode.Ldsfld:
                     if (!IsSafeExceptionStaticField(ctor.Assembly, CilStack.TokenOf(ins))) return false;
-                    stack.Add(CtorSlot.Other);
+                    stack.Add(default);
                     break;
-                case ILOpCode.Box or ILOpCode.Neg or ILOpCode.Not
+                case ILOpCode.Box:
+                {
+                    if (!PopSlots(stack, 1)) return false;
+                    KnownType? boxedType = null;
+                    try
+                    {
+                        CilType cilType = CodeTypes.AsInSignature(CilMethod.TypeAt(ctor.Assembly, CilStack.TokenOf(ins), CilContext.None));
+                        boxedType = KnownType.TryFrom(ctor.Assembly, cilType);
+                    }
+                    catch (NotModeledException) { }
+                    stack.Add(boxedType is not null ? new CtorSlot(CtorSlotKind.Boxed, Boxed: boxedType) : default);
+                    break;
+                }
+                case ILOpCode.Neg or ILOpCode.Not
                     or ILOpCode.Conv_i1 or ILOpCode.Conv_u1 or ILOpCode.Conv_i2 or ILOpCode.Conv_u2
                     or ILOpCode.Conv_i4 or ILOpCode.Conv_u4 or ILOpCode.Conv_i8 or ILOpCode.Conv_u8
                     or ILOpCode.Conv_r4 or ILOpCode.Conv_r8 or ILOpCode.Conv_r_un:
                     if (!PopSlots(stack, 1)) return false;
-                    stack.Add(CtorSlot.Other);
+                    stack.Add(default);
                     break;
                 case ILOpCode.Ceq or ILOpCode.Cgt or ILOpCode.Cgt_un or ILOpCode.Clt or ILOpCode.Clt_un
                     or ILOpCode.Add or ILOpCode.Sub or ILOpCode.Mul or ILOpCode.And or ILOpCode.Or or ILOpCode.Xor
                     or ILOpCode.Shl or ILOpCode.Shr or ILOpCode.Shr_un:
                     if (!PopSlots(stack, 2)) return false;
-                    stack.Add(CtorSlot.Other);
+                    stack.Add(default);
                     break;
                 case ILOpCode.Ldfld:
-                    if (stack.Count < 1 || stack[^1] != CtorSlot.This) return false;
-                    stack[^1] = CtorSlot.Other;
+                    if (stack.Count < 1 || stack[^1].Kind != CtorSlotKind.This) return false;
+                    stack[^1] = default;
                     break;
                 case ILOpCode.Stfld:
-                    if (stack.Count < 2 || stack[^2] != CtorSlot.This) return false;
+                    if (stack.Count < 2 || stack[^2].Kind != CtorSlotKind.This) return false;
                     stack.RemoveRange(stack.Count - 2, 2);
                     break;
                 case ILOpCode.Initobj:
-                    if (stack.Count < 1 || stack[^1] != CtorSlot.LocalAddress) return false;
+                    if (stack.Count < 1 || stack[^1].Kind != CtorSlotKind.LocalAddress) return false;
                     stack.RemoveAt(stack.Count - 1);
                     break;
                 case ILOpCode.Br or ILOpCode.Br_s:
-                    if (!PushTarget((int)ins.Operand, ins.Offset, stack)) return false;
+                    if (!PushTarget((int)ins.Operand, ins.Offset, stack, locals)) return false;
                     fallsThrough = false;
                     break;
                 case ILOpCode.Brtrue or ILOpCode.Brtrue_s or ILOpCode.Brfalse or ILOpCode.Brfalse_s:
-                    if (!PopSlots(stack, 1) || !PushTarget((int)ins.Operand, ins.Offset, stack)) return false;
+                    if (!PopSlots(stack, 1) || !PushTarget((int)ins.Operand, ins.Offset, stack, locals)) return false;
                     break;
                 case ILOpCode.Beq or ILOpCode.Beq_s or ILOpCode.Bne_un or ILOpCode.Bne_un_s
                     or ILOpCode.Blt or ILOpCode.Blt_s or ILOpCode.Blt_un or ILOpCode.Blt_un_s
                     or ILOpCode.Bgt or ILOpCode.Bgt_s or ILOpCode.Bgt_un or ILOpCode.Bgt_un_s
                     or ILOpCode.Bge or ILOpCode.Bge_s or ILOpCode.Bge_un or ILOpCode.Bge_un_s
                     or ILOpCode.Ble or ILOpCode.Ble_s or ILOpCode.Ble_un or ILOpCode.Ble_un_s:
-                    if (!PopSlots(stack, 2) || !PushTarget((int)ins.Operand, ins.Offset, stack)) return false;
+                    if (!PopSlots(stack, 2) || !PushTarget((int)ins.Operand, ins.Offset, stack, locals)) return false;
                     break;
                 case ILOpCode.Switch:
                     if (!PopSlots(stack, 1)) return false;
                     foreach (int target in ins.Targets)
-                        if (!PushTarget(target, ins.Offset, stack)) return false;
+                        if (!PushTarget(target, ins.Offset, stack, locals)) return false;
                     break;
                 case ILOpCode.Newobj:
                 {
@@ -251,7 +288,7 @@ internal sealed partial class MethodTranslator
                     if (called.Assembly.Name != "System.Private.CoreLib" || !called.TypeName.StartsWith("System.Nullable<", StringComparison.Ordinal))
                         return false;
                     if (!PopSlots(stack, called.Signature.ParameterTypes.Length)) return false;
-                    stack.Add(CtorSlot.Other);
+                    stack.Add(default);
                     break;
                 }
                 case ILOpCode.Call or ILOpCode.Callvirt:
@@ -260,18 +297,20 @@ internal sealed partial class MethodTranslator
                     try { called = CilMethod.Resolve(ctor.Assembly, CilStack.TokenOf(ins), CilContext.None); }
                     catch (NotModeledException) { return false; }
                     int argCount = called.Signature.ParameterTypes.Length;
-                    CtorSlot receiver = CtorSlot.Other;
-                    if (!PopSlots(stack, argCount)) return false;
+                    if (stack.Count < argCount) return false;
+                    CtorSlot[] callArgs = argCount == 0 ? [] : [.. stack.GetRange(stack.Count - argCount, argCount)];
+                    stack.RemoveRange(stack.Count - argCount, argCount);
+                    CtorSlot receiver = default;
                     if (!called.IsStatic)
                     {
                         if (stack.Count < 1) return false;
                         receiver = stack[^1];
                         stack.RemoveAt(stack.Count - 1);
                     }
-                    if (!IsSafeExceptionCtorCall(ctor, called, receiver, ins.Operation == ILOpCode.Callvirt, visited, depth))
+                    if (!TrySafeExceptionCtorCall(ctor, called, receiver, callArgs, ins.Operation == ILOpCode.Callvirt, visited, depth, out CtorSlot returned))
                         return false;
                     if (!called.IsConstructor && !called.Signature.ReturnType.Is(PrimitiveTypeCode.Void))
-                        stack.Add(CtorSlot.Other);
+                        stack.Add(returned);
                     break;
                 }
                 default:
@@ -280,24 +319,26 @@ internal sealed partial class MethodTranslator
             if (fallsThrough)
             {
                 if (idx + 1 >= code.Count) return false;
-                if (!MergeState(code[idx + 1].Offset, stack)) return false;
+                if (!MergeState(code[idx + 1].Offset, stack, locals)) return false;
             }
         }
         return true;
 
-        bool PushTarget(int target, int fromOffset, List<CtorSlot> stack)
-            => target > fromOffset && validOffsets.Contains(target) && MergeState(target, stack);
+        bool PushTarget(int target, int fromOffset, List<CtorSlot> stack, CtorSlot[] locals)
+            => target > fromOffset && validOffsets.Contains(target) && MergeState(target, stack, locals);
 
-        bool MergeState(int target, List<CtorSlot> stack)
+        bool MergeState(int target, List<CtorSlot> stack, CtorSlot[] locals)
         {
-            if (!atOffset.TryGetValue(target, out CtorSlot[]? existing))
+            if (!atOffset.TryGetValue(target, out (CtorSlot[] Stack, CtorSlot[] Locals) existing))
             {
-                atOffset.Add(target, [.. stack]);
+                atOffset.Add(target, ([.. stack], [.. locals]));
                 return true;
             }
-            if (existing.Length != stack.Count) return false;
-            for (int i = 0; i < existing.Length; i++)
-                if (existing[i] != stack[i]) existing[i] = CtorSlot.Other;
+            if (existing.Stack.Length != stack.Count) return false;
+            for (int i = 0; i < existing.Stack.Length; i++)
+                if (existing.Stack[i] != stack[i]) existing.Stack[i] = default;
+            for (int i = 0; i < existing.Locals.Length; i++)
+                if (existing.Locals[i] != locals[i]) existing.Locals[i] = default;
             return true;
         }
 
@@ -327,25 +368,37 @@ internal sealed partial class MethodTranslator
         }
     }
 
-    private bool IsSafeExceptionCtorCall(CilMethod caller, CilMethod called, CtorSlot receiver, bool isVirtual, HashSet<CilMethod> visited, int depth)
+    private bool TrySafeExceptionCtorCall(
+        CilMethod caller, CilMethod called, CtorSlot receiver, CtorSlot[] callArgs, bool isVirtual,
+        HashSet<CilMethod> visited, int depth, out CtorSlot returned)
     {
+        returned = default;
         if (called.IsConstructor)
         {
-            if (receiver == CtorSlot.This && IsExceptionType(called.Assembly, called.DeclaringType) && !HasSerializationParameter(called))
+            if (receiver.Kind == CtorSlotKind.This && IsExceptionType(called.Assembly, called.DeclaringType) && !HasSerializationParameter(called))
                 return IsPureExceptionConstructor(called, visited, depth + 1);
-            if (receiver == CtorSlot.LocalAddress && called.Assembly.Name == "System.Private.CoreLib" && called.TypeName.StartsWith("System.Nullable<", StringComparison.Ordinal))
+            if (receiver.Kind == CtorSlotKind.LocalAddress && called.Assembly.Name == "System.Private.CoreLib" && called.TypeName.StartsWith("System.Nullable<", StringComparison.Ordinal))
                 return true;
             return false;
         }
         if (called is { TypeName: "System.SR", IsStatic: true, Assembly.IsPartOfDotnet: true } && called.Signature.ReturnType.Is(PrimitiveTypeCode.String))
             return true;
-        if (called.Assembly.Name == "System.Private.CoreLib" && called.TypeName == "System.Exception" && !called.IsStatic && receiver == CtorSlot.This
+        if (called.Assembly.Name == "System.Private.CoreLib" && called.TypeName == "System.Exception" && !called.IsStatic && receiver.Kind == CtorSlotKind.This
             && called.Name is "set_HResult" or "set_Source" or "set_HelpLink")
             return true;
-        if (called.Assembly.Name == "System.Private.CoreLib" && called.TypeName == "System.String" && called.IsStatic
-            && (called.Name == "IsNullOrEmpty" || (called.Name == "Concat" && called.Signature.ParameterTypes.All(IsString))))
+        if (called is { Assembly.Name: "System.Private.CoreLib", TypeName: "System.Globalization.CultureInfo", Name: "get_InvariantCulture", IsStatic: true, Signature.ParameterTypes.Length: 0 })
+        {
+            returned = new CtorSlot(CtorSlotKind.InvariantCulture);
             return true;
-        if (!called.IsStatic && receiver == CtorSlot.This && (!isVirtual || !called.IsOverridable)
+        }
+        if (called.Assembly.Name == "System.Private.CoreLib" && called.TypeName == "System.String" && called.IsStatic)
+        {
+            if (called.Name == "IsNullOrEmpty" || (called.Name == "Concat" && called.Signature.ParameterTypes.All(IsString)))
+                return true;
+            if (called.Name == "Format")
+                return IsSafeExceptionCtorFormat(called, callArgs);
+        }
+        if (!called.IsStatic && receiver.Kind == CtorSlotKind.This && (!isVirtual || !called.IsOverridable)
             && called.Assembly == caller.Assembly && called.DeclaringType == caller.DeclaringType && called.Address != 0
             && called.Signature.ReturnType.Is(PrimitiveTypeCode.Void) && called.Signature.ParameterTypes.Length == 1)
         {
@@ -360,6 +413,38 @@ internal sealed partial class MethodTranslator
             }
         }
         return false;
+    }
+
+    private static bool IsSafeExceptionCtorFormat(CilMethod called, CtorSlot[] args)
+    {
+        CilType[] types = [.. called.Signature.ParameterTypes];
+        if (types.Length < 2 || args.Length != types.Length) return false;
+        bool hasProvider = types[0].Kind == CilTypeKind.Named && types[0].Text == "System.IFormatProvider" && IsCoreNamed(types[0]);
+        int formatIndex = hasProvider ? 1 : 0;
+        if (formatIndex >= types.Length || !IsString(types[formatIndex])) return false;
+
+        bool isInvariant = false;
+        if (hasProvider)
+        {
+            if (args[0].Kind == CtorSlotKind.Null) isInvariant = false;
+            else if (args[0].Kind == CtorSlotKind.InvariantCulture) isInvariant = true;
+            else return false;
+        }
+
+        if (args[formatIndex] is not { Kind: CtorSlotKind.Literal, Text: { } format }) return false;
+        int restCount = types.Length - formatIndex - 1;
+        if (restCount is < 1 or > 3 || !types.Skip(formatIndex + 1).All(static t => t.Is(PrimitiveTypeCode.Object))) return false;
+        if (!IsSafeCompositeFormat(format, restCount)) return false;
+
+        for (int i = formatIndex + 1; i < args.Length; i++)
+        {
+            CtorSlot arg = args[i];
+            bool ok = arg.Kind == CtorSlotKind.Null
+                || (arg.Kind == CtorSlotKind.Literal && arg.Text is { Length: <= MostFormatAlignment })
+                || (arg is { Kind: CtorSlotKind.Boxed, Boxed: { } known } && IsHarmlessFormatType(known, isInvariant, allowString: false));
+            if (!ok) return false;
+        }
+        return true;
     }
 
     private static bool HasStaticConstructor(CodeAssembly assembly, TypeDefinition type)
