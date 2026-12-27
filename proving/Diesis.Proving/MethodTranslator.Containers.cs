@@ -32,7 +32,7 @@ internal sealed partial class MethodTranslator
     }
 
     /// <summary>Whether an array or object is at a place, and not a number or a struct in one.</summary>
-    private static bool IsObjectAt(ModelPlace place, CodeState state) => TypeIn(place, state) is { LeadsToReference: true };
+    private static bool IsObjectAt(ModelPlace place, CodeState state) => TypeIn(place, state) is { } there && ContentOf(there).IsReference;
 
     /// <summary>The type of what is at a place now. Null when that is not known.</summary>
     private static ModelType? TypeIn(ModelPlace place, CodeState state)
@@ -52,8 +52,7 @@ internal sealed partial class MethodTranslator
     private void RequireApartInContainers(ModelPlace a, bool isOutA, ModelPlace b, bool isOutB, CodeState state, CilInstruction instruction)
     {
         // Two objects of which none can be of the type of the other one are two.
-        if (TypeIn(a, state) is { LeadsToReference: true } one && TypeIn(b, state) is { LeadsToReference: true } other
-            && !CodeTypes.MayBeOne(one.IsOptional ? one.Element! : one, other.IsOptional ? other.Element! : other)) return;
+        if (TypeIn(a, state) is { } one && TypeIn(b, state) is { } other && ContentOf(one).IsReference && ContentOf(other).IsReference && !CodeTypes.MayBeOne(ContentOf(one), ContentOf(other))) return;
         if ((isOutA && isOutB) || _aside.Contains(a.Variable) || _aside.Contains(b.Variable)) throw Refuse(OnePlace, instruction);
         (ModelPlace inside, ModelPlace outside) = isOutA ? (a, b) : (b, a);
         // What is still in a variable of its own was never given to a container.

@@ -298,7 +298,7 @@ public class NullWaysTests(ITestOutputHelper output)
 
         yield return new Way("as it is", static _ => { });
         yield return new Way("through a variable", il => { LocalBuilder local = il.DeclareLocal(kind); il.Emit(OpCodes.Stloc, local); il.Emit(OpCodes.Ldloc, local); });
-        foreach (string name in (string[])["Same", "OrNull", "Checked", "Instead"]) yield return new Way($"through {name}", il => Call(il, name));
+        foreach (string name in (string[])["Same", "OrNull", "Checked", "Instead", "Found", "FoundAs", "Cast"]) yield return new Way($"through {name}", il => Call(il, name));
         yield return new Way("through When", il => { Behind(il); Call(il, "When"); });
         yield return new Way("through Often", il => { LocalBuilder local = Keep(il); il.Emit(OpCodes.Ldc_I4_3); il.Emit(OpCodes.Ldloc, local); Call(il, "Often"); });
         yield return new Way("through Either", il => { LocalBuilder local = Keep(il); il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Ldloc, local); il.Emit(OpCodes.Ldloc, local); Call(il, "Either"); });
@@ -616,7 +616,7 @@ public class NullWaysTests(ITestOutputHelper output)
             il.MarkLabel(there);
             il.Emit(OpCodes.Call, home.GetMethod("NumberOf", Any)!);
         });
-        foreach (string name in (string[])["IsNull", "IsNullOr", "NumberOf", "NumberOr", "Ask", "Need"]) yield return new Way($"by {name}", il => il.Emit(OpCodes.Call, home.GetMethod(name, Any)!));
+        foreach (string name in (string[])["IsNull", "IsNullOr", "NumberOf", "NumberOr", "Ask", "Need", "IsKind", "NullOrKind", "NumberOfKind", "NumberByCast"]) yield return new Way($"by {name}", il => il.Emit(OpCodes.Call, home.GetMethod(name, Any)!));
         foreach (string name in (string[])["AnyNull", "CountNull", "AllThere"])
             yield return new Way($"by {name}", il =>
             {

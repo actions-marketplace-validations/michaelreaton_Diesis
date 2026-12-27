@@ -96,6 +96,9 @@ internal static class NullWays
         public static One OfTwo((One A, int B) two) => two.A;
         public static One Checked(One x) => x ?? throw new InvalidOperationException();
         public static One Instead(One x) => x ?? new One(5);
+        public static One? Found(object? x) => x is One y ? y : null;
+        public static One? FoundAs(object? x) => x as One;
+        public static One Cast(object? x) => (One)x!;
 
         // ---- questions ----
         public static int IsNull(One x) => x is null ? 1 : 0;
@@ -108,6 +111,10 @@ internal static class NullWays
         public static int CountNull(One[] all) => all.Count(static x => x is null);
         public static int AllThere(One[] all) => all.All(static x => x is not null) ? 1 : 0;
         public static int Ask(One x) => IsNull(Same(x));
+        public static int IsKind(object? x) => x is One ? 1 : 0;
+        public static int NullOrKind(object? x) => x is null ? 1 : x is One ? 2 : 3;
+        public static int NumberOfKind(object? x) => x is One y ? y.Number : -1;
+        public static int NumberByCast(object? x) => ((One)x!).Number;
         public static int Need(One x) { ArgumentNullException.ThrowIfNull(x); return 1; }
 
         // ---- whole methods ----
@@ -321,6 +328,9 @@ internal static class NullWays
         public static Box OfTwo((Box A, int B) two) => two.A;
         public static Box Checked(Box x) => x ?? throw new InvalidOperationException();
         public static Box Instead(Box x) => x ?? new Box();
+        public static Box? Found(object? x) => x is Box y ? y : null;
+        public static Box? FoundAs(object? x) => x as Box;
+        public static Box Cast(object? x) => (Box)x!;
 
         // ---- questions ----
         public static int IsNull(Box x) => x is null ? 1 : 0;
@@ -333,6 +343,10 @@ internal static class NullWays
         public static int CountNull(Box[] all) => all.Count(static x => x is null);
         public static int AllThere(Box[] all) => all.All(static x => x is not null) ? 1 : 0;
         public static int Ask(Box x) => IsNull(Same(x));
+        public static int IsKind(object? x) => x is Box ? 1 : 0;
+        public static int NullOrKind(object? x) => x is null ? 1 : x is Box ? 2 : 3;
+        public static int NumberOfKind(object? x) => x is Box y ? y.Number : -1;
+        public static int NumberByCast(object? x) => ((Box)x!).Number;
         public static int Need(Box x) { ArgumentNullException.ThrowIfNull(x); return 1; }
 
         // ---- whole methods ----
@@ -535,6 +549,9 @@ internal static class NullWays
         public static int[] OfTwo((int[] A, int B) two) => two.A;
         public static int[] Checked(int[] x) => x ?? throw new InvalidOperationException();
         public static int[] Instead(int[] x) => x ?? [5];
+        public static int[]? Found(object? x) => x is int[] y ? y : null;
+        public static int[]? FoundAs(object? x) => x as int[];
+        public static int[] Cast(object? x) => (int[])x!;
 
         // ---- questions ----
         public static int IsNull(int[] x) => x is null ? 1 : 0;
@@ -547,6 +564,10 @@ internal static class NullWays
         public static int CountNull(int[][] all) => all.Count(static x => x is null);
         public static int AllThere(int[][] all) => all.All(static x => x is not null) ? 1 : 0;
         public static int Ask(int[] x) => IsNull(Same(x));
+        public static int IsKind(object? x) => x is int[] ? 1 : 0;
+        public static int NullOrKind(object? x) => x is null ? 1 : x is int[] ? 2 : 3;
+        public static int NumberOfKind(object? x) => x is int[] y ? y.Length : -1;
+        public static int NumberByCast(object? x) => ((int[])x!).Length;
         public static int Need(int[] x) { ArgumentNullException.ThrowIfNull(x); return 1; }
 
         // ---- whole methods ----

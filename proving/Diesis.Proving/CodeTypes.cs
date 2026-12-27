@@ -429,7 +429,7 @@ internal static partial class CodeTypes
         bool Has(ModelType there) => MayBeOnePlace(there, wanted) || (WithoutNull(there) is { CanBeNull: false } inside && MayHavePlaceFor(inside, wanted));
     }
 
-    private static ModelType WithoutNull(ModelType type) => type.IsOptional ? type.Element! : type;
+    private static ModelType WithoutNull(ModelType type) => type.IsOptional ? WithoutNull(type.Element!) : type;
 
     /// <summary>
     /// Whether two references can be to the same thing. An array of <c>int</c> can also be taken as one of <c>uint</c>, and an object as one of the class it is derived from, or as one behind an interface.
