@@ -104,7 +104,7 @@ internal sealed partial class MethodTranslator
     }
 
     /// <summary>Notes what a called method writes into, also when it puts back what was there.</summary>
-    private void NoteWritesOf(MethodModel model, ModelValue?[] given, CodeState state)
+    private void NoteWritesOf(CilMethod callee, MethodModel model, ModelValue?[] given, CodeState state, CilInstruction instruction)
     {
         foreach (WrittenPlace written in model.WrittenPlaces)
         {
@@ -113,8 +113,19 @@ internal sealed partial class MethodTranslator
             // The caller may have a place for what can be null, and the array or object is one step further.
             for (ModelType? at = state.Variable(place.Variable) is { } whole ? _values.At(whole, place.Path.AsSpan()).Type : null; at is { IsOptional: true }; at = at.Element) place = place.Below(0);
             place = place with { Path = place.Path.AddRange(written.Path.Select(static f => new PlaceStep(f, null))) };
+            // What has another value is asked about when it is written here. This is another object with the same content, after which nothing has another value.
+            if (!model.Written.Contains(written.Parameter)) RequireNothingReplaced(callee, place, TypeKnown(model, written), state, instruction);
             NoteChange(place, state);
             NoteWrite(place, isField: false);
         }
+    }
+
+    /// <summary>As what a method knows the array or object that it writes into. That can be a base class of what the caller has. Null when the model does not say it.</summary>
+    private static ModelType? TypeKnown(MethodModel model, WrittenPlace written)
+    {
+        ModelType? type = model.Inputs[written.Parameter]?.Type;
+        while (type is { IsOptional: true }) type = type.Element;
+        foreach (int field in written.Path) type = type is null ? null : type.IsOptional ? type.Element : type.Parts[field].Type;
+        return type;
     }
 }

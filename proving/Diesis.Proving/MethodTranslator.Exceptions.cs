@@ -209,10 +209,7 @@ internal sealed partial class MethodTranslator
         bool isUnused = !_copiedFrom.ContainsKey(handler) && _blocks.Instructions(block).First(static i => i.Operation != ILOpCode.Nop).Operation == ILOpCode.Pop;
         string name = isUnused ? "System.Exception" : exception;
         if (!_caught.TryGetValue(name, out ModelValue? caught))
-        {
             _caught.Add(name, caught = MakeExceptionValue(name, isUnused ? null : knownType));
-            _there.Add(caught);
-        }
         Push(state, caught);
         Jump(place, block, state);
     }

@@ -282,6 +282,8 @@ internal sealed partial class MethodTranslator
         RequireNothingCaught(OfCalculations, instruction);
         RealFunction function = RealFunction.Of(ModelType.BigInteger, name);
         ModelValue given = _values.Variable(function.Result, null);
+        // When the calculation ends, it has a result.
+        HasObject(given);
         StepPlace rest = place.Below();
         place.Step = new CallStep(null, arguments, given, rest) { Function = function };
         place = rest;

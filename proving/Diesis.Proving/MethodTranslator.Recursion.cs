@@ -37,6 +37,7 @@ internal sealed partial class MethodTranslator
         if (HandledAt(instruction.Offset).Any()) throw Refuse("a method that calls itself in a try block", instruction);
         CilType returns = _method.Signature.ReturnType;
         ModelValue result = _values.Variable(TypeOf(returns, instruction), null);
+        NoteOwnCall(given, state, instruction);
         StepPlace rest = place.Below();
         place.Step = new CallStep(_method, [.. given.Select(static g => g!)], result, rest);
         place = rest;

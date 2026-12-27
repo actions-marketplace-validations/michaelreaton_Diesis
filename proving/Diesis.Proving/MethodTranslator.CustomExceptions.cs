@@ -432,6 +432,7 @@ internal sealed partial class MethodTranslator
                 arguments.Add(input, given[i]!);
             }
         }
+        RequireAnswers(model, given, [.. arguments.Values], state, instruction);
         foreach ((ModelValue input, ModelValue argument) in arguments.ToArray())
             arguments[input] = HandedOver(argument, input.Type, instruction);
         if (model.FollowsFields && NullsIn([.. arguments.Values]).Count > 0) throw Refuse("the use of a field that may be null", instruction);

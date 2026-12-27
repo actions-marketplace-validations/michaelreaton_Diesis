@@ -60,12 +60,13 @@ internal sealed partial class MethodTranslator
             {
                 if (type.IsReference || known.Type.CanBeNull) throw Refuse("a reference to a reference", instruction);
                 _readOnly.Add(MadeAt(instruction, state));
-                Make(Known(known), type, instruction, state);
+                Make(OfStatic(), type, instruction, state);
                 return;
             }
             if (!known.Type.CanBeNull)
             {
-                Push(state, IsAnyText(Known(known)) ? Known(known) : Widen(Known(known), type, instruction));
+                ModelValue made = OfStatic();
+                Push(state, IsAnyText(made) ? made : Widen(made, type, instruction));
                 return;
             }
             if (known.Type.HasReferences || initializer is null || (known.Type.Kind != ModelTypeKind.Array && known.Type.Record is not { IsFixed: true })) throw Refuse("a static field for an object that can change", instruction);
@@ -75,8 +76,17 @@ internal sealed partial class MethodTranslator
                 _madeTypes[variable] = type;
                 _givenAway.Add(variable);
             }
-            state.Variable(variable) = known.Type.Kind == ModelTypeKind.Array ? _values.Constant(initializer, known) : Known(known);
+            state.Variable(variable) = known.Type.Kind == ModelTypeKind.Array ? _values.Constant(initializer, known) : OfStatic();
             Push(state, _values.Address(new ModelPlace(variable, [])));
+
+            // The object is there: a field that may be null has no value.
+            ModelValue OfStatic()
+            {
+                HashSet<ModelValue> objects = [];
+                ModelValue value = _values.Explained(() => Known(known), objects);
+                if (objects.Count > 0) NoteMadeAgain(value, objects, Reason.Always, initializer is not null && _models(initializer).ResultWhole is { IsAlways: true } ? Reason.Always : null);
+                return value;
+            }
         }
         catch (NotModeledException problem)
         {

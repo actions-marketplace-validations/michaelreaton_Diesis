@@ -33,6 +33,6 @@ internal sealed partial class ModelValues
     public ModelValue Content(ModelValue value)
     {
         Require(value.Type.IsOptional);
-        return value.Operation == ModelOperation.Some ? value.Arguments[0] : Make(ModelOperation.Content, value.Type.Element!, 0, value, Zero(value.Type.Element!));
+        return value.Operation == ModelOperation.Some ? value.Arguments[0] : Make(ModelOperation.Content, value.Type.Element!, 0, value, Unread(value.Type.Element!));
     }
 }

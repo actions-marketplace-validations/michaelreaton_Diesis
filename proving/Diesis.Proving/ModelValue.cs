@@ -379,10 +379,34 @@ internal sealed partial class ModelValues
             && parts.Select((p, i) => p.Operation == ModelOperation.Part && p.Arguments[0] == from && p.Literal == (ulong)i).All(static same => same))
             return from;
         (ModelRecord, string) key = (type.Record!, string.Join(' ', parts.Select(static p => p.Id)));
-        if (_wholes.TryGetValue(key, out ModelValue? known)) return known;
-        var made = new ModelValue(ModelOperation.Whole, type, [.. parts], 0, null, NextId);
-        _wholes.Add(key, made);
+        if (!_wholes.TryGetValue(key, out ModelValue? made)) _wholes.Add(key, made = new ModelValue(ModelOperation.Whole, type, [.. parts], 0, null, NextId));
+        if (type.CanBeNull) (_explained ?? OfUnknownOrigin).Add(made);
         return made;
+    }
+
+    private HashSet<ModelValue>? _explained;
+
+    /// <summary>
+    /// Objects that were put together of their fields by code that did not say from what. The same fields can be those of an object that was made and of one that may be missing, so nobody knows whether
+    /// one of these is there.
+    /// </summary>
+    public HashSet<ModelValue> OfUnknownOrigin { get; } = [];
+
+    /// <summary>Makes values, and whoever calls this says for each object that was put together why it is there, or that nobody knows.</summary>
+    /// <param name="make">Makes them.</param>
+    /// <param name="objects">Gets the objects that were put together.</param>
+    public T Explained<T>(Func<T> make, HashSet<ModelValue>? objects = null)
+    {
+        HashSet<ModelValue>? before = _explained;
+        _explained = objects ?? [];
+        try
+        {
+            return make();
+        }
+        finally
+        {
+            _explained = before;
+        }
     }
 
     /// <summary>Several values as one. One value is itself.</summary>
@@ -394,7 +418,7 @@ internal sealed partial class ModelValues
     public ModelValue Element(ModelValue array, ModelValue index)
     {
         Require(array.Type.Kind == ModelTypeKind.Array && index.Type == ModelType.Bits32);
-        return Make(ModelOperation.Element, array.Type.Element!, 0, array, index, Zero(array.Type.Element!));
+        return Make(ModelOperation.Element, array.Type.Element!, 0, array, index, Unread(array.Type.Element!));
     }
 
     public ModelValue SetElement(ModelValue array, ModelValue index, ModelValue value)
@@ -608,6 +632,9 @@ internal sealed partial class ModelValues
     public ModelValue Zero(ModelType type)
         => type.Kind == ModelTypeKind.Array ? EmptyArray(type.Element!) : type.IsOptional ? None(type)
             : type.HasParts ? Whole(type, [.. type.Parts.Select(p => Zero(p.Type))]) : type == ModelType.Bool ? False : type == ModelType.Text ? Text(type, "") : type == ModelType.Characters ? Text(type, null) : type == ModelType.BigInteger ? Big(0) : type.Kind == ModelTypeKind.Real ? Real(type, 0) : Literal(type.Width, 0);
+
+    /// <summary>The same where a model needs a value that nobody reads.</summary>
+    private ModelValue Unread(ModelType type) => Explained(() => Zero(type));
 
     public ModelValue Address(ModelPlace place)
     {

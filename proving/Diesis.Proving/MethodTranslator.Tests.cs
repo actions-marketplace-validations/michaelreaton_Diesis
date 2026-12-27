@@ -58,7 +58,8 @@ internal sealed partial class MethodTranslator
             }
             ModelValue input = _values.Variable(TypeOfParameter(parameter), parameter.Name);
             _open!.Add(input, parameter.Type);
-            if (!input.Type.IsOptional) _there.Add(input);
+            HasObject(input);
+            WholeBecause(input, Reason.Always);
             if (parameter.IsPlace) (arguments[i], places[i]) = (_values.Address(new ModelPlace(_parameters.Count + _localTypes.Length + i, [])), input);
             else arguments[i] = input;
         }
@@ -73,6 +74,7 @@ internal sealed partial class MethodTranslator
             if (CollapseChoices(jumps[0].Root, target)) continue;
             FollowJumps(target, jumps);
         }
+        RequireAnswers();
         Dictionary<ModelValue, ModelValue> same = FindUnchanged();
         CilType[] made = [.. Enumerable.Range(FirstMade, _madeAt.Count).Select(n => _madeTypes.GetValueOrDefault(n) ?? _method.Signature.ReturnType)];
         var names = _localNames.ToDictionary(n => n.Key + _parameters.Count, static n => n.Value);

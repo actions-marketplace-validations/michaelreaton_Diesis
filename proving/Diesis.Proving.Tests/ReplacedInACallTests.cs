@@ -24,6 +24,12 @@ internal static class ReplacedInACall
         public void Clear() => One = default;
     }
     internal sealed class Outer(Holder h) { public readonly Holder H = h; }
+    internal sealed class Plain { public int X; }
+    internal class Owner(Plain b, int[] a) { public Plain B = b; public int[] A = a; public int N; public void Copy() { int x = B.X; B = new Plain { X = x }; } }
+    internal sealed class Derived(Plain b, int[] a, Box more) : Owner(b, a) { public Box More = more; }
+    internal class Counter { public int N; public Counter(int n) => N = n; }
+    internal sealed class Twice : Counter { public int M; public Twice(int n, int m) : base(n) => M = m; }
+    internal sealed class Circle(Owner o) { public readonly Owner O = o; }
     internal sealed class Kept(Box b, Fixed one) { public readonly Box B = b; public readonly Fixed One = one; public int N; }
 
     private static void ClearOne(Holder h) => h.One = default;
@@ -49,6 +55,14 @@ internal static class ReplacedInACall
     private static void ClearFirst(List<Box?> all) => all[0] = null;
     private static void AddOne(List<Box> all) => all.Add(new Box(77));
     private static void PutUnder(Dictionary<int, Box> all) => all[1] = new Box(77);
+    // Another object with the same content. Nothing has another value after these.
+    private static void Anew(Owner o) { int x = o.B.X; o.B = new Plain(); o.B.X = x; }
+    private static void CopyBox(Owner o) { int x = o.B.X; o.B = new Plain { X = x }; }
+    private static void CopyArray(Owner o) => o.A = o.A.AsSpan().ToArray();
+    private static void CopyInACall(Owner o) => CopyBox(o);
+    private static void CopyInACircle(Circle c) => CopyBox(c.O);
+    private static void CopyAndCount(Owner o) { CopyBox(o); o.N++; }
+    private static void PutBack(Owner o) { int x = o.B.X; o.B.X = 3; o.B.X = x; }
     private static void Count(Kept k) => k.N++;
     private static void CountIn(Holder h) => h.Count++;
 
@@ -85,6 +99,16 @@ internal static class ReplacedInACall
     public static int ClearedMaybe(List<Box?> all) { Box? old = all[0]; if (old is null) return -1; ClearFirst(all); return old.X; }
     public static int DroppedHere(List<Box> all) { Box old = all[0]; all.RemoveAt(0); return old.X; }
     public static int UnderAKey(Dictionary<int, Box> all) { Box old = all[1]; PutUnder(all); return old.X; }
+    public static int SameBox(Owner o) { Plain old = o.B; CopyBox(o); o.B.X = 999; return old.X; }
+    public static int SameWrittenLater(Owner o) { Plain old = o.B; Anew(o); o.B.X = 999; return old.X; }
+    public static int SameBoxWritten(Owner o) { Plain old = o.B; CopyBox(o); old.X = 777; return o.B.X; }
+    public static int SameArray(Owner o) { int[] old = o.A; CopyArray(o); if (o.A.Length == 0) return -1; o.A[0] = 999; return old[0]; }
+    public static int SameByItself(Owner o) { Plain old = o.B; o.Copy(); o.B.X = 999; return old.X; }
+    public static int SameInACall(Owner o) { Plain old = o.B; CopyInACall(o); o.B.X = 999; return old.X; }
+    public static int SameInACircle(Circle c) { Plain old = c.O.B; CopyInACircle(c); c.O.B.X = 999; return old.X; }
+    public static int SameAndCounted(Owner o) { Plain old = o.B; CopyAndCount(o); o.B.X = 999; return old.X; }
+    public static int SameInARound(Owner o, int n) { int sum = 0; for (int i = 0; i < n; i++) { Plain old = o.B; CopyBox(o); o.B.X = i; sum += old.X; } return sum; }
+    public static int SameOfABase(Derived d) { Plain old = d.B; CopyBox(d); d.B.X = 999; return old.X; }
     private static int Cleared(Holder h) { h.One = default; return 1; }
     private static int Sum(Box b, int n) => b.X + n;
 
@@ -92,6 +116,14 @@ internal static class ReplacedInACall
     public static int KeptObject(Kept k) { Box old = k.B; Count(k); return old.X + k.N; }
     public static int KeptInAStruct(Kept k) { Box? old = k.One.B; if (old is null) return -1; Count(k); return old.X + k.N; }
     public static int AddedBehind(List<Box> all) { Box old = all[0]; AddOne(all); return old.X + all.Count; }
+    // The base class does not know this field, and the other method changes nothing but a number.
+    public static int KeptBesideABase(Derived d) { Box old = d.More; CopyBox(d); return old.X + d.B.X; }
+    public static int KeptAndPutBack(Owner o) { Plain old = o.B; PutBack(o); o.B.X = 9; return old.X; }
+    // A constructor of the base class writes to the same object, and a place that is only written has nothing in it before.
+    public static int KeptInAConstructor(int n, int m) { var t = new Twice(n, m); return t.N * 3 + t.M; }
+    public static int KeptGivenOn(int n) { Give(n, out int x); return x; }
+    private static void Give(int n, out int x) => GiveFurther(n, out x);
+    private static void GiveFurther(int n, out int x) => x = n + 1;
     // Nobody goes on with the old one.
     public static int NotKept(Holder h) { ClearOne(h); return h.One.B is null ? h.Count : -1; }
     public static int NotKeptCount(Holder h) { int x = h.Count; CountIn(h); return x + h.Count; }
@@ -114,6 +146,16 @@ public class ReplacedInACallTests
     [InlineData(nameof(ReplacedInACall.InARound))]
     [InlineData(nameof(ReplacedInACall.Free))]
     [InlineData(nameof(ReplacedInACall.Bare))]
+    [InlineData(nameof(ReplacedInACall.SameBox))]
+    [InlineData(nameof(ReplacedInACall.SameBoxWritten))]
+    [InlineData(nameof(ReplacedInACall.SameWrittenLater))]
+    [InlineData(nameof(ReplacedInACall.SameArray))]
+    [InlineData(nameof(ReplacedInACall.SameByItself))]
+    [InlineData(nameof(ReplacedInACall.SameInACall))]
+    [InlineData(nameof(ReplacedInACall.SameInACircle))]
+    [InlineData(nameof(ReplacedInACall.SameAndCounted))]
+    [InlineData(nameof(ReplacedInACall.SameInARound))]
+    [InlineData(nameof(ReplacedInACall.SameOfABase))]
     public void What_a_call_may_have_replaced_is_not_known_any_more(string method)
     {
         using CodeLibrary library = CodeLibrary.Beside(Here);
@@ -154,6 +196,10 @@ public class ReplacedInACallTests
     [Theory]
     [InlineData(nameof(ReplacedInACall.AddedBehind))]
     [InlineData(nameof(ReplacedInACall.KeptObject))]
+    [InlineData(nameof(ReplacedInACall.KeptBesideABase))]
+    [InlineData(nameof(ReplacedInACall.KeptAndPutBack))]
+    [InlineData(nameof(ReplacedInACall.KeptInAConstructor))]
+    [InlineData(nameof(ReplacedInACall.KeptGivenOn))]
     [InlineData(nameof(ReplacedInACall.KeptInAStruct))]
     [InlineData(nameof(ReplacedInACall.NotKept))]
     [InlineData(nameof(ReplacedInACall.NotKeptCount))]

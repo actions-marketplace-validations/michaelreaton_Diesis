@@ -14,9 +14,6 @@ namespace Diesis.Proving;
 /// </remarks>
 internal sealed partial class MethodTranslator
 {
-    /// <summary>The values that are known to be an object and not null: the parameters, by what a model speaks about, and what is made here.</summary>
-    private readonly HashSet<ModelValue> _there = [];
-
     /// <summary>The variables with a part of an object that does not change. They are there so that a method can be called on it.</summary>
     private readonly HashSet<int> _readOnly = [];
 

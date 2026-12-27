@@ -48,9 +48,7 @@ internal sealed partial class MethodTranslator
         }
         else
         {
-            content = _values.Content(top);
-            _there.Add(content);
-            Push(state, content);
+            Push(state, _values.Content(top));
         }
     }
 
@@ -137,7 +135,11 @@ internal sealed partial class MethodTranslator
     {
         if (ways.FirstOrDefault(static w => w.Type.IsOptional) is not { Type: var type }) return;
         for (int i = 0; i < ways.Length; i++)
-            if (ways[i].Type == type.Element) ways[i] = _values.Some(ways[i]);
+        {
+            if (ways[i].Type != type.Element) continue;
+            RequireThere(ways[i], null, null);
+            ways[i] = _values.Some(ways[i]);
+        }
     }
 
     private bool Lift(ref ModelValue a, ref ModelValue b)
@@ -164,17 +166,4 @@ internal sealed partial class MethodTranslator
 
     /// <summary>Whether null stands on the stack below so many other values.</summary>
     private bool IsNullAt(int above, CodeState state) => state.Stack.Count > above && state.Stack[^(above + 1)] == _null;
-
-    /// <summary>Whether a place is a field that C# says is never null, and nothing here has put null there.</summary>
-    private bool IsNeverNull(ModelPlace place, CodeState state)
-    {
-        if (state.Variable(place.Variable) is not { } value) return false;
-        ModelField? field = null;
-        foreach (PlaceStep step in place.Path)
-        {
-            field = step.Index is null && !value.Type.IsOptional ? value.Type.Parts[step.Field] : null;
-            value = _values.At(value, [step]);
-        }
-        return field is { IsNeverNull: true } && NullsIn(value).Count == 0;
-    }
 }

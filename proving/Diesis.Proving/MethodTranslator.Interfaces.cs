@@ -44,9 +44,7 @@ internal sealed partial class MethodTranslator
         int[] parts = [.. wanted.Fields.Select(w => own.Fields.TakeWhile(f => f.Getter != w.Getter).Count())];
         if (parts.Contains(own.Fields.Count)) return null;
         NotNull(value, instruction);
-        ModelValue known = _values.Whole(type, [.. parts.Select(i => _values.Part(value, i))]);
-        if (_there.Contains(value)) _there.Add(known);
-        return known;
+        return OneOf(type, [.. parts.Select(i => _values.Part(value, i))], value);
     }
 
     /// <summary>Whether a property was read through an interface, here or in a method that is called.</summary>

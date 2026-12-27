@@ -21,6 +21,8 @@ All were found by comparing models with the running .NET or by reading the trans
   for an `i` outside of the array, and the model said that it does. Such a call is refused now when the other operand can throw or change something.
 - **One object with two names inside of a method.** An object that is taken out of a list or a copy of it and handed to a helper that writes to it and puts the old value back, and an object that
   has itself in a field of a base type ([181](https://github.com/michaelreaton/Diesis/issues/181)).
+- **An object that a call replaces by an equal one.** A method that keeps `h.Box`, calls another one that does `h.Box = new Box { X = h.Box.X }`, and then writes to one of the two. The model took them for one
+  object ([193](https://github.com/michaelreaton/Diesis/issues/193)).
 - **Null where the model had an object.** After `Array.Clear(boxes)` the elements are null ([182](https://github.com/michaelreaton/Diesis/issues/182)). So is an object in `x.GetValueOrDefault()` when `x` is null, one in a property with `[AllowNull]` or
   `[MaybeNull]` or with a getter like `field ??= Load()` ([186](https://github.com/michaelreaton/Diesis/issues/186)), and one that a call returns, such as `default(KeyValuePair<int, Item?>).Value` ([187](https://github.com/michaelreaton/Diesis/issues/187)). The model gave a number where .NET throws a `NullReferenceException`.
 - **A write into an array of a derived type.** `Array.Fill` and generic code throw an `ArrayTypeMismatchException` when a `Base` goes into what really is a `Derived[]`. The model wrote it.

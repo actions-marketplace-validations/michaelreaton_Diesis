@@ -136,7 +136,11 @@ internal static class CompiledCodeSupport
         Type[] declared = [.. (compiled.IsStatic ? [] : (Type[])[compiled.DeclaringType!.IsValueType ? compiled.DeclaringType.MakeByRefType() : compiled.DeclaringType]), .. compiled.GetParameters().Select(static p => p.ParameterType)];
         if (sharing is not null)
         {
+            // Nobody can put something into an object before its constructor runs.
+            object? made = parameters is [{ IsThis: true, IsOnlyWritten: true }, ..] && !declared[0].IsByRef ? given[0] : null;
+            if (made is not null) given[0] = null;
             sharing.Share(given, declared);
+            if (made is not null) given[0] = made;
             if (!sharing.HasShared) return ([], null, null);
         }
         for (int i = 0; i < given.Length; i++)
