@@ -12,6 +12,7 @@
 [![AI and agents welcome](https://img.shields.io/badge/%F0%9F%A4%96_AI_%26_agents-welcome-1a7f37)](#ai-is-welcome-here)
 
 **[Prove a C# method](#prove-a-c-method)** ·
+**[Bugs it found](#bugs-found-with-diesis)** ·
 **[Check a Lean project](#check-a-lean-project)** ·
 **[Speed](#speed)** ·
 **[What it does not tell you](#what-it-does-not-tell-you)** ·
@@ -38,8 +39,8 @@ Diesis is two things in one tool: **a prover for C# methods**, and the **indepen
 [Lean 4](https://lean-lang.org/)** that it stands on, which checks all of Mathlib in 16 seconds.
 
 > [!IMPORTANT]
-> Please update from any version before 1.7.4. They accept some invalid files made by hand, those before 1.7.1 even
-> [proofs of `False`](docs/changes.md#changes-in-171).
+> Please update to 2.1.0 if you prove C# methods with 2.0.0. Some of its models [did not say what .NET does](docs/changes.md#changes-in-210).
+> Versions before 1.7.4 accept some invalid files made by hand, those before 1.7.1 even [proofs of `False`](docs/changes.md#changes-in-171).
 
 <a id="is-your-c-method-right-for-every-input"></a>
 
@@ -81,10 +82,29 @@ tests needs no Lean.
 
 ### ➜ [Your first proof](proving/docs/first-proof.md), step by step
 
-**It works for** calculations: whole numbers, arrays, lists, loops, and objects of your own. **It does not
-work for** most methods of a large program: nothing with texts, files, dates that are made or threads, and of
-`double` only which calculations are made, not how near the result is. Diesis then says so by name, and the
-test stays a test.
+<a id="what-it-can-read"></a>
+
+### What it can read
+
+Before Diesis can prove anything about a method, it needs a *model* of it: what the compiled code does, written in Lean.
+In 99 public .NET libraries, version 2.1.0 has one for **39,682 of 202,185 methods, about one in five**. Version 2.0.0 had 30,648.
+
+| | What has a model |
+|---|---|
+| **Numbers** | Integers of every size, `BigInteger`, `decimal` digit by digit, enums and flags, counts of bits. Of `double`, which calculations are made, not how near the result is |
+| **Texts and memory** | `string` and its characters, `Span<T>`, `Memory<T>`, `stackalloc`, `BinaryPrimitives` |
+| **Collections** | Arrays, `List<T>`, LINQ over both, a dictionary that is written to by key |
+| **Your own types** | Classes, structs, records, generic types, interfaces in generic code, and null where C# writes a `?` |
+| **The way through** | Loops, recursion, `try` with `catch` and `finally`, your own exceptions |
+
+[The guide](proving/docs/compiled-code.md) says what is covered of each, and what is not.
+
+**It does not work for** most methods of a large program: nothing with files, a network, a database, the clock or threads,
+and no text that depends on the culture. Diesis then says by name what it cannot read, and the test stays a test.
+
+**Why believe a model?** The step from compiled C# to Lean is tested, not proved. So we run each kind of method in .NET and in
+its model and compare the answers, and we let AI models of other makers write methods that try to break it. That is how most of
+the wrong models of 2.0.0 were found. A method whose model is not known to be right gets none.
 
 <details>
 <summary><b>What such a proof says, and what not</b></summary>
@@ -103,6 +123,46 @@ test stays a test.
 - A short test runs faster than any proof.
 
 </details>
+
+<a id="bugs-found-with-diesis"></a>
+
+### Bugs found with Diesis
+
+We wrote down what methods of public .NET libraries should do, going by their names, and asked `diesis --propose`. For these
+eight libraries it answered NO by itself, with an input for which the method is wrong, and .NET then gave the same wrong answer:
+
+| Library | What happens |
+|---|---|
+| DNTPersianUtils.Core | [The next Tuesday, or any other day, is always a Saturday](https://github.com/VahidN/DNTPersianUtils.Core/issues/120) |
+| moment.net | [Adding five business days to a Saturday or Sunday gives a day on a weekend](https://github.com/bolorundurowb/moment.net/issues/34) |
+| DateTimeExtensions | [Rounding up moves a time that is already round](https://github.com/joaomatossilva/DateTimeExtensions/issues/296) |
+| Exceptionless.DateTimeExtensions | [The same, in another library](https://github.com/exceptionless/Exceptionless.DateTimeExtensions/issues/184) |
+| Horseshoe.NET | [An age is one year too low on the birthday itself](https://github.com/route595/Horseshoe.NET/issues/1) |
+| Orbital7.Extensions | [The closest weekday is never found, and rounding up to a quarter of an hour can go back in time](https://github.com/orbital7/orbital7.extensions/issues/3) |
+| Math.NET Numerics | [A remainder is wrong for large divisors, because a sum overflows](https://github.com/mathnet/mathnet-numerics/issues/1176) |
+| essentialMix | [The least common multiple of 1 and 6 is 1, and four more. Diesis found four of the five](https://github.com/asm2025/essentialMix/issues/9) |
+
+<details>
+<summary><b>Eleven more reports from the same search</b>, found by running the methods in .NET, not by Diesis</summary>
+<br>
+
+| Library | What happens |
+|---|---|
+| NPOI | [`DAYS` is one day short across the end of daylight saving time](https://github.com/nissl-lab/npoi/issues/2076) |
+| ClosedXML | [`MID` returns nothing when it starts at the last character](https://github.com/ClosedXML/ClosedXML/issues/2925) |
+| NodaMoney | [Splitting an amount gives very unequal shares, and the last one can be negative](https://github.com/RemyDuijkeren/NodaMoney/issues/126) |
+| NodaMoney | [A currency that is not registered ends the program with a stack overflow](https://github.com/RemyDuijkeren/NodaMoney/issues/127) |
+| Math.NET Numerics | [The variance of an `int[]` overflows for ordinary values](https://github.com/mathnet/mathnet-numerics/issues/1177) |
+| Qowaiv | [An age is wrong by a year around some birthdays when a leap year is involved](https://github.com/Qowaiv/Qowaiv/issues/832) |
+| EWSoftware.PDI | [Days in January before week 1 are counted as week 1](https://github.com/EWSoftware/PDI/issues/28) |
+| DateTimeExtensions | [Some public holidays of Ireland, Turkey and Britain count as working days](https://github.com/joaomatossilva/DateTimeExtensions/issues/297) |
+| DNTPersianUtils.Core | [The question for the last day of a month is always answered with no](https://github.com/VahidN/DNTPersianUtils.Core/issues/121) |
+| BigDecimal | [Equal values have different hash codes](https://github.com/AdamWhiteHat/BigDecimal/issues/98) |
+| Atc | [The last days of December are in week 53 in years that have 52](https://github.com/atc-net/atc/issues/386) |
+
+</details>
+
+We repeated each of them in the running library before reporting it on 27 December 2026. The maintainers have not confirmed any of them yet.
 
 **Diesis uses this on itself.** Four of the kernel's own calculations, such as the keys under which it
 remembers answers, are [proved for every input](proving/kernel/README.md). Every test run compares these

@@ -14,7 +14,7 @@ Write the claim as a method that returns true when all is well, build, and ask:
     dotnet build My.Tests -c Release
     diesis --propose My.Tests/bin/Release/net11.0/My.Tests.dll My.Tests.PricingTests.IsRight --out My.Tests/Proofs
 
-The answer is NO with an input that breaks the claim, or PROVED, or that no proof was found, or the name of what has no model (texts, files, threads and most of a large program have none). Limit the inputs with `--given "0 <= x"`, and only if the limit is meant. Then:
+The answer is NO with an input that breaks the claim, or PROVED, or that no proof was found, or the name of what has no model (files, threads, texts that depend on the culture, and most methods of a large program have none). Limit the inputs with `--given "0 <= x"`, and only if the limit is meant. Then:
 
     diesis --prove My.Tests/Proofs
 
