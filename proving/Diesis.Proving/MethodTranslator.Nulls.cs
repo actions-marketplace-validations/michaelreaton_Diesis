@@ -46,6 +46,10 @@ internal sealed partial class MethodTranslator
         {
             Push(state, _values.Address(place.Below(0)));
         }
+        else if (_givenBack is { } back)
+        {
+            Push(state, _values.Address(back));
+        }
         else if (_values.Content(top) is { Type.IsReference: true } content)
         {
             Make(content, _givenType ?? throw Refuse("an array or object in a copied struct", instruction), instruction, state);

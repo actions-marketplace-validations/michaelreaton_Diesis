@@ -82,6 +82,8 @@ public class DifferentPlacesTests
     [InlineData("TakenOut.AddedAfterwards", "pantry.Front and pantry.Back")]
     [InlineData("TakenOut.ObjectWritten", "pantry.First and pantry.Second; pantry.First.Items and pantry.Second.Items")]
     [InlineData("TakenOut.WrittenInTheNewObject", "pantry.First and pantry.Second; pantry.First.Items and pantry.Second.Items")]
+    [InlineData("HandedBackOfTwo.Filled", "a and b; a.Coins and b.Coins")]
+    [InlineData("HandedBackOfTwo.IntoTheOther", "jar.Coins and others")]
     public void The_condition_has_the_names_of_the_code(string method, string expected)
     {
         foreach (bool optimized in (bool[])[true, false])
@@ -142,7 +144,7 @@ public class DifferentPlacesTests
     public void With_different_places_the_model_gives_what_the_compiled_method_gives(bool optimized)
     {
         string path = CompiledCodeSupport.Samples(optimized);
-        (CodeModels models, CodeLibrary library) = ModelsOf(path, "Diesis.Samples.TwoPlaces Diesis.Samples.PutBack Diesis.Samples.TakenOut " + OthersWithTwoPlaces);
+        (CodeModels models, CodeLibrary library) = ModelsOf(path, "Diesis.Samples.TwoPlaces Diesis.Samples.PutBack Diesis.Samples.TakenOut Diesis.Samples.HandedBackOfTwo " + OthersWithTwoPlaces);
         using CodeLibrary _ = library;
         var runner = new ModelRunner(models);
         var context = new System.Runtime.Loader.AssemblyLoadContext("samples", isCollectible: true);

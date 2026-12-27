@@ -39,6 +39,9 @@ internal sealed record MethodModel(
     /// <summary>When each field that C# says is never null has something in it, in what it gives back and leaves. Null when that is not known.</summary>
     public ThereWhen? ResultWhole { get; init; }
 
+    /// <summary>What it gives back when that is always the same array or object of the caller, or null.</summary>
+    public WrittenPlace? GivesBack { get; init; }
+
     /// <summary>The arrays and objects that it writes into, also when it puts back what was there.</summary>
     public IReadOnlyList<WrittenPlace> WrittenPlaces { get; init; } = [];
 
@@ -363,6 +366,7 @@ internal sealed partial class MethodTranslator
             ResultThere = resultThere,
             ResultWhole = resultWhole,
             NeedsBigIntegerLimit = needsBigIntegerLimit,
+            GivesBack = GivesBack(),
         };
     }
 
@@ -1533,7 +1537,9 @@ internal sealed partial class MethodTranslator
             // When the method ends, nobody has the variables that it made.
             // What is in a new list may have come from a list of the caller.
             _givesOwn |= made.Variable < FirstMade || _givenAway.Contains(made.Variable) || IsOutOfAContainer(made, state);
-            result = AsBase(Read(state, result, instruction), TypeOf(type, instruction), instruction) ?? throw Refuse("a result of another type than the method says", instruction);
+            ModelValue content = Read(state, result, instruction);
+            NoteGivenBack(made, ContentOf(content.Type) == TypeOf(type, instruction), content.Type.IsOptional);
+            result = AsBase(content, TypeOf(type, instruction), instruction) ?? throw Refuse("a result of another type than the method says", instruction);
         }
         else if (result == _null && !IsString(type))
         {
@@ -1544,6 +1550,7 @@ internal sealed partial class MethodTranslator
         }
         else if (result is not null)
         {
+            _givesOther = true;
             result = Narrow(state, result, type, instruction);
             NoteReturned(result, state, instruction);
         }
@@ -1794,6 +1801,7 @@ internal sealed partial class MethodTranslator
 
     private bool ExecuteCore(CilInstruction instruction, CodeState state, ref StepPlace? place)
     {
+        _givenBack = null;
         ILOpCode operation = instruction.Operation;
         if (_readonlyElement && operation != ILOpCode.Ldelema)
         {
@@ -2555,7 +2563,7 @@ internal sealed partial class MethodTranslator
         if (given.Length > 0 && (GivesOwnField(callee, given[0], instruction, state) || SetsOwnField(callee, given, instruction, state))) return true;
         if (given is [{ } nullable]) RequireAskedWhetherThere(callee, nullable, state, place, instruction);
         MethodModel model = _models(callee);
-        if (model.GivesOwn) throw Refuse("a result that the caller may have already", instruction);
+        if (model.GivesOwn && (model.GivesBack is not { } own || (given[own.Parameter] is { } from && from != _null && from.Place is null))) throw Refuse("a result that the caller may have already", instruction);
         if (HasEffect(model, isNew)) _instructionHasEffect = true;
         foreach (PlacesApart asked in model.Apart) RequireApart(asked, given, state, instruction);
         _restsOnInterfaces |= model.SteadyInterfaces.Count > 0;
@@ -2649,7 +2657,22 @@ internal sealed partial class MethodTranslator
         if (isVoid) return true;
         ModelValue returned = count == 1 ? result : _values.Part(result, 0);
         if (ConstantReturnBool(model, count) is { } always) returned = _values.Bool(always);
-        if (returned.Type.IsOptional)
+        if (model is { GivesOwn: true, GivesBack: { } gives })
+        {
+            if (given[gives.Parameter] == _null)
+            {
+                // What was null has nothing that the method could have given back.
+                if (!returned.Type.IsOptional) throw Refuse("a result that the caller may have already", instruction);
+                Push(state, _null);
+                return true;
+            }
+            // It is what the caller has at that place, so a write through the one is a write through the other.
+            ModelPlace back = InArgument(gives, given[gives.Parameter]!.Place!, state);
+            if (_values.At(state.Variable(back.Variable)!, back.Path.AsSpan()).Type != ContentOf(returned.Type) || !ContentOf(returned.Type).IsReference) throw Refuse("a result that the caller may have already", instruction);
+            if (returned.Type.IsOptional) _givenBack = back;
+            Push(state, returned.Type.IsOptional ? returned : _values.Address(back));
+        }
+        else if (returned.Type.IsOptional)
         {
             _givenType = returns;
             Push(state, returned);

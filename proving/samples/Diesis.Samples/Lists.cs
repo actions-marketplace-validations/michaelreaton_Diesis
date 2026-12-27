@@ -185,6 +185,4 @@ internal static class RefusedLists
     public static Spot[] Room(int count) => new Spot[count];
     public static int Caught(int[] values) { try { return Last(values); } finally { values[0] = 1; } }
     private static int Last(int[] values) => values[^1];
-    public static long PayFirst(Account account) { Shared(account).Pay(3); return account.Balance; }
-    private static Account Shared(Account account) => account;
 }

@@ -73,8 +73,11 @@ public class CompiledCodeTests
     /// <summary>Objects of any type that are tested for one, as in <c>Equals(object)</c>.</summary>
     private const string OfOneType = "Diesis.Samples.Mark Diesis.Samples.Badge Diesis.Samples.Tested";
 
+    /// <summary>Methods that give the caller back what it handed them, or what is in a field of it.</summary>
+    private const string Handed = "Diesis.Samples.Jar Diesis.Samples.HandedBack";
+
     /// <summary>Such methods where the models of both builds are written in two ways.</summary>
-    private const string InTwoWays = "Diesis.Samples.TestedLater";
+    private const string InTwoWays = "Diesis.Samples.HandedBackLater Diesis.Samples.TestedLater";
 
     /// <summary>Equality as people write it, which first asks whether both are one object.</summary>
     private const string Equality = "Diesis.Samples.Coin.op_Equality Diesis.Samples.Coin.op_Inequality Diesis.Samples.Coin.GetHashCode Diesis.Samples.Envelope Diesis.Samples.Coins";
@@ -125,7 +128,9 @@ public class CompiledCodeTests
     [InlineData(ArrayMethods, false, 24, 350)]
     [InlineData(OfOneType, true, 24, 400)]
     [InlineData(OfOneType, false, 24, 400)]
+    [InlineData(Handed, true, 24, 400)]
     [InlineData(InTwoWays, true, 24, 20)]
+    [InlineData(Handed, false, 24, 400)]
     [InlineData(InTwoWays, false, 24, 20)]
     [InlineData(Equality, true, 24, 300)]
     [InlineData(Equality, false, 24, 300)]
@@ -217,7 +222,9 @@ public class CompiledCodeTests
     [InlineData(ArrayMethods, false, 400, 4000)]
     [InlineData(OfOneType, true, 400, 6000)]
     [InlineData(OfOneType, false, 400, 6000)]
+    [InlineData(Handed, true, 400, 6000)]
     [InlineData(InTwoWays, true, 400, 300)]
+    [InlineData(Handed, false, 400, 6000)]
     [InlineData(InTwoWays, false, 400, 300)]
     [InlineData(Equality, true, 400, 4000)]
     [InlineData(Equality, false, 400, 4000)]
@@ -294,7 +301,7 @@ public class CompiledCodeTests
     [Fact]
     public void Lean_reads_the_text_of_each_model_as_the_term_that_is_compared()
     {
-        CodeModels models = ModelsOf(CompiledCodeSupport.Samples(true), $"{Integers} {Corners} {Wide} {Bits} {Loops} Diesis.Samples.Endless {Arrays} {Places} {Lists} {Generics} {Derived} {Written} {Functions} {Attempts} {Records} Diesis.Samples.RecordsOfReals {Recursions} Diesis.Samples.DeepRecursions {ArrayMethods} {Statics} {Reals} {Processors} {Spans} {Texts} {Words} {Placed} {LongSwitch} {Nulls} {Equality} {OfOneType} {InTwoWays}");
+        CodeModels models = ModelsOf(CompiledCodeSupport.Samples(true), $"{Integers} {Corners} {Wide} {Bits} {Loops} Diesis.Samples.Endless {Arrays} {Places} {Lists} {Generics} {Derived} {Written} {Functions} {Attempts} {Records} Diesis.Samples.RecordsOfReals {Recursions} Diesis.Samples.DeepRecursions {ArrayMethods} {Statics} {Reals} {Processors} {Spans} {Texts} {Words} {Placed} {LongSwitch} {Nulls} {Equality} {OfOneType} {InTwoWays} {Handed}");
         AddWithConditions(models, CompiledCodeSupport.Samples(true), BigIntegers);
         if (Environment.GetEnvironmentVariable("DIESIS_SAMPLE_MODELS") is { Length: > 0 } write)
         {
@@ -322,6 +329,7 @@ public class CompiledCodeTests
     [InlineData(Statics)]
     [InlineData(Nulls)]
     [InlineData(OfOneType)]
+    [InlineData(Handed)]
     [InlineData(Equality)]
     [InlineData(Functions)]
     [InlineData(Attempts)]
@@ -575,7 +583,6 @@ public class CompiledCodeTests
     [InlineData("SameSpot", "a comparison of objects")]
     [InlineData("Room", "a new array of objects")]
     [InlineData("Caught", "a call that can fail in a try block")]
-    [InlineData("PayFirst", "a result that the caller may have already")]
     public void What_a_model_cannot_say_about_lists_is_refused_by_name(string method, string construct)
     {
         foreach (bool optimized in new[] { true, false })
@@ -611,6 +618,17 @@ public class CompiledCodeTests
     {
         foreach (bool optimized in new[] { true, false })
             Assert.Equal(construct, Assert.Throws<NotModeledException>(() => ModelsOf(CompiledCodeSupport.Samples(optimized), "Diesis.Samples.RefusedNulls." + method)).Construct);
+    }
+
+    [Theory]
+    [InlineData("OneOfTwo", "a choice between places")]
+    [InlineData("ANewOneOrThis", "a choice between places")]
+    [InlineData("OneInAnArray", "a result that the caller may have already")]
+    [InlineData("AsItsBase", "a result that the caller may have already")]
+    public void A_result_that_may_be_one_of_several_is_refused_by_name(string method, string inPlainCode)
+    {
+        foreach (bool optimized in new[] { true, false })
+            Assert.Equal(optimized ? "a result that the caller may have already" : inPlainCode, Assert.Throws<NotModeledException>(() => ModelsOf(CompiledCodeSupport.Samples(optimized), "Diesis.Samples.RefusedHandedBack." + method)).Construct);
     }
 
     [Theory]

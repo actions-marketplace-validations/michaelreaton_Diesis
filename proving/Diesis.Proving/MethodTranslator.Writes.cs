@@ -8,7 +8,7 @@ using System.Linq;
 
 namespace Diesis.Proving;
 
-/// <summary>An array or object that a method writes into, or what a <c>ref</c> refers to.</summary>
+/// <summary>An array or object that a method writes into or gives back, or what a <c>ref</c> refers to.</summary>
 /// <param name="Parameter">The number of the parameter through which the method has it.</param>
 /// <param name="Path">The numbers of the fields that lead there, from what is there on when the parameter may be null.</param>
 internal readonly record struct WrittenPlace(int Parameter, ImmutableArray<int> Path)
@@ -71,6 +71,54 @@ internal sealed partial class MethodTranslator
         if (!_writes.Contains((place, isField))) _writes.Add((place, isField));
     }
 
+    /// <summary>Where the caller has what a called method writes into or gives back.</summary>
+    private ModelPlace InArgument(WrittenPlace found, ModelPlace argument, CodeState state)
+    {
+        ModelPlace place = ToContent(argument, state);
+        return place with { Path = place.Path.AddRange(found.Path.Select(static f => new PlaceStep(f, null))) };
+    }
+
+    /// <summary>The caller may have a place for what can be null, and the array or object is one step further.</summary>
+    private ModelPlace ToContent(ModelPlace place, CodeState state)
+    {
+        for (ModelType? at = state.Variable(place.Variable) is { } whole ? _values.At(whole, place.Path.AsSpan()).Type : null; at is { IsOptional: true }; at = at.Element) place = place.Below(0);
+        return place;
+    }
+
+    /// <summary>
+    /// Where this method has what the last call gave back, when that can be null. The ways with and without null part right behind the call, so nothing is written in between, and the one with something goes on
+    /// with this place.
+    /// </summary>
+    private ModelPlace? _givenBack;
+
+    /// <summary>The arrays and objects of its caller that the method gives back, over all ways. What can be null is noted as what is there when it is not.</summary>
+    private readonly List<WrittenPlace> _givesBack = [];
+
+    /// <summary>Whether it gives back something else on some way: a new array or object, or one of which the caller cannot tell where it has it.</summary>
+    private bool _givesOther;
+
+    /// <summary>Notes what a way through the method gives back.</summary>
+    /// <param name="place">The array or object.</param>
+    /// <param name="isOfType">Whether it has the type of the result, and not one derived from it.</param>
+    /// <param name="isOptional">Whether null may be there. The place meant is that of what is there otherwise.</param>
+    private void NoteGivenBack(ModelPlace place, bool isOfType, bool isOptional)
+    {
+        int parameter = place.Variable - _parameters.Count - _localTypes.Length;
+        if (!isOfType || parameter < 0 || parameter >= _parameters.Count || place.Path.Any(static s => s.Index is not null))
+        {
+            _givesOther = true;
+            return;
+        }
+        if (isOptional) place = place.Below(0);
+        int start = 0;
+        for (ModelType type = TypeOfPlace(_parameters[parameter]); type.IsOptional; type = type.Element!) start++;
+        ImmutableArray<int> path = [.. place.Path.Skip(start).Select(static s => s.Field)];
+        if (!_givesBack.Any(g => g.Is(parameter, path))) _givesBack.Add(new WrittenPlace(parameter, path));
+    }
+
+    /// <summary>The one array or object of the caller that the method gives back whenever it does not give null. Null when there is no such thing.</summary>
+    private WrittenPlace? GivesBack() => !_givesOther && _givesBack.Count == 1 ? _givesBack[0] : null;
+
     /// <summary>What is written into, of all that was there when the method was called. It is known when all the code is read: a loop can write into what it puts aside further down.</summary>
     private List<WrittenPlace> FindWrittenPlaces()
     {
@@ -109,10 +157,7 @@ internal sealed partial class MethodTranslator
         foreach (WrittenPlace written in model.WrittenPlaces)
         {
             if (given[written.Parameter] is not { } argument || argument == _null) continue;
-            ModelPlace place = argument.Place ?? throw Refuse("a change in an object that does not change");
-            // The caller may have a place for what can be null, and the array or object is one step further.
-            for (ModelType? at = state.Variable(place.Variable) is { } whole ? _values.At(whole, place.Path.AsSpan()).Type : null; at is { IsOptional: true }; at = at.Element) place = place.Below(0);
-            place = place with { Path = place.Path.AddRange(written.Path.Select(static f => new PlaceStep(f, null))) };
+            ModelPlace place = InArgument(written, argument.Place ?? throw Refuse("a change in an object that does not change"), state);
             // What has another value is asked about when it is written here. This is another object with the same content, after which nothing has another value.
             if (!model.Written.Contains(written.Parameter)) RequireNothingReplaced(callee, place, TypeKnown(model, written), state, instruction);
             NoteChange(place, state);
