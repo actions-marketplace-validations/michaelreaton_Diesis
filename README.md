@@ -142,27 +142,8 @@ eight libraries it answered NO by itself, with an input for which the method is 
 | Math.NET Numerics | [A remainder is wrong for large divisors, because a sum overflows](https://github.com/mathnet/mathnet-numerics/issues/1176) |
 | essentialMix | [The least common multiple of 1 and 6 is 1, and four more. Diesis found four of the five](https://github.com/asm2025/essentialMix/issues/9) |
 
-<details>
-<summary><b>Eleven more reports from the same search</b>, found by running the methods in .NET, not by Diesis</summary>
-<br>
-
-| Library | What happens |
-|---|---|
-| NPOI | [`DAYS` is one day short across the end of daylight saving time](https://github.com/nissl-lab/npoi/issues/2076) |
-| ClosedXML | [`MID` returns nothing when it starts at the last character](https://github.com/ClosedXML/ClosedXML/issues/2925) |
-| NodaMoney | [Splitting an amount gives very unequal shares, and the last one can be negative](https://github.com/RemyDuijkeren/NodaMoney/issues/126) |
-| NodaMoney | [A currency that is not registered ends the program with a stack overflow](https://github.com/RemyDuijkeren/NodaMoney/issues/127) |
-| Math.NET Numerics | [The variance of an `int[]` overflows for ordinary values](https://github.com/mathnet/mathnet-numerics/issues/1177) |
-| Qowaiv | [An age is wrong by a year around some birthdays when a leap year is involved](https://github.com/Qowaiv/Qowaiv/issues/832) |
-| EWSoftware.PDI | [Days in January before week 1 are counted as week 1](https://github.com/EWSoftware/PDI/issues/28) |
-| DateTimeExtensions | [Some public holidays of Ireland, Turkey and Britain count as working days](https://github.com/joaomatossilva/DateTimeExtensions/issues/297) |
-| DNTPersianUtils.Core | [The question for the last day of a month is always answered with no](https://github.com/VahidN/DNTPersianUtils.Core/issues/121) |
-| BigDecimal | [Equal values have different hash codes](https://github.com/AdamWhiteHat/BigDecimal/issues/98) |
-| Atc | [The last days of December are in week 53 in years that have 52](https://github.com/atc-net/atc/issues/386) |
-
-</details>
-
-We repeated each of them in the running library before reporting it on 27 December 2026. The maintainers have not confirmed any of them yet.
+**[All 19 reports, and what became of them](docs/bugs-found.md).** The other eleven came out of the same search, by running the methods in
+.NET. We repeated each in the running library before reporting it on 27 December 2026. The maintainers have not confirmed any yet.
 
 **Diesis uses this on itself.** Four of the kernel's own calculations, such as the keys under which it
 remembers answers, are [proved for every input](proving/kernel/README.md). Every test run compares these
@@ -271,7 +252,7 @@ have no wrong verdict either and use fewer instructions; by time on the clock, f
 | **Build on it** | [.NET library](docs/library.md) · [Build from source](docs/building.md) · [Contributing](CONTRIBUTING.md) · [Changes in each release](docs/changes.md) |
 | **Trust it** | [What it checks, and known gaps](docs/what-it-checks.md) · [The second kernel](docs/second.md) · [A proof about reuse](proofs/reuse/README.md) · [How the adversarial tests are written](docs/calibration.md) · [Defects found while scaling](docs/findings.md) |
 | **How it works** | [Design](docs/design.md) · [The type theory and the export format](docs/kernel-spec.md) · [Performance](docs/performance.md) · [Tracing the kernel](docs/kernel-tracing.md) |
-| **Results** | [Lean Kernel Arena](docs/arena.md) · [Libraries on Lean 4.36.0](docs/results.md) · [How it got faster](docs/history/README.md) |
+| **Results** | [Bugs found in other libraries](docs/bugs-found.md) · [Lean Kernel Arena](docs/arena.md) · [Libraries on Lean 4.36.0](docs/results.md) · [How it got faster](docs/history/README.md) |
 | **Around it** | [Other checkers and projects](docs/related-projects.md) · [A certificate for one .NET method](docs/dotnet-gate.md), with [an example](examples/dotnet-gate) |
 
 ## AI is welcome here
