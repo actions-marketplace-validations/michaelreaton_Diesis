@@ -129,6 +129,9 @@ internal sealed partial class CodeAssembly : IDisposable
     /// <summary>The own fields to which some method of this assembly makes a reference.</summary>
     public HashSet<FieldDefinitionHandle> ReferredFields => field ??= FindReferredFields();
 
+    /// <summary>Which private fields have an array or object that nobody else has.</summary>
+    public OwnFields OwnFields => field ??= new OwnFields(this);
+
     /// <summary>The own static fields that exactly one instruction of this assembly writes, and none makes a reference to.</summary>
     public HashSet<FieldDefinitionHandle> FieldsWrittenOnce => field ??= FindFieldsWrittenOnce();
 

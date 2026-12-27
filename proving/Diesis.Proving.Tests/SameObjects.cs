@@ -16,7 +16,8 @@ namespace Diesis.Proving.Tests;
 /// Makes calls of a method in which two references are to one object, or in which two <c>ref</c> parameters are to one place. A model that states no condition has to be right for such a call too.
 /// </summary>
 /// <param name="mayBeReferredTo">Whether some code can make a reference to a field. Reflection can do so for each.</param>
-internal sealed class SameObjects(Random random, Func<FieldInfo, bool> mayBeReferredTo)
+/// <param name="isOwn">Whether what is in a field is never anywhere else, whatever is called. No call has it twice then.</param>
+internal sealed class SameObjects(Random random, Func<FieldInfo, bool> mayBeReferredTo, Func<FieldInfo, bool> isOwn)
 {
     /// <summary>Somewhere a reference is: a parameter, a field of an object or an element of an array.</summary>
     /// <param name="Name">How one gets there: the number of the parameter, then fields and elements.</param>
@@ -26,7 +27,8 @@ internal sealed class SameObjects(Random random, Func<FieldInfo, bool> mayBeRefe
     /// <param name="Member">The field or the element. The same one has another name when the way there is another.</param>
     /// <param name="Get">Gives the reference.</param>
     /// <param name="Set">Puts another one there.</param>
-    private sealed record Slot(string Name, string Way, Type Type, object? Owner, string Member, Func<object?> Get, Action<object> Set);
+    /// <param name="Field">The field, if it is one.</param>
+    private sealed record Slot(string Name, string Way, Type Type, object? Owner, string Member, Func<object?> Get, Action<object> Set, FieldInfo? Field = null);
 
     /// <summary>What a <c>ref</c> parameter refers to, when it is no variable of its own.</summary>
     /// <param name="Same">The other parameter, or the one with the object that has the field or the element.</param>
@@ -106,7 +108,7 @@ internal sealed class SameObjects(Random random, Func<FieldInfo, bool> mayBeRefe
         {
             if (slots.Count < 2) break;
             Slot from = slots[random.Next(slots.Count)], to = slots[random.Next(slots.Count)];
-            if (from.Get() is not { } shared || to.Get() == shared) continue;
+            if ((from.Field is { } one && isOwn(one)) || (to.Field is { } other && isOwn(other)) || from.Get() is not { } shared || to.Get() == shared) continue;
             object? fitting = Fitting(shared, to.Type);
             // An object that leads back to itself has no value in a model.
             if (fitting is null || (to.Owner is { } owner && Reaches(shared, owner))) continue;
@@ -348,7 +350,7 @@ internal sealed class SameObjects(Random random, Func<FieldInfo, bool> mayBeRefe
             foreach (FieldInfo field in FieldsOf(owner.GetType()))
             {
                 if (!HasReference(field.FieldType)) continue;
-                slots.Add(new Slot($"{name}.{field.DeclaringType!.Name}.{field.Name}", $"{way}.{field.MetadataToken:x}", field.FieldType, owner, $"{field.DeclaringType.Name}.{field.Name}", () => field.GetValue(owner), v => field.SetValue(owner, v)));
+                slots.Add(new Slot($"{name}.{field.DeclaringType!.Name}.{field.Name}", $"{way}.{field.MetadataToken:x}", field.FieldType, owner, $"{field.DeclaringType.Name}.{field.Name}", () => field.GetValue(owner), v => field.SetValue(owner, v), field));
                 Within(field.GetValue(owner), $"{name}.{field.DeclaringType.Name}.{field.Name}", $"{way}.{field.MetadataToken:x}");
             }
         }

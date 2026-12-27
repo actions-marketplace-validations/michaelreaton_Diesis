@@ -45,7 +45,8 @@ public sealed class SameObjectTests
             MethodBase compiled = CompiledCodeSupport.Loaded(loaded, model.Method);
             ModelRunner? runner = null;
             int shared = 0, tried = 0;
-            var sharing = new SameObjects(random, f => f.Module.Assembly == loaded && CodeTypes.MayBeReferredTo(samples, (FieldDefinitionHandle)MetadataTokens.EntityHandle(f.MetadataToken)));
+            var sharing = new SameObjects(random, f => f.Module.Assembly == loaded && CodeTypes.MayBeReferredTo(samples, (FieldDefinitionHandle)MetadataTokens.EntityHandle(f.MetadataToken)),
+                f => f.Module.Assembly == loaded && samples.OwnFields.IsOwn((FieldDefinitionHandle)MetadataTokens.EntityHandle(f.MetadataToken)));
             foreach (object?[] input in CompiledCodeSupport.Inputs(CompiledCodeSupport.LeavesOf(model, compiled), random, 100))
             {
                 string call = $"{method.Display} on ({string.Join(", ", input)})";

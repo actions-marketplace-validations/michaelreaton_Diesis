@@ -559,7 +559,12 @@ internal sealed partial class MethodTranslator
     /// <param name="Code">Its type in the code.</param>
     /// <param name="IsWithin">Whether it may be a part of something else, as with <c>ref</c>.</param>
     /// <param name="IsElement">Whether it is any object in an array, or in one of its elements. No method writes there.</param>
-    private sealed record Reached(int Parameter, ImmutableArray<int> Path, ModelType Type, CilType Code, bool IsWithin, bool IsElement = false);
+    /// <param name="Field">The field it is in, if it is not what the parameter itself refers to or an element.</param>
+    /// <param name="Owner">The object with that field, when it is an object and not a struct.</param>
+    private sealed record Reached(int Parameter, ImmutableArray<int> Path, ModelType Type, CilType Code, bool IsWithin, bool IsElement = false, ModelField? Field = null, Reached? Owner = null);
+
+    /// <summary>All that the method can reach through its parameters.</summary>
+    private readonly List<Reached> _reached = [];
 
     /// <summary>
     /// Everything that is reached through a reference has its own value in the model. That is right as long as no two of these are the same thing, or none of them is written.
@@ -569,7 +574,7 @@ internal sealed partial class MethodTranslator
     {
         // A model has the content of an object that can change, and not which one is in the caller's variable. Two variables that are different places can have the same.
         if (_method.Signature.ParameterTypes.Any(p => p.IsPlace && TypeOf(p.Element!, null).LeadsToReference)) throw Refuse("a reference to a reference");
-        var all = new List<Reached>();
+        List<Reached> all = _reached;
         for (int i = 0; i < _parameters.Count; i++)
         {
             CodeParameter parameter = _parameters[i];
@@ -580,8 +585,9 @@ internal sealed partial class MethodTranslator
             // Null is no place, so what is said here is about what is there.
             type = ContentOf(type);
             // Behind ref, in and out is a variable, a field or an element, whatever it has. No model has one for an object that can change.
-            if (parameter.IsPlace) all.Add(new Reached(i, [], type, parameter.Type, !type.IsReference && !(parameter.IsThis && type.CanBeNull)));
-            Nested(i, [], type, parameter.Type, false);
+            Reached? there = parameter.IsPlace ? new Reached(i, [], type, parameter.Type, !type.IsReference && !(parameter.IsThis && type.CanBeNull)) : null;
+            if (there is not null) all.Add(there);
+            Nested(new Reached(i, [], type, parameter.Type, false, Owner: there));
         }
 
         _writtenPlaces = FindWrittenPlaces();
@@ -592,7 +598,7 @@ internal sealed partial class MethodTranslator
             {
                 (Reached a, Reached b) = (all[i], all[j]);
                 // An object can also be in a field of its own, when the field is for a class that its own is derived from.
-                if (!(changed[i] || changed[j])) continue;
+                if (!(changed[i] || changed[j]) || AreTwoAlways(a, b)) continue;
                 bool mayBeOne = a.IsWithin && b.IsWithin ? CodeTypes.MayBeOnePlace(a.Type, b.Type) : !a.IsWithin && !b.IsWithin && CodeTypes.MayBeOne(a.Type, b.Type) && !CodeTypes.AreApart(a.Code, b.Code);
                 if (mayBeOne || (a.IsWithin && CodeTypes.MayHavePlaceFor(b.Type, a.Type)) || (b.IsWithin && CodeTypes.MayHavePlaceFor(a.Type, b.Type)))
                 {
@@ -603,33 +609,55 @@ internal sealed partial class MethodTranslator
             }
         }
 
-        void Nested(int parameter, ImmutableArray<int> path, ModelType type, CilType code, bool isElement)
+        // What is in one that was found, or is found with it. Its owner is the object that the next fields belong to.
+        void Nested(Reached around)
         {
+            (int parameter, ImmutableArray<int> path, ModelType type, CilType code) = (around.Parameter, around.Path, around.Type, around.Code);
             if (type.IsOptional)
             {
-                if (type.Element!.IsReference) all.Add(new Reached(parameter, path.Add(0), type.Element, code, false, isElement));
-                Nested(parameter, path.Add(0), type.Element, code, isElement);
+                // Whether it is null is no step in the code: it is in the same field.
+                var content = new Reached(parameter, path.Add(0), type.Element!, code, false, around.IsElement, around.Field, around.Owner);
+                if (content.Type.IsReference) all.Add(content);
+                Nested(content.Type.IsReference ? content with { Owner = content } : content);
                 return;
             }
             if (CodeTypes.PairOfDictionary(code) is var (_, kept))
             {
-                ModelType inside = type.Element!.Parts[1].Type;
-                if (inside.IsReference) all.Add(new Reached(parameter, path, inside, kept, false, true));
-                Nested(parameter, path, inside, kept, true);
+                Element(type.Element!.Parts[1].Type, kept);
                 return;
             }
-            if (type.Element is { } element)
-            {
-                CilType one = CodeTypes.ElementOfList(code) ?? CodeTypes.ElementOfSpan(code) ?? CodeTypes.ElementOfMemory(code) ?? code.Element!;
-                if (element.IsReference) all.Add(new Reached(parameter, path, element, one, false, true));
-                Nested(parameter, path, element, one, true);
-            }
+            if (type.Element is { } element) Element(element, CodeTypes.ElementOfList(code) ?? CodeTypes.ElementOfSpan(code) ?? CodeTypes.ElementOfMemory(code) ?? code.Element!);
             for (int i = 0; i < type.Parts.Count; i++)
             {
-                ImmutableArray<int> below = path.Add(i);
-                if (type.Parts[i].Type.IsReference) all.Add(new Reached(parameter, below, type.Parts[i].Type, type.Parts[i].Code!, false, isElement));
-                Nested(parameter, below, type.Parts[i].Type, type.Parts[i].Code!, isElement);
+                ModelField field = type.Parts[i];
+                var content = new Reached(parameter, path.Add(i), field.Type, field.Code!, false, around.IsElement, field, around.Owner);
+                if (field.Type.IsReference) all.Add(content);
+                Nested(field.Type.IsReference ? content with { Owner = content } : content);
             }
+
+            void Element(ModelType inside, CilType one)
+            {
+                var content = new Reached(parameter, path, inside, one, false, true);
+                if (inside.IsReference) all.Add(content);
+                Nested(inside.IsReference ? content with { Owner = content } : content);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Whether two references are never to the same thing, because one is in a field that has something of its own. Nobody else has that but the methods that were handed it. The same field of two objects is asked for the
+    /// objects: when one of these is in such a field as well, it is no copy of the other, and what they have is two.
+    /// </summary>
+    private bool AreTwoAlways(Reached a, Reached b)
+    {
+        return !a.IsWithin && !b.IsWithin && (IsNotIn(a, b) || IsNotIn(b, a));
+
+        bool IsNotIn(Reached one, Reached other)
+        {
+            if (one.Field is not { Getter: null, Home: { } home } field || !home.OwnFields.IsOwn(field.Handle)) return false;
+            if (other.Field is { } second && second.Home == home && second.Handle == field.Handle) return one.Owner is { } first && other.Owner is { } last && AreTwoAlways(first, last);
+            // Only a parameter is neither in a field nor in an array.
+            return other.Field is not null || other.IsElement || _method.Assembly != home || !home.OwnFields.MayBeHanded(field.Handle, _method.Handle, other.Parameter);
         }
     }
 
@@ -667,7 +695,12 @@ internal sealed partial class MethodTranslator
         // What a variable has, and what was made here, nobody can have brought along.
         if (ParameterOf(a) is not { } first || ParameterOf(b) is not { } second) return;
         if (a.Path.Concat(b.Path).Any(static s => s.Index is not null)) throw Refuse(OnePlace, instruction);
-        _apart.Add(new PlacesApart(first, FieldsOf(first, a), second, FieldsOf(second, b)));
+        var pair = new PlacesApart(first, FieldsOf(first, a), second, FieldsOf(second, b));
+        if (Find(pair.First, pair.FirstPath) is { } reached && Find(pair.Second, pair.SecondPath) is { } also && AreTwoAlways(reached, also)) return;
+        _apart.Add(pair);
+
+        // There is no index in these paths, so no element of an array is meant.
+        Reached? Find(int parameter, ImmutableArray<int> path) => _reached.Find(r => !r.IsElement && r.Parameter == parameter && r.Path.AsSpan().SequenceEqual(path.AsSpan()));
 
         // The path to what is there begins behind the question whether it is null.
         ImmutableArray<int> FieldsOf(int parameter, ModelPlace place) => [.. place.Path.Skip(PathToContent(parameter).Length).Select(static s => s.Field)];
