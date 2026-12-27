@@ -108,6 +108,21 @@ public class NullWaysTests(ITestOutputHelper output)
         Assert.True(promised >= least, $"only {promised} models of an object that is there");
     }
 
+    /// <summary>A static constructor would be refused without this too, since no value can be calculated from an object that is missing. But then the reason would not say what is wrong.</summary>
+    [Theory]
+    [InlineData("StaticOfAPair")]
+    [InlineData("StaticOfAPairByAMethod")]
+    [InlineData("StaticOfAWrap")]
+    public void A_static_field_for_an_object_that_may_be_missing_is_refused_by_name(string method)
+    {
+        foreach (bool optimized in (bool[])[true, false])
+        {
+            using CodeLibrary library = CodeLibrary.Beside(CompiledCodeSupport.Samples(optimized));
+            CilMethod found = CodeModels.Find(library.Load("Diesis.Samples"), "Diesis.Samples.NullWays.OfAFixedObject." + method)[0];
+            Assert.Equal("a static constructor with a static field for an object that may be missing", Assert.Throws<NotModeledException>(() => new CodeModels().Add(found)).Construct);
+        }
+    }
+
     /// <summary>Null when a method has no model, or one that is right for an object that is there and for one that is missing.</summary>
     private static string? Compare(CodeModels models, CilMethod method, MethodInfo compiled, Caller caller, object there, ConcurrentDictionary<string, int> refused, out bool hasModel)
     {
@@ -191,11 +206,13 @@ public class NullWaysTests(ITestOutputHelper output)
     {
         Type old = home.GetNestedType("Old", Any)!, has = Of(home, "IHas`1", kind), keeps = Of(home, "Keeps`1", kind), holds = Of(home, "Holds`1", kind);
         Type olds = old.MakeArrayType();
-        foreach (MethodInfo method in home.GetMethods(Any).Where(m => m is { IsStatic: true, IsPublic: true } && m.ReturnType == typeof(int) && m.GetParameters().All(p => p.ParameterType == typeof(bool) || p.ParameterType == typeof(int) || p.ParameterType == old || p.ParameterType == olds || p.ParameterType == kind || p.ParameterType == holds || p.ParameterType == has || (p.ParameterType == typeof(int[]) && p.Name == "numbers"))))
+        Type? loose = home.GetNestedType("Loose", Any);
+        foreach (MethodInfo method in home.GetMethods(Any).Where(m => m is { IsStatic: true, IsPublic: true } && m.ReturnType == typeof(int) && m.GetParameters().All(p => p.ParameterType == typeof(bool) || p.ParameterType == typeof(int) || p.ParameterType == old || p.ParameterType == olds || p.ParameterType == kind || p.ParameterType == holds || p.ParameterType == has || p.ParameterType == loose || (p.ParameterType == typeof(int[]) && p.Name == "numbers"))))
         {
             Type[] given = [.. method.GetParameters().Select(static p => p.ParameterType)];
-            Func<bool, object?, object?[]>? with = !given.Any(t => t == old || t == olds || t == has || t == holds) ? null
-                : (flag, x) => [.. given.Select(t => t == typeof(bool) ? flag : t == typeof(int) ? 2 : t == typeof(int[]) ? Numbers.Clone() : t == olds ? ArrayOf(old, SetOld(old, x)) : t == kind ? there : t == holds ? Activator.CreateInstance(holds, x) : t == has ? Activator.CreateInstance(keeps, x) : SetOld(old, x))];
+            Func<bool, object?, object?[]>? with = !given.Any(t => t == old || t == olds || t == has || t == holds || t == loose) ? null
+                : (flag, x) => [.. given.Select(t => t == typeof(bool) ? flag : t == typeof(int) ? 2 : t == typeof(int[]) ? Numbers.Clone() : t == olds ? ArrayOf(old, SetOld(old, x)) : t == kind ? there : t == holds ? Activator.CreateInstance(holds, x) : t == has ? Activator.CreateInstance(keeps, x)
+                    : t == loose ? x is null ? Activator.CreateInstance(loose) : loose.GetMethod("Full", Any)!.Invoke(null, null) : SetOld(old, x))];
             yield return new Caller($"Diesis.Samples.NullWays.{home.Name}", method.Name, method.Name, new Source("a method of the samples", given, static _ => { }, with));
         }
     }

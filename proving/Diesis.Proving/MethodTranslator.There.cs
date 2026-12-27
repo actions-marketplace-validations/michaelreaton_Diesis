@@ -129,6 +129,8 @@ internal sealed partial class MethodTranslator
             if (IsFunction(value) || IsKnownType(value) || value.Type.Kind == ModelTypeKind.Exception) return true;
             // A number or struct in a box, and an object that was found to be of another type.
             if ((_boxed.TryGetValue(value, out (ModelValue Value, KnownType Type) box) && !box.Type.IsNullable) || _ofOtherType.ContainsKey(value)) return true;
+            // A net for code that is still to be written: today, whatever puts an object together says from what, or nobody asks about it. If something forgets that, this refuses it, also when the same fields are those of an object
+            // that has a reason.
             if (!value.Type.CanBeNull || _values.OfUnknownOrigin.Contains(value)) return false;
             bool hasReason = _thereBecause.TryGetValue(value, out List<Reason?>? reasons);
             if (hasReason && !Follow(reasons!)) return false;
@@ -140,6 +142,7 @@ internal sealed partial class MethodTranslator
                 case ModelOperation.Variable:
                     return _isExplained.Contains(value);
                 case ModelOperation.Whole:
+                    // The second net: whoever says that an object is explained, and gives no reason, has not explained it.
                     return hasReason;
                 // What is in an Option is there. Whoever puts something into one has asked, and whoever takes it out as well.
                 case ModelOperation.Content when value.Arguments[0].Operation != ModelOperation.None:
@@ -372,7 +375,7 @@ internal sealed partial class MethodTranslator
         if (result.Place is null && !result.Type.CanBeNull) return;
         if (ObjectAt(result, state, instruction) is not { } value) return;
         _returned.Add((value, instruction));
-        // Where null has a case of its own, the other ways count as there.
+        // Where null has a case of its own, the other ways count as there. Without this a static field would still be refused, since nothing can be calculated from an object that is missing, but not by this name.
         if (_method.Initializer is not null) Require(new Answer([value], [], "a static field for an object that may be missing", instruction));
     }
 

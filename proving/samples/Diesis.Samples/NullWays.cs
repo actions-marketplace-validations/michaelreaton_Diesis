@@ -121,6 +121,112 @@ internal static class NullWays
         public static int Need(One x) { ArgumentNullException.ThrowIfNull(x); return 1; }
 
         // ---- whole methods ----
+        // ---- one step further away: what a second method, a base class, a list of structs, a static field or a second round makes of it. Each group is refused for one reason of its own.
+#nullable disable
+        internal sealed class OneOfTwo(One a, One b, bool first)
+        {
+            public One A = a;
+            public One B = b;
+            public bool First = first;
+            public One Chosen => First ? A : B;
+            public One Other => First ? B : A;
+        }
+        /// <summary>Has everything, or nothing. C# does not say so, for it has no marks.</summary>
+        internal sealed class Loose
+        {
+            public Derived Low;
+            public Case In;
+            public Keeps<int> Has;
+
+            public static Loose Full() => new() { Low = new Derived(new One(5), 2), In = new Case(new Sheet(new One(5)), 1), Has = new Keeps<int>(5) };
+        }
+        internal sealed class WithBase(Derived low) { public Derived Low = low; public Base Lower => Low; }
+#nullable restore
+        internal sealed class ForABase(Base of) { public Base Of = of; public Base Value { get; set; } = of; }
+        private static int BaseIsNull(Base x) => x is null ? 1 : 0;
+        private static int HasIsNull(IHas<int> x) => x is null ? 1 : 0;
+
+        // A base class.
+        public static int DerivedAsBase(Loose loose) => BaseIsNull(loose.Low);
+        public static int DerivedGivenBackAsBase(Loose loose) => AsBase(loose.Low) is null ? 1 : 0;
+        public static int DerivedAsBaseByAProperty(Loose loose) => new WithBase(loose.Low).Lower is null ? 1 : 0;
+        public static int DerivedOrAnother(bool flag, Loose loose) => BaseIsNull(flag ? new Derived(new One(5), 2) : loose.Low);
+        public static int DerivedInAFieldForItsBase(Loose loose) { var x = new ForABase(new Base(new One(5))); x.Of = loose.Low; return x.Of is null ? 1 : 0; }
+        public static int DerivedInAPropertyForItsBase(Loose loose) { var x = new ForABase(new Base(new One(5))); x.Value = loose.Low; return x.Value is null ? 1 : 0; }
+        public static int DerivedGivenToAConstructor(Loose loose) => new ForABase(loose.Low).Of is null ? 1 : 0;
+        public static int DerivedInAListOfItsBase(Loose loose) { var all = new List<Base> { loose.Low }; return all[0] is null ? 1 : 0; }
+        public static int DerivedInATuple(Loose loose) { (Base A, int B) two = (loose.Low, 1); return two.A is null ? two.B : 0; }
+        public static int DerivedInAStruct(Loose loose) => new Wrap<Base>(loose.Low).Field is null ? 1 : 0;
+        public static int DerivedByOut(Loose loose) { Give(loose, out Base x); return x is null ? 1 : 0; }
+        private static void Give(Loose loose, out Base x) => x = loose.Low;
+        public static int AsAnInterface(Loose loose) => HasIsNull(loose.Has);
+
+        // A method that calls itself with a struct.
+        private static int DownSheet(Sheet x, int depth) => depth <= 0 ? (x.Item is null ? 1 : 0) : DownSheet(default, depth - 1);
+        public static int SheetToItself(int depth) => DownSheet(new Sheet(new One(5)), depth & 3);
+        private static int DownWith(Sheet x, Wrap<One> y, int depth) => depth <= 0 ? (x.Item is null ? 1 : 0) : DownWith(new Sheet(y.Field), y, depth - 1);
+        public static int OldForItself(Old old, int depth) => DownWith(new Sheet(new One(5)), new Wrap<One>(old.Get()), depth & 3);
+        private static int DownSame(Wrap<One> x, int depth) => depth <= 0 ? new Sheet(x.Field).Item is null ? 1 : 0 : DownSame(x, depth - 1);
+        public static int OldInAStructForItself(Old old, int depth) => DownSame(new Wrap<One>(old.Get()), depth & 3);
+
+        // A field of what another method makes.
+        private static Sheet SheetFrom(Old old) => new(old.Get());
+        private static Card CardFrom(Old old) => new(old.Get());
+        private static Note NoteFrom(Old old) => new(old.Value, 3);
+        private static Case CaseFrom(Old old) => new(new Sheet(old.Value), 3);
+        private static New NewFrom(Old old) => new(old.Get());
+        private static List<Sheet> SheetsFrom(Old old) => [new(old.Get())];
+        private static Sheet NoSheet() => default;
+        private static Sheet SheetWhen(bool flag, Old old) => flag ? new Sheet(new One(5)) : new Sheet(old.Get());
+        public static int SheetOfAMethod(Old old) => SheetFrom(old).Item is null ? 1 : 0;
+        public static int CardOfAMethod(Old old) => CardFrom(old).Item is null ? 1 : 0;
+        public static int NoteOfAMethod(Old old) => NoteFrom(old).Item is null ? 1 : 0;
+        public static int CaseOfAMethod(Old old) => CaseFrom(old).Inner.Item is null ? 1 : 0;
+        public static int NewOfAMethod(Old old) => NewFrom(old).Sure is null ? 1 : 0;
+        public static int SheetsOfAMethod(Old old) => SheetsFrom(old)[0].Item is null ? 1 : 0;
+        public static int NoSheetOfAMethod() => NoSheet().Item is null ? 1 : 0;
+        public static int SheetOfAMethodWhen(bool flag, Old old) => SheetWhen(flag, old).Item is null ? 1 : 0;
+
+        // A write into an object, or into one that is in it.
+        public static int AfterAWrite(Loose loose) { loose.In.Number = 3; return loose.In is null ? 1 : 0; }
+        public static int AfterAWriteByAVariable(Loose loose) { Case x = loose.In; x.Number = 3; return x is null ? 1 : 0; }
+        public static int AfterAWriteByAMethod(Loose loose) { Number(loose.In); return loose.In is null ? 1 : 0; }
+        public static int AfterAWriteOnOneWay(bool flag, Loose loose) { if (flag) loose.In.Number = 3; return loose.In is null ? 1 : 0; }
+        public static int AfterAWriteThatIsCaught(Loose loose) { try { loose.In.Number = 3; } catch (NullReferenceException) { } return loose.In is null ? 1 : 0; }
+        public static int AfterAWriteBesideIt(Old old) { var y = new New(old.Get()); y.Perhaps = new One(3); return y.Sure is null ? 1 : 0; }
+        public static int AfterAWriteOfAPart(Old old) { var y = new Case(new Sheet(old.Get()), 1); y.Number = 3; return y.Inner.Item is null ? 1 : 0; }
+
+        // A static field.
+        private static class NoneOfAPair { public static readonly One It = default(KeyValuePair<int, One?>).Value!; }
+        private static One ValueOf(KeyValuePair<int, One?> pair) => pair.Value!;
+        private static class OfAPairByAMethod { public static readonly One It = ValueOf(default); }
+        private static class OfAWrap { public static readonly One It = default(Wrap<One?>).Get()!; }
+        public static int StaticOfAPairByAMethod() => OfAPairByAMethod.It is null ? 1 : 0;
+        public static int StaticOfAWrap() => OfAWrap.It is null ? 1 : 0;
+        public static int StaticOfAPair() => NoneOfAPair.It is null ? 1 : 0;
+
+        // One of two, each of them first.
+        public static int OldUnless(bool flag, One x, Old old) { One y = flag ? x : old.Field; return y is null ? 1 : 0; }
+        public static int OldWhen(bool flag, One x, Old old) { One y = flag ? old.Field : x; return y is null ? 1 : 0; }
+        public static int OldUnlessByAMethod(bool flag, One x, Old old) => IsNull(flag ? x : old.Field);
+        public static int OldIsReplaced(bool flag, Old old) { if (flag) old.Field = new One(5); return old.Field is null ? 1 : 0; }
+        public static int OldIsReplacedUnless(bool flag, Old old) { if (!flag) old.Field = new One(5); return old.Field is null ? 1 : 0; }
+        public static int ChosenByAProperty(bool flag, Old old) => new OneOfTwo(old.Get(), new One(5), flag).Chosen is null ? 1 : 0;
+        public static int OtherByAProperty(bool flag, Old old) => new OneOfTwo(old.Get(), new One(5), flag).Other is null ? 1 : 0;
+
+        // Structs in a list that is one list on every way.
+        private static void PutSheet(List<Sheet> all, Old old) => all[0] = new Sheet(old.Get());
+        public static int ElementOnOneWay(bool flag, Old old) { var all = new List<Sheet> { new(new One(5)) }; if (flag) all[0] = new Sheet(old.Get()); return all[0].Item is null ? 1 : 0; }
+        public static int ElementOnTheOtherWay(bool flag, Old old) { var all = new List<Sheet> { new(old.Get()) }; if (flag) all[0] = new Sheet(new One(5)); return all[0].Item is null ? 1 : 0; }
+        public static int ElementByAMethodOnOneWay(bool flag, Old old) { var all = new List<Sheet> { new(new One(5)) }; if (flag) PutSheet(all, old); return all[0].Item is null ? 1 : 0; }
+        public static int ElementOfThreeWays(int which, Old old) { var all = new List<Sheet> { new(new One(5)) }; switch (which) { case 0: all[0] = new Sheet(new One(6)); break; case 1: PutSheet(all, old); all[0] = new Sheet(new One(7)); break; case 2: PutSheet(all, old); break; } return all[0].Item is null ? 1 : 0; }
+        public static int ElementAfterALoop(Old old, int count) { var all = new List<Sheet> { new(new One(5)) }; for (int i = 0; i < count; i++) all[0] = new Sheet(old.Get()); return all[0].Item is null ? 1 : 0; }
+
+        // The second round.
+        public static int ElementOfTheRoundBefore(Old old, int count) { var all = new List<Sheet> { new(new One(5)) }; int found = 0; for (int i = 0; i < (count & 3); i++) { if (all[0].Item is null) found++; all[0] = new Sheet(old.Get()); } return found; }
+        public static int ElementOfTheRoundBeforeByAMethod(Old old, int count) { var all = new List<Sheet> { new(new One(5)) }; int found = 0; for (int i = 0; i < (count & 3); i++) { if (all[0].Item is null) found++; PutSheet(all, old); } return found; }
+        public static int ListOfTheRoundBefore(Old old, int count) { var all = new List<Sheet> { new(new One(5)) }; int found = 0; for (int i = 0; i < (count & 3); i++) { if (all[^1].Item is null) found++; all.Add(new Sheet(old.Get())); } return found; }
+
         public static int DefaultPair() { KeyValuePair<int, One?> pair = default; return pair.Value is null ? 1 : 0; }
         public static int DefaultWrap() { Wrap<One?> wrap = default; return wrap.Get() is null ? 1 : 0; }
         public static int NewOld() { var old = new Old(); return old.Get() is null ? 1 : 0; }
@@ -356,6 +462,10 @@ internal static class NullWays
         public static int Need(Box x) { ArgumentNullException.ThrowIfNull(x); return 1; }
 
         // ---- whole methods ----
+        public static int AfterAWrite(Old old) { old.Field.Number = 3; return old.Field is null ? 1 : 0; }
+        public static int AfterAWriteByAVariable(Old old) { Box x = old.Field; x.Number = 3; return x is null ? 1 : 0; }
+        public static int AfterAWriteOnOneWay(bool flag, Old old) { if (flag) old.Field.Number = 3; return old.Field is null ? 1 : 0; }
+        public static int AfterAWriteThatIsCaught(Old old) { try { old.Field.Number = 3; } catch (NullReferenceException) { } return old.Field is null ? 1 : 0; }
         public static int DefaultPair() { KeyValuePair<int, Box?> pair = default; return pair.Value is null ? 1 : 0; }
         public static int DefaultWrap() { Wrap<Box?> wrap = default; return wrap.Get() is null ? 1 : 0; }
         public static int NewOld() { var old = new Old(); return old.Get() is null ? 1 : 0; }
@@ -580,6 +690,11 @@ internal static class NullWays
         public static int Need(int[] x) { ArgumentNullException.ThrowIfNull(x); return 1; }
 
         // ---- whole methods ----
+        public static int OldIsReplaced(bool flag, Old old) { if (flag) old.Field = new int[1]; return old.Field is null ? 1 : 0; }
+        public static int OldIsReplacedUnless(bool flag, Old old) { if (!flag) old.Field = new int[1]; return old.Field is null ? 1 : 0; }
+        public static int HeldIsReplaced(bool flag, Holds<int[]?> holds) { if (flag) holds.Value = new int[1]; return holds.Value is null ? 1 : 0; }
+        public static int HeldIsReplacedUnless(bool flag, Holds<int[]?> holds) { if (!flag) holds.Value = new int[1]; return holds.Value is null ? 1 : 0; }
+        public static int HeldLater(int count, Holds<int[]?> holds) { int found = 0; for (int i = 0; i < (count & 3); i++) { if (holds.Value is null) found++; holds.Value = new int[1]; } return found; }
         public static int DefaultPair() { KeyValuePair<int, int[]?> pair = default; return pair.Value is null ? 1 : 0; }
         public static int DefaultWrap() { Wrap<int[]?> wrap = default; return wrap.Get() is null ? 1 : 0; }
         public static int NewOld() { var old = new Old(); return old.Get() is null ? 1 : 0; }
