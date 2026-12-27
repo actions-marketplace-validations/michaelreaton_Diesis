@@ -157,6 +157,11 @@ public sealed class NameTable
 #if DIESIS_V5
     public int Count => _below is null ? _entryCount : _from + _entryCount - 1;
 
+    // How many entries there can be, the anonymous name among them. Only tests give a smaller number.
+    private readonly int _most = Array.MaxLength;
+
+    internal NameTable(int most) : this() => _most = most;
+
     /// <summary>Pre-sizes internal arrays before bulk-loading an export of known size.</summary>
     internal void ExpectNames(int expected)
     {
@@ -766,7 +771,12 @@ public sealed class NameTable
     private Entry[] GrowEntries()
     {
         int used = _entries.Length;
-        Array.Resize(ref _entries, (int)Math.Min(Array.MaxLength, 2L * used));
+        int length = (int)Math.Min(_most, 2L * used);
+        // Whoever asked writes behind the last entry without looking again.
+        if (length <= used)
+            throw new ArenaCapacityException($"The table of names is full: it cannot hold more than {_most:N0} names.",
+                (long)used * Unsafe.SizeOf<Entry>(), (long)_most * Unsafe.SizeOf<Entry>());
+        Array.Resize(ref _entries, length);
         // Zero either way, and unused until the names grow into it.
         LargePages.DiscardRange(_entries, used, _entries.Length - used);
         return _entries;

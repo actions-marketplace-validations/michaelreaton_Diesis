@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 
 namespace Diesis.Proving;
 
@@ -74,6 +75,11 @@ internal sealed class ModelRunner(CodeModels models)
             ends = "throws " + thrown.Message;
             return thrown.Message == exception;
         }
+        catch (OutOfSteps)
+        {
+            ends = "does not end";
+            return false;
+        }
         ends = Text(got);
         return exception is null && ends == Text(result is null ? null : constants.Of(result));
     }
@@ -105,6 +111,8 @@ internal sealed class ModelRunner(CodeModels models)
                 case CallStep call:
                 {
                     object[] given = [.. call.Arguments.Select(values.Of)];
+                    // A method that calls itself without end.
+                    if (!RuntimeHelpers.TryEnsureSufficientExecutionStack()) throw new OutOfSteps();
                     if (_depth == 0 && call.Method is { } called) Called?.Invoke(called, given);
                     _depth++;
                     object? result = call.Function is { } function ? CalculateOrThrow(function.Name, given) : Run(_models[call.Method!], given);
@@ -139,6 +147,22 @@ internal sealed class ModelRunner(CodeModels models)
                 default:
                     throw new InvalidOperationException($"No way to follow {place.Step.GetType().Name}.");
             }
+        }
+    }
+
+    /// <summary>What a value without variables is.</summary>
+    public static object OfConstant(ModelValue value) => new Values([]).Of(value);
+
+    /// <summary>What a calculation gives, or null when it ends with an exception.</summary>
+    public static object? ResultOf(RealFunction function, object[] arguments)
+    {
+        try
+        {
+            return CalculateOrThrow(function.Name, arguments);
+        }
+        catch (Thrown)
+        {
+            return null;
         }
     }
 
@@ -196,6 +220,13 @@ internal sealed class ModelRunner(CodeModels models)
         "Dotnet.Double.ofUInt64" => (double)Low(a[0]),
         "Dotnet.Double.toInt32" => (UInt128)(ulong)(uint)(int)(double)a[0],
         "Dotnet.Double.toInt64" => (UInt128)(ulong)(long)(double)a[0],
+        "Dotnet.Double.ofBits" => BitConverter.UInt64BitsToDouble(Low(a[0])),
+        "Dotnet.BitOperations.popCount32" => (UInt128)(uint)BitOperations.PopCount((uint)Low(a[0])),
+        "Dotnet.BitOperations.popCount64" => (UInt128)(uint)BitOperations.PopCount(Low(a[0])),
+        "Dotnet.BitOperations.leadingZeros32" => (UInt128)(uint)BitOperations.LeadingZeroCount((uint)Low(a[0])),
+        "Dotnet.BitOperations.leadingZeros64" => (UInt128)(uint)BitOperations.LeadingZeroCount(Low(a[0])),
+        "Dotnet.BitOperations.trailingZeros32" => (UInt128)(uint)BitOperations.TrailingZeroCount((uint)Low(a[0])),
+        "Dotnet.BitOperations.trailingZeros64" => (UInt128)(uint)BitOperations.TrailingZeroCount(Low(a[0])),
         "Dotnet.Decimal.add" => (decimal)a[0] + (decimal)a[1],
         "Dotnet.Decimal.sub" => (decimal)a[0] - (decimal)a[1],
         "Dotnet.Decimal.mul" => (decimal)a[0] * (decimal)a[1],
@@ -208,15 +239,59 @@ internal sealed class ModelRunner(CodeModels models)
         "Dotnet.Decimal.truncate" => Math.Truncate((decimal)a[0]),
         "Dotnet.Decimal.round" => Math.Round((decimal)a[0]),
         "Dotnet.Decimal.roundTo" => Math.Round((decimal)a[0], (int)(uint)Low(a[1])),
+        "Dotnet.Decimal.roundWith" => Math.Round((decimal)a[0], (int)(uint)Low(a[1]), (MidpointRounding)(int)(uint)Low(a[2])),
         "Dotnet.Decimal.eq" => (decimal)a[0] == (decimal)a[1],
         "Dotnet.Decimal.lt" => (decimal)a[0] < (decimal)a[1],
         "Dotnet.Decimal.ofInt64" => new decimal((long)Low(a[0])),
         "Dotnet.Decimal.ofUInt64" => new decimal(Low(a[0])),
         "Dotnet.Decimal.toInt32" => (UInt128)(ulong)(uint)(int)(decimal)a[0],
         "Dotnet.Decimal.toInt64" => (UInt128)(ulong)(long)(decimal)a[0],
+        "Dotnet.BigInteger.add" => (BigInteger)a[0] + (BigInteger)a[1],
+        "Dotnet.BigInteger.sub" => (BigInteger)a[0] - (BigInteger)a[1],
+        "Dotnet.BigInteger.mul" => (BigInteger)a[0] * (BigInteger)a[1],
+        "Dotnet.BigInteger.div" => (BigInteger)a[0] / (BigInteger)a[1],
+        "Dotnet.BigInteger.rem" => (BigInteger)a[0] % (BigInteger)a[1],
+        "Dotnet.BigInteger.eq" => (BigInteger)a[0] == (BigInteger)a[1],
+        "Dotnet.BigInteger.lt" => (BigInteger)a[0] < (BigInteger)a[1],
+        "Dotnet.BigInteger.neg" => -(BigInteger)a[0],
+        "Dotnet.BigInteger.abs" => BigInteger.Abs((BigInteger)a[0]),
+        "Dotnet.BigInteger.isEven" => ((BigInteger)a[0]).IsEven,
+        "Dotnet.BigInteger.getBitLength" => (UInt128)(ulong)((BigInteger)a[0]).GetBitLength(),
+        "Dotnet.BigInteger.getByteCount" => (UInt128)(uint)((BigInteger)a[0]).GetByteCount(),
+        "Dotnet.BigInteger.getUnsignedByteCount" => (UInt128)(uint)((BigInteger)a[0]).GetByteCount(isUnsigned: true),
+        "Dotnet.BigInteger.and" => (BigInteger)a[0] & (BigInteger)a[1],
+        "Dotnet.BigInteger.or" => (BigInteger)a[0] | (BigInteger)a[1],
+        "Dotnet.BigInteger.xor" => (BigInteger)a[0] ^ (BigInteger)a[1],
+        "Dotnet.BigInteger.not" => ~(BigInteger)a[0],
+        "Dotnet.BigInteger.modPow" => BigInteger.ModPow((BigInteger)a[0], (BigInteger)a[1], (BigInteger)a[2]),
+        "Dotnet.BigInteger.shl" => (BigInteger)a[0] << (int)(uint)Low(a[1]),
+        "Dotnet.BigInteger.shr" => (BigInteger)a[0] >> (int)(uint)Low(a[1]),
+        "Dotnet.BigInteger.pow" => BigInteger.Pow((BigInteger)a[0], (int)(uint)Low(a[1])),
+        "Dotnet.BigInteger.sign" => (UInt128)(uint)((BigInteger)a[0]).Sign,
+        "Dotnet.BigInteger.gcd" => BigInteger.GreatestCommonDivisor((BigInteger)a[0], (BigInteger)a[1]),
+        "Dotnet.BigInteger.trailingZeroCount" => BigInteger.TrailingZeroCount((BigInteger)a[0]),
+        "Dotnet.BigInteger.ofBytes" => new BigInteger([.. ((object[])a[0]).Select(static b => (byte)(UInt128)b)], isUnsigned: (bool)a[1], isBigEndian: (bool)a[2]),
+        "Dotnet.BigInteger.toBytes" => BytesOf(((BigInteger)a[0]).ToByteArray(isBigEndian: (bool)a[1])),
+        "Dotnet.BigInteger.toUnsignedBytes" => BytesOf(((BigInteger)a[0]).ToByteArray(isUnsigned: true, isBigEndian: (bool)a[1])),
+        "Dotnet.BigInteger.ofInt64" => (BigInteger)(long)Low(a[0]),
+        "Dotnet.BigInteger.ofUInt64" => (BigInteger)Low(a[0]),
+        "Dotnet.BigInteger.ofInt128" => (BigInteger)(Int128)(UInt128)a[0],
+        "Dotnet.BigInteger.ofUInt128" => (BigInteger)(UInt128)a[0],
+        "Dotnet.BigInteger.toInt8" => (UInt128)(byte)(sbyte)(BigInteger)a[0],
+        "Dotnet.BigInteger.toUInt8" => (UInt128)(byte)(BigInteger)a[0],
+        "Dotnet.BigInteger.toInt16" => (UInt128)(ushort)(short)(BigInteger)a[0],
+        "Dotnet.BigInteger.toUInt16" => (UInt128)(ushort)(BigInteger)a[0],
+        "Dotnet.BigInteger.toInt32" => (UInt128)(uint)(int)(BigInteger)a[0],
+        "Dotnet.BigInteger.toUInt32" => (UInt128)(uint)(BigInteger)a[0],
+        "Dotnet.BigInteger.toInt64" => (UInt128)(ulong)(long)(BigInteger)a[0],
+        "Dotnet.BigInteger.toUInt64" => (UInt128)(ulong)(BigInteger)a[0],
+        "Dotnet.BigInteger.toInt128" => (UInt128)(Int128)(BigInteger)a[0],
+        "Dotnet.BigInteger.toUInt128" => (UInt128)(BigInteger)a[0],
         "Dotnet.Processor.bmi2X64" => System.Runtime.Intrinsics.X86.Bmi2.X64.IsSupported,
         _ => throw new InvalidOperationException($"No calculation {function}."),
     };
+
+    private static object[] BytesOf(byte[] bytes) => [.. bytes.Select(static b => (object)(UInt128)b)];
 
     private static object[] Sorted(object[] numbers)
     {
@@ -228,9 +303,23 @@ internal sealed class ModelRunner(CodeModels models)
     /// <summary>A number of at most 64 bits.</summary>
     private static ulong Low(object number) => (ulong)(UInt128)number;
 
+    /// <summary>What a text is that is null. No step has <c>null</c> itself as a value.</summary>
+    internal static readonly object NoText = new NullText();
+
+    private sealed class NullText
+    {
+        public override string ToString() => "null";
+    }
+
+    /// <summary>What a value is that may be null: null itself, or an array or object.</summary>
+    /// <param name="Content">The array or object, and nothing for null.</param>
+    internal sealed record Perhaps(object? Content);
+
     internal static string Text(object? value) => value switch
     {
+        Perhaps perhaps => perhaps.Content is { } content ? $"some {Text(content)}" : "null",
         null => "nothing",
+        string text => $"\"{text}\"",
         object[] parts => "(" + string.Join(", ", parts.Select(Text)) + ")",
         double real => double.IsNaN(real) ? "NaN" : $"double {BitConverter.DoubleToUInt64Bits(real):x}",
         decimal real => "decimal " + string.Join(" ", decimal.GetBits(real)),
@@ -254,6 +343,7 @@ internal sealed class ModelRunner(CodeModels models)
                 // What stands behind the first one may divide by what it has found to be zero.
                 ModelOperation.BoolAnd => (bool)Of(value.Arguments[0]) && (bool)Of(value.Arguments[1]),
                 ModelOperation.BoolOr => (bool)Of(value.Arguments[0]) || (bool)Of(value.Arguments[1]),
+                ModelOperation.Real when value.Type == ModelType.BigInteger => ModelValues.BigOf(value),
                 ModelOperation.Real => value.Type == ModelType.Double ? BitConverter.UInt64BitsToDouble((ulong)value.Arguments[0].Literal) : DecimalOf((ulong)value.Arguments[0].Literal, (ulong)value.Arguments[1].Literal),
                 ModelOperation.Constant => Of(value.Content!),
                 ModelOperation.Calculate => Calculate(RealFunction.All[(int)value.Literal].Name, [.. value.Arguments.Select(Of)]),
@@ -271,7 +361,14 @@ internal sealed class ModelRunner(CodeModels models)
             switch (value.Operation)
             {
                 case ModelOperation.Literal: return value.Literal;
-                case ModelOperation.Text: return value.Name!;
+                case ModelOperation.Text: return value.Name ?? NoText;
+                case ModelOperation.IsNull: return a[0] == NoText;
+                case ModelOperation.Units: return a[0] is string letters ? letters.Select(static c => (object)(UInt128)c).ToArray() : [];
+                case ModelOperation.TextOf: return new string([.. ((object[])a[0]).Select(static c => (char)(UInt128)c)]);
+                case ModelOperation.None: return new Perhaps(null);
+                case ModelOperation.Some: return new Perhaps(a[0]);
+                case ModelOperation.IsNone: return ((Perhaps)a[0]).Content is null;
+                case ModelOperation.Content: return ((Perhaps)a[0]).Content ?? a[1];
                 case ModelOperation.True: return true;
                 case ModelOperation.False: return false;
                 case ModelOperation.BoolNot: return !(bool)a[0];

@@ -32,7 +32,8 @@ internal static class ArrayStarts
     {
         var holder = new Holder<T>();
         return Unsafe.AreSame(ref Table.First(in holder.Items), ref MemoryMarshal.GetArrayDataReference(holder.Items))
-            && Unsafe.AreSame(ref Table.AtField(in holder.Items, 1), ref holder.Items[1]);
+            && Unsafe.AreSame(ref Table.AtField(in holder.Items, 1), ref holder.Items[1])
+            && Unsafe.AreSame(ref Table.After(ref Table.Before(in holder.Items), 1), ref holder.Items[1]);
     }
 }
 
@@ -42,7 +43,8 @@ internal partial class ValueStore
     internal static bool ArraysStartAsExpected()
         => ArrayStarts.Is<Key2ValSlot>() && ArrayStarts.Is<MonoSlot>()
             && ArrayStarts.Is<ConversionEntry>() && ArrayStarts.Is<CheckedExprSlot>() && ArrayStarts.Is<LevelSubNode>()
-            && ArrayStarts.Is<TripleKeySlot>();
+            && ArrayStarts.Is<TripleKeySlot>() && ArrayStarts.Is<ValueSlot>() && ArrayStarts.Is<ExactClosure>()
+            && ArrayStarts.Is<Key1EpochSlot>() && ArrayStarts.Is<Slot>();
 }
 
 internal sealed partial class ValueChecker
@@ -55,7 +57,11 @@ internal sealed partial class ValueChecker
             && ArrayStarts.Is<Wide1Slot>() && ArrayStarts.Is<SubstitutedApp>() && ArrayStarts.Is<ApplicationCode>()
             && ArrayStarts.Is<ClosedPrefixSlot>() && ArrayStarts.Is<ChainEnd>() && ArrayStarts.Is<GroupFact>()
             && ArrayStarts.Is<ShiftedSlot>() && ArrayStarts.Is<ShapeCheck>() && ArrayStarts.Is<FieldRead>()
-            && ArrayStarts.Is<DefProjEntry>() && ArrayStarts.Is<CheckedList>() && ArrayStarts.Is<(ExprId, ExprId)>();
+            && ArrayStarts.Is<DefProjEntry>() && ArrayStarts.Is<CheckedList>() && ArrayStarts.Is<(ExprId, ExprId)>()
+            && ArrayStarts.Is<PrefixSlot>() && ArrayStarts.Is<CheckOnlySlot>() && ArrayStarts.Is<HeadResult>()
+            && ArrayStarts.Is<CallLink>() && ArrayStarts.Is<RevLambda>() && ArrayStarts.Is<LevelId>()
+            && Unsafe.SizeOf<TelescopeHeader>() == HeaderStep * sizeof(ulong)
+            && Unsafe.SizeOf<TelescopeApp>() == (int)AppStep * sizeof(ulong);
 }
 
 public sealed partial class LevelArena

@@ -38,8 +38,25 @@ internal sealed class CodeModels
     public string Add(CilMethod method)
     {
         // A person may think of any call. In a method that is only called by others here, the calls are known.
-        if (ModelOf(method).Apart.Count > 0) throw new NotModeledException(MethodTranslator.OnePlace, method.Display);
+        MethodModel model = ModelOf(method);
+        if (model.HasConditions) throw new NotModeledException(MethodTranslator.WhyNotForAll(model), method.Display);
         return AddWithCallees(method);
+    }
+
+    /// <summary>
+    /// The same, and also for a method that has a model only when what it is given are different places, or objects whose properties give the same each time. What a person may speak about is then a second definition, which asks for that.
+    /// </summary>
+    /// <returns>The name for a statement.</returns>
+    /// <exception cref="NotModeledException">There is something in the method, or in one that it calls, that has no exact model.</exception>
+    public string AddWithCondition(CilMethod method)
+    {
+        string name = AddWithCallees(method);
+        MethodModel model = ModelOf(method);
+        if (!model.HasConditions) return name;
+        string asking = name + LeanNames.When;
+        if (_names.TryAdd(asking, method)) _definitions.Add(ModelWriter.WithCondition(model, _definitions.First(d => d.Name == name)));
+        else if (!_names[asking].Equals(method)) throw new NotModeledException("two methods with one name in Lean", method.Display);
+        return asking;
     }
 
     /// <summary>Adds the model of a method that the added ones may call, with what it calls. It may be right for these calls only, so nothing may be said about it alone.</summary>
@@ -48,6 +65,8 @@ internal sealed class CodeModels
         string name = LeanNames.Of(method);
         MethodModel model = ModelOf(method);
         if (!_added.Add(method)) return name;
+        if (GivesUnknownText(model.Root)) throw new NotModeledException("a text that is not known", method.Display);
+        if (model.Result.Kind == ModelTypeKind.Exception || GivesException(model.Root)) throw new NotModeledException("an exception that is given back", method.Display);
         foreach (CilMethod callee in Callees(model.Root)) AddWithCallees(callee);
         if (!_names.TryAdd(name, method)) throw new NotModeledException("two methods with one name in Lean", method.Display);
         foreach (ModelValue parameter in model.Parameters) Add(parameter.Type);
@@ -56,6 +75,32 @@ internal sealed class CodeModels
         _definitions.AddRange(ModelWriter.Write(model));
         _methods.Add((model, name));
         return name;
+    }
+
+    /// <summary>Whether a method gives back a text that .NET makes for a message. In a caller such a text may become a part of an exception, but nothing can be said about it.</summary>
+    private static bool GivesUnknownText(StepPlace root)
+    {
+        var places = new Stack<StepPlace>([root]);
+        while (places.TryPop(out StepPlace? place))
+        {
+            if (place.Step is ReturnStep { Result.Type.Kind: ModelTypeKind.Opaque }) return true;
+            if (place.Step is LoopStep loop) places.Push(loop.Round);
+            foreach (StepPlace next in place.Step.Places) places.Push(next);
+        }
+        return false;
+    }
+
+    /// <summary>Whether a method gives back an exception object. In a caller such a value may be thrown, but nothing can be said about it alone.</summary>
+    private static bool GivesException(StepPlace root)
+    {
+        var places = new Stack<StepPlace>([root]);
+        while (places.TryPop(out StepPlace? place))
+        {
+            if (place.Step is ReturnStep { Result.Type.Kind: ModelTypeKind.Exception }) return true;
+            if (place.Step is LoopStep loop) places.Push(loop.Round);
+            foreach (StepPlace next in place.Step.Places) places.Push(next);
+        }
+        return false;
     }
 
     /// <summary>Adds the array of a static field.</summary>
@@ -140,7 +185,7 @@ internal sealed class CodeModels
         while (open.TryPop(out MethodModel? caller))
             foreach (CilMethod callee in Callees(caller.Root))
                 if (called.Add(callee)) open.Push(ModelOf(callee));
-        return [.. _methods.Where(m => called.Contains(m.Model.Method)).Select(static m => m.Name)];
+        return [.. _methods.Where(m => m.Model != model && called.Contains(m.Model.Method)).Select(static m => m.Name)];
     }
 
     /// <summary>The methods that some steps call, each once.</summary>
@@ -169,7 +214,7 @@ internal sealed class CodeModels
     }
 
     /// <summary>What a proof about compiled code needs beside the models: the words they are written with, tactics, and proofs that come back again and again.</summary>
-    public static IReadOnlyList<string> LibraryFiles { get; } = [LibraryModule + ".lean", LibraryModule + "Proofs.lean", LibraryModule + "Patterns.lean", LibraryModule + "Bits.lean"];
+    public static IReadOnlyList<string> LibraryFiles { get; } = [LibraryModule + ".lean", LibraryModule + "Proofs.lean", LibraryModule + "Patterns.lean", LibraryModule + "Decimal.lean", LibraryModule + "Bits.lean"];
 
     /// <summary>The text of a file of the library, for a project that has no copy yet.</summary>
     public static string LibraryFile(string name)

@@ -112,8 +112,8 @@ internal sealed class ProvedCode
     {
         if (PlaceOf(theorem) is not (>= 0 and int place) || _file.Declarations[place] is not ExportedTheorem declaration) return null;
         List<int> read = Beneath(place);
-        string[] models = ModelsAmong(read);
-        string[] named = ModelsAmong(Beneath(place, d => IsModel(NameOf(d))));
+        string[] models = [.. ModelsAmong(read).Select(LeanNames.AsWritten)];
+        string[] named = [.. ModelsAmong(Beneath(place, d => IsModel(NameOf(d)))).Select(LeanNames.AsWritten)];
         var text = new StringBuilder(Text().Of(declaration.Type));
         foreach (int d in read)
             if (Describe(_file.Declarations[d]) is { } own) text.Append("\nwhere ").Append(own);
@@ -131,7 +131,9 @@ internal sealed class ProvedCode
     }
 
     /// <summary>The type of a method, and a type itself, as the code calls it.</summary>
-    private string OwnerOf(string model)
+    private string OwnerOf(string model) => OwnerOfMethod(DeclarationOf(LeanNames.WithoutCondition(model)) is null ? model : LeanNames.WithoutCondition(model));
+
+    private string OwnerOfMethod(string model)
         => model[(LeanNames.Models.Length + 1)..(DeclarationOf(model) is ExportedInductive ? model.Length : Math.Max(model.LastIndexOf('.'), LeanNames.Models.Length + 1))];
 
     private Fingerprint NameOnly(ExportedDeclaration model) => Fingerprint.Of(Encoding.UTF8.GetBytes(WithoutCode(model)));
@@ -152,7 +154,8 @@ internal sealed class ProvedCode
             if (DeclarationOf(structure.Name) is not ExportedInductive known) return $"The proof file has nothing for the {structure.Record.About}.";
             if (!IsSame(structure, known, terms))
                 return $"The {structure.Record.About} is not the one that the proof is about.\n  in the proof: {FieldText(known)}\n"
-                    + $"  in the code:  {string.Join(", ", structure.Fields.Select(static f => $"{f.Name} : {f.Type.Write()}"))}";
+                    + $"  in the code:  {string.Join(", ", structure.Fields.Select(static f => $"{f.Name} : {f.Type.Write()}"))}"
+                    + (PerhapsNullNow.Say(structure, name => FieldTypes(known).FirstOrDefault(f => f.Name == name).Type) is { } fields ? "\n" + fields : "");
         }
         foreach (LeanDefinition definition in definitions)
         {
@@ -163,7 +166,8 @@ internal sealed class ProvedCode
             if (known.LevelParams.Length == 0 && known.Safety == DefinitionSafety.Safe
                 && _file.Exprs.StructurallyEqualIgnoringBinderInfo(type, known.Type) && _file.Exprs.StructurallyEqualIgnoringBinderInfo(value, known.Value)) continue;
             return $"{definition.About} is not the code that the proof is about.\n"
-                + $"  in the proof: {Text().Of(known.Value)}\n  in the code:  {Text().Of(value)}";
+                + $"  in the proof: {Text().Of(known.Value)}\n  in the code:  {Text().Of(value)}"
+                + (PerhapsNullNow.Say(definition, i => DomainAt(known.Type, i)) is { } parameters ? "\n" + parameters : "");
         }
 
         foreach (string name in terms.Constants)
@@ -210,12 +214,21 @@ internal sealed class ProvedCode
     private IEnumerable<string> FieldNames(ExportedInductive structure) => FieldsOf(structure).Select(name => LeanName.Format(_file.Names, name));
 
     private string FieldText(ExportedInductive structure)
+        => structure.Ctors.Length != 1 ? "another kind of type" : string.Join(", ", FieldTypes(structure).Select(static f => $"{f.Name} : {f.Type}"));
+
+    /// <summary>The fields of a structure with one constructor. What comes from a file may have none.</summary>
+    private IEnumerable<(string Name, string Type)> FieldTypes(ExportedInductive structure)
     {
-        var fields = new List<string>();
-        if (structure.Ctors.Length != 1) return "another kind of type";
+        if (structure.Ctors.Length != 1) yield break;
         for (ExprId type = structure.Ctors[0].Type; _file.Exprs.Kind(type) == ExprKind.ForallE; type = _file.Exprs.BindingBody(type))
-            fields.Add($"{LeanName.Format(_file.Names, _file.Exprs.BinderName(type))} : {Text().Of(_file.Exprs.BindingDomain(type))}");
-        return string.Join(", ", fields);
+            yield return (LeanName.Format(_file.Names, _file.Exprs.BinderName(type)), Text().Of(_file.Exprs.BindingDomain(type)));
+    }
+
+    /// <summary>The type of a parameter by its number, or null when there are not so many.</summary>
+    private string? DomainAt(ExprId type, int number)
+    {
+        for (; number > 0 && _file.Exprs.Kind(type) == ExprKind.ForallE; number--) type = _file.Exprs.BindingBody(type);
+        return _file.Exprs.Kind(type) == ExprKind.ForallE ? Text().Of(_file.Exprs.BindingDomain(type)) : null;
     }
 
     private StatementText Text() => new(_file.Exprs, _file.Names, _export.TypeOf);

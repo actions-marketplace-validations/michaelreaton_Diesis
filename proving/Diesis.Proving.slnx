@@ -1,4 +1,10 @@
 <Solution>
+  <!-- The kernels stand here too. What a solution does not name is built as Debug, whatever -c says, and then a proof takes half as long again to check. -->
+  <Project Path="../src/Diesis.Cli/Diesis.Cli.csproj" />
+  <Project Path="../src/Diesis.Core/Diesis.Core.csproj" />
+  <Project Path="../src/Diesis.Load/Diesis.Load.csproj" />
+  <Project Path="../src/Diesis.Ref/Diesis.Ref.csproj" />
+  <Project Path="../src/Diesis.Second/Diesis.Second.csproj" />
   <Project Path="Diesis.Proving/Diesis.Proving.csproj" />
   <Project Path="Diesis.Proving.Tests/Diesis.Proving.Tests.csproj" />
   <Project Path="example/Shop/Shop.csproj" />

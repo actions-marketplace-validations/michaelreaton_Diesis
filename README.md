@@ -139,7 +139,7 @@ A wrong proof, a `sorry` or a new axiom fails the run and is marked at its line:
 ```yaml
     steps:
       - uses: actions/checkout@v7
-      - uses: michaelreaton/Diesis@v2.0.0
+      - uses: michaelreaton/Diesis@v2.1.0
 ```
 
 <a id="give-it-to-an-ai-agent"></a>**From an AI agent** such as Claude Code, through a

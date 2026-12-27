@@ -259,6 +259,15 @@ internal sealed class StatementText(ExprArena terms, NameTable names, Func<NameI
                 _text.Append(name == "Dotnet.Decimal.of" ? "" : "-").Append(all.AsSpan(0, all.Length - (int)scale)).Append(scale.IsZero ? "" : ".").Append(all.AsSpan(all.Length - (int)scale)).Append('m');
                 return;
             }
+            case "Dotnet.BigInteger.of" or "Dotnet.BigInteger.negative" when arguments.Count == 1 && NumberIn(arguments[0]) is { } whole:
+                _text.Append(name == "Dotnet.BigInteger.of" ? "" : "-").Append(whole.ToString(CultureInfo.InvariantCulture));
+                return;
+            case "Dotnet.Text.null" when arguments.Count == 0:
+                _text.Append("null");
+                return;
+            case "Dotnet.Text.of" when arguments.Count == 1 && LettersIn(arguments[0]) is { } letters:
+                _text.Append(CodeText.Of(letters));
+                return;
             case "Exists" when arguments.Count == 2 && terms.Kind(arguments[1]) == ExprKind.Lam:
                 Enclosed(0, least, () =>
                 {
@@ -334,6 +343,45 @@ internal sealed class StatementText(ExprArena terms, NameTable names, Func<NameI
             "BitVec.ofNat" when arguments.Count == 2 => NumberIn(arguments[0]),
             _ => null,
         };
+    }
+
+    /// <summary>The text of an array of characters that is written out, or null.</summary>
+    private string? LettersIn(ExprId array)
+    {
+        var letters = new StringBuilder();
+        return Add(array) ? letters.ToString() : null;
+
+        // A long one is put together from short ones.
+        bool Add(ExprId part) => Call(part) switch
+        {
+            ("Array.append", [_, var first, var rest]) => Add(first) && Add(rest),
+            ("List.toArray" or "Array.mk", [_, var list]) => AddList(list),
+            _ => false,
+        };
+
+        bool AddList(ExprId list)
+        {
+            while (true)
+            {
+                switch (Call(list))
+                {
+                    case ("List.nil", _): return true;
+                    case ("List.cons", [_, var letter, var rest]) when NumberIn(letter) is { } number && number <= char.MaxValue:
+                        letters.Append((char)(int)number);
+                        list = rest;
+                        continue;
+                    default: return false;
+                }
+            }
+        }
+    }
+
+    /// <summary>The function that is called, if it has a name, and all that it is given.</summary>
+    private (string? Function, List<ExprId> Arguments) Call(ExprId term)
+    {
+        var arguments = new List<ExprId>();
+        for (; terms.Kind(term) == ExprKind.App; term = terms.AppFn(term)) arguments.Insert(0, terms.AppArg(term));
+        return (terms.Kind(term) == ExprKind.Const ? LeanName.Format(names, terms.ConstName(term)) : null, arguments);
     }
 
     private void WriteCondition(ExprId condition)

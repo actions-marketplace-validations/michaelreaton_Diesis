@@ -5,12 +5,14 @@ import DotnetBits
 open Dotnet
 
 /-!
-What `side_by_side` has to prove without help: that the first part of the input gives the first part of the output. The models are those of the methods in
+What two tactics have to prove without help: `side_by_side`, that the first part of the input gives the first part of the output, and `round_by_round`, that two methods
+give the same. The models are those of the methods in
 `Diesis.Proving.Tests/ProposedLoops.cs`. Nothing is exported from here. The script that makes the exports compiles this file with every version of Lean, and stops if one of
 these is no longer proved, or if one that is false is.
 -/
 set_option maxRecDepth 4000
 set_option maxHeartbeats 0
+set_option linter.unusedVariables false
 
 namespace Compiled
 
@@ -206,6 +208,79 @@ def Loops.MeansOfMeans (values : Array Dotnet.Double) (width «then» : BitVec 3
   (Loops.Means values width).bind fun (r1 : Array Dotnet.Double) =>
     Loops.Means r1 «then»
 
+/-- One round of loop 1 in `double Loops.Spread(double[] values, int start, int count)` -/
+def Loops.Spread.loop1 (start count : BitVec 32) (values : Array Dotnet.Double) (x1 : Dotnet.Double) (x2 : BitVec 32) (x3 : Dotnet.Double) : Dotnet.Outcome (Dotnet.Step (BitVec 32 × Dotnet.Double) Dotnet.Double) :=
+  if x2.slt (start + count) then
+    if x2.toNat < values.size then
+      let v1 : Dotnet.Double := Dotnet.Double.sub (values.getD x2.toNat (Dotnet.Double.mk 0#64 /- 0 -/)) x1
+      .value (.next (x2 + 1#32, Dotnet.Double.add x3 (Dotnet.Double.mul v1 v1)))
+    else .throws .indexOutOfRange
+  else .value (.done (Dotnet.Double.sqrt (Dotnet.Double.div x3 (Dotnet.Double.ofInt64 (count.signExtend 64)))))
+
+/-- `double Loops.Spread(double[] values, int start, int count)` -/
+def Loops.Spread (values : Array Dotnet.Double) (start count : BitVec 32) : Dotnet.Outcome Dotnet.Double :=
+  (Loops.Mean values start count).bind fun (r1 : Dotnet.Double) =>
+    Dotnet.loop (fun (s : BitVec 32 × Dotnet.Double) =>
+       Loops.Spread.loop1 start count values r1 s.1 s.2) (start, Dotnet.Double.mk 0#64 /- 0 -/)
+
+/-- One round of loop 1.1.1.1 in `double[] Loops.ShareOfHighValues(double[] values, int width, int then, int last)` -/
+def Loops.ShareOfHighValues.loop1.loop1.loop1.loop1 (x1 : BitVec 32) (x2 : Array Dotnet.Double) : Dotnet.Outcome (Dotnet.Step (BitVec 32 × Array Dotnet.Double) (Dotnet.Step (BitVec 32 × Array Dotnet.Double) (Dotnet.Step (BitVec 32 × Array Dotnet.Double) (Dotnet.Step (BitVec 32 × Array Dotnet.Double) (Array Dotnet.Double))))) :=
+  if x1.slt (BitVec.ofNat 32 x2.size) then
+    if x1.toNat < x2.size then .value (.next (x1 + 1#32, x2.setIfInBounds x1.toNat (Dotnet.Double.min (Dotnet.Double.max (x2.getD x1.toNat (Dotnet.Double.mk 0#64 /- 0 -/)) (Dotnet.Double.mk 0#64 /- 0 -/)) (Dotnet.Double.mk 4636737291354636288#64 /- 100 -/))))
+    else .throws .indexOutOfRange
+  else .value (.done (.done (.done (.done x2))))
+
+/-- One round of loop 1.1.1 in `double[] Loops.ShareOfHighValues(double[] values, int width, int then, int last)` -/
+def Loops.ShareOfHighValues.loop1.loop1.loop1 (last x1 : BitVec 32) (x2 : Array Dotnet.Double) : Dotnet.Outcome (Dotnet.Step (BitVec 32 × Array Dotnet.Double) (Dotnet.Step (BitVec 32 × Array Dotnet.Double) (Dotnet.Step (BitVec 32 × Array Dotnet.Double) (Array Dotnet.Double)))) :=
+  if x1.slt (BitVec.ofNat 32 x2.size) then
+    if x1.toNat < x2.size then .value (.next (x1 + 1#32, x2.setIfInBounds x1.toNat (Dotnet.Double.mul (Dotnet.Double.mk 4636737291354636288#64 /- 100 -/) (x2.getD x1.toNat (Dotnet.Double.mk 0#64 /- 0 -/)))))
+    else .throws .indexOutOfRange
+  else
+    (Loops.Means x2 last).bind fun (r1 : Array Dotnet.Double) =>
+      Dotnet.loop (fun (s : BitVec 32 × Array Dotnet.Double) =>
+         Loops.ShareOfHighValues.loop1.loop1.loop1.loop1 s.1 s.2) (0#32, r1)
+
+/-- One round of loop 1.1 in `double[] Loops.ShareOfHighValues(double[] values, int width, int then, int last)` -/
+def Loops.ShareOfHighValues.loop1.loop1 (values x1 x2 : Array Dotnet.Double) («then» last x3 : BitVec 32) (x4 : Array Dotnet.Double) : Dotnet.Outcome (Dotnet.Step (BitVec 32 × Array Dotnet.Double) (Dotnet.Step (BitVec 32 × Array Dotnet.Double) (Array Dotnet.Double))) :=
+  if x3.slt (BitVec.ofNat 32 values.size) then
+    if x3.toNat < x1.size then
+      let next1 (a1 : Array Dotnet.Double) : Dotnet.Outcome (Dotnet.Step (BitVec 32 × Array Dotnet.Double) (Dotnet.Step (BitVec 32 × Array Dotnet.Double) (Array Dotnet.Double))) := .value (.next (x3 + 1#32, a1))
+      let v1 : Dotnet.Double := x1.getD x3.toNat (Dotnet.Double.mk 0#64 /- 0 -/)
+      if Dotnet.Double.isFinite v1 then
+        if x3.toNat < values.size then
+          if x3.toNat < x2.size then
+            if x3.toNat < x4.size then
+              next1 (x4.setIfInBounds x3.toNat (Dotnet.Double.ofInt64 ((if Dotnet.Double.lt (Dotnet.Double.add v1 (Dotnet.Double.mul (Dotnet.Double.mk 4611686018427387904#64 /- 2 -/) (x2.getD x3.toNat (Dotnet.Double.mk 0#64 /- 0 -/)))) (values.getD x3.toNat (Dotnet.Double.mk 0#64 /- 0 -/)) then 1#32
+                                                                        else 0#32).signExtend 64)))
+            else .throws .indexOutOfRange
+          else .throws .indexOutOfRange
+        else .throws .indexOutOfRange
+      else next1 x4
+    else .throws .indexOutOfRange
+  else
+    (Loops.Means x4 «then»).bind fun (r1 : Array Dotnet.Double) =>
+      Dotnet.loop (fun (s : BitVec 32 × Array Dotnet.Double) =>
+         Loops.ShareOfHighValues.loop1.loop1.loop1 last s.1 s.2) (0#32, r1)
+
+/-- One round of loop 1 in `double[] Loops.ShareOfHighValues(double[] values, int width, int then, int last)` -/
+def Loops.ShareOfHighValues.loop1 (values : Array Dotnet.Double) (width : BitVec 32) (x1 : Array Dotnet.Double) («then» last x2 : BitVec 32) (x3 : Array Dotnet.Double) : Dotnet.Outcome (Dotnet.Step (BitVec 32 × Array Dotnet.Double) (Array Dotnet.Double)) :=
+  let v1 : BitVec 32 := BitVec.ofNat 32 values.size
+  if x2.slt v1 then
+    (Loops.Spread values ((x2 - width) + 1#32) width).bind fun (r1 : Dotnet.Double) =>
+      if x2.toNat < x3.size then .value (.next (x2 + 1#32, x3.setIfInBounds x2.toNat r1))
+      else .throws .indexOutOfRange
+  else
+    (Loops.Filled v1 (Dotnet.Double.mk 18444492273895866368#64 /- NaN -/)).bind fun (r2 : Array Dotnet.Double) =>
+      Dotnet.loop (fun (s : BitVec 32 × Array Dotnet.Double) =>
+         Loops.ShareOfHighValues.loop1.loop1 values x1 x3 «then» last s.1 s.2) (0#32, r2)
+
+/-- `double[] Loops.ShareOfHighValues(double[] values, int width, int then, int last)` -/
+def Loops.ShareOfHighValues (values : Array Dotnet.Double) (width «then» last : BitVec 32) : Dotnet.Outcome (Array Dotnet.Double) :=
+  (Loops.Means values width).bind fun (r1 : Array Dotnet.Double) =>
+    (Loops.Filled (BitVec.ofNat 32 values.size) (Dotnet.Double.mk 18444492273895866368#64 /- NaN -/)).bind fun (r2 : Array Dotnet.Double) =>
+      Dotnet.loop (fun (s : BitVec 32 × Array Dotnet.Double) =>
+         Loops.ShareOfHighValues.loop1 values width r1 «then» last s.1 s.2) (width - 1#32, r2)
+
 /-- One round of loop 1.1 in `int[] Loops.Gains(int[] values)` -/
 def Loops.Gains.loop1.loop1 (x1 : BitVec 32) (x2 : Array (BitVec 32)) (x3 : BitVec 32) : Dotnet.Outcome (Dotnet.Step (BitVec 32 × Array (BitVec 32) × BitVec 32) (Dotnet.Step (BitVec 32 × Array (BitVec 32)) (Array (BitVec 32)))) :=
   if x1.slt (BitVec.ofNat 32 x2.size) then
@@ -368,6 +443,165 @@ def LookAhead.LastCorrected (values : Array (BitVec 32)) : Dotnet.Outcome (Array
     Dotnet.loop (fun (s : BitVec 32 × Array (BitVec 32)) =>
        LookAhead.LastCorrected.loop1 values s.1 s.2) (0#32, Array.replicate v1.toNat 0#32)
 
+/-- One round of loop 1 in `int Again.Sum(int[] values, int first, int last)` -/
+def Again.Sum.loop1 (last : BitVec 32) (values : Array (BitVec 32)) (x1 x2 : BitVec 32) : Dotnet.Outcome (Dotnet.Step (BitVec 32 × BitVec 32) (BitVec 32)) :=
+  if last.slt x1 then .value (.done x2)
+  else if x1.toNat < values.size then .value (.next (x1 + 1#32, values.getD x1.toNat 0#32 + x2))
+  else .throws .indexOutOfRange
+
+/-- `int Again.Sum(int[] values, int first, int last)` -/
+def Again.Sum (values : Array (BitVec 32)) (first last : BitVec 32) : Dotnet.Outcome (BitVec 32) :=
+  Dotnet.loop (fun (s : BitVec 32 × BitVec 32) =>
+     Again.Sum.loop1 last values s.1 s.2) (first, 0#32)
+
+/-- One round of loop 1 in `int[] Again.Windows(int[] values, int width)` -/
+def Again.Windows.loop1 (values : Array (BitVec 32)) (width x1 : BitVec 32) (x2 : Array (BitVec 32)) : Dotnet.Outcome (Dotnet.Step (BitVec 32 × Array (BitVec 32)) (Array (BitVec 32))) :=
+  if x1.slt (BitVec.ofNat 32 values.size) then
+    (Again.Sum values ((x1 + 1#32) - width) x1).bind fun (r1 : BitVec 32) =>
+      if x1.toNat < x2.size then .value (.next (1#32 + x1, x2.setIfInBounds x1.toNat r1))
+      else .throws .indexOutOfRange
+  else .value (.done x2)
+
+/-- `int[] Again.Windows(int[] values, int width)` -/
+def Again.Windows (values : Array (BitVec 32)) (width : BitVec 32) : Dotnet.Outcome (Array (BitVec 32)) :=
+  let v1 : BitVec 32 := BitVec.ofNat 32 values.size
+  if v1.slt 0#32 then .throws .overflow
+  else
+    Dotnet.loop (fun (s : BitVec 32 × Array (BitVec 32)) =>
+       Again.Windows.loop1 values width s.1 s.2) (width - 1#32, Array.replicate v1.toNat 0#32)
+
+/-- One round of loop 1 in `int[] Again.MovingSum(int[] values, int width)` -/
+def Again.MovingSum.loop1 (values : Array (BitVec 32)) (width x1 : BitVec 32) (x2 : Array (BitVec 32)) (x3 : BitVec 32) : Dotnet.Outcome (Dotnet.Step (BitVec 32 × Array (BitVec 32) × BitVec 32) (Array (BitVec 32))) :=
+  if x1.slt (BitVec.ofNat 32 values.size) then
+    let next1 (a1 : BitVec 32) : Dotnet.Outcome (Dotnet.Step (BitVec 32 × Array (BitVec 32) × BitVec 32) (Array (BitVec 32))) :=
+      if x1.toNat < x2.size then .value (.next (x1 + 1#32, x2.setIfInBounds x1.toNat a1, a1))
+      else .throws .indexOutOfRange
+    let v1 : Bool := decide (x1.toNat < values.size)
+    let v2 : BitVec 32 := values.getD x1.toNat 0#32
+    if x1.slt width then
+      if v1 then next1 (x3 + v2)
+      else .throws .indexOutOfRange
+    else if v1 then
+      let v3 : BitVec 32 := x1 - width
+      if v3.toNat < values.size then next1 (x3 + (v2 - values.getD v3.toNat 0#32))
+      else .throws .indexOutOfRange
+    else .throws .indexOutOfRange
+  else .value (.done x2)
+
+/-- `int[] Again.MovingSum(int[] values, int width)` -/
+def Again.MovingSum (values : Array (BitVec 32)) (width : BitVec 32) : Dotnet.Outcome (Array (BitVec 32)) :=
+  (Compiled.System.ArgumentOutOfRangeException.ThrowIfNegativeOrZero_of_int width).bind fun (_ : Unit) =>
+    let v1 : BitVec 32 := BitVec.ofNat 32 values.size
+    if v1.slt 0#32 then .throws .overflow
+    else
+      Dotnet.loop (fun (s : BitVec 32 × Array (BitVec 32) × BitVec 32) =>
+         Again.MovingSum.loop1 values width s.1 s.2.1 s.2.2) (0#32, Array.replicate v1.toNat 0#32, 0#32)
+
+/-- One round of loop 1 in `System.Collections.Generic.List<int> Again.Records(System.Collections.Generic.List<int> values)` -/
+def Again.Records.loop1 (values : Array (BitVec 32)) (x1 : BitVec 32) (x2 : Array (BitVec 32)) (x3 : BitVec 32) : Dotnet.Outcome (Dotnet.Step (BitVec 32 × Array (BitVec 32) × BitVec 32) (Array (BitVec 32))) :=
+  if x1.slt (BitVec.ofNat 32 values.size) then
+    if x1.toNat < values.size then
+      let v1 : BitVec 32 := values.getD x1.toNat 0#32
+      let v2 : Bool := x3.slt v1
+      .value (.next (x1 + 1#32, if v2 then x2.push v1
+                                else x2, if v2 then v1
+                                         else x3))
+    else .throws .argumentOutOfRange
+  else .value (.done x2)
+
+/-- `System.Collections.Generic.List<int> Again.Records(System.Collections.Generic.List<int> values)` -/
+def Again.Records (values : Array (BitVec 32)) : Dotnet.Outcome (Array (BitVec 32)) :=
+  Dotnet.loop (fun (s : BitVec 32 × Array (BitVec 32) × BitVec 32) =>
+     Again.Records.loop1 values s.1 s.2.1 s.2.2) (0#32, #[], 2147483648#32)
+
+/-- One round of loop 1 in `int Again.HalvingSteps(int number)` -/
+def Again.HalvingSteps.loop1 (number x1 : BitVec 32) : Dotnet.Outcome (Dotnet.Step (BitVec 32 × BitVec 32) (BitVec 32)) :=
+  if (1#32).slt number then
+    .value (.next (if number.srem 2#32 = 0#32 then number.sdiv 2#32
+                   else (3#32 * number) + 1#32, x1 + 1#32))
+  else .value (.done x1)
+
+/-- `int Again.HalvingSteps(int number)` -/
+def Again.HalvingSteps (number : BitVec 32) : Dotnet.Outcome (BitVec 32) :=
+  Dotnet.loop (fun (s : BitVec 32 × BitVec 32) =>
+     Again.HalvingSteps.loop1 s.1 s.2) (number, 0#32)
+
+/-- One round of loop 1 in `int Again.HalvingStepsWithBits(int number)` -/
+def Again.HalvingStepsWithBits.loop1 (number x1 : BitVec 32) : Dotnet.Outcome (Dotnet.Step (BitVec 32 × BitVec 32) (BitVec 32)) :=
+  if (1#32).slt number then
+    .value (.next (if (number &&& 1#32) = 0#32 then number.sshiftRight' 1#32
+                   else (number * 3#32) + 1#32, x1 + 1#32))
+  else .value (.done x1)
+
+/-- `int Again.HalvingStepsWithBits(int number)` -/
+def Again.HalvingStepsWithBits (number : BitVec 32) : Dotnet.Outcome (BitVec 32) :=
+  Dotnet.loop (fun (s : BitVec 32 × BitVec 32) =>
+     Again.HalvingStepsWithBits.loop1 s.1 s.2) (number, 0#32)
+
+/-- One round of loop 1.1 in `int[] Almost.Windows(int[] values, int width)` -/
+def Almost.Windows.loop1.loop1 (x1 : BitVec 32) (x2 values : Array (BitVec 32)) (x3 x4 : BitVec 32) : Dotnet.Outcome (Dotnet.Step (BitVec 32 × BitVec 32) (Dotnet.Step (BitVec 32 × Array (BitVec 32)) (Array (BitVec 32)))) :=
+  if x1.slt x3 then
+    if x1.toNat < x2.size then .value (.done (.next (x1 + 1#32, x2.setIfInBounds x1.toNat x4)))
+    else .throws .indexOutOfRange
+  else if x3.toNat < values.size then .value (.next (x3 + 1#32, x4 + values.getD x3.toNat 0#32))
+  else .throws .indexOutOfRange
+
+/-- One round of loop 1 in `int[] Almost.Windows(int[] values, int width)` -/
+def Almost.Windows.loop1 (values : Array (BitVec 32)) (width x1 : BitVec 32) (x2 : Array (BitVec 32)) : Dotnet.Outcome (Dotnet.Step (BitVec 32 × Array (BitVec 32)) (Array (BitVec 32))) :=
+  if x1.slt (BitVec.ofNat 32 values.size) then
+    Dotnet.loop (fun (s : BitVec 32 × BitVec 32) =>
+       Almost.Windows.loop1.loop1 x1 x2 values s.1 s.2) ((x1 - width) + 2#32, 0#32)
+  else .value (.done x2)
+
+/-- `int[] Almost.Windows(int[] values, int width)` -/
+def Almost.Windows (values : Array (BitVec 32)) (width : BitVec 32) : Dotnet.Outcome (Array (BitVec 32)) :=
+  let v1 : BitVec 32 := BitVec.ofNat 32 values.size
+  if v1.slt 0#32 then .throws .overflow
+  else
+    Dotnet.loop (fun (s : BitVec 32 × Array (BitVec 32)) =>
+       Almost.Windows.loop1 values width s.1 s.2) (width - 1#32, Array.replicate v1.toNat 0#32)
+
+/-- One round of loop 1 in `int[] Almost.MovingSum(int[] values, int width)` -/
+def Almost.MovingSum.loop1 (values : Array (BitVec 32)) (width x1 : BitVec 32) (x2 : Array (BitVec 32)) (x3 : BitVec 32) : Dotnet.Outcome (Dotnet.Step (BitVec 32 × Array (BitVec 32) × BitVec 32) (Array (BitVec 32))) :=
+  if x1.slt (BitVec.ofNat 32 values.size) then
+    if x1.toNat < values.size then
+      let next1 (a1 : BitVec 32) : Dotnet.Outcome (Dotnet.Step (BitVec 32 × Array (BitVec 32) × BitVec 32) (Array (BitVec 32))) :=
+        if x1.toNat < x2.size then .value (.next (x1 + 1#32, x2.setIfInBounds x1.toNat a1, a1))
+        else .throws .indexOutOfRange
+      let v1 : BitVec 32 := x3 + values.getD x1.toNat 0#32
+      if x1.slt width then next1 v1
+      else
+        let v2 : BitVec 32 := x1 - width
+        if v2.toNat < values.size then next1 (v1 - values.getD v2.toNat 0#32)
+        else .throws .indexOutOfRange
+    else .throws .indexOutOfRange
+  else .value (.done x2)
+
+/-- `int[] Almost.MovingSum(int[] values, int width)` -/
+def Almost.MovingSum (values : Array (BitVec 32)) (width : BitVec 32) : Dotnet.Outcome (Array (BitVec 32)) :=
+  if width.slt 1#32 then .throws .argument
+  else
+    let v1 : BitVec 32 := BitVec.ofNat 32 values.size
+    if v1.slt 0#32 then .throws .overflow
+    else
+      Dotnet.loop (fun (s : BitVec 32 × Array (BitVec 32) × BitVec 32) =>
+         Almost.MovingSum.loop1 values width s.1 s.2.1 s.2.2) (0#32, Array.replicate v1.toNat 0#32, 0#32)
+
+/-- One round of loop 1 in `System.Collections.Generic.List<int> Almost.Records(System.Collections.Generic.List<int> values)` -/
+def Almost.Records.loop1 (values : Array (BitVec 32)) (x1 : BitVec 32) (x2 : Array (BitVec 32)) (x3 : BitVec 32) : Dotnet.Outcome (Dotnet.Step (BitVec 32 × Array (BitVec 32) × BitVec 32) (Array (BitVec 32))) :=
+  if x1.toNat < values.size then
+    let v1 : BitVec 32 := values.getD x1.toNat 0#32
+    let v2 : Bool := v1.slt x3
+    .value (.next (x1 + 1#32, if v2 then x2
+                              else x2.push v1, if v2 then x3
+                                               else v1))
+  else .value (.done x2)
+
+/-- `System.Collections.Generic.List<int> Almost.Records(System.Collections.Generic.List<int> values)` -/
+def Almost.Records (values : Array (BitVec 32)) : Dotnet.Outcome (Array (BitVec 32)) :=
+  Dotnet.loop (fun (s : BitVec 32 × Array (BitVec 32) × BitVec 32) =>
+     Almost.Records.loop1 values s.1 s.2.1 s.2.2) (0#32, #[], 2147483648#32)
+
 /-! ### None of these looks ahead -/
 
 theorem RunningTotal_of_first_part (values : Array (BitVec 32)) (n : Nat) (small : values.size < 2147483648) :
@@ -384,6 +618,8 @@ theorem Records_of_first_part (values : Array (BitVec 32)) (n : Nat) (small : va
     (Loops.Records (values.extract 0 n)).ifReturns fun r => (Loops.Records values).ifReturns fun q => r.toList <+: q.toList := by side_by_side
 theorem MeansOfMeans_of_first_part (values : Array Dotnet.Double) (width «then» : BitVec 32) (n : Nat) (small : values.size < 2147483648) :
     (Loops.MeansOfMeans (values.extract 0 n) width «then»).ifReturns fun r => (Loops.MeansOfMeans values width «then»).ifReturns fun q => r.toList <+: q.toList := by side_by_side
+theorem ShareOfHighValues_of_first_part (values : Array Dotnet.Double) (width «then» last : BitVec 32) (n : Nat) (small : values.size < 2147483648) :
+    (Loops.ShareOfHighValues (values.extract 0 n) width «then» last).ifReturns fun r => (Loops.ShareOfHighValues values width «then» last).ifReturns fun q => r.toList <+: q.toList := by side_by_side
 theorem Gains_of_first_part (values : Array (BitVec 32)) (n : Nat) (small : values.size < 2147483648) :
     (Loops.Gains (values.extract 0 n)).ifReturns fun r => (Loops.Gains values).ifReturns fun q => r.toList <+: q.toList := by side_by_side
 
@@ -424,11 +660,40 @@ example : True := by
         (LookAhead.LastCorrected (values.extract 0 n)).ifReturns fun r => (LookAhead.LastCorrected values).ifReturns fun q => r.toList <+: q.toList := by intros; side_by_side
   trivial
 
+/-! ### Two ways to write the same -/
+
+theorem Windows_same_as_Windows (values : Array (BitVec 32)) (width : BitVec 32) (small : values.size < 2147483648) :
+    Loops.Windows values width = Again.Windows values width := by round_by_round
+theorem MovingSum_same_as_MovingSum (values : Array (BitVec 32)) (width : BitVec 32) (small : values.size < 2147483648) :
+    Loops.MovingSum values width = Again.MovingSum values width := by round_by_round
+theorem Records_same_as_Records (values : Array (BitVec 32)) (small : values.size < 2147483648) :
+    Loops.Records values = Again.Records values := by round_by_round
+theorem HalvingSteps_same_as_HalvingStepsWithBits (number : BitVec 32) :
+    Again.HalvingSteps number = Again.HalvingStepsWithBits number := by round_by_round
+
+/-! ### Almost the same -/
+
+example : True := by
+  fail_if_success
+    have : ∀ (values : Array (BitVec 32)) (width : BitVec 32) (small : values.size < 2147483648),
+        Loops.Windows values width = Almost.Windows values width := by intros; round_by_round
+  trivial
+example : True := by
+  fail_if_success
+    have : ∀ (values : Array (BitVec 32)) (width : BitVec 32) (small : values.size < 2147483648),
+        Loops.MovingSum values width = Almost.MovingSum values width := by intros; round_by_round
+  trivial
+example : True := by
+  fail_if_success
+    have : ∀ (values : Array (BitVec 32)) (small : values.size < 2147483648),
+        Loops.Records values = Almost.Records values := by intros; round_by_round
+  trivial
+
 open Lean in
 /-- Fails when a proof rests on more than Lean's own three axioms. -/
 elab "#only_usual_axioms " names:ident* : command => do
   for name in names do
     let axioms ← Lean.Elab.Command.liftCoreM (Lean.collectAxioms (`Compiled ++ name.getId))
     unless axioms.all (· ∈ [``propext, ``Quot.sound, ``Classical.choice]) do throwError "{name} rests on {axioms}"
-#only_usual_axioms RunningTotal_of_first_part Windows_of_first_part MovingSum_of_first_part Differences_of_first_part SumsBefore_of_first_part Records_of_first_part MeansOfMeans_of_first_part Gains_of_first_part
+#only_usual_axioms RunningTotal_of_first_part Windows_of_first_part MovingSum_of_first_part Differences_of_first_part SumsBefore_of_first_part Records_of_first_part MeansOfMeans_of_first_part ShareOfHighValues_of_first_part Gains_of_first_part Windows_same_as_Windows MovingSum_same_as_MovingSum Records_same_as_Records HalvingSteps_same_as_HalvingStepsWithBits
 end Compiled

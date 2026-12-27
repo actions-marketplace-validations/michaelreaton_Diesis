@@ -680,9 +680,8 @@ internal sealed partial class ValueChecker : ValueStore
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private uint OpenPrefix(uint env, ExprId domain, bool share, out LevelId level)
     {
-        PrefixSlot[] slots = _prefix;
         uint at = ValueStore.StartHash(domain.Value, env) & _prefixMask;
-        ref PrefixSlot slot = ref Table.At(slots, (nint)at);
+        ref PrefixSlot slot = ref Table.AtField(in _prefix, (nint)at);
         if (share && slot.Domain == domain.Value && slot.Parent == env && slot.Epoch == _prefixEpoch
             && (slot.Parameters == 0 || slot.Parameters == _currentUParamSetId
                 || UParamSetIsSubset(slot.Parameters, _currentUParamSetId)))
@@ -985,18 +984,18 @@ internal sealed partial class ValueChecker : ValueStore
                 uint ty = VerifyClosure(curT, in body, envId, ValueStore.EmptySub, out checkedChild, demand: true);
 #endif
                 uint sort = Whnf(ty);
-                if (base.Nodes[sort].Kind != ValKind.Sort)
+                if (base.ValueAt(sort).Kind != ValKind.Sort)
                     throw new TypeCheckException("Expected a type.");
-                typeLevel = new LevelId((int)base.Nodes[sort].A);
+                typeLevel = new LevelId((int)base.ValueAt(sort).A);
             }
             else if (value.HasValue && kind != ConstantKind.Axiom
                 && body.Tag == ExprKind.App && body.Loose == 0)
             {
                 uint ty = VerifyClosedApplication(curT, in body);
-                uint sort = base.Nodes[ty].Kind == ValKind.Sort ? ty : Whnf(ty);
-                if (base.Nodes[sort].Kind != ValKind.Sort)
+                uint sort = base.ValueAt(ty).Kind == ValKind.Sort ? ty : Whnf(ty);
+                if (base.ValueAt(sort).Kind != ValKind.Sort)
                     throw new TypeCheckException("Expected a type.");
-                typeLevel = new LevelId((int)base.Nodes[sort].A);
+                typeLevel = new LevelId((int)base.ValueAt(sort).A);
             }
             else
 #endif
@@ -1076,9 +1075,7 @@ internal sealed partial class ValueChecker : ValueStore
             if (_scratchPool.Count > 0)
                 DropScratchStores();
 
-            bool overBudget = base.ValueCount >= SessionValueBudget
-                || base.EvalOpenExactCount >= SessionValueBudget
-                || base.InferCheckOpenExactCount >= SessionValueBudget;
+            bool overBudget = base.IsFull(SessionValueBudget);
             if (!ok) _levelsStand = false;
             if (!ok || _absentMet || overBudget)
             {
@@ -1205,9 +1202,7 @@ internal sealed partial class ValueChecker : ValueStore
             if (_scratchPool.Count > 0)
                 DropScratchStores();
 
-            bool overBudget = base.ValueCount >= SessionValueBudget
-                || base.EvalOpenExactCount >= SessionValueBudget
-                || base.InferCheckOpenExactCount >= SessionValueBudget;
+            bool overBudget = base.IsFull(SessionValueBudget);
             if (!ok) _levelsStand = false;
             if (!ok || _absentMet || overBudget)
             {
@@ -1294,9 +1289,7 @@ internal sealed partial class ValueChecker : ValueStore
             && order > _lastOrder && MayGoOn(visibleBelow)
 #endif
             && builtinsMask == _lastBuiltinsMask
-            && base.ValueCount < SessionValueBudget
-            && base.EvalOpenExactCount < SessionValueBudget
-            && base.InferCheckOpenExactCount < SessionValueBudget;
+            && !base.IsFull(SessionValueBudget);
 
         if (!canContinue)
         {
@@ -2307,7 +2300,7 @@ internal sealed partial class ValueChecker : ValueStore
     private bool StaticallyNotProof(uint valId)
     {
 #endif
-        ref readonly ValNode n = ref base.Nodes[valId];
+        ref readonly ValNode n = ref base.ValueAt(valId);
         switch (n.Kind)
         {
             case ValKind.Sort:
@@ -2331,7 +2324,7 @@ internal sealed partial class ValueChecker : ValueStore
 
             case ValKind.NeuApp:
             {
-                ref readonly ValNode hn = ref base.Nodes[n.A];
+                ref readonly ValNode hn = ref base.ValueAt(n.A);
                 if (hn.Kind == ValKind.NeuConst)
 #if DIESIS_V5
                 {
@@ -2362,7 +2355,7 @@ internal sealed partial class ValueChecker : ValueStore
         // descent is finite even when the type is a long chain of arrows.
         while (true)
         {
-            ref readonly ValNode n = ref base.Nodes[cur];
+            ref readonly ValNode n = ref base.ValueAt(cur);
             switch (n.Kind)
             {
                 case ValKind.Sort:
@@ -2389,7 +2382,7 @@ internal sealed partial class ValueChecker : ValueStore
 
                 case ValKind.NeuApp:
                 {
-                    ref readonly ValNode hn = ref base.Nodes[n.A];
+                    ref readonly ValNode hn = ref base.ValueAt(n.A);
                     if (hn.Kind == ValKind.NeuConst)
                         return InductiveFamilyIsType(new NameId((int)hn.A), (int)n.C);
 #if DIESIS_V5
@@ -2419,10 +2412,10 @@ internal sealed partial class ValueChecker : ValueStore
     /// </summary>
     private bool EndsInPositiveSort(uint type, uint binders)
     {
-        ref NodeUnit nodes = ref Table.First(in base.NodeUnits);
+        ref NodeUnit nodes = ref Table.Before(in base.NodeUnits);
         while (true)
         {
-            ref readonly ValNode n = ref ValNodes.At(ref nodes, (nuint)type);
+            ref readonly ValNode n = ref ValNodes.After(ref nodes, (nuint)type);
             if (n.Kind == ValKind.Sort)
                 return binders == 0 && _lv.IsAlwaysPositive(new LevelId((int)n.A));
             if (binders == 0) return false;

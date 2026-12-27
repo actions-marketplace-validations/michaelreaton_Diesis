@@ -71,6 +71,44 @@ internal static class Table
         => ref MemoryMarshal.GetArrayDataReference(field);
 #endif
 
+    /// <summary>
+    /// The array of a field, for a method that reads several elements of it. Only <see cref="After"/> turns this
+    /// into an element. Where the first element is meant to be kept in a register, the distance to it
+    /// costs an addition. Here it is part of each address. The condition is that of <see cref="First"/>.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static ref T Before<T>(ref readonly T[] field)
+#if DIESIS_BARE_ARRAYS
+        => ref Unsafe.As<T[], Start<T>>(ref Unsafe.AsRef(in field)).At;
+#else
+        => ref MemoryMarshal.GetArrayDataReference(field);
+#endif
+
+    /// <summary>The element at <paramref name="index"/> of the array that <see cref="Before"/> has given.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static ref T After<T>(ref T array, nint index)
+#if DIESIS_BARE_ARRAYS
+        => ref Unsafe.Add(ref Unsafe.AddByteOffset(ref array, BeforeFirst), index);
+#else
+        => ref Unsafe.Add(ref array, index);
+#endif
+
+    /// <summary>As <see cref="AtDoubled"/> for the array that <see cref="Before"/> has given.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static ref T AfterDoubled<T>(ref T array, nint doubled) where T : struct
+    {
+        if (Unsafe.SizeOf<T>() != 16) throw new NotSupportedException("The entry does not have sixteen bytes.");
+        return ref Unsafe.As<ulong, T>(ref Unsafe.Add(ref Unsafe.As<T, ulong>(ref After(ref array, 0)), doubled));
+    }
+
+    /// <summary>
+    /// The entry that begins <paramref name="words"/> words of eight bytes into the array that <see cref="Before"/> has
+    /// given. For entries whose numbers count words, so that an address needs no multiplication.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static ref T AfterWords<T>(ref T array, nint words) where T : struct
+        => ref Unsafe.As<ulong, T>(ref Unsafe.Add(ref Unsafe.As<T, ulong>(ref After(ref array, 0)), words));
+
     /// <summary><see cref="At"/> for an array that a field holds, under the condition of <see cref="First"/>.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static ref T AtField<T>(ref readonly T[] field, nint index) => ref Unsafe.Add(ref First(in field), index);

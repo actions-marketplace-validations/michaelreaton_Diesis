@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Numerics;
 
 namespace Diesis.Proving;
 
@@ -104,8 +105,31 @@ internal enum ModelOperation
     /// <summary>A <c>double</c> or <c>decimal</c> that stands in the code: its bits, the highest 64 last.</summary>
     Real,
 
-    /// <summary>A text that stands in the code. It is the name of the value. Its type is <see cref="ModelType.Opaque"/> until it is a key.</summary>
+    /// <summary>
+    /// A text that stands in the code. It is the name of the value, and null has none. Its type is <see cref="ModelType.Characters"/>, and <see cref="ModelType.Text"/> as a key.
+    /// </summary>
     Text,
+
+    /// <summary>Whether a text is null.</summary>
+    IsNull,
+
+    /// <summary>The characters of a text as an array. Those of null are none.</summary>
+    Units,
+
+    /// <summary>The text with the characters of an array.</summary>
+    TextOf,
+
+    /// <summary>The null of a type with one.</summary>
+    None,
+
+    /// <summary>An array or object where there might be null.</summary>
+    Some,
+
+    /// <summary>Whether it is null.</summary>
+    IsNone,
+
+    /// <summary>The array or object that is there. The last argument is the value that there would be in place of null.</summary>
+    Content,
 
     /// <summary>What a calculation with such numbers gives. Which one it is, the literal says: its place in <see cref="RealFunction.All"/>.</summary>
     Calculate,
@@ -149,6 +173,9 @@ internal sealed class ModelValue
     /// <summary>For a delegate, the method that it runs. The object that it runs it on is its argument.</summary>
     public CilMethod? Function { get; init; }
 
+    /// <summary>For a LINQ pipeline that nothing has walked yet, its source and its steps. No finished model has one.</summary>
+    public LinqPipeline? Pipeline { get; init; }
+
     /// <summary>For the array of a static field, its elements. They are values of <see cref="StaticFields"/>, and the part of the static constructor that made them is <see cref="Function"/>.</summary>
     public ModelValue? Content { get; init; }
 
@@ -165,7 +192,7 @@ internal sealed class ModelValue
 /// Nothing is calculated beyond that. Each rule is a true equation about the operations, and
 /// <c>CompiledCodeRuleTests</c> has each of them proved by the kernel.
 /// </remarks>
-internal sealed class ModelValues
+internal sealed partial class ModelValues
 {
     private readonly Dictionary<Key, ModelValue> _known = [];
     private readonly List<ModelValue> _variables = [];
@@ -173,7 +200,8 @@ internal sealed class ModelValues
     private readonly Dictionary<string, ModelValue> _addresses = [];
     private readonly Dictionary<(ModelType Element, string Values), ModelValue> _lists = [];
     private readonly Dictionary<CilMethod, ModelValue> _constants = [];
-    private readonly Dictionary<(ModelType Type, string Text), ModelValue> _texts = [];
+    private readonly Dictionary<string, ModelValue> _pipelines = [];
+    private readonly Dictionary<(ModelType Type, string? Text), ModelValue> _texts = [];
     private readonly Dictionary<(ModelType Type, CilMethod Method, ModelValue? On), ModelValue> _functions = [];
 
     private readonly record struct Key(ModelOperation Operation, ModelType Type, UInt128 Literal, int A, int B, int C, int D, int E);
@@ -248,9 +276,10 @@ internal sealed class ModelValues
 
     public ModelValue Equal(ModelValue a, ModelValue b)
     {
-        Require(a.Type == b.Type && a.Type.Kind is ModelTypeKind.Bits or ModelTypeKind.Bool);
+        Require(a.Type == b.Type && a.Type.Kind is ModelTypeKind.Bits or ModelTypeKind.Bool or ModelTypeKind.Characters);
         if (a == b) return True;
         if (a.IsLiteral && b.IsLiteral) return False;
+        if (a.Type == ModelType.Characters) return EqualTexts(a, b);
         if (a == True || a == False) (a, b) = (b, a);
         if (b == True) return a;
         if (b == False) return Not(a);
@@ -311,6 +340,11 @@ internal sealed class ModelValues
             if (a == False) return And(Not(condition), b);
             if (b == True) return Or(Not(condition), a);
         }
+        // Null where it is null, and else what it has, is the value itself.
+        if (condition.Operation == ModelOperation.IsNone && a.Operation == ModelOperation.None && b is { Operation: ModelOperation.Some, Arguments: [{ Operation: ModelOperation.Content } content] }
+            && content.Arguments[0] == condition.Arguments[0]) return condition.Arguments[0];
+        // Something in place of null, and else what it has, is always something.
+        if (condition.Operation == ModelOperation.IsNone && a.Operation == ModelOperation.Some && b == condition.Arguments[0]) return Some(Select(condition, a.Arguments[0], Content(b)));
         return Make(ModelOperation.Select, a.Type, 0, condition, a, b);
     }
 
@@ -374,7 +408,7 @@ internal sealed class ModelValues
         Require(array.Type.Kind == ModelTypeKind.Array);
         // An array keeps its length.
         while (array.Operation == ModelOperation.SetElement) array = array.Arguments[0];
-        return Make(ModelOperation.Length, ModelType.Bits32, 0, array);
+        return array.Operation == ModelOperation.EmptyArray ? Literal(32, 0) : Make(ModelOperation.Length, ModelType.Bits32, 0, array);
     }
 
     public ModelValue InRange(ModelValue index, ModelValue array)
@@ -415,9 +449,26 @@ internal sealed class ModelValues
     /// <summary>A number by its bits. For a <c>double</c> that is no number there is one value, since no calculation tells one from another.</summary>
     public ModelValue Real(ModelType type, UInt128 bits)
     {
-        Require(type.Kind == ModelTypeKind.Real);
+        Require(type.Kind == ModelTypeKind.Real && type != ModelType.BigInteger);
         if (type == ModelType.Double && double.IsNaN(BitConverter.UInt64BitsToDouble((ulong)bits))) bits = BitConverter.DoubleToUInt64Bits(double.NaN);
         return Make(ModelOperation.Real, type, 0, Literal(64, bits), Literal(64, bits >> 64));
+    }
+
+    /// <summary>A <c>BigInteger</c>: whether it is below zero, then the lowest 64 bits of the number without its sign, and what is above them as another such value.</summary>
+    public ModelValue Big(BigInteger number)
+    {
+        BigInteger size = BigInteger.Abs(number);
+        ModelValue lowest = Literal(64, (ulong)(size & ulong.MaxValue));
+        UInt128 sign = number.Sign < 0 ? 1U : 0U;
+        return size >> 64 is { IsZero: false } rest ? Make(ModelOperation.Real, ModelType.BigInteger, sign, lowest, Big(rest)) : Make(ModelOperation.Real, ModelType.BigInteger, sign, lowest);
+    }
+
+    /// <summary>The number that <see cref="Big"/> has made a value of.</summary>
+    public static BigInteger BigOf(ModelValue value)
+    {
+        BigInteger size = (ulong)value.Arguments[0].Literal;
+        if (value.Arguments.Count > 1) size += BigOf(value.Arguments[1]) << 64;
+        return value.Literal == 0 ? size : -size;
     }
 
     public ModelValue Calculate(RealFunction function, params ModelValue[] arguments)
@@ -455,9 +506,9 @@ internal sealed class ModelValues
     }
 
     /// <summary>A text that stands in the code.</summary>
-    /// <param name="type"><see cref="ModelType.Text"/>, or <see cref="ModelType.Opaque"/> for one that no model shows.</param>
-    /// <param name="text">Its letters.</param>
-    public ModelValue Text(ModelType type, string text)
+    /// <param name="type"><see cref="ModelType.Characters"/>, or <see cref="ModelType.Text"/> for a key.</param>
+    /// <param name="text">Its letters, or null.</param>
+    public ModelValue Text(ModelType type, string? text)
     {
         if (!_texts.TryGetValue((type, text), out ModelValue? known)) _texts.Add((type, text), known = new ModelValue(ModelOperation.Text, type, [], 0, text, NextId));
         return known;
@@ -483,7 +534,7 @@ internal sealed class ModelValues
             ModelOperation.Variable => Variable(value.Type, value.Name),
             ModelOperation.Literal => Literal(value.Type.Width, value.Literal),
             ModelOperation.True or ModelOperation.False => Bool(value.Operation == ModelOperation.True),
-            ModelOperation.Text => Text(value.Type, value.Name!),
+            ModelOperation.Text => Text(value.Type, value.Name),
             ModelOperation.Constant => Constant(value.Function!, Copy(value.Content!, known)),
             _ => Again(value, [.. value.Arguments.Select(a => Copy(a, known))]),
         };
@@ -509,6 +560,12 @@ internal sealed class ModelValues
             ModelOperation.Whole => Whole(value.Type, arguments),
             ModelOperation.Length => Length(arguments[0]),
             ModelOperation.InRange => InRange(arguments[0], arguments[1]),
+            ModelOperation.IsNull => IsNull(arguments[0]),
+            ModelOperation.Units => Units(arguments[0]),
+            ModelOperation.TextOf => TextOf(arguments[0]),
+            ModelOperation.Some => Some(arguments[0]),
+            ModelOperation.IsNone => IsNone(arguments[0]),
+            ModelOperation.Content => Content(arguments[0]),
             _ => Make(value.Operation, value.Type, value.Literal, arguments),
         };
 
@@ -517,22 +574,26 @@ internal sealed class ModelValues
     /// <summary>The part at the end of a path.</summary>
     public ModelValue At(ModelValue whole, ReadOnlySpan<int> path)
     {
-        foreach (int number in path) whole = Part(whole, number);
+        foreach (int number in path) whole = Below(whole, number);
         return whole;
     }
 
     /// <summary>What is in a place, seen from the value of its variable.</summary>
     public ModelValue At(ModelValue whole, ReadOnlySpan<PlaceStep> path)
     {
-        foreach (PlaceStep step in path) whole = step.Index is { } index ? Element(whole, index) : Part(whole, step.Field);
+        foreach (PlaceStep step in path) whole = step.Index is { } index ? Element(whole, index) : Below(whole, step.Field);
         return whole;
     }
+
+    /// <summary>A field of a value. The only step into one that may be null leads to the array or object itself.</summary>
+    private ModelValue Below(ModelValue whole, int number) => whole.Type.IsOptional ? Content(whole) : Part(whole, number);
 
     /// <summary>The same value with another one at the end of a path.</summary>
     public ModelValue With(ModelValue whole, ReadOnlySpan<PlaceStep> path, ModelValue value)
     {
         if (path.Length == 0) return value;
         if (path[0].Index is { } index) return SetElement(whole, index, With(Element(whole, index), path[1..], value));
+        if (whole.Type.IsOptional) return Some(With(Content(whole), path[1..], value));
         var parts = new ModelValue[whole.Type.Parts.Count];
         for (int i = 0; i < parts.Length; i++) parts[i] = Part(whole, i);
         int field = path[0].Field;
@@ -545,8 +606,8 @@ internal sealed class ModelValues
     /// for one it only stands where a model needs a value that nobody reads.
     /// </summary>
     public ModelValue Zero(ModelType type)
-        => type.Kind == ModelTypeKind.Array ? EmptyArray(type.Element!)
-            : type.HasParts ? Whole(type, [.. type.Parts.Select(p => Zero(p.Type))]) : type == ModelType.Bool ? False : type == ModelType.Text ? Text(type, "") : type.Kind == ModelTypeKind.Real ? Real(type, 0) : Literal(type.Width, 0);
+        => type.Kind == ModelTypeKind.Array ? EmptyArray(type.Element!) : type.IsOptional ? None(type)
+            : type.HasParts ? Whole(type, [.. type.Parts.Select(p => Zero(p.Type))]) : type == ModelType.Bool ? False : type == ModelType.Text ? Text(type, "") : type == ModelType.Characters ? Text(type, null) : type == ModelType.BigInteger ? Big(0) : type.Kind == ModelTypeKind.Real ? Real(type, 0) : Literal(type.Width, 0);
 
     public ModelValue Address(ModelPlace place)
     {
@@ -556,7 +617,16 @@ internal sealed class ModelValues
         return address;
     }
 
-    private int NextId => _known.Count + _variables.Count + _wholes.Count + _addresses.Count + _texts.Count + _functions.Count + _lists.Count + _constants.Count;
+    /// <summary>A LINQ pipeline. As an address it is no value that a model could speak of.</summary>
+    public ModelValue Pipeline(LinqPipeline pipeline)
+    {
+        string key = string.Join(' ', pipeline.Steps.Select(static s => $"{s.Kind}{s.Function.Id}").Prepend(pipeline.Source.Id.ToString(CultureInfo.InvariantCulture)).Concat(pipeline.Types.Select(static t => t.Text)));
+        if (!_pipelines.TryGetValue(key, out ModelValue? known))
+            _pipelines.Add(key, known = new ModelValue(ModelOperation.Address, ModelType.Opaque, [], 0, null, NextId) { Pipeline = pipeline });
+        return known;
+    }
+
+    private int NextId => _pipelines.Count + _known.Count + _variables.Count + _wholes.Count + _addresses.Count + _texts.Count + _functions.Count + _lists.Count + _constants.Count;
 
     private ModelValue Make(ModelOperation operation, ModelType type, UInt128 literal = default, params ModelValue[] arguments)
     {

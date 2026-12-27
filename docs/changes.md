@@ -2,6 +2,56 @@
 
 The newest come first. Lines about speed are explained in [performance](performance.md).
 
+## Changes in 2.1.0
+
+This version is mainly about [proofs of C# methods](../proving/docs/compiled-code.md): many more methods have a model, and some models of 2.0.0 that
+were wrong for certain calls are repaired.
+
+**Please update if you prove C# methods with 2.0.0.** In these cases its model did not say what .NET does, so a proof could say something false.
+All were found by comparing models with the running .NET, and each has a test now:
+
+- **One object handed in twice.** A method with two parameters of one class, or two `ref` parameters of one type, that writes to one of them and puts
+  the old value back, or ends with an exception after the write. The model was right for two different objects only and did not say so
+  ([168](https://github.com/michaelreaton/Diesis/issues/168)). Such a method now asks in its theorem that the two are different places.
+- **`throw new AggregateException(null)`** and a few other exceptions of .NET whose constructor throws an exception itself. The model named the wrong
+  one ([164](https://github.com/michaelreaton/Diesis/issues/164)).
+- **`int.Log2` and `long.Log2` of a negative number.** .NET 10 and 11 do not always throw there as their code says
+  ([167](https://github.com/michaelreaton/Diesis/issues/167)). Both are refused now. `uint.Log2`, `ulong.Log2` and `BitOperations.Log2` are not affected.
+- **`Math.Max` and `Math.Min` with the constant `double.NaN`.** .NET leaves out what the other operand does, so `Math.Max(a[i], double.NaN)` does not throw
+  for an `i` outside of the array, and the model said that it does. Such a call is refused now when the other operand can throw or change something.
+
+The verdicts of the kernel are not affected by any of this.
+
+**New in models:** `string` and its characters, `Span<T>`, `ReadOnlySpan<T>` and `Memory<T>` with their searches and copies, `stackalloc`, `BigInteger`,
+what rounding a `decimal` gives digit by digit, LINQ over arrays and lists, `try` with `catch` and `finally`, exception types of your own, methods that
+call themselves, `==` and `Equals` of sealed records, `typeof(T)`, counts and turns of bits, `BinaryPrimitives`, structs with offsets of their own,
+`Enum.HasFlag`, and `new DateTime(year, month, day)`. [The table in the guide](../proving/docs/compiled-code.md) says for each what is covered and what is refused by name.
+`HasFlag` in a generic method is refused for enums of 8 and 16 bits, where .NET 10 and 11 can give a wrong answer
+([dotnet/runtime#138344](https://github.com/dotnet/runtime/issues/138344)).
+
+**What C# writes with a `?` can be null in a model.** That goes for parameters, fields, results and properties of an interface. `a?.b`, `??` and tests for
+null have a model, and a use of null throws as in .NET.
+
+**Conditions that nothing can prove.** Some methods have a model that is right for some calls only: two references that must be to different places,
+an interface whose properties must give the same each time, or numbers near the largest size of a `BigInteger`. The model then has a second name that
+ends in `.when`, and every theorem about it states the condition. `diesis --propose` and `diesis --model --start` write it by themselves.
+
+**Proofs written for 2.0.0** need their models written again with `diesis --model ASSEMBLY.dll --out FOLDER`, and a few need a change:
+
+- A parameter or field with a `?` is an `Option` now. The message names it and shows the call that says the same as before.
+- What a `decimal` operation gives is known now, where it was an unknown function. Proofs that unfold it can need `by_rounding`.
+- A field that is a `string` is in the model now, and has no line among the fields that were left out.
+- A property of an interface with a body in the interface can give anything, since a class may fill it in another way.
+- A method that needs one of the conditions above has to be named with `.when`.
+
+`diesis --prove` names each finished theorem that it does not count, and says why. Before, it said nothing about a theorem that names a method only through
+a definition of its own ([170](https://github.com/michaelreaton/Diesis/issues/170)). `--version` says which versions of Lean are supported.
+Nothing in the framework is decided by the clock any more: a search ends after a number of tries, the same on every machine.
+
+**The kernel is faster and needs less memory:** see [performance](performance.md#changes-for-210). Three edge cases of the public term types,
+which no file can lead to, end in an exception where memory next to a table was read or written before
+([171](https://github.com/michaelreaton/Diesis/issues/171)). A program reaches them only when it makes up numbers of terms, or fills the table of names.
+
 ## Changes in 2.0.0
 
 Diesis can prove what a C# method does, for every input. `diesis --propose` reads the compiled condition of a test, looks for a value that breaks it, and tries to prove it.

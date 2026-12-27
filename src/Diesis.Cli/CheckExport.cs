@@ -419,6 +419,7 @@ public static class CheckExport
 
     private static int RunOnWorker(Func<int> check)
     {
+        KernelStart.Require();
         int exit = ExitInternalError;
         long workerValueCheckerOps = 0;
         System.Runtime.ExceptionServices.ExceptionDispatchInfo? failure = null;

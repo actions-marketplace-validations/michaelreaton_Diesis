@@ -115,6 +115,33 @@ internal static class ProposedLoops
     /// <summary>One calculation after the other, with methods of their own.</summary>
     public static double[] MeansOfMeans(double[] values, int width, int then) => Means(Means(values, width), then);
 
+    private static double Spread(double[] values, int start, int count)
+    {
+        double mean = Mean(values, start, count), squares = 0;
+        for (int i = start; i < start + count; i++)
+        {
+            double off = values[i] - mean;
+            squares += off * off;
+        }
+        return Math.Sqrt(squares / count);
+    }
+
+    /// <summary>A calculation as long as those of real programs: which share of the last values lay far above the mean, smoothed and in percent.</summary>
+    public static double[] ShareOfHighValues(double[] values, int width, int then, int last)
+    {
+        double[] means = Means(values, width);
+        double[] spreads = Filled(values.Length, double.NaN);
+        for (int end = width - 1; end < values.Length; end++) spreads[end] = Spread(values, end - width + 1, width);
+        double[] high = Filled(values.Length, double.NaN);
+        for (int i = 0; i < values.Length; i++)
+            if (double.IsFinite(means[i])) high[i] = values[i] > means[i] + 2 * spreads[i] ? 1 : 0;
+        double[] shares = Means(high, then);
+        for (int i = 0; i < shares.Length; i++) shares[i] = 100 * shares[i];
+        double[] smooth = Means(shares, last);
+        for (int i = 0; i < smooth.Length; i++) smooth[i] = Math.Min(Math.Max(smooth[i], 0), 100);
+        return smooth;
+    }
+
     /// <summary>One loop after the other in the same method.</summary>
     public static int[] Gains(int[] values)
     {
@@ -180,5 +207,127 @@ internal static class ProposedLoopsThatLookAhead
         for (int i = 0; i < values.Length; i++) copy[i] = values[i];
         if (copy.Length > 0) copy[^1] = 0;
         return copy;
+    }
+}
+
+/// <summary>Calculations of <see cref="ProposedLoops"/> written in another way. They give the same, and throw the same.</summary>
+internal static class ProposedLoopsAgain
+{
+    private static int Sum(int[] values, int first, int last)
+    {
+        int sum = 0;
+        for (int k = first; k <= last; k++) sum = values[k] + sum;
+        return sum;
+    }
+
+    /// <summary>With another kind of loop, and a method of its own for the inner one.</summary>
+    public static int[] Windows(int[] values, int width)
+    {
+        int[] sums = new int[values.Length];
+        int end = width - 1;
+        while (end < values.Length)
+        {
+            sums[end] = Sum(values, end + 1 - width, end);
+            end = 1 + end;
+        }
+        return sums;
+    }
+
+    public static int[] MovingSum(int[] values, int width)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
+        int sum = 0;
+        int[] sums = new int[values.Length];
+        for (int i = 0; i < values.Length; i++)
+        {
+            if (i < width) sum += values[i];
+            else sum += values[i] - values[i - width];
+            sums[i] = sum;
+        }
+        return sums;
+    }
+
+    public static List<int> Records(List<int> values)
+    {
+        int most = int.MinValue;
+        var records = new List<int>();
+        for (int i = 0; i < values.Count; i++)
+        {
+            if (values[i] > most)
+            {
+                records.Add(values[i]);
+                most = values[i];
+            }
+        }
+        return records;
+    }
+
+    /// <summary>The number of halvings and steps upwards until a number is 1 or less. Nobody knows whether that always ends. The two ways to write it still do the same.</summary>
+    public static int HalvingSteps(int number)
+    {
+        int steps = 0;
+        while (number > 1)
+        {
+            number = number % 2 == 0 ? number / 2 : 3 * number + 1;
+            steps++;
+        }
+        return steps;
+    }
+
+    public static int HalvingStepsWithBits(int number)
+    {
+        int steps = 0;
+        for (; number > 1; steps++)
+        {
+            if ((number & 1) == 0) number >>= 1;
+            else number = number * 3 + 1;
+        }
+        return steps;
+    }
+}
+
+/// <summary>Calculations of <see cref="ProposedLoops"/> written in another way, each with a mistake.</summary>
+internal static class ProposedLoopsAlmost
+{
+    /// <summary>One value too few.</summary>
+    public static int[] Windows(int[] values, int width)
+    {
+        int[] sums = new int[values.Length];
+        for (int end = width - 1; end < values.Length; end++)
+        {
+            int sum = 0;
+            for (int i = end - width + 2; i <= end; i++) sum += values[i];
+            sums[end] = sum;
+        }
+        return sums;
+    }
+
+    /// <summary>Another exception.</summary>
+    public static int[] MovingSum(int[] values, int width)
+    {
+        if (width < 1) throw new ArgumentException("The width is too small.", nameof(width));
+        int[] sums = new int[values.Length];
+        int sum = 0;
+        for (int i = 0; i < values.Length; i++)
+        {
+            sum += values[i];
+            if (i >= width) sum -= values[i - width];
+            sums[i] = sum;
+        }
+        return sums;
+    }
+
+    /// <summary>Takes a record that is only reached once more.</summary>
+    public static List<int> Records(List<int> values)
+    {
+        var records = new List<int>();
+        int most = int.MinValue;
+        foreach (int value in values)
+        {
+            if (value < most) continue;
+            most = value;
+            records.Add(value);
+        }
+        return records;
     }
 }

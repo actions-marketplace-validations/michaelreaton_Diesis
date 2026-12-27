@@ -49,6 +49,7 @@ one() {
     lean -o Dotnet.olean Dotnet.lean
     lean -o DotnetProofs.olean DotnetProofs.lean
     lean -o DotnetPatterns.olean DotnetPatterns.lean
+    lean -o DotnetDecimal.olean DotnetDecimal.lean
     lean -o DotnetBits.olean DotnetBits.lean
     lean LeanNames.lean
     local words
@@ -60,6 +61,7 @@ one() {
         lean Numbers.lean
         lean Bits.lean
         lean Loops.lean
+        lean Recursions.lean
         lean -o Rules.olean Rules.lean
         export_of Rules "rules-$version.ndjson.gz" $(theorems Rules.lean "")
         mkdir samples

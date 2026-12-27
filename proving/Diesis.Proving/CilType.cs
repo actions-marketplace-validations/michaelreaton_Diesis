@@ -45,12 +45,12 @@ internal sealed record CilType(CilTypeKind Kind, string Text)
     /// <summary>For an array the type of its elements, for a reference that of the place, and for a generic type its declaration.</summary>
     public CilType? Element { get; init; }
 
-    /// <summary>Whether a variable of the type has a reference to an array or an object. Only the type in a signature says so, and not one that an instruction names.</summary>
+    /// <summary>Whether a variable of the type has a reference to an array or an object, or is a span, which stands for its array. Only the type in a signature says so, and not one that an instruction names.</summary>
     public bool IsReference => Kind switch
     {
         CilTypeKind.Array => true,
         CilTypeKind.Named => !IsValueType,
-        CilTypeKind.Generic => !Element!.IsValueType,
+        CilTypeKind.Generic => !Element!.IsValueType || CodeTypes.ElementOfSpan(this) is not null || CodeTypes.ElementOfMemory(this) is not null,
         _ => false,
     };
 

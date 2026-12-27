@@ -85,7 +85,7 @@ internal static class ModelCommand
             {
                 try
                 {
-                    models.Add(method);
+                    models.AddWithCondition(method);
                     named.Add(method);
                     if (options.Names.Contains(name)) started.Add(method);
                 }
@@ -103,9 +103,11 @@ internal static class ModelCommand
         if (folder is null) Console.Write(models.Write());
         else if (models.Definitions.Count > 0)
         {
+            string before = File.Exists(folder.ModelFile) ? File.ReadAllText(folder.ModelFile).ReplaceLineEndings("\n") : "";
             folder.WriteModels(models.Write(), asked);
             Console.WriteLine($"{models.Definitions.Count} {(models.Definitions.Count == 1 ? "model" : "models")} in {SafeText.Of(folder.ModelFile)}: "
                 + string.Join(", ", models.Definitions.Select(static d => d.Name)));
+            foreach (string other in PerhapsNullNow.Since(before, models.Structures, models.Definitions)) Console.WriteLine(SafeText.Of(other));
             if (options.Start is { } start && !WriteStart(folder.In(start), ProofStart.Write(models, started))) refused++;
             folder.WriteProject();
             Console.WriteLine(SafeText.Of($"Next: {(options.Start is null ? "prove something about them" : $"write what is true into {folder.In(options.Start)} and prove it")}. Then run: diesis --prove {folder.Path}"));

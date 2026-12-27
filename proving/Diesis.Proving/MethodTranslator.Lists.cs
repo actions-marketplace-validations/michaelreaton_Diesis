@@ -23,21 +23,7 @@ internal sealed partial class MethodTranslator
     /// <summary>The parts of the code that a <c>finally</c> belongs to, and the variables with the enumerator that is given back there.</summary>
     private readonly List<(int First, int End, int Local)> _regions = [];
 
-    // ---- try and finally ------------------------------------------------------------------
-
-    /// <summary>
-    /// Only a <c>finally</c> that gives an enumerator of a list back is accepted. That does nothing, so an exception goes on as if it were not there, and so does the
-    /// way that leaves the block.
-    /// </summary>
-    private void ReadRegions(MethodBodyBlock body, List<CilInstruction> code)
-    {
-        foreach (ExceptionRegion region in body.ExceptionRegions)
-        {
-            int local = region.Kind == ExceptionRegionKind.Finally ? EnumeratorIn(code.Where(i => i.Offset >= region.HandlerOffset && i.Offset < region.HandlerOffset + region.HandlerLength)) : -1;
-            if (local < 0) throw Refuse("a try block", code.Find(i => i.Offset == region.HandlerOffset));
-            _regions.Add((region.TryOffset, region.TryOffset + region.TryLength, local));
-        }
-    }
+    // ---- the finally of a foreach ---------------------------------------------------------
 
     /// <summary>The variable whose enumerator a <c>finally</c> gives back, or -1 when it does anything else.</summary>
     private int EnumeratorIn(IEnumerable<CilInstruction> handler)
@@ -77,7 +63,8 @@ internal sealed partial class MethodTranslator
     {
         foreach ((int first, int end, int local) in _regions)
         {
-            if (leave.Offset < first || leave.Offset >= end || (leave.Operand >= first && leave.Operand < end)) continue;
+            int from = OriginOf(leave.Offset), to = OriginOf((int)leave.Operand);
+            if (from < first || from >= end || (to >= first && to < end)) continue;
             if (state.Locals[local]?.Place is { } place && place.Variable >= FirstMade) state.Variable(place.Variable) = null;
             state.Locals[local] = null;
         }

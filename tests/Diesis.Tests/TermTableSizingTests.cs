@@ -102,7 +102,7 @@ public sealed class TermTableSizingTests
         for (uint i = 0; arena.InternedTerms < growsAt - 1; i++) arena.BVar(i);
         Assert.Equal(0, arena.InternResizes);
 
-        arena.BVar(uint.MaxValue);
+        arena.BVar(uint.MaxValue - 1);
         Assert.Equal(growsAt, arena.InternedTerms);
         Assert.Equal(1, arena.InternResizes);
         Assert.True(arena.InternGrowthPoint > growsAt);

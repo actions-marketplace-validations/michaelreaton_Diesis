@@ -47,7 +47,7 @@ public sealed class OpenApplicationKeyTests
     }
 
     // The way for applications and the way for every term, of a checker with these numbers for its terms.
-    private static (Demand, Open) Ways(ExportFile file, ref ValueStore store, uint[] numbers, object wide)
+    private static (Demand, Open) Ways(ExportFile file, ref ValueStore store, ushort[] numbers, object wide)
     {
         var checker = new ValueChecker(new TypeChecker(new Env(), file.Exprs), new Env(), file.Exprs, file.Levels, store);
         store = checker; // It has taken over what the store held.

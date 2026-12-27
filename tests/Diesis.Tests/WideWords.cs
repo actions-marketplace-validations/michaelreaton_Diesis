@@ -217,11 +217,14 @@ internal sealed class WideWords
     internal static void Give(ExprArena arena, bool named = true)
     {
         const BindingFlags Hidden = BindingFlags.Instance | BindingFlags.NonPublic;
-        uint[] numbers = ShapeNumbers.Number(arena.LoadedNodes, ShapeNumbers.SlotsFor(arena.LoadedCount), out ShapeNumbers.WideNames wide);
+        ushort[] numbers = ShapeNumbers.Number(arena.LoadedNodes, ShapeNumbers.SlotsFor(arena.LoadedCount), out ShapeNumbers.WideNames wide);
         if (!named)
         {
-            for (int id = 0; id < numbers.Length; id++)
-                if ((numbers[id] & ShapeNumbers.Named) != 0) numbers[id] = ShapeNumbers.Named;
+            for (int id = 0; id < numbers.Length; id += TermNodes.Step)
+            {
+                Span<byte> word = MemoryMarshal.AsBytes(numbers.AsSpan(id, 2));
+                if ((MemoryMarshal.Read<uint>(word) & ShapeNumbers.Named) != 0) MemoryMarshal.Write(word, ShapeNumbers.Named);
+            }
             wide = ShapeNumbers.WideNames.None;
         }
         typeof(ExprArena).GetField("_shapeNumbers", Hidden)!.SetValue(arena, numbers);

@@ -24,6 +24,13 @@ that a file does not choose the rules it is checked by. A file of another versio
 with commands such as `diesis-4.37.1`. All of them can be installed side by side. Lean 4.38.0-rc1 uses `lean4export` format 3.2.0, the
 earlier versions 3.1.0.
 
+**New in 2.1:**
+
+- Many more C# methods can be proved: texts, spans, `BigInteger`, the rounding of `decimal`, LINQ over arrays and lists, `try` with `catch`, dates and flags.
+- Some models of 2.0.0 were wrong for certain C# calls, so please update if you prove C# methods.
+  [What they were](https://github.com/michaelreaton/Diesis/blob/main/docs/changes.md#changes-in-210).
+- The kernel is faster and needs less memory.
+
 **New in 2.0:**
 
 - `diesis --propose` looks at the compiled condition of a C# test, finds an input that breaks it, or proves it for every input. The package
@@ -168,8 +175,8 @@ source can make a tactic choose another proof.
 
 ## How fast is it?
 
-**Diesis 1.7.4 placed 5th of 32** in the
-[26 December 2026 Lean Kernel Arena results](https://github.com/leanprover/lean-kernel-arena/actions/runs/51921097405).
+**Diesis 2.0.0 placed 4th of 35** in the
+[27 December 2026 Lean Kernel Arena results](https://github.com/leanprover/lean-kernel-arena/actions/runs/52032793062).
 It accepted every valid proof and rejected every invalid one. These results
 include startup on Lean 4.38.0-rc1 with eight workers. The Arena runs a native
 build of the same source. These tools run on the .NET runtime, which needs more
@@ -177,18 +184,19 @@ time to start.
 
 | Export | Retired instructions | Virtual CPU time | Wall time | Peak RSS |
 | --- | ---: | ---: | ---: | ---: |
-| Init.Prelude | 125,019,719 | 21 ms | 114 ms | 60.2 MiB |
-| Init | 7,123,377,456 | 1.19 s | 1.22 s | 1.62 GiB |
-| Mathlib | 105,696,911,817 | 17.62 s | 15.81 s | 8.50 GiB |
+| Init.Prelude | 1,421,999,060 | 237 ms | 365 ms | 327.7 MiB |
+| Init | 5,973,710,740 | 1.00 s | 1.02 s | 2.11 GiB |
+| Mathlib | 86,425,817,299 | 14.40 s | 13.53 s | 9.56 GiB |
+
+Init.Prelude is small enough to be checked twice, the second time by a second kernel.
 
 The [Arena](https://arena.lean-lang.org/) ranks checkers by correctness
 first, then by Mathlib instructions. It calculates virtual CPU time at
 six billion instructions per second. Wall time measures elapsed time
 on the runner. Results can vary by machine and Lean version.
 
-1.7.1 to 1.7.4 are as fast as 1.7.0. See the
-[1.7.0 performance notes](https://github.com/michaelreaton/Diesis/blob/main/docs/performance.md#diesis-170)
-for local comparisons and the measurement method.
+See the [performance notes](https://github.com/michaelreaton/Diesis/blob/main/docs/performance.md)
+for comparisons with earlier versions and the measurement method.
 
 See the [checker documentation](https://github.com/michaelreaton/Diesis#readme)
 for all options, exit codes and known differences from Lean.

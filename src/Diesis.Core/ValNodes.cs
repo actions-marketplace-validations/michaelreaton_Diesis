@@ -53,4 +53,13 @@ internal readonly struct ValNodes(NodeUnit[] units)
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static ref ValNode At(ref NodeUnit first, nint number)
         => ref Unsafe.As<NodeUnit, ValNode>(ref Unsafe.Add(ref first, number));
+
+    /// <summary>The same for the array that <see cref="Table.Before"/> has given.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static ref ValNode After(ref NodeUnit before, nuint number)
+        => ref Unsafe.As<NodeUnit, ValNode>(ref Unsafe.Add(ref Table.After(ref before, 0), number));
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static ref ValNode After(ref NodeUnit before, nint number)
+        => ref Unsafe.As<NodeUnit, ValNode>(ref Unsafe.Add(ref Table.After(ref before, 0), number));
 }

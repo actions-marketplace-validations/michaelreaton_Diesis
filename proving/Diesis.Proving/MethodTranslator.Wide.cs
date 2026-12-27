@@ -91,6 +91,7 @@ internal sealed partial class MethodTranslator
         if (callee.Name is "op_LeftShift" or "op_RightShift" or "op_UnsignedRightShift")
         {
             ModelValue by = PopNumber(state, instruction);
+            if (by.Type != ModelType.Bits32) throw Refuse("a value of another type than its place", instruction);
             // As for the shorter numbers, only the lowest bits count.
             by = by.IsLiteral ? _values.Literal(32, by.Literal & 127) : _values.Binary(ModelOperation.And, by, _values.Literal(32, 127));
             Push(state, _values.Shift(callee.Name switch

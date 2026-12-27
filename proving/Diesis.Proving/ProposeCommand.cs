@@ -139,7 +139,7 @@ internal sealed class ProposeCommand
             {
                 string left = proof.Left();
                 File.WriteAllText(file, proof.Text($"-- {left.Replace("\n", "\n-- ", StringComparison.Ordinal)}\nsorry"));
-                Console.WriteLine(SafeText.Of($"  OPEN after {clock.Elapsed.TotalSeconds:0.0} s: {claim.Theorem}. {left}\n  Go on in {file}"));
+                foreach (string line in $"  OPEN after {clock.Elapsed.TotalSeconds:0.0} s: {claim.Theorem}. {left}\n  Go on in {file}".Split('\n')) Console.WriteLine(SafeText.Of(line));
                 worst = CheckExport.ExitRefused;
             }
         }
@@ -159,7 +159,7 @@ internal sealed class ProposeCommand
             IReadOnlyList<CilMethod> methods = CodeModels.Find(assembly, name);
             try
             {
-                foreach (CilMethod method in methods) models.Add(method);
+                foreach (CilMethod method in methods) models.AddWithCondition(method);
             }
             catch (NotModeledException problem)
             {

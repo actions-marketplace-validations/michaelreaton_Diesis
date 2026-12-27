@@ -40,7 +40,7 @@ internal sealed partial class ValueChecker
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private ref ShapeCheck ShapeCheckSlot(uint shape)
-        => ref Unsafe.Add(ref Table.First(in _shapeChecks), (nint)(shape & SmallTableMask));
+        => ref Table.AtField(in _shapeChecks, (nint)(shape & SmallTableMask));
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private void RememberShapeCheck(int closure)
@@ -79,9 +79,9 @@ internal sealed partial class ValueChecker
     private uint CheckedUnderOthers(ExprId expr, in Node node, uint envId, int closure, bool demand, int candidate)
     {
         if (!CanStageCheck || (uint)(candidate - 1) >= (uint)base.LastClosure) return ValueStore.DummyVal;
-        ref ClosureUnit graph = ref Table.First(in base.ClosureUnits);
-        ref ValueStore.Closure entry = ref Closures.At(ref graph, closure);
-        ref ValueStore.Closure known = ref Closures.At(ref graph, candidate);
+        ref ClosureUnit graph = ref Table.Before(in base.ClosureUnits);
+        ref ValueStore.Closure entry = ref Closures.After(ref graph, closure);
+        ref ValueStore.Closure known = ref Closures.After(ref graph, candidate);
         // The highest constant is that of the term, which both closures share.
         if (known.CheckedType == 0 || known.Expr != entry.Expr || !Sees(known.MaxOrder)
             || (known.Env & entry.Env & ValueStore.CaptureTag) == 0
@@ -108,7 +108,7 @@ internal sealed partial class ValueChecker
         NoteRead(known.MaxOrder);
         // A type that is older than every renamed variable names none of them.
         uint type = known.CheckedType;
-        if (type < oldest || !base.Nodes[type].IsOpen) return type;
+        if (type < oldest || !base.ValueAt(type).IsOpen) return type;
         return InferAppFrom<TypeOnlyMode>(expr, in node, envId, ValueStore.EmptySub, demand && entry.Value == 0 ? closure : 0);
     }
 
@@ -227,7 +227,7 @@ internal sealed partial class ValueChecker
                 }
                 for (; ; )
                 {
-                    ref readonly EnvNode e = ref base.Envs[env];
+                    ref readonly EnvNode e = ref base.EnvAt(env);
                     if (!e.IsOpen) break;
                     if (--visits < 0 || top + RenamedArguments + 1 > RenamedPending) return true;
                     if (!e.IsFrame)

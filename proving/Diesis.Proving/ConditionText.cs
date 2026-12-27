@@ -71,6 +71,13 @@ internal static class ConditionText
             case ModelOperation.True: return "true";
             case ModelOperation.False: return "false";
             case ModelOperation.Literal: return Number(value);
+            case ModelOperation.Text when value.Type == ModelType.Characters: return value.Name is { } letters ? CodeText.Of(letters) : "null";
+            case ModelOperation.IsNull: return Text(value.Arguments[0], known) is { } asked ? $"{asked} == null" : null;
+            case ModelOperation.IsNone: return Text(value.Arguments[0], known) is { } perhaps ? $"{perhaps} == null" : null;
+            case ModelOperation.Content: return Text(value.Arguments[0], known);
+            case ModelOperation.Length when value.Arguments[0].Operation == ModelOperation.Units: return Text(value.Arguments[0].Arguments[0], known) is { } measured ? $"{measured}.Length" : null;
+            case ModelOperation.Element when value.Arguments[0].Operation == ModelOperation.Units:
+                return Text(value.Arguments[0].Arguments[0], known) is { } read && Text(value.Arguments[1], known) is { } at ? $"{read}[{at}]" : null;
             case ModelOperation.SignExtend or ModelOperation.ZeroExtend: return Text(value.Arguments[0], known);
             case ModelOperation.BoolNot: return Not(value.Arguments[0], known);
             case ModelOperation.Equal: return Two(value, "==", known);
@@ -94,6 +101,8 @@ internal static class ConditionText
         {
             ModelOperation.BoolNot => Text(value.Arguments[0], known),
             ModelOperation.Equal => Two(value, "!=", known),
+            ModelOperation.IsNone => Text(value.Arguments[0], known) is { } perhaps ? $"{perhaps} != null" : null,
+            ModelOperation.IsNull => Text(value.Arguments[0], known) is { } asked ? $"{asked} != null" : null,
             ModelOperation.SignedLess or ModelOperation.UnsignedLess => Two(value, ">=", known),
             ModelOperation.BoolOr => Not(value.Arguments[0], known) is { } a && Not(value.Arguments[1], known) is { } b ? $"{a} && {b}" : null,
             ModelOperation.BoolAnd => Not(value.Arguments[0], known) is { } a && Not(value.Arguments[1], known) is { } b ? $"({a} || {b})" : null,

@@ -2,6 +2,7 @@
 -- SPDX-License-Identifier: Apache-2.0
 
 import DotnetPatterns
+import DotnetDecimal
 import Std.Tactic.BVDecide
 import Lean.Elab.Tactic
 
@@ -1579,7 +1580,30 @@ macro "limits" : tactic => `(tactic|
 macro "way_by_way" : tactic => `(tactic|
   ((try simp only [Outcome.value_bind, Outcome.throws_bind]) <;> (repeat' (split <;> try simp only [Outcome.value_bind, Outcome.throws_bind])) <;>
    (try simp only [Outcome.value.injEq, Outcome.throws.injEq, reduceCtorEq, Prod.mk.injEq, Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq])))
-macro "by_its_bits" : tactic => `(tactic| (way_by_way <;> (try limits) <;> (first | done | bit_by_bit)))
+/-- Counts of bits become sums of single bits and choices between known numbers. -/
+macro "counts" : tactic => `(tactic|
+  (simp only [BitOperations.popCount32, BitOperations.popCount64, BitOperations.leadingZeros32, BitOperations.leadingZeros64, BitOperations.trailingZeros32, BitOperations.trailingZeros64] at *
+   simp only [BitOperations.ones, BitOperations.zerosAbove, BitOperations.zerosBelow, Nat.reduceAdd, Nat.reducePow, Nat.reduceSub, Nat.zero_add] at *))
+macro "by_its_bits" : tactic => `(tactic| (way_by_way <;> (try limits) <;> (first | done | ((try counts) <;> bit_by_bit))))
+
+theorem Text.is_null (t : Text) : (t = .null) = (t.isNull = true) := by cases t <;> simp
+theorem Text.is_empty (t : Text) (small : t.units.size < 2147483648) : (t = .of #[]) = (t.isNull = false ∧ BitVec.ofNat 32 t.units.size = 0#32) := by
+  cases t with
+  | null => simp
+  | of units =>
+    simp only [Text.units] at small
+    simp only [Text.of.injEq, Text.isNull, true_and, Text.units, ← BitVec.toNat_inj, BitVec.toNat_ofNat, Nat.zero_mod, ← Array.size_eq_zero_iff, eq_iff_iff]
+    omega
+/-- For claims about texts: every question that the methods ask is answered both ways, and what is left is about numbers. -/
+macro "by_its_texts" : tactic => `(tactic|
+  (way_by_way <;> (try simp only [Bool.not_eq_true, Bool.not_eq_true', Text.is_null] at *) <;>
+    (try simp (disch := assumption) only [Text.is_empty] at *) <;>
+    first
+    | done
+    | (simp_all; done)
+    | (simp only [eq_comm]; done)
+    | ((try simp_all) <;> (repeat' split) <;> (try simp_all) <;> first | done | (simp only [eq_comm]; done) | by_its_bits)))
+
 
 theorem and_int {w : Nat} (x c : BitVec w) (small : 2 * c.toNat < 2 ^ w) : (x &&& c).toInt = (x &&& c).toNat := by
   rw [BitVec.toInt_eq_toNat_cond, BitVec.toNat_and]
@@ -1718,6 +1742,11 @@ theorem call {x : Outcome γ} {y : Outcome δ} {f : γ → Outcome α} {g : δ �
   two_bind (middle := fun a b => Both (f a) (g b) q) h fun _ _ h => h
 theorem call_same {x y : Outcome γ} {f : γ → Outcome α} {g : γ → Outcome β} {q : α → β → Prop} (h : Both x y fun a b => a = b) (next : ∀ a, Both (f a) (g a) q) : Both (x.bind f) (y.bind g) q :=
   two_bind (middle := fun a b => a = b) h fun a _ h => h ▸ next a
+/-- What a method gives in both runs, said once by a theorem of its own. -/
+theorem known_call {x : Outcome γ} {y : Outcome δ} {f : γ → Outcome α} {g : δ → Outcome β} {q : α → β → Prop} {r : γ → δ → Prop} (h : Both x y r) (next : ∀ a b, r a b → Both (f a) (g b) q) : Both (x.bind f) (y.bind g) q :=
+  two_bind h next
+theorem known_result {x : Outcome α} {y : Outcome β} {q r : α → β → Prop} (h : Both x y r) (next : ∀ a b, r a b → q a b) : Both x y q :=
+  Outcome.ifReturns_mono h fun a h => Outcome.ifReturns_mono h fun b h => next a b h
 theorem first_call {x : Outcome γ} {f : γ → Outcome α} {y : Outcome β} {q : α → β → Prop} (h : x.ifReturns fun a => Both (f a) y q) : Both (x.bind f) y q := by
   unfold Both; rw [Outcome.bind_ifReturns]; exact h
 theorem second_call {x : Outcome α} {y : Outcome γ} {f : γ → Outcome β} {q : α → β → Prop} (h : y.ifReturns fun a => Both x (f a) q) : Both x (y.bind f) q := by
@@ -1784,6 +1813,18 @@ theorem behind_next {x : Outcome (Step σ β)} {y : Outcome (Step τ γ)} {ahead
   Both.apart h fun a h => by cases a with
     | next s => exact Both.all fun _ => trivial
     | done b => exact h.elim
+
+/-- When nothing is asked about the results, it is enough that both are at their end. What follows the loop is then looked at once for each, and not for both together. -/
+theorem behind_done {x : Outcome (Step σ β)} {y : Outcome (Step τ γ)} {ahead : σ → τ → Prop} {s : σ} (h : x.ifReturns isDone) (k : y.ifReturns isDone) :
+    Both x y (behind ahead (fun _ _ => True) s) :=
+  Both.apart h fun a h => by cases a with
+    | next s => exact h.elim
+    | done b => exact all_done k fun _ => trivial
+theorem beside_done {x : Outcome (Step σ β)} {y : Outcome (Step τ γ)} {belong : σ → τ → Prop} (h : x.ifReturns isDone) (k : y.ifReturns isDone) :
+    Both x y (beside belong fun _ _ => True) :=
+  Both.apart h fun a h => by cases a with
+    | next s => exact h.elim
+    | done b => exact all_done k fun _ => trivial
 
 theorem loops_beside {one : σ → Outcome (Step σ β)} {two : τ → Outcome (Step τ γ)} {s : σ} {t : τ} {claim : β → γ → Prop} (belong : σ → τ → Prop) (before : belong s t)
     (each : ∀ s t, belong s t → Both (one s) (two t) (beside belong claim)) : Both (loop one s) (loop two t) claim := by
@@ -1867,6 +1908,10 @@ theorem not_same {c d : Prop} (h : c = d) (n : ¬c) : ¬d := h ▸ n
 theorem read {α : Type} {b a : Array α} {i j : Nat} {d : α} (h : b.toList <+: a.toList) (same : i = j) (within : i < b.size) : b.getD i d = a.getD j d := same ▸ first_getD h i d within
 theorem set_both {α : Type} {b a : Array α} {i j : Nat} {x y : α} (h : b.toList <+: a.toList) (same : i = j) (as : x = y) : (b.setIfInBounds i x).toList <+: (a.setIfInBounds j y).toList :=
   same ▸ as ▸ first_set h i x
+/-- Two elements may be set in either order. -/
+theorem sets_turned {α : Type} {r r' : Array α} {i j i' j' : Nat} {x y x' y' : α} (same : r = r') (one : i = j') (two : j = i') (first : x = y') (second : y = x') (other : i ≠ j) :
+    (r.setIfInBounds i x).setIfInBounds j y = (r'.setIfInBounds i' x').setIfInBounds j' y' := by
+  subst same one two first second; exact Array.setIfInBounds_comm _ _ other
 theorem as_first {α : Type} {b a : Array α} (h : b = a) : b.toList <+: a.toList := h ▸ List.prefix_refl _
 theorem filled {α : Type} {n m : Nat} {x y : α} (h : n ≤ m) (as : x = y) : (Array.replicate n x).toList <+: (Array.replicate m y).toList := as ▸ first_replicate h x
 theorem nothing {α : Type} {a : Array α} : (#[] : Array α).toList <+: a.toList := List.nil_prefix
@@ -1892,6 +1937,123 @@ theorem len_int {n : Nat} (h : n < 2147483648) : (BitVec.ofNat 32 n).toInt = n :
 theorem cut_size {α : Type} (a : Array α) (n : Nat) : (a.extract 0 n).size = min n a.size := by simp
 end Side
 
+/-! ### Two methods that do the same -/
+
+/-- Both calls end in the same way: with results of which the claim holds, or with the same exception, or never. -/
+def Alike {α β : Type} (x : Outcome α) (y : Outcome β) (claim : α → β → Prop) : Prop :=
+  match x, y with
+  | .value a, .value b => claim a b
+  | .throws e, .throws f => e = f
+  | .unfinished, .unfinished => True
+  | _, _ => False
+
+namespace Alike
+variable {α β γ δ : Type}
+theorem same {x y : Outcome α} (h : Alike x y fun a b => a = b) : x = y := by
+  cases x <;> cases y <;> simp_all [Alike]
+theorem value {a : α} {b : β} {q : α → β → Prop} (h : q a b) : Alike (.value a) (.value b) q := h
+theorem throws {e : Exn} {q : α → β → Prop} : Alike (.throws e) (.throws e) q := rfl
+theorem unfinished {q : α → β → Prop} : Alike .unfinished .unfinished q := trivial
+theorem same_if {c d : Prop} [Decidable c] [Decidable d] {x y : Outcome α} {z w : Outcome β} {q : α → β → Prop} (same : c = d)
+    (yes : c → Alike x z q) (no : ¬c → Alike y w q) : Alike (if c then x else y) (if d then z else w) q := by
+  subst same; by_cases h : c <;> simp only [h, ite_true, ite_false]
+  · exact yes h
+  · exact no h
+theorem first_if {c : Prop} [Decidable c] {x y : Outcome α} {z : Outcome β} {q : α → β → Prop} (yes : c → Alike x z q) (no : ¬c → Alike y z q) :
+    Alike (if c then x else y) z q := by
+  by_cases h : c <;> simp only [h, ite_true, ite_false]
+  · exact yes h
+  · exact no h
+theorem second_if {d : Prop} [Decidable d] {x : Outcome α} {z w : Outcome β} {q : α → β → Prop} (yes : d → Alike x z q) (no : ¬d → Alike x w q) :
+    Alike x (if d then z else w) q := by
+  by_cases h : d <;> simp only [h, ite_true, ite_false]
+  · exact yes h
+  · exact no h
+theorem same_call {x y : Outcome γ} {f : γ → Outcome α} {g : γ → Outcome β} {q : α → β → Prop} (same : x = y) (next : ∀ a, Alike (f a) (g a) q) : Alike (x.bind f) (y.bind g) q := by
+  subst same; cases x with
+  | value a => exact next a
+  | throws e => rfl
+  | unfinished => trivial
+theorem call {x : Outcome γ} {y : Outcome δ} {f : γ → Outcome α} {g : δ → Outcome β} {q : α → β → Prop} (h : Alike x y fun a b => Alike (f a) (g b) q) : Alike (x.bind f) (y.bind g) q := by
+  cases x <;> cases y <;> first | exact h | exact h.elim
+theorem call_same {x y : Outcome γ} {f : γ → Outcome α} {g : γ → Outcome β} {q : α → β → Prop} (h : Alike x y fun a b => a = b) (next : ∀ a, Alike (f a) (g a) q) : Alike (x.bind f) (y.bind g) q :=
+  same_call h.same next
+end Alike
+
+namespace Side
+variable {σ τ β γ : Type}
+/-- After a round of each, when only the states matter. -/
+def kept (belong : σ → τ → Prop) : Step σ β → Step τ γ → Prop
+  | .next s', .next t' => belong s' t'
+  | _, _ => True
+
+theorem when_true {c : Prop} [Decidable c] (h : c) {α : Sort _} {x y : α} : (if c then x else y) = x := by simp [h]
+theorem when_false {c : Prop} [Decidable c] (h : ¬c) {α : Sort _} {x y : α} : (if c then x else y) = y := by simp [h]
+theorem either_way {c : Prop} [Decidable c] {p : Prop} (yes : c → p) (no : ¬c → p) : p := if h : c then yes h else no h
+
+theorem rounds_alike {one : σ → Outcome (Step σ β)} {two : τ → Outcome (Step τ γ)} {claim : β → γ → Prop} (belong : σ → τ → Prop)
+    (each : ∀ s t, belong s t → Alike (one s) (two t) (beside belong claim)) (n : Nat) (s : σ) (t : τ) (before : belong s t) : Alike (rounds n one s) (rounds n two t) claim := by
+  induction n generalizing s t with
+  | zero => trivial
+  | succ n ih =>
+    have now := each s t before
+    simp only [rounds]
+    cases e : one s <;> cases e' : two t <;> simp only [e, e', Alike] at now
+    case value.value a b =>
+      cases a <;> cases b <;> simp only [beside] at now
+      case next.next => exact ih _ _ now
+      case done.done => exact now
+    case throws.throws => exact now
+    case unfinished.unfinished => trivial
+end Side
+
+/-- What comes after a loop as a part of its last round. -/
+def Side.into {σ α β : Type} (next : α → Outcome β) : Step σ α → Outcome (Step σ β)
+  | .next s => .value (.next s)
+  | .done a => (next a).bind fun b => .value (.done b)
+
+/-- A loop with something after it is a loop that does this in its last round. -/
+theorem loop_then {σ α β : Type} (round : σ → Outcome (Step σ α)) (s : σ) (next : α → Outcome β) :
+    (loop round s).bind next = loop (fun s => (round s).bind (Side.into next)) s := by
+  have all : ∀ n s, (rounds n round s).bind next = rounds n (fun s => (round s).bind (Side.into next)) s := fun n => by
+    induction n with
+    | zero => intro s; rfl
+    | succ n ih =>
+      intro s; simp only [rounds]
+      cases e : round s with
+      | throws x => rfl
+      | unfinished => rfl
+      | value a => cases a with
+        | next t => simpa [Side.into] using ih t
+        | done b => simp only [Outcome.value_bind, Side.into]; cases next b <;> rfl
+  by_cases h : ∃ n, (rounds n round s).ended
+  · obtain ⟨n, h⟩ := h
+    rw [loop_of_rounds n h, all n s]
+    by_cases k : (rounds n (fun s => (round s).bind (Side.into next)) s).ended
+    · exact (loop_of_rounds n k).symm
+    · rw [loop_forever]
+      · cases e : rounds n (fun s => (round s).bind (Side.into next)) s <;> simp_all [Outcome.ended]
+      · rintro ⟨m, ends⟩
+        rw [← rounds_more ends n, Nat.add_comm, ← all, rounds_more h m, all] at ends
+        exact k ends
+  · rw [loop_forever h, loop_forever]; · rfl
+    rintro ⟨n, ends⟩
+    rw [← all] at ends
+    refine h ⟨n, ?_⟩
+    cases e : rounds n round s <;> simp_all [Outcome.ended]
+
+/-- Two loops do the same if their variables belong together before the first round and after every one, and both end in the same round, with results that belong together or with the same exception. -/
+theorem loop_alike {σ τ β γ : Type} {one : σ → Outcome (Step σ β)} {two : τ → Outcome (Step τ γ)} {s : σ} {t : τ} {claim : β → γ → Prop} (belong : σ → τ → Prop) (before : belong s t)
+    (each : ∀ s t, belong s t → Alike (one s) (two t) (Side.beside belong claim)) : Alike (loop one s) (loop two t) claim := by
+  have all := fun n => Side.rounds_alike belong each n s t before
+  have ends : ∀ n, (rounds n one s).ended = (rounds n two t).ended := fun n => by
+    have := all n
+    cases e : rounds n one s <;> cases e' : rounds n two t <;> simp_all [Alike, Outcome.ended]
+  by_cases h : ∃ n, (rounds n one s).ended
+  · obtain ⟨n, h⟩ := h
+    rw [loop_of_rounds n h, loop_of_rounds n (ends n ▸ h)]; exact all n
+  · rw [loop_forever h, loop_forever fun ⟨n, k⟩ => h ⟨n, (ends n).symm ▸ k⟩]; trivial
+
 namespace Side
 section
 open Lean Meta Elab Tactic
@@ -1903,12 +2065,18 @@ structure Work where
   /-- The loops of which one goes on longer than the other, by the way to them. -/
   longer : Std.HashSet String := {}
   talk : Bool := false
+  /-- What is known of the methods that are called, by name and by what is the same in both runs. -/
+  methods : Std.HashMap String (Option Expr) := {}
 /-- The two ways to turn conditions into plain ones about numbers, made once. -/
 structure Tools where
   light : Simp.Context
   lightProcs : Simp.SimprocsArray
   deep : Simp.Context
   deepProcs : Simp.SimprocsArray
+  /-- Whether equal numbers are looked for by calculation too. -/
+  exact : Bool := false
+  /-- Whether more facts are looked for: between which numbers an index lies. -/
+  wide : Bool := false
 abbrev N := ReaderT Tools MetaM
 abbrev M := StateRefT Work N
 
@@ -1942,6 +2110,9 @@ partial def tidy (e : Expr) : MetaM Expr := do
 partial def head (e : Expr) : Expr :=
   match e.consumeMData.headBeta with
   | .letE _ _ v b _ => head (b.instantiate1 v)
+  | .app f a => match f.getAppFn with
+    | .lam .. | .letE .. | .mdata .. => head (mkAppN (head f.getAppFn) (f.getAppArgs.push a))
+    | _ => .app f a
   | e => e
 
 /-- Runs a tactic that has to close the goal or to fail. -/
@@ -1953,6 +2124,12 @@ def run (g : MVarId) (tactic : Syntax) : MetaM (Option (List MVarId)) := do
     return some rest
   catch _ => before.restore; return none
 
+/-- Back to a state from before. The theorems that were made since then stay. -/
+def back (state : Meta.SavedState) : MetaM Unit := do
+  let env ← getEnv
+  state.restore
+  setEnv env
+
 /-- What the numbers in a condition say, for `omega`. And the same down to the unsigned numbers, with what an overflow does: for what is not seen without. -/
 def tools : TacticM Tools := do
   let light ← `(tactic| simp (failIfUnchanged := false) only [
@@ -1963,7 +2140,7 @@ def tools : TacticM Tools := do
   let deep ← `(tactic| simp (failIfUnchanged := false) only [BitVec.toInt_eq_toNat_cond, BitVec.toNat_add, BitVec.toNat_sub, BitVec.toNat_ofNat, BitVec.toNat_mul,
     Nat.reducePow, Nat.reduceMod, Nat.reduceMul, Nat.reduceSub, Nat.reduceAdd, Nat.reduceLT, Nat.sub_zero, Int.sub_zero, ite_true, ite_false])
   let a ← mkSimpContext light false; let b ← mkSimpContext deep false
-  return ⟨a.ctx, a.simprocs, b.ctx, b.simprocs⟩
+  return { light := a.ctx, lightProcs := a.simprocs, deep := b.ctx, deepProcs := b.simprocs }
 
 /-- Makes the goal, or some facts, plain. None when that closes the goal. -/
 def plain (g : MVarId) (deep : Bool) (facts : Array FVarId := #[]) (goal : Bool := facts.isEmpty) : N (Option MVarId) := g.withContext do
@@ -1989,6 +2166,16 @@ def numbers? (p : Expr) (deep : Bool := true) : N (Option Expr) := do
   let some h ← plain h true facts true | return ← done
   if let some [] := ← run h omega then done else return none
 
+/-- A proof by the bits, for two sides that speak about the same numbers. -/
+def bits? (a b : Expr) : N (Option Expr) := do
+  let of (e : Expr) := (collectFVars {} e).fvarSet
+  let x := of a; let y := of b
+  if a.isFVar || b.isFVar || x.isEmpty || !(x.toList.all y.contains) || !(y.toList.all x.contains) then return none
+  if (a.find? fun e => e.isAppOf ``Array.getD || e.isAppOf ``Array.size).isSome then return none
+  let g ← mkFreshExprMVar (← mkEq a b)
+  let some [] := ← run g.mvarId! (← `(tactic| by_its_bits)) | return none
+  return some (← instantiateMVars g)
+
 /-- `b` and `a` in `b.toList <+: a.toList`. -/
 def isFirst? (p : Expr) : Option (Expr × Expr) :=
   if p.isAppOfArity ``List.IsPrefix 3 then
@@ -2006,6 +2193,31 @@ mutual
 partial def same? (a b : Expr) : N (Option Expr) := do
   let a := a.consumeMData; let b := b.consumeMData
   if a == b then return some (← mkEqRefl a)
+  if let some h ← sameParts? a b then return some h
+  if (← readThe Tools).exact then if let some h ← turned? a b then return some h
+  if !(← readThe Tools).exact || a.isFVar && b.isFVar || a.hasLooseBVars || b.hasLooseBVars then return none
+  let type ← whnfR (← inferType a)
+  -- One of two methods gives the opposite of what its loop found.
+  if type.isConstOf ``Bool && !a.hasFVar && !b.hasFVar then
+    if ← withDefault (isDefEq a b) then return some (← mkEqRefl a)
+  if type.isConstOf ``Nat then return ← numbers? (← mkEq a b)
+  if type.isAppOfArity ``BitVec 1 then if let some h ← numbers? (← mkEq a b) then return some h
+  if type.isAppOfArity ``BitVec 1 || type.isProp then bits? a b else return none
+
+/-- Two arrays in which the same two elements were set, one after the other. -/
+partial def turned? (a b : Expr) : N (Option Expr) := do
+  let two (e : Expr) := e.isAppOfArity ``Array.setIfInBounds 4 && (e.getArg! 1).isAppOfArity ``Array.setIfInBounds 4
+  if !two a || !two b then return none
+  let a' := a.getArg! 1; let b' := b.getArg! 1
+  let some r ← same? (a'.getArg! 1) (b'.getArg! 1) | return none
+  let some i ← same? (a'.getArg! 2) (b.getArg! 2) | return none
+  let some j ← same? (a.getArg! 2) (b'.getArg! 2) | return none
+  let some x ← same? (a'.getArg! 3) (b.getArg! 3) | return none
+  let some y ← same? (a.getArg! 3) (b'.getArg! 3) | return none
+  let some n ← numbers? (← mkAppM ``Ne #[a'.getArg! 2, a.getArg! 2]) | return none
+  return some (← mkAppM ``Side.sets_turned #[r, i, j, x, y, n])
+
+partial def sameParts? (a b : Expr) : N (Option Expr) := do
   if a.isAppOfArity ``Array.getD 4 && b.isAppOfArity ``Array.getD 4 then
     let x := a.getArg! 1; let y := b.getArg! 1
     if x != y then
@@ -2244,6 +2456,11 @@ def pairFacts (σ s0 t0 s t : Expr) (up : Array Bool) (ahead : Bool) : MetaM (Ar
       if ahead && up then facts := facts.push (← mkAppM ``LE.le #[← toInt x, ← toInt y])
   return facts
 
+/-- A claim about two results that is true of any two. -/
+def asksNothing : Expr → Bool
+  | .lam _ _ (.lam _ _ b _) _ => b.consumeMData.isConstOf ``True
+  | _ => false
+
 /-- Whether a claim only asks what kind of end a round has. -/
 partial def onlyKind (r : Expr) : Bool :=
   let r := r.consumeMData
@@ -2424,6 +2641,15 @@ partial def both (path : String) (g : MVarId) (t : Expr) : M Unit := g.withConte
     walk (path ++ "x") a.mvarId!
     walk (path ++ "y") (← b.mvarId!.intro1).2
     return
+  if (mode == some ``Side.behind || mode == some ``Side.beside) && q.getAppNumArgs > 5 && asksNothing (q.getArg! 5) then
+    if (← shape x).onlyDone && (← shape y).onlyDone then
+      let a ← fresh (← mkAppM ``Outcome.ifReturns #[x, mkApp2 (mkConst ``Side.isDone) (α.getArg! 0) (α.getArg! 1)])
+      let b ← fresh (← mkAppM ``Outcome.ifReturns #[y, mkApp2 (mkConst ``Side.isDone) (β.getArg! 0) (β.getArg! 1)])
+      if mode == some ``Side.behind then assign g (← mkAppOptM ``Side.behind_done #[none, none, none, none, x, y, q.getArg! 4, q.getArg! 6, a, b])
+      else assign g (← mkAppOptM ``Side.beside_done #[none, none, none, none, x, y, q.getArg! 4, a, b])
+      walk (path ++ "x") a.mvarId!
+      walk (path ++ "y") b.mvarId!
+      return
   if mode == some ``Side.behind && (← shape x).onlyNext then
     let a ← fresh (← mkAppM ``Outcome.ifReturns #[x, mkApp2 (mkConst ``Side.isNext) (α.getArg! 0) (α.getArg! 1)])
     assign g (← mkAppOptM ``Side.behind_next #[none, none, none, none, x, y, q.getArg! 4, q.getArg! 5, q.getArg! 6, a])
@@ -2469,6 +2695,13 @@ partial def both (path : String) (g : MVarId) (t : Expr) : M Unit := g.withConte
     return
   if fx == some ``Outcome.bind && fy == some ``Outcome.bind then
     let γ := x.getArg! 0; let u := x.getArg! 2; let v := y.getArg! 2; let f := x.getArg! 3; let k := y.getArg! 3
+    if let some h ← known? u v then
+      let r := (← inferType h).appArg!
+      let n ← fresh (← withLocalDeclD `a γ fun a => withLocalDeclD `b (y.getArg! 0) fun b => do
+        mkForallFVars #[a, b] (← mkArrow (mkApp2 r a b).headBeta (mkApp5 (mkConst ``Both) α β (mkApp f a).headBeta (mkApp k b).headBeta q)))
+      assign g (← mkAppOptM ``Both.known_call #[none, none, none, none, none, none, f, k, q, r, h, n])
+      afterKnown (path ++ "b") n
+      return
     let next ← withLocalDeclD `a γ fun a => do mkForallFVars #[a] (mkApp5 (mkConst ``Both) α β (mkApp f a).headBeta (mkApp k a).headBeta q)
     if let some h ← same? (← tidy u) (← tidy v) then
       let n ← fresh next
@@ -2487,7 +2720,7 @@ partial def both (path : String) (g : MVarId) (t : Expr) : M Unit := g.withConte
         return
       catch e =>
         say fun _ => return m!"{path}: the call gives different values: {e.toMessageData}"
-        before.restore; modify fun w => { w with dropped }
+        back before; modify fun w => { w with dropped }
     let r ← withLocalDeclD `a γ fun a => withLocalDeclD `b (y.getArg! 0) fun b => do mkLambdaFVars #[a, b] (mkApp5 (mkConst ``Both) α β (mkApp f a).headBeta (mkApp k b).headBeta q)
     let n ← fresh (mkApp5 (mkConst ``Both) γ (y.getArg! 0) u v r)
     assign g (← mkAppOptM ``Both.call #[none, none, none, none, none, none, f, k, q, n])
@@ -2511,10 +2744,129 @@ partial def both (path : String) (g : MVarId) (t : Expr) : M Unit := g.withConte
     loops path g x y q
     return
   if fx != some ``loop then
+    if let some h ← known? x y then
+      let r := (← inferType h).appArg!
+      let n ← fresh (← withLocalDeclD `a α fun a => withLocalDeclD `b β fun b => do mkForallFVars #[a, b] (← mkArrow (mkApp2 r a b).headBeta (mkApp2 q a b).headBeta))
+      assign g (← mkAppOptM ``Both.known_result #[none, none, none, none, q, r, h, n])
+      afterKnown (path ++ "k") n
+      return
     let x' ← deltaOf x
     let y' ← if fx == fy then deltaOf y else pure y
     again x' y'
   else again x (← deltaOf y)
+
+partial def afterKnown (path : String) (n : Expr) : M Unit := do
+  let (_, g) ← n.mvarId!.introN 2
+  let (h, g) ← g.intro1
+  if let some g ← open_ g h then walk path g
+
+/-- What a method gives in both runs when it is called with the first part of an array and with the whole one. It is shown once, without anything from the place of the call, as a theorem of its own. -/
+partial def known? (u v : Expr) : M (Option Expr) := do
+  let u := head u; let v := head v
+  let some name := u.getAppFn.constName? | return none
+  if v.getAppFn.constName? != some name || !(`Compiled).isPrefixOf name || !(u.getAppFn == v.getAppFn) then return none
+  -- A round of a loop is no call.
+  if (← whnfR (← inferType u)).appArg!.isAppOf ``Step then return none
+  let as := u.getAppArgs; let bs := v.getAppArgs
+  if as.size != bs.size || as.any (·.hasLooseBVars) || bs.any (·.hasLooseBVars) then return none
+  -- Which arguments are the same, which are a first part and the whole, and which are smaller and larger numbers.
+  let mut kinds := ""; let mut given : Array Expr := #[]
+  for a in as, b in bs do
+    let a ← tidy a; let b ← tidy b
+    if a == b then
+      if isArray (← whnfR (← inferType a)) then
+        if let some h ← numbers? (← mkLt (← sizeOf a) (mkNatLit 2147483648)) false then kinds := kinds ++ "A"; given := given ++ #[a, h]
+        else return none
+      else kinds := kinds ++ "="; given := given.push a
+    else
+      let type ← whnfR (← inferType a)
+      if isArray type then
+        let some h ← first? a b | return none
+        let some k ← numbers? (← mkLt (← sizeOf b) (mkNatLit 2147483648)) false | return none
+        kinds := kinds ++ "<"; given := given ++ #[a, b, h, k]
+      else if isInt type then
+        let some h ← numbers? (← mkLe (← toInt a) (← toInt b)) false | return none
+        kinds := kinds ++ "n"; given := given ++ #[a, b, h]
+      else return none
+  if !(kinds.any fun c => c == '<' || c == 'n') then return none
+  let key := s!"{name} {kinds}"
+  if let some known := (← get).methods[key]? then return known.map fun h => mkAppN h given
+  -- While it is being shown, nothing is known of it.
+  modify fun w => { w with methods := w.methods.insert key none }
+  let state ← Meta.saveState
+  let shown ← try some <$> summary name kinds catch e =>
+    back state
+    say fun _ => return m!"nothing is known of {key}: {e.toMessageData}"
+    pure none
+  modify fun w => { w with methods := w.methods.insert key shown }
+  return shown.map fun h => mkAppN h given
+
+partial def summary (name : Name) (kinds : String) : M Expr := do
+  let f := mkConst name
+  let type ← inferType f
+  withLCtx {} {} do
+    -- One variable for what is the same, and two for what is not.
+    let rec go (type : Expr) (ks : List Char) (xs ys vars : Array Expr) : M Expr := do
+      match ks, type with
+      | k :: ks, .forallE n d b _ =>
+        let d ← whnfR d
+        withLocalDeclD n d fun x => do
+          if k == '=' then go (b.instantiate1 x) ks (xs.push x) (ys.push x) (vars.push x)
+          else if k == 'A' then withLocalDeclD `small (← mkLt (← sizeOf x) (mkNatLit 2147483648)) fun h => go (b.instantiate1 x) ks (xs.push x) (ys.push x) (vars ++ #[x, h])
+          else withLocalDeclD n d fun y => do
+            if k == 'n' then withLocalDeclD `less (← mkLe (← toInt x) (← toInt y)) fun h => go (b.instantiate1 x) ks (xs.push x) (ys.push y) (vars ++ #[x, y, h])
+            else withLocalDeclD `first (← firstOf x y) fun h => do withLocalDeclD `small (← mkLt (← sizeOf y) (mkNatLit 2147483648)) fun k => go (b.instantiate1 x) ks (xs.push x) (ys.push y) (vars ++ #[x, y, h, k])
+      | [], _ =>
+        let u := mkAppN f xs; let v := mkAppN f ys
+        let result := (← whnfR (← inferType u)).appArg!
+        let result ← whnfR result
+        let key := s!"{name} {kinds}"
+        let done ← IO.mkRef (default : Expr)
+        settle key fun base => do
+          let r ← withLocalDeclD `a result fun a => withLocalDeclD `b result fun b => do
+            let mut facts := #[]
+            for (type, get) in ← parts result pure do
+              let a ← get a; let b ← get b
+              facts := facts.push (← mkEq a b)
+              if isArray type then
+                facts := facts.push (← firstOf a b)
+                for x in xs, y in ys do
+                  let t ← whnfR (← inferType x)
+                  if isArray t then
+                    facts := facts.push (← mkEq (← sizeOf a) (← sizeOf x)); facts := facts.push (← mkEq (← sizeOf b) (← sizeOf y))
+                  else if isInt t then
+                    facts := facts.push (← mkEq (← sizeOf a) (← mkAppM ``BitVec.toNat #[x])); facts := facts.push (← mkEq (← sizeOf b) (← mkAppM ``BitVec.toNat #[y]))
+            mkLambdaFVars #[a, b] (← conj base facts)
+          let g ← mkFreshExprSyntheticOpaqueMVar (mkApp5 (mkConst ``Both) result result u v r)
+          done.set g
+          let some g ← known g.mvarId! | throwError "never called"
+          walk key g
+        let g ← instantiateMVars (← done.get)
+        if g.hasSorry || g.hasExprMVar then throwError "it was not shown"
+        -- A result of which nothing is known is not worth a theorem.
+        let r := (← inferType (← done.get)).appArg!
+        if !(r.find? fun e => e.isAppOf ``Side.fact).isSome then throwError "nothing"
+        let type ← mkForallFVars vars (← instantiateMVars (← inferType (← done.get)))
+        let value ← mkLambdaFVars vars g
+        mkAuxTheorem type value
+      | _, _ => throwError "other arguments"
+    go type kinds.toList #[] #[] #[]
+where
+  /-- What is given, in numbers too. -/
+  known (g : MVarId) : N (Option MVarId) := do
+    let mut g := g
+    for d in ← g.withContext getLCtx do
+      if d.isImplementationDetail then continue
+      let next ← g.withContext do
+        let t ← instantiateMVars d.type
+        if let some _ := isFirst? t then note g (← mkAppM ``first_size #[d.toExpr])
+        else if ← isProp t then note g d.toExpr
+        else return some g
+      let some g' := next | return none
+      g := g'
+    for d in ← g.withContext getLCtx do
+      if !d.isImplementationDetail && isArray d.type then g ← g.withContext do measure g (← sizeOf d.toExpr)
+    return some g
 
 /-- One of two has gone one way, and the other one is asked now. -/
 partial def other (path : String) (g : Expr) (mode : Option Name) : M Unit := do
@@ -2551,7 +2903,7 @@ partial def cross (path : String) (g : Expr) (mode : Option Name) : M Unit := do
       let before ← Meta.saveState; let dropped := (← get).dropped
       try walk path g
       catch e =>
-        before.restore; modify fun w => { w with dropped }
+        back before; modify fun w => { w with dropped }
         let some p ← numbers? (mkConst ``False) | throw e
         g.assign (← mkFalseElim t p)
       return
@@ -2606,11 +2958,22 @@ partial def settle (key : String) (work : Nat → M Unit) : M Unit := do
     let had := own (← get)
     work base
     if own (← get) == had then return
-    before.restore
+    back before
     tries := tries + 1
     if tries > 20 then throwError "no relation found"
 
 partial def loops (path : String) (g : MVarId) (x y q : Expr) : M Unit := g.withContext do
+  -- What is large and the same in both, such as a table that is written down in the method, gets a name.
+  let large (f : Expr) : Array Expr := f.getAppArgs.filter fun a => !a.isFVar && !a.hasLooseBVars && !a.hasMVar && a.approxDepth > 8
+  let roundOf (l : Expr) : Expr := match (l.getArg! 2).consumeMData with
+    | .lam _ _ b _ => b.consumeMData.headBeta
+    | f => f
+  let others := large (roundOf y)
+  if let some a := (large (roundOf x)).find? others.contains then
+    let t ← instantiateMVars (← g.getType)
+    let g ← g.change (mkApp5 (mkConst ``Both) (t.getArg! 0) (t.getArg! 1) x y q)
+    let (_, h) ← g.generalize #[{ expr := a, xName? := some `table }]
+    if !((← instantiateMVars (← h.getType)).find? (· == a)).isSome then return ← walk path h
   let σ := x.getArg! 0; let β := x.getArg! 1; let one_ := x.getArg! 2; let s0 := x.getArg! 3
   let τ := y.getArg! 0; let γ := y.getArg! 1; let two := y.getArg! 2; let t0 := y.getArg! 3
   if !(← isDefEq σ τ) then throwError "two loops of different kinds"
@@ -2648,7 +3011,7 @@ partial def loops (path : String) (g : MVarId) (x y q : Expr) : M Unit := g.with
         if ← started path a base then enter (path ++ "=") b
     catch e =>
       say fun _ => return m!"{path}: they do not end together: {e.toMessageData}"
-      start.restore; modify fun w => { w with dropped, longer := w.longer.insert path }
+      back start; modify fun w => { w with dropped, longer := w.longer.insert path }
       return false
     enter (path ++ "e") (← last.get)
     return true
@@ -2732,6 +3095,321 @@ elab_rules : tactic
           else return none
         if let some (β, y, q) := q then g ← g.change (mkApp5 (mkConst ``Both) (t.getArg! 0) β (t.getArg! 1) y q)
       let ((), _) ← ((walk "" g).run { talk }).run tools
+    replaceMainGoal []
+
+/-! Going through two methods that have to do the same -/
+/-- With a mark for a search whose proof is thrown away. -/
+abbrev A := ReaderT Bool M
+
+/-- What cannot be shown is an error in the proof, and nothing in a search. -/
+def searching : A Bool := fun b => pure b
+
+def fail (g : MVarId) (text : MessageData) : A Unit := do
+  if ← searching then g.admit else throwError text
+
+/-- What may hold of two states before a round of each: which parts are equal, and that no array changes its length. -/
+def twinFacts (σ τ s0 t0 s t : Expr) (up : Array Bool) : N (Array Expr) := do
+  let mut facts := #[]
+  let ones ← parts σ pure; let twos ← parts τ pure
+  for (type, get) in ones do
+    for (type', get') in twos do
+      if ← withReducible (isDefEq type type') then facts := facts.push (← mkEq (← get s) (← get' t))
+  for (type, get) in ones do
+    if isArray type then facts := facts.push (← mkEq (← sizeOf (← get s)) (← sizeOf (← get s0)))
+  for (type, get) in twos do
+    if isArray type then facts := facts.push (← mkEq (← sizeOf (← get t)) (← sizeOf (← get t0)))
+  if (← readThe Tools).wide then
+    let mut sizes := #[]
+    for (type, get) in twos do
+      if isArray type then sizes := sizes.push (← sizeOf (← get t))
+    for d in ← getLCtx do
+      if !d.isImplementationDetail && isArray d.type && sizes.size < 3 then sizes := sizes.push (← sizeOf d.toExpr)
+    for (_, get) in twos, up in up do
+      if !up then continue
+      let i ← toInt (← get t); let start ← toInt (← get t0)
+      facts := facts.push (← mkAppM ``LE.le #[start, i])
+      for size in sizes do
+        let size ← mkAppOptM ``Nat.cast #[mkConst ``Int, none, size]
+        facts := facts.push (← mkAppM ``LE.le #[i, size])
+        facts := facts.push (mkOr (← mkAppM ``LE.le #[i, start]) (← mkAppM ``LT.lt #[i, size]))
+  return facts
+
+/-- Both conditions cannot be true at the same time. -/
+def cannot? (g : MVarId) (deep : Bool) : N (Option Expr) := g.withContext do
+  for d in ← getLCtx do
+    if d.isImplementationDetail then continue
+    let t ← instantiateMVars d.type
+    if t.isAppOfArity ``Not 1 then
+      if let some h ← hypothesis? t.appArg! then return some (mkApp d.toExpr h)
+  numbers? (mkConst ``False) deep
+
+/-- A call whose first step can be seen: nothing is left to look into. -/
+partial def opened (x : Expr) : MetaM Expr := do
+  let x := head x
+  if x.isAppOfArity ``Side.into 5 then
+    let step := head (x.getArg! 4); let σ := x.getArg! 0; let β := x.getArg! 2
+    let result := mkApp2 (mkConst ``Step) σ β
+    if step.isAppOf ``Step.next then return mkApp2 (mkConst ``Outcome.value) result (mkApp3 (mkConst ``Step.next) σ β step.appArg!)
+    if step.isAppOf ``Step.done then
+      return ← opened (mkApp4 (mkConst ``Outcome.bind) β result (mkApp (x.getArg! 3) step.appArg!)
+        (.lam `b β (mkApp2 (mkConst ``Outcome.value) result (mkApp3 (mkConst ``Step.done) σ β (.bvar 0))) .default))
+    return x
+  if !x.isAppOf ``Outcome.bind then return x
+  let u := head (x.getArg! 2); let f := x.getArg! 3
+  if u.isAppOf ``Side.into then
+    let v ← opened u
+    if !v.isAppOf ``Side.into then return ← opened (mkApp4 (mkConst ``Outcome.bind) (x.getArg! 0) (x.getArg! 1) v f)
+    return x
+  match u.getAppFn.constName? with
+  | some ``Outcome.value => opened (mkApp f u.appArg!)
+  | some ``Outcome.throws => mkAppOptM ``Outcome.throws #[x.getArg! 1, u.appArg!]
+  | _ => return x
+
+mutual
+partial def alike (path : String) (g : MVarId) : A Unit := g.withContext do
+  let t := (← instantiateMVars (← g.getType)).consumeMData.headBeta
+  match t.getAppFn.constName? with
+  | some ``True => g.assign (mkConst ``trivial)
+  | some ``False =>
+    if let some p ← cannot? g true then g.assign p else fail g m!"the two do different things here:\n{g}"
+  | some ``And =>
+    let a ← mkFreshExprSyntheticOpaqueMVar t.appFn!.appArg!; let b ← mkFreshExprSyntheticOpaqueMVar t.appArg!
+    g.assign (← mkAppM ``And.intro #[a, b])
+    alike path a.mvarId!; alike path b.mvarId!
+  | some ``Side.fact =>
+    let k := (t.getArg! 0).rawNatLit?.getD ((t.getArg! 0).nat?.getD 0); let p := t.appArg!
+    if (← get).dropped.contains k then g.admit; return
+    match ← fact? p with
+    | some h => assign g (← mkAppOptM ``Side.of_fact #[some (t.getArg! 0), none, h])
+    | none =>
+      say fun _ => do return m!"{path}: dropped {← tidy p}"
+      modify fun w => { w with dropped := w.dropped.insert k }
+      g.admit
+  | some ``Side.beside | some ``Side.kept =>
+    let step (e : Expr) := let e := e.consumeMData; e.isAppOf ``Step.next || e.isAppOf ``Step.done
+    if !step t.appArg! || !step t.appFn!.appArg! then return ← fail g m!"a round that gives neither a state nor a result: {t}"
+    let some t' ← unfoldDefinition? t | throwError "no claim: {t}"
+    alike path (← g.change (← whnfCore t').headBeta)
+  | some ``Alike => both' path g t
+  | _ =>
+    if let some p ← fact? t then return ← assign g p
+    if let some p ← cannot? g true then g.assign (← mkFalseElim t p); return
+    fail g m!"not shown: {← tidy t}\n{g}"
+
+/-- One of two has gone one way. If the two ways exclude each other, there is nothing to show. -/
+partial def alikeAfter (path : String) (e : Expr) (crossed : Bool) : A Unit := do
+  let some g ← take e.mvarId! | return
+  if crossed then
+    if let some p ← cannot? g false then g.assign (← g.withContext do mkFalseElim (← g.getType) p); return
+  alike path g
+
+partial def both' (path : String) (g : MVarId) (t : Expr) : A Unit := g.withContext do
+  let α := t.getArg! 0; let β := t.getArg! 1; let q := t.appArg!
+  let x ← opened (t.getArg! 2); let y ← opened (t.getArg! 3)
+  let claim (x y : Expr) := mkApp5 (mkConst ``Alike) α β x y q
+  let again (x y : Expr) : A Unit := do alike path (← g.change (claim x y))
+  let fresh (p : Expr) : A Expr := mkFreshExprSyntheticOpaqueMVar p
+  let fx := x.getAppFn.constName?; let fy := y.getAppFn.constName?
+  let ends (f : Option Name) := f == some ``Outcome.value || f == some ``Outcome.throws || f == some ``Outcome.unfinished
+  -- In a search only the states with which both go on are looked at.
+  if ← searching then
+    if q.isAppOf ``Side.kept then
+      if (← shape x).onlyDone || (← shape y).onlyDone then g.admit; return
+  if fx == some ``Outcome.value && fy == some ``Outcome.value then
+    -- A value that depends on a question, and that is not the same for both: one goal for each answer.
+    let a := x.appArg!; let b := y.appArg!
+    let isStep := α.isAppOf ``Step
+    let inner (e : Expr) : Option Expr :=
+      -- The first question in a state or a result, wherever it stands.
+      e.find? fun e => e.isAppOfArity ``ite 5 && !e.hasLooseBVars && !(e.getArg! 0).isProp
+    let _ := isStep
+    if let some i := (inner a).orElse fun _ => inner b then
+      if (← same? (← tidy a) (← tidy b)).isNone then
+        let c := i.getArg! 1
+        let yes ← fresh (← mkArrow c (claim x y)); let no ← fresh (← mkArrow (mkNot c) (claim x y))
+        let decided (e : Expr) (h : Expr) (way : Name) : MetaM Simp.Result := do
+          let k ← mkAppOptM way #[none, i.getArg! 2, h, none, i.getArg! 3, i.getArg! 4]
+          let e' ← kabstract e i
+          let some (_, _, r) := (← inferType k).eq? | throwError "no equation"
+          return { expr := e'.instantiate1 r, proof? := some (← mkCongrArg (← withLocalDeclD `o (← inferType i) fun o => mkLambdaFVars #[o] (e'.instantiate1 o)) k) }
+        let g ← g.change (claim x y)
+        g.assign (← mkAppOptM ``Side.either_way #[c, i.getArg! 2, claim x y, yes, no])
+        for (n, way) in [(yes, ``Side.when_true), (no, ``Side.when_false)] do
+          let (h, n) ← n.mvarId!.intro1
+          let some n ← n.withContext do note n (mkFVar h) | continue
+          n.withContext do
+            if let some p ← cannot? n false then n.assign (← mkFalseElim (← n.getType) p)
+            else
+              let r ← decided (← n.getType) (mkFVar h) way
+              let rest ← fresh r.expr
+              n.assign (← mkAppM ``Eq.mpr #[← r.getProof, rest])
+              alike path rest.mvarId!
+        return
+  if ends fx && ends fy then
+    if fx == some ``Outcome.value && fy == some ``Outcome.value then return ← alike path (← g.change (mkApp2 q x.appArg! y.appArg!).headBeta)
+    if fx == some ``Outcome.throws && fy == some ``Outcome.throws && x.appArg! == y.appArg! then
+      return ← assign g (← mkAppOptM ``Alike.throws #[α, β, x.appArg!, q])
+    if fx == some ``Outcome.unfinished && fy == fx then return ← assign g (← mkAppOptM ``Alike.unfinished #[α, β, q])
+    if let some p ← cannot? g true then g.assign (← mkFalseElim t p); return
+    return ← fail g m!"one of the two throws, or both throw different exceptions:\n{g}"
+  let ways (f : Option Name) (x : Expr) : Option (Expr × Expr × Expr × Expr) :=
+    if f == some ``ite then some (x.getArg! 1, x.getArg! 2, x.getArg! 3, x.getArg! 4) else none
+  -- A question at the beginning of a call that something follows is asked first.
+  let up (x : Expr) : MetaM (Option Expr) := do
+    if x.isAppOf ``Side.into && (head (x.getArg! 4)).isAppOfArity ``ite 5 then return none
+    if !x.isAppOf ``Outcome.bind then return none
+    let u := head (x.getArg! 2); let f := x.getArg! 3
+    if u.isAppOf ``ite then
+      let β := x.getArg! 1
+      let next (u : Expr) := mkApp4 (mkConst ``Outcome.bind) (x.getArg! 0) β u f
+      return some (mkAppN (mkConst ``ite [1]) #[← mkAppM ``Outcome #[β], u.getArg! 1, u.getArg! 2, next (u.getArg! 3), next (u.getArg! 4)])
+    if u.isAppOf ``Outcome.bind then
+      let v := u.getArg! 2; let k := u.getArg! 3
+      return some (← mkAppM ``Outcome.bind #[v, ← withLocalDeclD `a (u.getArg! 0) fun a => do mkLambdaFVars #[a] (← mkAppM ``Outcome.bind #[(mkApp k a).headBeta, f])])
+    return none
+  let same (x' : Expr) (h : Name) (first : Bool) : A Unit := do
+    let u := head ((if first then x else y).getArg! 2)
+    let eq ← if h == ``Outcome.bind_ite then mkAppOptM h #[none, none, u.getArg! 1, u.getArg! 2, u.getArg! 3, u.getArg! 4, (if first then x else y).getArg! 3]
+      else mkAppM h #[u.getArg! 2, u.getArg! 3, (if first then x else y).getArg! 3]
+    let n ← fresh (if first then claim x' y else claim x x')
+    let g' ← g.change (claim x y)
+    let p ← withLocalDeclD `o (← inferType x') fun o => do mkLambdaFVars #[o] (if first then claim o y else claim x o)
+    g'.assign (← mkAppOptM ``Eq.mpr #[none, none, ← mkCongrArg p eq, n])
+    alike path n.mvarId!
+  if fx == some ``Outcome.bind && fy == some ``Outcome.bind then
+    let γ := x.getArg! 0; let u := x.getArg! 2; let v := y.getArg! 2; let f := x.getArg! 3; let k := y.getArg! 3
+    let sameType ← withReducible (isDefEq γ (y.getArg! 0))
+    let next ← withLocalDeclD `a γ fun a => do
+      if sameType then mkForallFVars #[a] (mkApp5 (mkConst ``Alike) α β (mkApp f a).headBeta (mkApp k a).headBeta q) else return mkConst ``True
+    if sameType then
+      if let some h ← same? (← tidy u) (← tidy v) then
+        let n ← fresh next
+        assign g (← mkAppOptM ``Alike.same_call #[none, none, none, none, none, f, k, q, h, n])
+        return ← alike (path ++ "b") (← n.mvarId!.intro1).2
+    let calls (e : Expr) := let n := (head e).getAppFn.constName?; n != some ``ite && n != some ``Outcome.bind && !ends n
+    if calls u && calls v then
+      if sameType then
+        let before ← Meta.saveState; let work ← get
+        try
+          let equal ← withLocalDeclD `a γ fun a => withLocalDeclD `b γ fun b => do mkLambdaFVars #[a, b] (← mkEq a b)
+          let m ← fresh (mkApp5 (mkConst ``Alike) γ γ u v equal)
+          withReader (fun _ => false) do alike (path ++ "c") m.mvarId!
+          let n ← fresh next
+          assign g (← mkAppOptM ``Alike.call_same #[none, none, none, none, none, f, k, q, m, n])
+          return ← alike (path ++ "b") (← n.mvarId!.intro1).2
+        catch e =>
+          say fun _ => return m!"{path}: the calls give different values: {e.toMessageData}"
+          back before; set work
+      -- One of them has a method of its own for something that the other one does itself.
+      let u' ← opened u; let v' ← opened v
+      let isLoop (e : Expr) := e.isAppOf ``loop
+      if !(isLoop u' && isLoop v') then
+        if !isLoop u' then return ← again (mkApp4 (mkConst ``Outcome.bind) γ α (← deltaOf u') f) y
+        return ← again x (mkApp4 (mkConst ``Outcome.bind) (y.getArg! 0) β (← deltaOf v') k)
+      -- Two loops with something after them that the other one does partly in its last round.
+      return ← mergedLoop path g claim x y true
+  if let some x' ← up x then return ← same x' (if x'.isAppOf ``ite then ``Outcome.bind_ite else ``Outcome.bind_bind) true
+  if let some y' ← up y then return ← same y' (if y'.isAppOf ``ite then ``Outcome.bind_ite else ``Outcome.bind_bind) false
+  if let some (c, i, a, b) := ways fx x then
+    if let some (d, j, a', b') := ways fy y then
+      if let some h ← same? (← tidy c) (← tidy d) then
+        let yes ← fresh (← mkArrow c (claim a a')); let no ← fresh (← mkArrow (mkNot c) (claim b b'))
+        assign g (← mkAppOptM ``Alike.same_if #[none, none, c, d, i, j, none, none, none, none, q, h, yes, no])
+        alikeAfter (path ++ "l") yes false; alikeAfter (path ++ "r") no false
+        return
+    let yes ← fresh (← mkArrow c (claim a y)); let no ← fresh (← mkArrow (mkNot c) (claim b y))
+    assign g (← mkAppOptM ``Alike.first_if #[none, none, c, i, none, none, none, q, yes, no])
+    alikeAfter (path ++ "l") yes true; alikeAfter (path ++ "r") no true
+    return
+  if let some (d, j, a, b) := ways fy y then
+    let yes ← fresh (← mkArrow d (claim x a)); let no ← fresh (← mkArrow (mkNot d) (claim x b))
+    assign g (← mkAppOptM ``Alike.second_if #[none, none, d, j, none, none, none, q, yes, no])
+    alikeAfter (path ++ "l") yes true; alikeAfter (path ++ "r") no true
+    return
+  if fx == some ``loop && fy == some ``loop then return ← loops' path g x y q
+  -- What is a method of its own is looked into.
+  let look (x : Expr) : MetaM (Option Expr) := do
+    if x.isAppOf ``Outcome.bind then
+      let u := head (x.getArg! 2)
+      if u.isAppOf ``loop then return none
+      return some (mkApp4 (mkConst ``Outcome.bind) (x.getArg! 0) (x.getArg! 1) (← deltaOf u) (x.getArg! 3))
+    if x.isAppOf ``loop || ends x.getAppFn.constName? then return none
+    return some (← deltaOf x)
+  match ← look x, ← look y with
+  | some x', some y' => if fx == fy then again x' y' else again x' y
+  | some x', none => again x' y
+  | none, some y' => again x y'
+  | none, none =>
+    -- What one of them does after a loop, the other one does in its last round.
+    let after (x : Expr) := x.isAppOf ``Outcome.bind && (head (x.getArg! 2)).isAppOf ``loop
+    if after x || after y then return ← mergedLoop path g claim x y (after x)
+    if let some p ← cannot? g true then g.assign (← mkFalseElim t p); return
+    fail g m!"one of the two has a loop here, and the other one has none"
+
+/-- What comes after a loop belongs to its last round from here on. -/
+partial def mergedLoop (path : String) (g : MVarId) (claim : Expr → Expr → Expr) (x y : Expr) (first : Bool) : A Unit := g.withContext do
+  let e := if first then x else y; let l := head (e.getArg! 2)
+  let l ← opened l
+  let eq ← mkAppM ``loop_then #[l.getArg! 2, l.getArg! 3, e.getArg! 3]
+  let some (_, _, z) := (← inferType eq).eq? | throwError "no equation"
+  let n ← mkFreshExprSyntheticOpaqueMVar (if first then claim z y else claim x z)
+  let p ← withLocalDeclD `o (← inferType z) fun o => do mkLambdaFVars #[o] (if first then claim o y else claim x o)
+  let g ← g.change (claim x y)
+  g.assign (← mkAppOptM ``Eq.mpr #[none, none, ← mkCongrArg p eq, n])
+  alike path n.mvarId!
+
+partial def loops' (path : String) (g : MVarId) (x y q : Expr) : A Unit := g.withContext do
+  let σ := x.getArg! 0; let β := x.getArg! 1; let one_ := x.getArg! 2; let s0 := x.getArg! 3
+  let τ := y.getArg! 0; let γ := y.getArg! 1; let two := y.getArg! 2; let t0 := y.getArg! 3
+  let up ← if (← readThe Tools).wide then goingUp τ two else pure #[]
+  let relation (base : Nat) : M Expr :=
+    withLocalDeclD `s σ fun s => withLocalDeclD `t τ fun t => do mkLambdaFVars #[s, t] (← conj base (← twinFacts σ τ s0 t0 s t up))
+  let round (rel claim : Expr) : M Expr :=
+    withLocalDeclD `s σ fun s => withLocalDeclD `t τ fun t => do
+      mkForallFVars #[s, t] (← mkArrow (mkApp2 rel s t).headBeta (← mkAppM ``Alike #[(mkApp one_ s).headBeta, (mkApp two t).headBeta, claim]))
+  let enter (path : String) (e : Expr) : A Unit := do
+    let (_, g) ← e.mvarId!.introN 2
+    for g in ← split g do
+      let (h, g) ← g.intro1
+      if let some g ← open_ g h then g.withContext do alike path (← g.change (← tidy (← g.getType)))
+  -- First the search for what holds before each round.
+  let found ← IO.mkRef 0
+  settle (path ++ "~") fun base => do
+    found.set base
+    let before ← Meta.saveState
+    let rel ← relation base
+    let size := (← get).dropped.size
+    let a ← mkFreshExprSyntheticOpaqueMVar (mkApp2 rel s0 t0).headBeta
+    ((alike (path ++ "0") a.mvarId!).run true)
+    if (← get).dropped.size == size then
+      let b ← mkFreshExprSyntheticOpaqueMVar (← round rel (← mkAppOptM ``Side.kept #[σ, τ, β, γ, rel]))
+      (enter (path ++ "~") b).run true
+    back before
+  let rel ← relation (← found.get)
+  let a ← mkFreshExprSyntheticOpaqueMVar (mkApp2 rel s0 t0).headBeta
+  let b ← mkFreshExprSyntheticOpaqueMVar (← round rel (← mkAppOptM ``Side.beside #[σ, τ, β, γ, rel, q]))
+  assign g (← mkAppOptM ``loop_alike #[σ, τ, β, γ, one_, two, s0, t0, q, rel, a, b])
+  alike (path ++ "0") a.mvarId!
+  enter (path ++ "=") b
+end
+
+syntax "round_by_round" ("!")? : tactic
+/-- Goes through two methods at once and shows that they give the same, or throw the same. It finds by itself which variables of their loops are equal before each round. -/
+elab_rules : tactic
+  | `(tactic| round_by_round $[!%$loud]?) => withMainContext do
+    let tools := { ← tools with exact := true }
+    let g ← (cutInputs (← getMainGoal)).run tools
+    g.withContext do
+      let t ← instantiateMVars (← g.getType)
+      let some (type, x, y) := t.eq? | throwError "not an equation between two calls"
+      let equal ← withLocalDeclD `a type.appArg! fun a => withLocalDeclD `b type.appArg! fun b => do mkLambdaFVars #[a, b] (← mkEq a b)
+      let n ← mkFreshExprSyntheticOpaqueMVar (mkApp5 (mkConst ``Alike) type.appArg! type.appArg! x y equal)
+      g.assign (← mkAppM ``Alike.same #[n])
+      let go (tools : Tools) := do discard <| (((alike "" n.mvarId!).run false).run { talk := loud.isSome }).run tools
+      let before ← Meta.saveState
+      try go tools
+      catch _ => back before; go { tools with wide := true }
+      if (← instantiateMVars (mkMVar g)).hasSorry then throwError "no proof was found"
     replaceMainGoal []
 end
 end Side

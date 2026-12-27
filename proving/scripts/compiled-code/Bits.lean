@@ -79,3 +79,62 @@ example (year : BitVec 32) : leapYear year = leapYearWrong year := by simp only 
 #guard_msgs (error, substring := true) in
 example (part whole : BitVec 32) (h : 0 < whole.toInt ∧ 0 ≤ part.toInt ∧ part.toInt ≤ whole.toInt) :
     ((part.signExtend 64 * 100#64).sdiv (whole.signExtend 64)).toInt < 100 := by by_its_quotients
+
+/-! ### Claims with texts -/
+
+structure Amount where
+  Cents : BitVec 64
+  Currency : Text
+def sum (a b : Amount) : Outcome Amount := if a.Currency = b.Currency then .value { Cents := a.Cents + b.Cents, Currency := a.Currency } else .throws .invalidOperation
+def sumTurned (a b : Amount) : Outcome Amount := if b.Currency = a.Currency then .value { Cents := b.Cents + a.Cents, Currency := b.Currency } else .throws .invalidOperation
+def sumUnasked (a b : Amount) : Outcome Amount := .value { Cents := a.Cents + b.Cents, Currency := a.Currency }
+def noneOrEmpty (a : Text) : Outcome Bool := .value (a.isNull || decide (BitVec.ofNat 32 a.units.size = 0#32))
+def tax (x : BitVec 32) (region : Text) : Outcome (BitVec 32) := if region = .of #[69#16, 85#16] then .value (x + x) else if region.isNull then .throws .argumentNull else .value (x <<< 2)
+def taxAgain (x : BitVec 32) (region : Text) : Outcome (BitVec 32) := if region = .null then .throws .argumentNull else .value (if .of #[69#16, 85#16] = region then x * 2#32 else 4#32 * x)
+def firstIsA (a : Text) : Outcome Bool := if a.isNull then .throws .nullReference else if (0#32).toNat < a.units.size then .value (a.units.getD (0#32).toNat 0#16 = 65#16) else .throws .indexOutOfRange
+def firstIsAToo (a : Text) : Outcome Bool := if a = .null then .throws .nullReference else if ¬(0#32).toNat < a.units.size then .throws .indexOutOfRange else .value (65#16 = a.units.getD (0#32).toNat 0#16)
+
+theorem sum_turned (a b : Amount) : sum a b = sumTurned a b := by simp only [sum, sumTurned]; by_its_texts
+theorem equal_both_ways (a b : Text) : (.value (decide (decide (a = b) = decide (b = a))) : Outcome Bool) = .value true := by by_its_texts
+theorem none_or_empty (a : Text) (given1 : a.units.size < 2147483648) : noneOrEmpty a = .value (a.isNull || decide (a = .of #[])) := by simp only [noneOrEmpty]; by_its_texts
+theorem tax_again (x : BitVec 32) (region : Text) : tax x region = taxAgain x region := by simp only [tax, taxAgain]; by_its_texts
+theorem first_is_a (a : Text) : firstIsA a = firstIsAToo a := by simp only [firstIsA, firstIsAToo]; by_its_texts
+#only_usual_axioms sum_turned equal_both_ways none_or_empty tax_again first_is_a
+
+-- Two currencies.
+/-- error: the claim is false for some values, or it needs more than its bits -/
+#guard_msgs (error, substring := true) in
+example (a b : Amount) : sum a b = sumUnasked a b := by simp only [sum, sumUnasked]; by_its_texts
+-- Null.
+/-- error: the claim is false for some values, or it needs more than its bits -/
+#guard_msgs (error, substring := true) in
+example (x : BitVec 32) (region : Text) : tax x region = .value (x + x) := by simp only [tax]; by_its_texts
+-- Without the limit, a text of 4,294,967,296 characters would have the length 0.
+/-- error: the claim is false for some values, or it needs more than its bits -/
+#guard_msgs (error, substring := true) in
+example (a : Text) : noneOrEmpty a = .value (a.isNull || decide (a = .of #[])) := by simp only [noneOrEmpty]; by_its_texts
+
+/-! ### Counts of bits -/
+
+open Dotnet.BitOperations
+
+/-- `(70 - BitOperations.LeadingZeroCount(value | 1)) / 7`. -/
+def sizeOfNumber (value : BitVec 64) : BitVec 32 := (70#32 - leadingZeros64 (value ||| 1#64)).sdiv 7#32
+
+theorem at_most_64 (x : BitVec 64) : (popCount64 x).toNat ≤ 64 := by by_its_bits
+theorem one_less (x : BitVec 16) (h : x ≠ 0#16) : popCount32 (x.setWidth 32 &&& (x.setWidth 32 - 1#32)) + 1#32 = popCount32 (x.setWidth 32) := by by_its_bits
+theorem all_or_none (x : BitVec 32) : popCount32 x + popCount32 (~~~x) = 32#32 := by by_its_bits
+theorem lowest_is_one (x : BitVec 64) (h : x ≠ 0#64) : x >>> trailingZeros64 x &&& 1#64 = 1#64 := by by_its_bits
+theorem below_the_lowest (x : BitVec 32) : trailingZeros32 x = popCount32 (~~~x &&& (x - 1#32)) := by by_its_bits
+theorem nothing_above (x : BitVec 32) (h : x ≠ 0#32) : (x <<< leadingZeros32 x).slt 0#32 := by by_its_bits
+theorem one_to_ten_bytes (x : BitVec 64) : 1 ≤ (sizeOfNumber x).toInt ∧ (sizeOfNumber x).toInt ≤ 10 := by simp only [sizeOfNumber]; constructor <;> by_its_bits
+#only_usual_axioms at_most_64 one_less all_or_none lowest_is_one below_the_lowest nothing_above one_to_ten_bytes
+
+-- The number that has only ones.
+/-- error: the claim is false for some values, or it needs more than its bits -/
+#guard_msgs (error, substring := true) in
+example (x : BitVec 64) : (popCount64 x).toNat < 64 := by by_its_bits
+-- Zero.
+/-- error: the claim is false for some values, or it needs more than its bits -/
+#guard_msgs (error, substring := true) in
+example (x : BitVec 32) : (leadingZeros32 x).toNat < 32 := by by_its_bits

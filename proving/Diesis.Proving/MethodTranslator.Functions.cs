@@ -30,7 +30,7 @@ internal sealed partial class MethodTranslator
             if (code[i + 2].Operand != code[i + 8].Next && !(i + 9 < code.Count && code[i + 9].Operation is ILOpCode.Br or ILOpCode.Br_s && code[i + 9].Operand == code[i + 2].Operand)) continue;
             if (FieldOf(code[i]) is not { } kept || FieldOf(code[i + 8]) != kept || !kept.Assembly.IsMadeByCompiler(kept.Assembly.Metadata.GetFieldDefinition(kept.Field).GetDeclaringType())
                 || kept.Assembly != _assembly
-                || !_assembly.FieldsWrittenOnce.Contains(kept.Field) || CodeTypes.MayBeReferredTo(_assembly, kept.Field)) continue;
+                || !(_assembly.FieldsWrittenOnce.Contains(kept.Field) || _assembly.FieldsOfOneMethod.Contains(kept.Field)) || CodeTypes.MayBeReferredTo(_assembly, kept.Field)) continue;
             // The object of a lambda that captures nothing has no fields.
             if (code[i + 4].Operation == ILOpCode.Ldsfld && !Resolve(code[i + 5]).HasNoObject) continue;
             targets ??= [.. code.Where(static c => c.IsBranch).Select(static c => (int)c.Operand).Concat(code.SelectMany(static c => c.Targets))];
@@ -143,8 +143,17 @@ internal sealed partial class MethodTranslator
         if (state.Stack[at] is not { Function: { } method } function || !IsFunction(function)) throw Refuse("a delegate that is not known", instruction);
         if (place is null) return false;
         // That it is the one of the delegate's type was looked at when the delegate was made.
-        if (method.IsStatic) state.Stack.RemoveAt(at);
-        else state.Stack[at] = ObjectOf(function) ?? _opaque;
+        if (method.IsStatic)
+        {
+            _instructionHasEffect |= state.StackHasEffect[at];
+            state.Stack.RemoveAt(at);
+            state.StackHasEffect.RemoveAt(at);
+            if (at < _stackLow) _stackLow = at;
+        }
+        else
+        {
+            state.Stack[at] = ObjectOf(function) ?? _opaque;
+        }
         return Call(method, false, instruction, state, ref place);
     }
 }

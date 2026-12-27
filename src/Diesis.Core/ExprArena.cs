@@ -104,8 +104,8 @@ public readonly record struct ArenaRetention(
 }
 
 /// <summary>
-/// Raised when the term arena cannot hold another distinct term or universe list, because a
-/// structure in it has reached a bound of the runtime.
+/// Raised when the term arena cannot hold another distinct term or universe list, or a table of
+/// names or numbers another entry, because a structure has reached a bound of the runtime.
 /// </summary>
 /// <remarks>
 /// A <see cref="BudgetExceededException"/>, so a declaration that meets it is declined, never
@@ -157,7 +157,17 @@ public sealed class ExprArena
     // Whole blocks only. Entries below _loaded.Length are always live, even in forks.
     // Their node directory slots are null, but their side tables keep the same numbering.
     private TermUnit[] _loaded = [];
+    // Below this number a whole term lies in _loaded. A number that no term begins at can be less than
+    // _loaded.Length and still have its last words behind the array.
+    private uint _loadedEnd;
     internal ref readonly TermUnit[] LoadedNodes => ref _loaded;
+
+    private void SetLoaded(TermUnit[] terms)
+    {
+        _loaded = terms;
+        _loadedEnd = (uint)Math.Max(0, terms.Length - TermNodes.Spill);
+    }
+
     private TermUnit[][] _blocks;
 
     // One array per node block, holding each node's largest free variable plus one, or null
@@ -410,7 +420,7 @@ public sealed class ExprArena
     private ExprArena(ExprArena parent, LevelArena levels)
     {
         _levels = levels;
-        _loaded = parent._loaded;
+        SetLoaded(parent._loaded);
         _maxInternSlots = parent._maxInternSlots;
         _blockShift = parent._blockShift;
         _blockSize = parent._blockSize;
@@ -743,7 +753,7 @@ public sealed class ExprArena
             if (_bulkLevels is not null)
                 levelSideTableBytes += (long)_bulkLevels.Length * Unsafe.SizeOf<BulkLevelEntry>();
             levelSideTableBytes += ((long)_firstConstants.Length + _projections.Length) * UIntBytes;
-            levelSideTableBytes += (long)_shapeNumbers.Length * sizeof(uint) + _wideNames.Bytes;
+            levelSideTableBytes += (long)_shapeNumbers.Length * sizeof(ushort) + _wideNames.Bytes;
 #endif
             long literalSideTableBytes = checked(
                 (long)_literals.Capacity * Unsafe.SizeOf<LiteralValue>()
@@ -773,13 +783,14 @@ public sealed class ExprArena
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         get
         {
-            TermUnit[] loaded = _loaded;
             uint v = id.Value;
-            if (v < (uint)loaded.Length) return ref TermNodes.At(ref MemoryMarshal.GetArrayDataReference(loaded), (nint)v);
+            if (v < _loadedEnd) return ref TermNodes.At(ref Table.First(in _loaded), (nint)v);
             if (v >= (uint)_count) ThrowNotInArena(v);
 #if DIESIS_V5
-            if (_bulkContiguous is { } contig && v < (uint)contig.Length) return ref TermNodes.At(contig, v);
+            if (_bulkContiguous is { } contig && v + TermNodes.Spill < (uint)contig.Length) return ref TermNodes.At(contig, v);
 #endif
+            // A loaded block has no array here. So a number inside of the last loaded term, where no term begins,
+            // ends in an exception and reads nothing. A test for a better message would be paid by every read.
             return ref TermNodes.At(_blocks[v >> _blockShift], v & _blockMask);
         }
     }
@@ -794,6 +805,15 @@ public sealed class ExprArena
 #endif
     private static void ThrowNotInArena(uint id)
         => throw new ArgumentOutOfRangeException(nameof(id), id, "ExprId is not in this arena.");
+
+    /// <summary>
+    /// Refuses a number that is no term of this arena. Asked where a number comes from a caller. The parts of
+    /// a term need no test: a term is only made of terms.
+    /// </summary>
+    internal void RequireTerm(ExprId id)
+    {
+        if (id.Value >= (uint)_count || !TermNodes.Begins(id.Value)) ThrowNotInArena(id.Value);
+    }
 
     // ---- accessors -------------------------------------------------------
 
@@ -961,9 +981,26 @@ public sealed class ExprArena
 
     // ---- constructors ----------------------------------------------------
 
-    public ExprId BVar(uint index) => Mk(ExprKind.BVar, BinderInfo.Default, index, 0, 0);
+    // A term holds one more than its largest variable, so the largest number of all is not given to any.
+    private const uint NoVariable = uint.MaxValue;
 
-    public ExprId FVar(uint id) => Mk(ExprKind.FVar, BinderInfo.Default, id, 0, 0);
+    /// <exception cref="ArgumentOutOfRangeException">The index is <see cref="uint.MaxValue"/>.</exception>
+    public ExprId BVar(uint index)
+    {
+        if (index == NoVariable) ThrowNoVariable(index);
+        return Mk(ExprKind.BVar, BinderInfo.Default, index, 0, 0);
+    }
+
+    /// <exception cref="ArgumentOutOfRangeException">The number is <see cref="uint.MaxValue"/>.</exception>
+    public ExprId FVar(uint id)
+    {
+        if (id == NoVariable) ThrowNoVariable(id);
+        return Mk(ExprKind.FVar, BinderInfo.Default, id, 0, 0);
+    }
+
+    [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+    private static void ThrowNoVariable(uint index)
+        => throw new ArgumentOutOfRangeException(nameof(index), index, "No variable can have so large a number.");
 
     public ExprId MVar(uint id) => Mk(ExprKind.MVar, BinderInfo.Default, id, 0, 0);
 
@@ -1152,12 +1189,12 @@ public sealed class ExprArena
 
     // One number for each term of the loaded array, or none: see ShapeNumbers. Dropped with the
     // first loaded term that is taken back. Forks share it.
-    private uint[] _shapeNumbers = [];
+    private ushort[] _shapeNumbers = [];
 
     /// <summary>
     /// The numbers of the terms in <see cref="LoadedNodes"/>, or none. Any after those claim nothing.
     /// </summary>
-    internal uint[] LoadedShapes => _shapeNumbers;
+    internal ushort[] LoadedShapes => _shapeNumbers;
 
     // The names of the far terms among those, which their numbers point to.
     private ShapeNumbers.WideNames _wideNames = ShapeNumbers.WideNames.None;
@@ -1187,7 +1224,7 @@ public sealed class ExprArena
         // As many slots as a follower has, or would have had: they decide where a search ends,
         // so the numbers are the same with one and without.
         int slots = Math.Max(ShapeNumbers.SlotsFor(_expectedTerms), 1);
-        uint[] numbers;
+        ushort[] numbers;
         try
         {
             if (slots >= LoadedCount && follower is not null)
@@ -1338,7 +1375,7 @@ public sealed class ExprArena
             int fullLen = TermNodes.From((long)fullBlocks << _blockShift);
             if (fullLen >= contig.Length)
             {
-                _loaded = contig;
+                SetLoaded(contig);
             }
             else
             {
@@ -1346,7 +1383,7 @@ public sealed class ExprArena
                 {
                     TermUnit[] exact = LargePages.AllocateUninitialized<TermUnit>(fullLen);
                     LargePages.Move(contig, exact, 0, fullLen);
-                    _loaded = exact;
+                    SetLoaded(exact);
                 }
                 int tail = _count - fullLen;
                 if (tail > 0)
@@ -1405,13 +1442,13 @@ public sealed class ExprArena
         if (already > 0) LargePages.Move(_loaded, loaded, 0, _loaded.Length);
         for (int b = already; b < blocks; b++)
             MoveBlock(_blocks[b], loaded, b);
-        _loaded = loaded;
+        SetLoaded(loaded);
         Array.Clear(_blocks, already, blocks - already);
         _compacted = true;
 #else
         for (int b = 0; b < blocks; b++)
             MoveBlock(_blocks[b], loaded, b);
-        _loaded = loaded;
+        SetLoaded(loaded);
         Array.Clear(_blocks, 0, blocks);
 #endif
         return true;
@@ -1477,7 +1514,7 @@ public sealed class ExprArena
     {
         uint a = fnId.Value;
         uint b = argId.Value;
-        if (!_bulkLoading || _frozen || a >= (uint)_count || b >= (uint)_count)
+        if (!_bulkLoading || _frozen || a >= (uint)_count || b >= (uint)_count || !TermNodes.Begins(a) || !TermNodes.Begins(b))
             return App(fnId, argId);
 
         int shift = _blockShift;
@@ -1595,7 +1632,7 @@ public sealed class ExprArena
             throw new ArgumentOutOfRangeException(nameof(tag), tag, "Only a function or a function type is made here.");
         uint a = domId.Value;
         uint b = bodyId.Value;
-        if (!_bulkLoading || _frozen || a >= (uint)_count || b >= (uint)_count)
+        if (!_bulkLoading || _frozen || a >= (uint)_count || b >= (uint)_count || !TermNodes.Begins(a) || !TermNodes.Begins(b))
             return tag == ExprKind.Lam ? Lam(name, domId, bodyId, binder) : Forall(name, domId, bodyId, binder);
 
         int shift = _blockShift;
@@ -1920,9 +1957,8 @@ public sealed class ExprArena
     internal StructuralMatch StructurallyEqualMatch(ExprId a, ExprId b)
     {
         if (a == b) return StructuralMatch.Exact;
-        uint count = (uint)_count;
-        if (a.Value >= count) ThrowNotInArena(a.Value);
-        if (b.Value >= count) ThrowNotInArena(b.Value);
+        RequireTerm(a);
+        RequireTerm(b);
 
         ulong[] stack = t_equalStack ??= new ulong[64];
         ulong[] pairs = t_equalPairs ??= new ulong[256];
@@ -1959,7 +1995,7 @@ public sealed class ExprArena
             uint yv = (uint)pair;
             if (xv == yv) goto next;
 
-            // Every child of a valid arena node has id < count; a and b were validated at entry.
+            // Every part of a term is a term of the arena; a and b were tested at entry.
             ref readonly Node nx = ref (xv < flatLen
                 ? ref TermNodes.At(ref flatBase, (nint)xv)
                 : ref TermNodes.At(ref MemoryMarshal.GetArrayDataReference(blocks[xv >> blockShift]), (nint)(xv & blockMask)));
@@ -2807,7 +2843,7 @@ public sealed class ExprArena
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private ref readonly Node At(uint raw)
     {
-        if (raw >= (uint)_count)
+        if (raw >= (uint)_count || !TermNodes.Begins(raw))
             throw new ArgumentOutOfRangeException(nameof(raw), raw, "Child ExprId is not in this arena.");
         return ref this[new ExprId(raw)];
     }
@@ -3133,7 +3169,7 @@ public sealed class ExprArena
         _count = keep;
         if (_count < _loaded.Length)
         {
-            _loaded = [];
+            SetLoaded([]);
 #if DIESIS_V5
             _compacted = false;
 #endif

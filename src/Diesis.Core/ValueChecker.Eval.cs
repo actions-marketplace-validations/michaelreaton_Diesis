@@ -124,6 +124,13 @@ internal sealed partial class ValueChecker
     }
 #endif
 
+    // No environment has more variables than the store holds values, so none closes a term that reads
+    // further. The set of such a term, up to half a gigabyte, is not made.
+    private static void RequireSet(uint loose)
+    {
+        if (loose > (uint)DefaultMaxValues) LooseArgument(loose - 1);
+    }
+
 #if DIESIS_V5
     private ReadOnlySpan<ulong> GetWideSupport(ExprId expr)
     {
@@ -136,7 +143,8 @@ internal sealed partial class ValueChecker
         if (loose == 0) return default;
 
         EnsureStack();
-        int words = (int)((loose + 63u) >> 6);
+        RequireSet(loose);
+        int words = Node.WordsFor(loose);
         int start = _wideSupport.Reserve(words);
         switch (node.Tag)
         {
@@ -222,7 +230,8 @@ internal sealed partial class ValueChecker
             return empty;
         }
 
-        int words = (int)((loose + 63u) >> 6);
+        RequireSet(loose);
+        int words = Node.WordsFor(loose);
         ulong[] bits = new ulong[words];
         switch (node.Tag)
         {
@@ -338,7 +347,7 @@ internal sealed partial class ValueChecker
         }
 #endif
         int id = OpenClosure(expr, envId, subId, create: false);
-        ref readonly ValueStore.Closure n = ref base.Graph[id];
+        ref readonly ValueStore.Closure n = ref base.ClosureAt(id);
         found = new ValueStore.InferCheckOpenSlot
         {
             TypeVal = n.CheckedType, MaxConstOrder = n.MaxOrder, UParamSetId = n.Parameters,
@@ -444,14 +453,14 @@ internal sealed partial class ValueChecker
 #if DIESIS_V5
         Span<uint> slots = _leafScratch.AsSpan(0, 32);
         ref uint slotsBase = ref MemoryMarshal.GetReference(slots);
-        ref EnvUnit envBase = ref Table.First(in base.EnvUnits);
+        ref EnvUnit envBase = ref Table.Before(in base.EnvUnits);
         int lastUsed = -1;
         int usedCount = 0;
         uint cur = envId;
         int idx = 0;
         while (idx < needed)
         {
-            ref readonly EnvNode n = ref EnvNodes.At(ref envBase, (nint)cur);
+            ref readonly EnvNode n = ref EnvNodes.After(ref envBase, (nint)cur);
             if (!n.IsFrame)
             {
                 if (((mask >> idx) & 1u) != 0)
@@ -537,7 +546,7 @@ internal sealed partial class ValueChecker
         int idx = 0;
         while (idx < needed)
         {
-            ref readonly EnvNode n = ref base.Envs[cur];
+            ref readonly EnvNode n = ref base.EnvAt(cur);
             if (!n.IsFrame)
             {
                 if (((mask >> idx) & 1u) != 0)
@@ -699,7 +708,7 @@ internal sealed partial class ValueChecker
             int limit = lastUsed + 1;
             while (idx < limit)
             {
-                ref readonly EnvNode n = ref base.Envs[cur];
+                ref readonly EnvNode n = ref base.EnvAt(cur);
                 if (!n.IsFrame)
                 {
                     int b = idx + bitOffset;
@@ -937,7 +946,7 @@ internal sealed partial class ValueChecker
 #if DIESIS_V5
         if (_lv.TryGetParamOrSuccParam(level, out int pName, out bool isSucc))
         {
-            ref readonly LevelSubNode s = ref base.Subs[subId];
+            ref readonly LevelSubNode s = ref base.SubAt(subId);
             LevelId mapped;
             if (s.Param0 == pName) mapped = s.Val0;
             else if (s.Param1 == pName) mapped = s.Val1;
@@ -978,7 +987,7 @@ internal sealed partial class ValueChecker
             return SortLevelIs(actualLevelVal, domLevel);
         if (_lv.TryGetParamOrSuccParam(domLevel, out int pName, out bool isSucc))
         {
-            ref readonly LevelSubNode s = ref base.Subs[sub];
+            ref readonly LevelSubNode s = ref base.SubAt(sub);
             LevelId ev;
             if (s.Param0 == pName) ev = s.Val0;
             else if (s.Param1 == pName) ev = s.Val1;
@@ -1071,7 +1080,7 @@ internal sealed partial class ValueChecker
         {
             if (!_lv.TryGetParamOrSuccParam(level, out int pName, out bool isSucc))
                 return EvalLevelSlow(level, subId);
-            ref readonly LevelSubNode s = ref base.Subs[subId];
+            ref readonly LevelSubNode s = ref base.SubAt(subId);
             LevelId mapped;
             if (s.Param0 == pName) mapped = s.Val0;
             else if (s.Param1 == pName) mapped = s.Val1;
@@ -1135,7 +1144,7 @@ internal sealed partial class ValueChecker
     [MethodImpl(MethodImplOptions.NoInlining)]
     private LevelId EvalLevelAnew(LevelId level, uint subId, ref ValueStore.Key2ValSlot slot)
     {
-        ref readonly LevelSubNode sub = ref base.Subs[subId];
+        ref readonly LevelSubNode sub = ref base.SubAt(subId);
         ReadOnlySpan<LevelId> values = base.LevelListSpan(sub.LevelListId);
         LevelId res = values.Length == sub.ParamCount
             ? LevelUnder(level, in sub, values, LevelWalk)
@@ -1150,7 +1159,7 @@ internal sealed partial class ValueChecker
         if (base.TryGetLevelSubst(subId, level, out LevelId cached))
             return cached;
 
-        ref readonly LevelSubNode sub = ref base.Subs[subId];
+        ref readonly LevelSubNode sub = ref base.SubAt(subId);
         LevelId res = _lv.InstantiateParams(level, base.ParamsOf(in sub), base.LevelListSpan(sub.LevelListId));
         base.PutLevelSubst(subId, level, res);
         return res;
@@ -1254,7 +1263,7 @@ internal sealed partial class ValueChecker
         {
 #if DIESIS_V5
             LevelId s0 = src[0];
-            ref readonly LevelSubNode sub = ref base.Subs[subId];
+            ref readonly LevelSubNode sub = ref base.SubAt(subId);
             LevelId mapped;
             LevelKind kind = _lv.Inspect(s0, out LevelTraits traits, out int p0, out _);
             if (kind != LevelKind.Param) mapped = EvalWrittenLevel(s0, kind, traits, subId);
@@ -1283,7 +1292,7 @@ internal sealed partial class ValueChecker
 #if DIESIS_V5
         if (len == 2)
         {
-            ref readonly LevelSubNode sub = ref base.Subs[subId];
+            ref readonly LevelSubNode sub = ref base.SubAt(subId);
             if (sub.ParamCount == 2
                 && _lv.TryGetParamName(src[0], out int p0) && sub.Param0 == p0
                 && _lv.TryGetParamName(src[1], out int p1) && sub.Param1 == p1)
@@ -1295,7 +1304,7 @@ internal sealed partial class ValueChecker
         }
         else if (len == 3)
         {
-            ref readonly LevelSubNode sub = ref base.Subs[subId];
+            ref readonly LevelSubNode sub = ref base.SubAt(subId);
             if (sub.ParamCount == 3
                 && _lv.TryGetParamName(src[0], out int p0) && sub.Param0 == p0
                 && _lv.TryGetParamName(src[1], out int p1) && sub.Param1 == p1
@@ -1308,12 +1317,11 @@ internal sealed partial class ValueChecker
         }
         if (len <= 16)
         {
-            LevelId[] buf = _subLvlBuf;
             ref LevelId srcBase = ref MemoryMarshal.GetReference(src);
-            ref LevelId dstBase = ref MemoryMarshal.GetArrayDataReference(buf);
+            ref LevelId dstBase = ref Table.First(in _subLvlBuf);
             // The common levels are read here, as EvalLevelNormal would read
             // them. It keeps every other level and the successor of a maximum.
-            ref readonly LevelSubNode by = ref base.Subs[subId];
+            ref readonly LevelSubNode by = ref base.SubAt(subId);
             LevelArena levels = _lv;
             for (nint i = 0, n = len; i < n; i++)
             {
@@ -1327,7 +1335,7 @@ internal sealed partial class ValueChecker
                 else if (!TryLaterParameter(in by, name, out mapped)) mapped = EvalLevelNormal(level, subId);
                 Unsafe.Add(ref dstBase, i) = mapped;
             }
-            uint dstId = base.InternLevelList(buf.AsSpan(0, len));
+            uint dstId = base.InternLevelList(_subLvlBuf.AsSpan(0, len));
             base.PutLevelListSubst(subId, srcListId, dstId);
             return dstId;
         }
@@ -1721,9 +1729,8 @@ internal sealed partial class ValueChecker
         uint rep = number & ShapeNumbers.Name;
         ulong function = ((ulong)rep << 32) | _generation;
         uint hash = (uint)ShapeHash(ShapeHash(rep ^ (sub << 16), first), second);
-        RevLambda[] lambdas = _revLambdas;
         nint place = (nint)(hash & _revLambdaMask);
-        ref RevLambda slot = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(lambdas), place);
+        ref RevLambda slot = ref Table.AtField(in _revLambdas, place);
         if (slot.First == first && slot.Function == function && slot.Second == second && slot.Sub == sub)
             return slot.Lambda;
         uint lambda = EvalRevLambdaSlow(expr, revEnv, sub, namesVariable);
@@ -1926,10 +1933,10 @@ internal sealed partial class ValueChecker
     private uint EvalRevApp1(ExprId fnExpr, ExprId arg0Expr, ReadOnlySpan<uint> revEnv, uint subId, uint revEpoch)
     {
         uint headVal = EvalRev(fnExpr, revEnv, subId, revEpoch);
-        if (base.Nodes[headVal].Kind == ValKind.Lam)
+        if (base.ValueAt(headVal).Kind == ValKind.Lam)
         {
             Burn();
-            ref readonly ValNode lam = ref base.Nodes[headVal];
+            ref readonly ValNode lam = ref base.ValueAt(headVal);
             ExprId bodyExpr = _a.BindingBody(new ExprId(lam.A));
             uint lamEnv = lam.B;
             uint lamSub = lam.C;
@@ -1987,9 +1994,9 @@ internal sealed partial class ValueChecker
 
         uint headVal = EvalRev(cur, revEnv, subId, revEpoch);
         int pos = 0;
-        while (pos < argCount && base.Nodes[headVal].Kind == ValKind.Lam)
+        while (pos < argCount && base.ValueAt(headVal).Kind == ValKind.Lam)
         {
-            ref readonly ValNode lam = ref base.Nodes[headVal];
+            ref readonly ValNode lam = ref base.ValueAt(headVal);
             ExprId lamExpr = new ExprId(lam.A);
             uint curEnv = lam.B;
             uint lamSub = lam.C;
@@ -2034,9 +2041,9 @@ internal sealed partial class ValueChecker
         ExprId arg1 = _a.AppArg(expr);
         uint headVal = EvalRev(new ExprId(fnNode.A), revEnv, subId, revEpoch);
         int pos = 0;
-        while (base.Nodes[headVal].Kind == ValKind.Lam)
+        while (base.ValueAt(headVal).Kind == ValKind.Lam)
         {
-            ref readonly ValNode lam = ref base.Nodes[headVal];
+            ref readonly ValNode lam = ref base.ValueAt(headVal);
             ExprId lamExpr = new ExprId(lam.A);
             uint curEnv = lam.B;
             uint lamSub = lam.C;
@@ -2084,9 +2091,9 @@ internal sealed partial class ValueChecker
 
             uint headVal = EvalRev(cur, revEnv, subId, revEpoch);
             int pos = 0;
-            while (pos < count && base.Nodes[headVal].Kind == ValKind.Lam)
+            while (pos < count && base.ValueAt(headVal).Kind == ValKind.Lam)
             {
-                ref readonly ValNode lam = ref base.Nodes[headVal];
+                ref readonly ValNode lam = ref base.ValueAt(headVal);
                 ExprId lamExpr = new ExprId(lam.A);
                 uint curEnv = lam.B;
                 uint lamSub = lam.C;
@@ -2263,10 +2270,11 @@ internal sealed partial class ValueChecker
         if (node.Loose == 0) return EvalAppClosed(expr, in node, subId);
         if (subId != ValueStore.EmptySub && (node.Flags & ExprTraits.HasLevelParam) != 0)
             return EvalAppUnderLevels(expr, in node, envId, subId);
-        ref readonly ValueStore.ExactClosure slot = ref base.ExactClosureSlot(expr, envId);
-        if (slot.Expr != expr.Value || slot.Env != envId || slot.Epoch != base.Epoch)
+        ref ValueStore.ExactClosure slots = ref base.ExactClosureSlots;
+        nint place = base.ExactClosurePlace(expr, envId);
+        if (Table.AfterDoubled(ref slots, place).Expr != expr.Value || Table.AfterDoubled(ref slots, place).Env != envId || Table.AfterDoubled(ref slots, place).Epoch != base.Epoch)
             return EvalAppOpen(expr, in node, envId, ValueStore.EmptySub, 0);
-        int closure = slot.Closure;
+        int closure = Table.AfterDoubled(ref slots, place).Closure;
         uint forced = Closures.At(ref Table.First(in base.ClosureUnits), (nint)(uint)closure).Value;
         return forced != 0 ? forced : EvalAppOpen(expr, in node, envId, ValueStore.EmptySub, closure);
     }
@@ -2345,13 +2353,14 @@ internal sealed partial class ValueChecker
         }
 
         EnsureStack();
-        ref EnvPlan plan = ref Table.AtField(in _envPlans, (nint)(expr.Value & _mask18));
+        ref EnvPlan plans = ref Table.Before(in _envPlans);
+        nint place = (nint)(expr.Value & _mask18);
         uint result;
-        if (plan.Expr == expr.Value)
+        if (Table.After(ref plans, place).Expr == expr.Value)
         {
-            if (plan.State > 0)
+            if (Table.After(ref plans, place).State > 0)
             {
-                result = TryRunEnvPlan(plan.State, envId, effSub);
+                result = TryRunEnvPlan(Table.After(ref plans, place).State, envId, effSub);
                 if (result != ValueStore.DummyVal)
                 {
                     if (closure < 0) KeepSubstitutedApp(~closure, expr, in node, envId, effSub, result);
@@ -2359,13 +2368,13 @@ internal sealed partial class ValueChecker
                     return result;
                 }
             }
-            else if (plan.State != EnvPlanRefused && ++plan.State == 0)
+            else if (Table.After(ref plans, place).State != EnvPlanRefused && ++Table.After(ref plans, place).State == 0)
             {
                 result = RunNewEnvPlan(expr, in node, envId, effSub, closure);
                 if (result != ValueStore.DummyVal) return result;
             }
         }
-        else if (plan.State <= 0) plan = new EnvPlan { Expr = expr.Value, State = -EnvPlanMisses };
+        else if (Table.After(ref plans, place).State <= 0) Table.After(ref plans, place) = new EnvPlan { Expr = expr.Value, State = -EnvPlanMisses };
 
         ExprId head = new ExprId(node.C);
         TermUnit[] loaded = LoadedTerms;
@@ -2489,7 +2498,7 @@ internal sealed partial class ValueChecker
         else
         {
             closure = DemandNode(startExpr, in start, envId, effSub, create: true);
-            uint forced = base.Graph[closure].Value;
+            uint forced = base.ClosureAt(closure).Value;
             if (forced != 0) return forced;
         }
 
@@ -2533,7 +2542,7 @@ internal sealed partial class ValueChecker
         uint effSub = (node.Flags & ExprTraits.HasLevelParam) != 0 ? subId : ValueStore.EmptySub;
         if (node.Loose == 0) return EvalClosedCompound(expr, in node, effSub);
         int closure = DemandNode(expr, in node, envId, effSub, create: true);
-        uint forced = base.Graph[closure].Value;
+        uint forced = base.ClosureAt(closure).Value;
         if (forced != 0) return forced;
 
         EnsureStack();
@@ -2674,7 +2683,7 @@ internal sealed partial class ValueChecker
         else if (closure == 0)
         {
             closure = OpenClosure(startExpr, envId, effSub, create: true);
-            uint forced = base.Graph[closure].Value;
+            uint forced = base.ClosureAt(closure).Value;
             if (forced != 0) return forced;
         }
 #else
@@ -2760,7 +2769,7 @@ internal sealed partial class ValueChecker
         else if (closure == 0)
         {
             closure = OpenClosure(expr, envId, effSub, create: true);
-            uint forced = base.Graph[closure].Value;
+            uint forced = base.ClosureAt(closure).Value;
             if (forced != 0) return forced;
         }
 #else
@@ -2863,10 +2872,10 @@ internal sealed partial class ValueChecker
         }
         uint headVal = Eval(fnExpr, envId, subId);
         ExprId arg0Expr = new ExprId(rootNode.B);
-        if (base.Nodes[headVal].Kind != ValKind.Lam)
+        if (base.ValueAt(headVal).Kind != ValKind.Lam)
             return base.MkApp1(headVal, Eval(arg0Expr, envId, subId));
         Burn();
-        ref readonly ValNode lam = ref base.Nodes[headVal];
+        ref readonly ValNode lam = ref base.ValueAt(headVal);
         ExprId bodyExpr = _a.BindingBody(new ExprId(lam.A));
         uint lamEnv = lam.B;
         uint lamSub = lam.C;
@@ -3210,9 +3219,9 @@ internal sealed partial class ValueChecker
         ExprId arg1 = _a.AppArg(expr);
         uint headVal = Eval(new ExprId(fnNode.A), envId, subId);
         int pos = 0;
-        while (base.Nodes[headVal].Kind == ValKind.Lam)
+        while (base.ValueAt(headVal).Kind == ValKind.Lam)
         {
-            ref readonly ValNode lam = ref base.Nodes[headVal];
+            ref readonly ValNode lam = ref base.ValueAt(headVal);
             ExprId lamExpr = new ExprId(lam.A);
             uint curEnv = lam.B;
             uint lamSub = lam.C;
@@ -3279,9 +3288,9 @@ internal sealed partial class ValueChecker
         uint headVal = Eval(cur, envId, subId);
         int pos = 0;
 
-        while (pos < argCount && base.Nodes[headVal].Kind == ValKind.Lam)
+        while (pos < argCount && base.ValueAt(headVal).Kind == ValKind.Lam)
         {
-            ref readonly ValNode lam = ref base.Nodes[headVal];
+            ref readonly ValNode lam = ref base.ValueAt(headVal);
             ExprId lamExpr = new ExprId(lam.A);
             uint curEnv = lam.B;
             uint lamSub = lam.C;
@@ -3330,9 +3339,9 @@ internal sealed partial class ValueChecker
             uint headVal = Eval(cur, envId, subId);
             int pos = 0;
 
-            while (pos < count && base.Nodes[headVal].Kind == ValKind.Lam)
+            while (pos < count && base.ValueAt(headVal).Kind == ValKind.Lam)
             {
-                ref readonly ValNode lam = ref base.Nodes[headVal];
+                ref readonly ValNode lam = ref base.ValueAt(headVal);
                 ExprId lamExpr = new ExprId(lam.A);
                 uint curEnv = lam.B;
                 uint lamSub = lam.C;
@@ -3416,7 +3425,7 @@ internal sealed partial class ValueChecker
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private uint Apply1(uint fnVal, uint argVal)
     {
-        ref readonly ValNode n = ref base.Nodes[fnVal];
+        ref readonly ValNode n = ref base.ValueAt(fnVal);
         if (n.Kind == ValKind.Lam)
         {
             ExprId bodyExpr = _a.BindingBody(new ExprId(n.A));
@@ -3438,9 +3447,9 @@ internal sealed partial class ValueChecker
         if (args.Length == 0) return fnVal;
 
         int pos = 0;
-        while (pos < args.Length && base.Nodes[fnVal].Kind == ValKind.Lam)
+        while (pos < args.Length && base.ValueAt(fnVal).Kind == ValKind.Lam)
         {
-            ref readonly ValNode lam = ref base.Nodes[fnVal];
+            ref readonly ValNode lam = ref base.ValueAt(fnVal);
             ExprId lamExpr = new ExprId(lam.A);
             uint curEnv = lam.B;
             uint lamSub = lam.C;
@@ -3542,7 +3551,7 @@ internal sealed partial class ValueChecker
     [MethodImpl(NativeCode.Inline)]
     private uint ForceLamDomainSlow(uint lamValId)
     {
-        ref readonly ValNode lam = ref base.Nodes[lamValId];
+        ref readonly ValNode lam = ref base.ValueAt(lamValId);
         ExprId domExpr = _a.BindingDomain(new ExprId(lam.A));
         uint lamEnv = lam.B;
         uint lamSub = lam.C;
@@ -3558,14 +3567,14 @@ internal sealed partial class ValueChecker
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private uint ForallDomain(uint forallValId)
     {
-        ref readonly ValNode n = ref base.Nodes[forallValId];
+        ref readonly ValNode n = ref base.ValueAt(forallValId);
         return n.Kind == ValKind.ForallConst ? n.A : base.BinderWord(forallValId);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private bool ForallUsesArg(uint forallValId)
     {
-        ref readonly ValNode n = ref base.Nodes[forallValId];
+        ref readonly ValNode n = ref base.ValueAt(forallValId);
         if (n.Kind == ValKind.ForallConst) return false;
         return _a.UsesBVar0(new ExprId(n.A));
     }
@@ -3573,7 +3582,7 @@ internal sealed partial class ValueChecker
     [MethodImpl(NativeCode.Inline)]
     private uint InstForall(uint forallValId, uint argValId)
     {
-        ref readonly ValNode n = ref base.Nodes[forallValId];
+        ref readonly ValNode n = ref base.ValueAt(forallValId);
         if (n.Kind == ValKind.ForallConst)
             return n.B;
 

@@ -172,7 +172,8 @@ public sealed class Round38Slot294Tests
         // The place of a term without parameters, worked out again from its key.
         internal int Place(Term term, uint[] registers)
         {
-            uint number = ((uint[])Get("_shapeNumbers"))[term.Id.Value];
+            var words = (ushort[])Get("_shapeNumbers");
+            uint number = MemoryMarshal.Read<uint>(MemoryMarshal.AsBytes(words.AsSpan((int)term.Id.Value, 2)));
             uint rep = number & ShapeNumbers.Name;
             uint[] values = [.. term.Variables.Distinct().Order().Select(v => registers[registers.Length - 1 - v])];
             if (values.Length <= 4)

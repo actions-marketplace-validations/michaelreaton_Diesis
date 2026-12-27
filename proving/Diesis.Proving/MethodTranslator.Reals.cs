@@ -8,8 +8,9 @@ using System.Reflection.Metadata;
 namespace Diesis.Proving;
 
 /// <remarks>
-/// Of a <c>double</c> and a <c>decimal</c> the model says which calculations are made with them, and in which order. What a calculation gives is an unknown function of its
-/// operands: the same numbers give the same result, and nothing else is known. So nothing here is simplified either, not even <c>x == x</c>.
+/// Of a <c>double</c> and a <c>decimal</c> the model says which calculations are made with them, and in which order. What a calculation with a <c>double</c> gives is an unknown
+/// function of its operands: the same numbers give the same result, and nothing else is known. What most calculations with a <c>decimal</c> give is written out in the Lean library.
+/// Nothing here is simplified, not even <c>x == x</c>.
 /// </remarks>
 internal sealed partial class MethodTranslator
 {
@@ -153,6 +154,7 @@ internal sealed partial class MethodTranslator
             ("Max" or "Min", 2) when isPair => (callee.Name == "Max" ? "max" : "min", false, false),
             _ => null,
         };
+        if (asked is null && RoundWithMode(callee, type, types, instruction, state, ref place) is { } withMode) return withMode;
         // What is not in this list has code of its own, such as Clamp, or is refused where that is read. The fields of a decimal have no model, so its methods have none either.
         if (asked is not var (name, turned, negated)) return isOfDecimal ? throw Refuse($"the method {callee.Display}", instruction) : null;
 
@@ -167,8 +169,20 @@ internal sealed partial class MethodTranslator
         }
         RealFunction function = RealFunction.Of(type, name);
         var arguments = new ModelValue[types.Length];
-        for (int i = arguments.Length - 1; i >= 0; i--) arguments[i] = Pop(state, instruction);
-        if (turned) Array.Reverse(arguments);
+        var hasEffect = new bool[types.Length];
+        for (int i = arguments.Length - 1; i >= 0; i--)
+        {
+            hasEffect[i] = state.StackHasEffect.Count > 0 && state.StackHasEffect[^1];
+            arguments[i] = Pop(state, instruction);
+        }
+        if (turned)
+        {
+            Array.Reverse(arguments);
+            Array.Reverse(hasEffect);
+        }
+        if (type == ModelType.Double && name is "min" or "max"
+            && ((IsDoubleNaN(arguments[0]) && hasEffect[1]) || (IsDoubleNaN(arguments[1]) && hasEffect[0])))
+            throw Refuse("Math.Min or Math.Max with NaN and an operand that has an effect", instruction);
         if (!arguments.Select(static a => a.Type).SequenceEqual(function.Arguments)) throw Refuse("a value of another type than its place", instruction);
         if (!function.CanFail)
         {
@@ -177,12 +191,18 @@ internal sealed partial class MethodTranslator
             return true;
         }
         if (place is null) return false;
+        RequireNothingCaught(OfCalculations, instruction);
         ModelValue given = _values.Variable(function.Result, null);
         StepPlace rest = place.Below();
         place.Step = new CallStep(null, arguments, given, rest) { Function = function };
         place = rest;
+        _instructionHasEffect = true;
         Push(state, given);
         return true;
+
+        static bool IsDoubleNaN(ModelValue value)
+            => value.Operation == ModelOperation.Real && value.Type == ModelType.Double
+                && double.IsNaN(BitConverter.UInt64BitsToDouble((ulong)value.Arguments[0].Literal));
 
         static ModelType? TypeOrNull(CilType type)
         {

@@ -38,6 +38,12 @@ internal sealed class CodeAssembly : IDisposable
 
     public CilTypeReader Types { get; }
 
+    /// <summary>Whether the assembly has one of the keys with which .NET signs its own. Nobody gets such a name by accident; a program that forges one is not what a model protects from.</summary>
+    public bool IsPartOfDotnet => _isPartOfDotnet ??= Metadata.GetAssemblyDefinition().GetAssemblyName().GetPublicKeyToken() is { Length: 8 } token
+        && Convert.ToHexStringLower(token) is "7cec85d7bea7798e" or "b03f5f7f11d50a3a" or "b77a5c561934e089" or "cc7b13ffcd2ddd51" or "adb9793829ddae60" or "31bf3856ad364e35";
+
+    private bool? _isPartOfDotnet;
+
     /// <summary>The types that were read so far as fields of a model.</summary>
     public Dictionary<(TypeDefinitionHandle Type, string Arguments), ModelRecord> Records { get; } = [];
 
@@ -46,6 +52,9 @@ internal sealed class CodeAssembly : IDisposable
 
     /// <summary>The own static fields that exactly one instruction of this assembly writes, and none makes a reference to.</summary>
     public HashSet<FieldDefinitionHandle> FieldsWrittenOnce => field ??= FindFieldsWrittenOnce();
+
+    /// <summary>The own static fields that are only ever given a delegate for one and the same static method.</summary>
+    public HashSet<FieldDefinitionHandle> FieldsOfOneMethod => field ??= FindFieldsOfOneMethod();
 
     /// <summary>For each own static field, the methods of this assembly that read it.</summary>
     public Dictionary<FieldDefinitionHandle, HashSet<MethodDefinitionHandle>> UsesOfStaticFields => field ??= FindUsesOfStaticFields();
@@ -123,12 +132,58 @@ internal sealed class CodeAssembly : IDisposable
         }
     }
 
+    /// <summary>An assembly that was written here and is in no file.</summary>
+    public static CodeAssembly Written(CodeLibrary library, byte[] file) => new(library, new PEReader(new MemoryStream(file)), "");
+
     public void Dispose() => _file.Dispose();
 
     private HashSet<FieldDefinitionHandle> FindReferredFields() => [.. FieldsNamedBy(static o => o is ILOpCode.Ldflda or ILOpCode.Ldsflda).Keys];
 
     private HashSet<FieldDefinitionHandle> FindFieldsWrittenOnce()
         => [.. FieldsNamedBy(static o => o is ILOpCode.Stsfld).Where(f => f.Value == 1 && !ReferredFields.Contains(f.Key)).Select(static f => f.Key)];
+
+    /// <summary>
+    /// The static fields that several places write, and each of them the same: a new delegate for the same static method. The compiler has such a field for a method that is named as a delegate
+    /// more than once.
+    /// </summary>
+    private HashSet<FieldDefinitionHandle> FindFieldsOfOneMethod()
+    {
+        var written = new Dictionary<FieldDefinitionHandle, (long Method, long Constructor)?>();
+        foreach (MethodDefinitionHandle handle in Metadata.MethodDefinitions)
+        {
+            int address = Metadata.GetMethodDefinition(handle).RelativeVirtualAddress;
+            if (address == 0) continue;
+            List<CilInstruction> code = CilCode.Read(BodyAt(address).GetILReader(), "");
+            HashSet<int>? targets = null;
+            for (int i = 0; i < code.Count; i++)
+            {
+                if (code[i].Operation != ILOpCode.Stsfld || OwnField(CilStack.TokenOf(code[i])) is not { } field) continue;
+                (long, long)? value = null;
+                if (i >= 4 && code[i - 4].Operation == ILOpCode.Ldnull && code[i - 3].Operation == ILOpCode.Ldftn && code[i - 2].Operation == ILOpCode.Newobj && code[i - 1].Operation == ILOpCode.Dup)
+                {
+                    targets ??= [.. code.Where(static c => c.IsBranch).Select(static c => (int)c.Operand).Concat(code.SelectMany(static c => c.Targets))];
+                    if (!Enumerable.Range(i - 3, 4).Any(k => targets.Contains(code[k].Offset))) value = (code[i - 3].Operand, code[i - 2].Operand);
+                }
+                written[field] = !written.TryGetValue(field, out (long, long)? before) || before == value ? value : null;
+            }
+        }
+        // A generic type has such a field for each choice of its type arguments.
+        return [.. written.Where(f => f.Value is not null && !ReferredFields.Contains(f.Key) && Metadata.GetTypeDefinition(Metadata.GetFieldDefinition(f.Key).GetDeclaringType()).GetGenericParameters().Count == 0).Select(static f => f.Key)];
+
+        FieldDefinitionHandle? OwnField(EntityHandle token)
+        {
+            try
+            {
+                (CodeAssembly owner, FieldDefinitionHandle field) = CodeTypes.FieldOf(this, token);
+                return owner == this ? field : null;
+            }
+            catch (NotModeledException)
+            {
+                // It belongs to another assembly, which is not there.
+                return null;
+            }
+        }
+    }
 
     private Dictionary<FieldDefinitionHandle, HashSet<MethodDefinitionHandle>> FindUsesOfStaticFields()
     {
@@ -263,11 +318,112 @@ internal sealed class CodeAssembly : IDisposable
     public bool HasAttribute(CustomAttributeHandleCollection attributes, string name)
         => attributes.Any(a => AttributeName(Metadata.GetCustomAttribute(a).Constructor) == name);
 
+    /// <summary>
+    /// What C# says about null in a field: 1 for never, 2 for a type with <c>?</c>, and 0 for code that says nothing. The mark stands at the field, or once for all in its type or in one around that.
+    /// Of an array or a generic type with several marks the first is that of the whole.
+    /// </summary>
+    public int NullMarkOf(FieldDefinitionHandle field)
+    {
+        FieldDefinition definition = Metadata.GetFieldDefinition(field);
+        CustomAttributeHandleCollection attributes = definition.GetCustomAttributes();
+        // What is read or written there may be null all the same.
+        if (HasAttribute(attributes, "System.Diagnostics.CodeAnalysis.MaybeNullAttribute") || HasAttribute(attributes, "System.Diagnostics.CodeAnalysis.AllowNullAttribute")) return 0;
+        return MarkIn(attributes, "System.Runtime.CompilerServices.NullableAttribute") ?? MarkAround(definition.GetDeclaringType());
+    }
+
+    /// <summary>The same for what a property gives. The mark is at the result of its getter.</summary>
+    public int NullMarkOf(MethodDefinitionHandle getter)
+    {
+        MethodDefinition method = Metadata.GetMethodDefinition(getter);
+        foreach (ParameterHandle handle in method.GetParameters())
+        {
+            Parameter parameter = Metadata.GetParameter(handle);
+            if (parameter.SequenceNumber != 0) continue;
+            CustomAttributeHandleCollection attributes = parameter.GetCustomAttributes();
+            if (HasAttribute(attributes, "System.Diagnostics.CodeAnalysis.MaybeNullAttribute")) return 0;
+            if (MarkIn(attributes, "System.Runtime.CompilerServices.NullableAttribute") is { } own) return own;
+        }
+        return MarkIn(method.GetCustomAttributes(), "System.Runtime.CompilerServices.NullableContextAttribute") ?? MarkAround(method.GetDeclaringType());
+    }
+
+    /// <summary>The same for a parameter. With <c>[AllowNull]</c>, callers may give null although the type has no <c>?</c>.</summary>
+    public int NullMarkOf(Parameter parameter, MethodDefinition method)
+        => HasAttribute(parameter.GetCustomAttributes(), "System.Diagnostics.CodeAnalysis.AllowNullAttribute") ? 2
+            : MarkIn(parameter.GetCustomAttributes(), "System.Runtime.CompilerServices.NullableAttribute")
+            ?? MarkIn(method.GetCustomAttributes(), "System.Runtime.CompilerServices.NullableContextAttribute") ?? MarkAround(method.GetDeclaringType());
+
+    /// <summary>What a type, or one around it, says for everything in it that has no mark of its own.</summary>
+    private int MarkAround(TypeDefinitionHandle type)
+    {
+        for (; !type.IsNil; type = Metadata.GetTypeDefinition(type).GetDeclaringType())
+            if (MarkIn(Metadata.GetTypeDefinition(type).GetCustomAttributes(), "System.Runtime.CompilerServices.NullableContextAttribute") is { } all) return all;
+        return 0;
+    }
+
+    private int? MarkIn(CustomAttributeHandleCollection attributes, string name)
+    {
+        foreach (CustomAttributeHandle handle in attributes)
+        {
+            CustomAttribute attribute = Metadata.GetCustomAttribute(handle);
+            if (AttributeName(attribute.Constructor) != name) continue;
+            // Two bytes that every attribute begins with, then one mark, or four bytes with their number and the marks, then the number of named arguments in two bytes.
+            BlobReader value = Metadata.GetBlobReader(attribute.Value);
+            if (value.Length < 5 || value.ReadUInt16() != 1) return 0;
+            if (value.Length > 5 && (value.Length < 9 || value.ReadInt32() < 1)) return 0;
+            return value.ReadByte() is var mark and <= 2 ? mark : 0;
+        }
+        return null;
+    }
+
     /// <summary>Whether a type is one that the compiler has written, such as that behind an iterator, or stands inside of one.</summary>
     public bool IsMadeByCompiler(TypeDefinitionHandle type)
     {
         for (; !type.IsNil; type = Metadata.GetTypeDefinition(type).GetDeclaringType())
             if (HasAttribute(Metadata.GetTypeDefinition(type).GetCustomAttributes(), "System.Runtime.CompilerServices.CompilerGeneratedAttribute")) return true;
+        return false;
+    }
+
+    /// <summary>
+    /// Whether no class is derived from this one: it is sealed, or only the code of this assembly can name it, and has no such class.
+    /// </summary>
+    public bool IsLast(TypeDefinitionHandle type)
+    {
+        TypeDefinition definition = Metadata.GetTypeDefinition(type);
+        if ((definition.Attributes & TypeAttributes.Sealed) != 0) return true;
+        // Behind a generic class there may be any other.
+        return definition.GetGenericParameters().Count == 0 && IsHidden(type) && (_bases ??= FindBases()) is { } bases && !bases.Contains(type);
+    }
+
+    /// <summary>The classes of this assembly that others in it are derived from.</summary>
+    private HashSet<TypeDefinitionHandle>? _bases;
+
+    private HashSet<TypeDefinitionHandle> FindBases()
+    {
+        var bases = new HashSet<TypeDefinitionHandle>();
+        foreach (TypeDefinitionHandle type in Metadata.TypeDefinitions)
+        {
+            EntityHandle of = Metadata.GetTypeDefinition(type).BaseType;
+            if (of.Kind == HandleKind.TypeDefinition && !of.IsNil) bases.Add((TypeDefinitionHandle)of);
+            // No compiler writes a type of the same file as one from elsewhere.
+            else if (of.Kind == HandleKind.TypeReference && !of.IsNil && Metadata.GetTypeReference((TypeReferenceHandle)of).ResolutionScope.Kind is HandleKind.ModuleDefinition or HandleKind.TypeReference)
+                if (TryFindType(NameOf(of), out TypeDefinitionHandle own)) bases.Add(own);
+        }
+        return bases;
+    }
+
+    /// <summary>Whether only the code of this assembly can name a type.</summary>
+    private bool IsHidden(TypeDefinitionHandle type)
+    {
+        for (; !type.IsNil; type = Metadata.GetTypeDefinition(type).GetDeclaringType())
+        {
+            switch (Metadata.GetTypeDefinition(type).Attributes & TypeAttributes.VisibilityMask)
+            {
+                case TypeAttributes.NestedPrivate:
+                    return true;
+                case TypeAttributes.NotPublic or TypeAttributes.NestedAssembly or TypeAttributes.NestedFamANDAssem when !CodeTypes.HasFriends(this):
+                    return true;
+            }
+        }
         return false;
     }
 
@@ -293,6 +449,18 @@ internal sealed class CodeLibrary(Func<string, string?> find, Action<CodeAssembl
 
     /// <summary>What is known of the static fields.</summary>
     public StaticFields StaticFields { get; } = new();
+
+    /// <summary>The methods that walk LINQ pipelines, by their names. Each has an assembly of its own, which no other refers to.</summary>
+    private readonly Dictionary<string, CodeAssembly> _pipelines = [];
+
+    /// <summary>The method that walks a LINQ pipeline.</summary>
+    /// <param name="shape">Its steps and how it ends.</param>
+    /// <param name="types">What stands for the type parameters.</param>
+    public CilMethod PipelineOf(PipelineShape shape, IReadOnlyList<CilType> types)
+    {
+        if (!_pipelines.TryGetValue(shape.Name, out CodeAssembly? written)) _pipelines.Add(shape.Name, written = CodeAssembly.Written(this, LinqPipelines.Write(shape)));
+        return new CilMethod(written, written.Metadata.MethodDefinitions.Single(), new CilContext([], types));
+    }
 
     /// <summary>Opens an assembly at a path. Others that refer to it by name get this one.</summary>
     public CodeAssembly Open(string path)
@@ -395,8 +563,9 @@ internal sealed class CodeLibrary(Func<string, string?> find, Action<CodeAssembl
 
     public void Dispose()
     {
-        foreach (CodeAssembly assembly in _loaded.Values) assembly.Dispose();
+        foreach (CodeAssembly assembly in _loaded.Values.Concat(_pipelines.Values)) assembly.Dispose();
         _loaded.Clear();
+        _pipelines.Clear();
     }
 }
 
@@ -411,10 +580,12 @@ internal sealed class CilMethod : IEquatable<CilMethod>
     /// <param name="context">What stands for the type parameters of its type and for its own. Without it, the method is as it is declared.</param>
     /// <param name="functions">The delegates that it is given.</param>
     /// <param name="initializer">Which part of a static constructor it is, if it is only a part.</param>
-    public CilMethod(CodeAssembly assembly, MethodDefinitionHandle handle, CilContext? context = null, IReadOnlyList<CodeFunction>? functions = null, StaticInitializer? initializer = null)
+    /// <param name="knownTypes">The <c>System.Type</c> arguments whose runtime types are known.</param>
+    public CilMethod(CodeAssembly assembly, MethodDefinitionHandle handle, CilContext? context = null, IReadOnlyList<CodeFunction>? functions = null, StaticInitializer? initializer = null, IReadOnlyList<CodeTypeArgument>? knownTypes = null)
     {
         Initializer = initializer;
         Functions = functions ?? [];
+        KnownTypes = knownTypes ?? [];
         Context = context ?? CilContext.None;
         Assembly = assembly;
         Handle = handle;
@@ -457,6 +628,9 @@ internal sealed class CilMethod : IEquatable<CilMethod>
     /// <summary>The delegates that a call hands over. A method has a model of its own for each choice of them.</summary>
     public IReadOnlyList<CodeFunction> Functions { get; }
 
+    /// <summary>The known <c>System.Type</c> values that a call hands over. A method has a model of its own for each choice of them.</summary>
+    public IReadOnlyList<CodeTypeArgument> KnownTypes { get; }
+
     /// <summary>Whether it is a lambda without captured variables. It has an object without fields, of which nobody ever asks anything.</summary>
     public bool HasNoObject => !IsStatic && !IsConstructor && Assembly.IsMadeByCompiler(DeclaringType) && !CodeTypes.IsStruct(Assembly, DeclaringType)
         && Assembly.Metadata.GetTypeDefinition(DeclaringType).GetFields().All(f => (Assembly.Metadata.GetFieldDefinition(f).Attributes & FieldAttributes.Static) != 0);
@@ -468,9 +642,12 @@ internal sealed class CilMethod : IEquatable<CilMethod>
 
     public bool IsMadeByCompiler => Assembly.HasAttribute(_definition.GetCustomAttributes(), "System.Runtime.CompilerServices.CompilerGeneratedAttribute");
 
+    /// <summary>Whether it is <c>==</c>, <c>!=</c> or <c>Equals</c> as the compiler writes them for a record. Whoever calls one of these with null gets the answer without a model of it.</summary>
+    public bool IsEqualityOfRecord => Name is "op_Equality" or "op_Inequality" or "Equals" && IsMadeByCompiler;
+
     /// <summary>Whether a call that names this method may run another one.</summary>
     public bool IsOverridable => (_definition.Attributes & (MethodAttributes.Virtual | MethodAttributes.Final)) == MethodAttributes.Virtual
-        && (Assembly.Metadata.GetTypeDefinition(DeclaringType).Attributes & TypeAttributes.Sealed) == 0;
+        && !Assembly.IsLast(DeclaringType);
 
     public bool IsVirtual => (_definition.Attributes & MethodAttributes.Virtual) != 0;
 
@@ -478,15 +655,19 @@ internal sealed class CilMethod : IEquatable<CilMethod>
     {
         string?[] names = ParameterNames();
         var written = new bool[names.Length];
+        var marked = new bool[names.Length];
         foreach (ParameterHandle handle in _definition.GetParameters())
         {
             Parameter parameter = Assembly.Metadata.GetParameter(handle);
             if (parameter.SequenceNumber >= 1 && parameter.SequenceNumber <= names.Length)
                 written[parameter.SequenceNumber - 1] = (parameter.Attributes & (ParameterAttributes.Out | ParameterAttributes.In)) == ParameterAttributes.Out;
+            if (parameter.SequenceNumber >= 1 && parameter.SequenceNumber <= names.Length)
+                marked[parameter.SequenceNumber - 1] = !IsEqualityOfRecord && Assembly.NullMarkOf(parameter, _definition) == 2;
         }
         CilType nothing = Assembly.Types.GetPrimitiveType(PrimitiveTypeCode.Object);
         IEnumerable<CodeParameter> own = Signature.ParameterTypes.Select((t, i) => Functions.FirstOrDefault(f => f.Parameter == i) is { } function ? ObjectOf(function, names[i])
-            : t.IsPlace ? new CodeParameter(names[i], t.Element!, true, written[i]) : new CodeParameter(names[i], t, CodeTypes.HasPlace(t), false));
+            : KnownTypes.FirstOrDefault(k => k.Parameter == i) is { } known ? new CodeParameter(names[i], nothing, false, false) { KnownType = known.Type }
+            : t.IsPlace ? new CodeParameter(names[i], t.Element!, true, written[i]) : new CodeParameter(names[i], t, CodeTypes.HasPlace(t), false) { MayBeNull = marked[i] && t.IsReference });
         if (IsStatic) return [.. own];
         if (HasNoObject) return [new CodeParameter("self", nothing, false, false), .. own];
         TypeDefinitionHandle type = DeclaringType;
@@ -628,11 +809,11 @@ internal sealed class CilMethod : IEquatable<CilMethod>
 
     public bool Equals(CilMethod? other) => other is not null && other.Assembly == Assembly && other.Handle == Handle
         && CilContext.TextOf(Context.OfType) == CilContext.TextOf(other.Context.OfType) && CilContext.TextOf(TypeArguments) == CilContext.TextOf(other.TypeArguments)
-        && Functions.SequenceEqual(other.Functions) && Initializer == other.Initializer;
+        && Functions.SequenceEqual(other.Functions) && KnownTypes.SequenceEqual(other.KnownTypes) && Initializer == other.Initializer;
 
     public override bool Equals(object? obj) => Equals(obj as CilMethod);
 
-    public override int GetHashCode() => HashCode.Combine(Assembly, Handle, Initializer);
+    public override int GetHashCode() => HashCode.Combine(Assembly, Handle, Initializer, KnownTypes.Count);
 }
 
 /// <summary>Something that a call hands to a method.</summary>
@@ -644,8 +825,14 @@ internal sealed record CodeParameter(string? Name, CilType Type, bool IsPlace, b
 {
     public bool IsThis { get; init; }
 
+    /// <summary>Whether C# writes its type with a <c>?</c>, for a type whose variables have references.</summary>
+    public bool MayBeNull { get; init; }
+
     /// <summary>The delegate that a call hands over here. <see cref="Type"/> is then that of the object it runs its method on.</summary>
     public CodeFunction? Function { get; init; }
+
+    /// <summary>The known runtime type that a call hands over for a <c>System.Type</c> parameter.</summary>
+    public KnownType? KnownType { get; init; }
 }
 
 /// <summary>A delegate that a call hands over.</summary>
@@ -653,3 +840,8 @@ internal sealed record CodeParameter(string? Name, CilType Type, bool IsPlace, b
 /// <param name="Method">The method that it runs.</param>
 /// <param name="Same">If the call hands over the object that it runs it on for another parameter, too: the number of that one, with <c>this</c> as the first.</param>
 internal sealed record CodeFunction(int Parameter, CilMethod Method, int? Same);
+
+/// <summary>A known <c>System.Type</c> that a call hands over.</summary>
+/// <param name="Parameter">For which parameter of the signature.</param>
+/// <param name="Type">The runtime type.</param>
+internal sealed record CodeTypeArgument(int Parameter, KnownType Type);

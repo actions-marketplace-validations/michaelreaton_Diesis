@@ -193,7 +193,7 @@ public sealed class BinderNamesInCopiesTests
                     cases.Add((Pis(binders, b), Lams(binders, body), code == 0, $"{binders}: {outer} {inner} {code}"));
                 }
         ExportFile file = t.Load(numbered ? 2 : 1);
-        Assert.Equal(numbered && ShapeNumbers.IsSupported, ((uint[])typeof(ExprArena).GetField("_shapeNumbers", Hidden)!.GetValue(file.Exprs)!).Length != 0);
+        Assert.Equal(numbered && ShapeNumbers.IsSupported, ((ushort[])typeof(ExprArena).GetField("_shapeNumbers", Hidden)!.GetValue(file.Exprs)!).Length != 0);
         foreach (bool goodFirst in new[] { true, false })
         {
             var tc = new TypeChecker(new Env(), file.Exprs) { UseValueChecker = true };

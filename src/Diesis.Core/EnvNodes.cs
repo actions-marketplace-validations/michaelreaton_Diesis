@@ -52,4 +52,13 @@ internal readonly struct EnvNodes(EnvUnit[] units)
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static ref EnvNode At(ref EnvUnit first, nint number)
         => ref Unsafe.As<EnvUnit, EnvNode>(ref Unsafe.Add(ref first, number));
+
+    /// <summary>The same for the array that <see cref="Table.Before"/> has given.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static ref EnvNode After(ref EnvUnit before, nuint number)
+        => ref Unsafe.As<EnvUnit, EnvNode>(ref Unsafe.Add(ref Table.After(ref before, 0), number));
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static ref EnvNode After(ref EnvUnit before, nint number)
+        => ref Unsafe.As<EnvUnit, EnvNode>(ref Unsafe.Add(ref Table.After(ref before, 0), number));
 }

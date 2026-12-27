@@ -58,6 +58,39 @@ public sealed class ProofFolderTests : IDisposable
         Assert.Equal("/.lake/\n", Text(".gitignore"));
     }
 
+    /// <summary>A version before 2.1.0 left null out. The proofs in the folder do not fit any more, and Lean only says that a type is wrong.</summary>
+    [Fact]
+    public void Whoever_writes_older_models_again_is_told_what_may_be_null_now()
+    {
+        string[] named = ["Diesis.Samples.Errand.LengthOr", "Diesis.Samples.Address.Cost", "Diesis.Samples.Errand.OfTwo", Clamp];
+        Assert.Equal(CheckExport.ExitAccepted, Model(named).Exit);
+        string now = Text("Compiled.lean");
+        string old = now.Replace("Option (Array (BitVec 32))", "Array (BitVec 32)", StringComparison.Ordinal).Replace("Option Compiled.Diesis.Samples.Stamp", "Compiled.Diesis.Samples.Stamp", StringComparison.Ordinal);
+        Assert.NotEqual(now, old);
+        File.WriteAllText(At("Compiled.lean"), old);
+
+        (int exit, string said) = Again();
+        Assert.Equal(CheckExport.ExitAccepted, exit);
+        Assert.Equal(now, Text("Compiled.lean"));
+        Assert.Contains("\nCompiled.Diesis.Samples.Address: `Stamp` may be null now: C# writes the field with a `?`, and the model has `none` for null. What was proved is about objects without null there, "
+            + "and is written with `Stamp := some x`, or with the assumption `s.Stamp = some x`, from now on.\n", said, StringComparison.Ordinal);
+        Assert.Contains("\n`values` may be null now: C# writes the parameter with a `?`, and the model takes `none` for null. What was proved is about calls without null, and is written "
+            + "`Compiled.Diesis.Samples.Errand.LengthOr (some values) other` from now on.\n", said, StringComparison.Ordinal);
+        Assert.Contains("\n`a` and `b` may be null now: ", said, StringComparison.Ordinal);
+        Assert.Contains("`Compiled.Diesis.Samples.Errand.OfTwo (some a) (some b)` from now on.\n", said, StringComparison.Ordinal);
+        Assert.Equal(3, said.Split("may be null now").Length - 1);
+
+        // The next time there is nothing new.
+        Assert.DoesNotContain("may be null now", Again().Text, StringComparison.Ordinal);
+
+        (int Exit, string Text) Again()
+        {
+            var text = new StringWriter();
+            int done = ConsoleOfTest.Run(() => ModelCommand.Run([CompiledCodeSupport.Samples(true), "--out", _folder], static (_, run) => run()), text, both: true);
+            return (done, text.ToString().ReplaceLineEndings("\n"));
+        }
+    }
+
     /// <summary>The proofs in the folder rest on them.</summary>
     [Fact]
     public void Models_for_another_method_come_to_those_that_are_there()
@@ -127,6 +160,22 @@ public sealed class ProofFolderTests : IDisposable
     [InlineData("../Proofs.lean")]
     [InlineData("Proofs")]
     public void A_file_that_Lean_cannot_import_is_no_start(string name) => Assert.Equal(CheckExport.ExitUsage, Model(Clamp, "--start", name).Exit);
+
+    /// <summary>Whoever reads that some theorems were checked has to learn which were not.</summary>
+    [Fact]
+    public void Prove_names_each_theorem_that_gets_no_test()
+    {
+        string[] lines = ["theorem Shop.share_is_right", "theorem Shop.not_yet sorryAx", "through Shop.share_is_fair Shop.share", "through Shop.both Shop.share Shop.rest", "private Shop.hidden", "other Shop.sum_comm", "other Shop.sum_zero"];
+        Assert.Equal(
+        [
+            "Shop.share_is_fair is not counted: its statement names no model itself, only Shop.share, which leads to one in the proof files. Who reads the test would not see that, so write the name of the model in the statement.",
+            "Shop.both is not counted: its statement names no model itself, only Shop.share, Shop.rest, which lead to one in the proof files. Who reads the test would not see that, so write the name of the model in the statement.",
+            "Shop.hidden is not counted: it is private.",
+            "Not counted, because their statements name no model: Shop.sum_comm, Shop.sum_zero.",
+        ], ProveCommand.NotCounted(lines, []));
+        Assert.Equal(["There is no theorem Shop.nothing whose statement names a model.", "Not counted, because its statement names no model: Shop.sum_zero."],
+            ProveCommand.NotCounted(lines, ["Shop.sum_zero", "Shop.nothing", "Shop.share_is_right"]));
+    }
 
     [Theory]
     [InlineData]

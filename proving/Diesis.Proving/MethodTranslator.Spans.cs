@@ -1,0 +1,510 @@
+// Copyright 2026 The Diesis contributors, https://github.com/michaelreaton/Diesis
+// SPDX-License-Identifier: Apache-2.0
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using System.Reflection.Metadata;
+
+namespace Diesis.Proving;
+
+/// <remarks>
+/// A span or <c>Memory&lt;T&gt;</c> over all of an array is the array: a variable with one has the same place, so what is written through one is read through the other. A span or memory
+/// over a part of a mutable array is a copy of that part. That is right as long as nothing is written to the slice or to any array that could back it, so a method that slices a mutable
+/// array and writes to a non-isolated array of that type is refused. Fresh local arrays that are never sliced and immutable backing arrays (from strings or constant data) are disjoint.
+/// </remarks>
+internal sealed partial class MethodTranslator
+{
+    /// <summary>The types of the mutable arrays of which the method has a part, and the types of what it writes to.</summary>
+    private readonly HashSet<ModelType> _partsOf = [], _changed = [];
+
+    /// <summary>What the method writes to: the variable, and the type of all that is in it. Only at the end is it known of which variables a part was taken.</summary>
+    private readonly List<(int Variable, ModelType Type)> _changedEntries = [];
+
+    /// <summary>Variables created as slices, variables that had a slice taken from them, and variables backed by immutable data (strings, RVA constants, empty read-only spans).</summary>
+    private readonly HashSet<int> _slices = [], _slicedFrom = [], _immutableArrays = [];
+
+    /// <summary>The variables for read-only spans that a method without parameters gives, as <c>static ReadOnlySpan&lt;byte&gt; Days => [31, 28, ...]</c>. Each is the same at any time.</summary>
+    private readonly HashSet<int> _tables = [];
+
+    /// <summary>A part of an array is a copy in the model, and would not see a change. In which order the two happen is not asked.</summary>
+    private void RequireUnchangedParts()
+    {
+        // Who calls the method could change the array afterwards.
+        if (_partsOf.Count > 0 && (CodeTypes.ElementOfSpan(_method.Signature.ReturnType) is not null || CodeTypes.ElementOfMemory(_method.Signature.ReturnType) is not null))
+            throw Refuse("a part of an array that is given back");
+        foreach ((int variable, ModelType type) in _changedEntries)
+            if (!IsApart(variable, type)) _changed.Add(type);
+        foreach (ModelType array in _partsOf)
+            if (_changed.Any(changed => Has(changed, array))) throw Refuse("a part of an array in a method that changes such an array");
+
+        static bool Has(ModelType type, ModelType wanted) => type == wanted || (type.Element is { } element && Has(element, wanted)) || type.Parts.Any(p => Has(p.Type, wanted));
+    }
+
+    /// <summary>
+    /// Whether no part of an array can be a part of this one: an array that the method made, of which it took no part, and that is nowhere else. An array that gets into an object, a list or a static field
+    /// has its place there from then on, and what is written to it is a change of that. So an object is never apart: a part may have been taken of an array before it came in.
+    /// </summary>
+    private bool IsApart(int variable, ModelType type)
+        => variable >= FirstMade && type is { Kind: ModelTypeKind.Array, Element: { CanBeNull: false, HasReferences: false } }
+            && !_slices.Contains(variable) && !_slicedFrom.Contains(variable) && !_givenAway.Contains(variable) && !_aside.Contains(variable);
+
+    private void NoteChange(ModelPlace place, CodeState state)
+    {
+        if (state.Variable(place.Variable) is not { } content) return;
+        // The elements of a list are in no array that a span is made of here.
+        CilType? list = place.Variable >= FirstMade ? _madeTypes[place.Variable] : place.Variable >= _parameters.Count + _localTypes.Length ? _parameters[place.Variable - _parameters.Count - _localTypes.Length].Type : null;
+        if (list is not null && CodeTypes.ElementOfList(list) is not null) return;
+        _changedEntries.Add((place.Variable, content.Type));
+    }
+
+    /// <summary>Makes a fresh variable holding an immutable backing array (such as characters of a <c>string</c> or constant file data).</summary>
+    private void MakeImmutableSpan(ModelValue array, CilType type, CilInstruction instruction, CodeState state)
+    {
+        Make(array, type, instruction, state);
+        _immutableArrays.Add(state.Stack[^1].Place!.Variable);
+    }
+
+    /// <summary>The array of a span or memory: a method is called on the variable with it, and an array, span or memory may be on the stack itself.</summary>
+    private ModelValue SpanOf(ModelValue value, CodeState state, CilInstruction instruction)
+    {
+        if (value.Place is { Path.IsEmpty: true } place && place.Variable < _parameters.Count + _localTypes.Length)
+            value = state.Variable(place.Variable) ?? throw Refuse("a variable that is read before it is written", instruction);
+        ModelValue content = Read(state, value, instruction);
+        if (content.Type.Kind != ModelTypeKind.Array || TypeAt(value, instruction) is not { } type
+            || (type.Kind != CilTypeKind.Array && CodeTypes.ElementOfSpan(type) is null && CodeTypes.ElementOfMemory(type) is null))
+            throw Refuse("a span of something else than an array", instruction);
+        // An array of texts can be taken for one of objects, and then .NET makes no span of it.
+        return content.Type.Element is { CanBeNull: false, HasReferences: false } ? value : throw Refuse("a span of objects", instruction);
+    }
+
+    /// <summary>Converts an array (or <c>null</c>, which .NET turns into an empty span/memory) into a span/memory place.</summary>
+    private ModelValue NullOrSpanOf(ModelValue value, CilType resultType, CodeState state, CilInstruction instruction)
+    {
+        if (value != _null) return SpanOf(value, state, instruction);
+        Make(_values.EmptyArray(EmptyElementOf(resultType, instruction)), resultType, instruction, state);
+        return Pop(state, instruction);
+    }
+
+    private ModelType EmptyElementOf(CilType resultType, CilInstruction instruction)
+    {
+        CilType? elementCil = CodeTypes.ElementOfSpan(resultType) ?? CodeTypes.ElementOfMemory(resultType);
+        if (elementCil is null) throw Refuse("a span of something else than an array", instruction);
+        ModelType element = TypeOf(elementCil, instruction);
+        return element is { CanBeNull: false, HasReferences: false } ? element : throw Refuse("a span of objects", instruction);
+    }
+
+    /// <summary>A part of an array. .NET asks both questions about numbers without a sign.</summary>
+    private bool PartOf(ModelValue span, ModelValue start, ModelValue? length, CilType type, CilInstruction instruction, CodeState state, ref StepPlace? place)
+    {
+        ModelValue content = Read(state, span, instruction);
+        bool sourceImmutable = span.Place is { Path.IsEmpty: true } srcPlace && _immutableArrays.Contains(srcPlace.Variable);
+        return PartOfContent(content, sourceImmutable, span.Place?.Variable, start, length, type, instruction, state, ref place);
+    }
+
+    /// <summary>A part of a value that may be a <c>null</c> array (which .NET treats as an empty array) or a span/array place.</summary>
+    private bool PartOfNullOrSpan(ModelValue raw, ModelValue start, ModelValue? length, CilType type, CilInstruction instruction, CodeState state, ref StepPlace? place)
+    {
+        if (raw == _null)
+            return PartOfContent(_values.EmptyArray(EmptyElementOf(type, instruction)), sourceImmutable: true, sourceVar: null, start, length, type, instruction, state, ref place);
+        return PartOf(SpanOf(raw, state, instruction), start, length, type, instruction, state, ref place);
+    }
+
+    private bool PartOfContent(ModelValue content, bool sourceImmutable, int? sourceVar, ModelValue start, ModelValue? length, CilType type, CilInstruction instruction, CodeState state, ref StepPlace? place)
+    {
+        ModelValue size = _values.Length(content);
+        if (start.Type != ModelType.Bits32 || (length is not null && length.Type != ModelType.Bits32)) throw Refuse("an index of another size", instruction);
+        ModelValue rest = _values.Binary(ModelOperation.Subtract, size, start), outside = _values.Compare(ModelOperation.UnsignedLess, size, start);
+        if (length is not null) outside = _values.Or(outside, _values.Compare(ModelOperation.UnsignedLess, rest, length));
+        if (!Fails(outside, "System.ArgumentOutOfRangeException", ref place)) return false;
+        if (place is null) return true;
+        ModelValue count = length ?? rest;
+        Make(_values.Copy(content, start, _values.NewArray(content.Type.Element!, count), _values.Literal(32, 0), count), type, instruction, state);
+        int sliceVar = state.Stack[^1].Place!.Variable;
+        _slices.Add(sliceVar);
+        if (sourceImmutable)
+        {
+            _immutableArrays.Add(sliceVar);
+        }
+        else
+        {
+            _partsOf.Add(content.Type);
+            if (sourceVar is { } sv) _slicedFrom.Add(sv);
+        }
+        return true;
+    }
+
+    /// <summary>A constructor of a span. What it makes is on the stack afterwards.</summary>
+    private bool NewSpan(CilMethod constructor, CilInstruction instruction, CodeState state, ref StepPlace? place)
+    {
+        CilType type = constructor.Parameters[0].Type;
+        CilType[] types = [.. constructor.Signature.ParameterTypes];
+        switch (types.Length)
+        {
+            case 1 when types[0].Kind == CilTypeKind.Array:
+                Push(state, NullOrSpanOf(Pop(state, instruction), type, state, instruction));
+                return true;
+            case 3 when types[0].Kind == CilTypeKind.Array && types[1].Is(PrimitiveTypeCode.Int32) && types[2].Is(PrimitiveTypeCode.Int32):
+                ModelValue count = PopNumber(state, instruction), start = PopNumber(state, instruction);
+                return PartOfNullOrSpan(Pop(state, instruction), start, count, type, instruction, state, ref place);
+            // So the compiler writes numbers of one byte.
+            case 2 when types[0].Text == "void*" && state.Stack.Count >= 2 && _data.TryGetValue(state.Stack[^2], out FieldDefinitionHandle field):
+                ModelValue length = PopNumber(state, instruction);
+                Pop(state, instruction);
+                CilType listed = type.Arguments[0];
+                ModelType element = TypeOf(listed, instruction);
+                if (!length.IsLiteral || length.Literal > (ulong)SizeOfData(field, instruction)) throw Refuse("a span over memory", instruction);
+                MakeImmutableSpan(_values.Elements(element, ElementsAt(field, listed, element, (int)length.Literal, instruction)), type, instruction, state);
+                return true;
+            case 2 when types[0].Text == "void*":
+                SpanOfMemory(type, instruction, state);
+                return true;
+            default:
+                throw Refuse($"the method {constructor.Display}", instruction);
+        }
+    }
+
+    /// <summary>Initializes a local variable or field of type <c>Memory&lt;T&gt;</c> or <c>ReadOnlyMemory&lt;T&gt;</c> to <c>default</c> (empty).</summary>
+    private void InitMemory(CilType named, CilInstruction instruction, CodeState state)
+    {
+        ModelValue into = Pop(state, instruction);
+        ModelType elem = EmptyElementOf(named, instruction);
+        if (into.Place is not { } place) throw Refuse("a reference to a Memory", instruction);
+        if (place.Path.IsEmpty)
+        {
+            if (place.Variable < _parameters.Count || place.Variable >= _parameters.Count + _localTypes.Length)
+                throw Refuse("a reference to a Memory", instruction);
+            CilType localType = _localTypes[place.Variable - _parameters.Count];
+            if (CodeTypes.ElementOfMemory(localType) is null || TypeOf(named, instruction) != TypeOf(localType, instruction))
+                throw Refuse("a value of another type than its place", instruction);
+            Make(_values.EmptyArray(elem), named, instruction, state);
+            state.Variable(place.Variable) = Pop(state, instruction);
+            return;
+        }
+        if (CodeTypes.ElementOfMemory(TypeAt(into, instruction)) is null || TypeOf(named, instruction) != Read(state, into, instruction).Type)
+            throw Refuse("a value of another type than its place", instruction);
+        if (_readOnly.Contains(place.Variable)) throw Refuse("a change in an object that does not change", instruction);
+        if (HoldersOf(place, state))
+        {
+            int aside = MadeAt(instruction, state);
+            PutAside(aside, place);
+            _madeTypes[aside] = TypeAt(_values.Address(place), instruction);
+            state.Variable(aside) = _values.At(state.Variable(place.Variable)!, place.Path.AsSpan());
+            Move(place, new ModelPlace(aside, []), state);
+        }
+        Write(state, _values.Address(place), _values.EmptyArray(elem), instruction, WriteKind.Field);
+    }
+
+    /// <summary>A constructor of <c>Memory&lt;T&gt;</c> or <c>ReadOnlyMemory&lt;T&gt;</c> from an array. What it makes is on the stack afterwards.</summary>
+    private bool NewMemoryValue(CilMethod constructor, CilInstruction instruction, CodeState state, ref StepPlace? place)
+    {
+        CilType type = constructor.Parameters[0].Type;
+        CilType[] types = [.. constructor.Signature.ParameterTypes];
+        switch (types.Length)
+        {
+            case 1 when types[0].Kind == CilTypeKind.Array:
+                Push(state, NullOrSpanOf(Pop(state, instruction), type, state, instruction));
+                return true;
+            case 3 when types[0].Kind == CilTypeKind.Array && types[1].Is(PrimitiveTypeCode.Int32) && types[2].Is(PrimitiveTypeCode.Int32):
+                ModelValue count = PopNumber(state, instruction), start = PopNumber(state, instruction);
+                return PartOfNullOrSpan(Pop(state, instruction), start, count, type, instruction, state, ref place);
+            default:
+                throw Refuse($"the method {constructor.Display}", instruction);
+        }
+    }
+
+    /// <summary>How many bytes of the file a field stands for.</summary>
+    private int SizeOfData(FieldDefinitionHandle field, CilInstruction instruction)
+    {
+        CilType type = _assembly.Metadata.GetFieldDefinition(field).DecodeSignature(_assembly.Types, CilContext.None);
+        if (type.Kind == CilTypeKind.Primitive && TypeOf(type, instruction) is { IsBits: true } number) return number.Width / 8;
+        if (type.Kind != CilTypeKind.Named) throw Refuse("code that cannot be read", instruction);
+        (CodeAssembly home, TypeDefinitionHandle handle) = type.Assembly!.Resolve(type.Handle);
+        TypeLayout layout = home.Metadata.GetTypeDefinition(handle).GetLayout();
+        return layout.Size > 0 ? layout.Size : throw Refuse("code that cannot be read", instruction);
+    }
+
+    /// <summary>A call that makes a span or memory, or of a method of one. Null when it is of something else.</summary>
+    private bool? CallOfSpan(CilMethod callee, CilInstruction instruction, CodeState state, ref StepPlace? place)
+    {
+        if (callee.Assembly.Name != "System.Private.CoreLib") return null;
+        CilType[] types = [.. callee.Signature.ParameterTypes];
+        CilType returns = callee.Signature.ReturnType;
+        if (callee is { TypeName: "System.Runtime.CompilerServices.RuntimeHelpers", Name: "CreateSpan", TypeArguments: [var constant] })
+        {
+            if (!_data.TryGetValue(Pop(state, instruction), out FieldDefinitionHandle field)) throw Refuse("a span over memory", instruction);
+            ModelType element = TypeOf(constant, instruction);
+            int bytes = SizeOfData(field, instruction), size = SizeOf(element, constant, instruction);
+            if (bytes % size != 0) throw Refuse("code that cannot be read", instruction);
+            MakeImmutableSpan(_values.Elements(element, ElementsAt(field, constant, element, bytes / size, instruction)), returns, instruction, state);
+            return true;
+        }
+        if (callee.TypeName == "System.MemoryExtensions")
+            return CallOfMemoryExtensions(callee, types, returns, instruction, state, ref place);
+
+        bool isSpan = callee.TypeName.StartsWith("System.Span<", StringComparison.Ordinal) || callee.TypeName.StartsWith("System.ReadOnlySpan<", StringComparison.Ordinal);
+        bool isMemory = !isSpan && (callee.TypeName.StartsWith("System.Memory<", StringComparison.Ordinal) || callee.TypeName.StartsWith("System.ReadOnlyMemory<", StringComparison.Ordinal));
+        if (!isSpan && !isMemory) return null;
+
+        if (callee.IsStatic)
+        {
+            if (callee.Name == "get_Empty" && types.Length == 0)
+            {
+                CilType elementCil = (isSpan ? CodeTypes.ElementOfSpan(returns) : CodeTypes.ElementOfMemory(returns))!;
+                ModelType element = TypeOf(elementCil, instruction);
+                if (element is not { CanBeNull: false, HasReferences: false }) throw Refuse("a span of objects", instruction);
+                if (callee.TypeName.StartsWith("System.ReadOnly", StringComparison.Ordinal))
+                    MakeImmutableSpan(_values.EmptyArray(element), returns, instruction, state);
+                else
+                    Make(_values.EmptyArray(element), returns, instruction, state);
+                return true;
+            }
+            if (callee.Name == "op_Implicit" && types.Length == 1
+                && (types[0].Kind == CilTypeKind.Array || (isSpan ? CodeTypes.ElementOfSpan(types[0]) is not null : CodeTypes.ElementOfMemory(types[0]) is not null)))
+            {
+                Push(state, NullOrSpanOf(Pop(state, instruction), returns, state, instruction));
+                return true;
+            }
+            throw Refuse($"the method {callee.Display}", instruction);
+        }
+
+        if (callee.IsConstructor)
+        {
+            // It is called on the variable that gets the span or memory.
+            if (state.Stack.Count <= types.Length || state.Stack[^(types.Length + 1)].Place is not { Path.IsEmpty: true } into || into.Variable < _parameters.Count || into.Variable >= _parameters.Count + _localTypes.Length)
+                throw Refuse(isSpan ? "a reference to a span" : "a reference to a Memory", instruction);
+            bool ok = isSpan ? NewSpan(callee, instruction, state, ref place) : NewMemoryValue(callee, instruction, state, ref place);
+            if (!ok) return false;
+            if (place is null) return true;
+            ModelValue made = Pop(state, instruction);
+            Pop(state, instruction);
+            state.Variable(into.Variable) = made;
+            return true;
+        }
+
+        CilType selfType = callee.Parameters[0].Type;
+        CilType selfElem = (isSpan ? CodeTypes.ElementOfSpan(selfType) : CodeTypes.ElementOfMemory(selfType))!;
+
+        switch (callee.Name, types.Length)
+        {
+            case ("get_Length", 0):
+                Push(state, _values.Length(Read(state, Self(), instruction)));
+                return true;
+            case ("get_IsEmpty", 0):
+                Push(state, _values.FromBool(_values.Equal(_values.Length(Read(state, Self(), instruction)), _values.Literal(32, 0))));
+                return true;
+            case ("get_Span", 0) when isMemory:
+                Push(state, Self());
+                return true;
+            case ("get_Item", 1) when isSpan && types[0].Is(PrimitiveTypeCode.Int32):
+            {
+                ModelValue index = PopNumber(state, instruction);
+                Push(state, Self());
+                Push(state, index);
+                if (ElementPlace(state, instruction, ref place) is not { } element) return false;
+                Push(state, element);
+                return true;
+            }
+            case ("Slice", 1 or 2) when types.All(static t => t.Is(PrimitiveTypeCode.Int32)):
+            {
+                ModelValue? count = types.Length == 2 ? PopNumber(state, instruction) : null;
+                ModelValue start = PopNumber(state, instruction);
+                return PartOf(Self(), start, count, selfType, instruction, state, ref place);
+            }
+            case ("ToArray", 0):
+                Make(Read(state, Self(), instruction), returns, instruction, state);
+                return true;
+            case ("ToString", 0) when selfElem.Is(PrimitiveTypeCode.Char):
+                Push(state, _values.TextOf(Read(state, Self(), instruction)));
+                return true;
+            case ("Clear", 0) when isSpan:
+            {
+                ModelValue span = Self(), content = Read(state, span, instruction);
+                Write(state, span, _values.Fill(content, _values.Zero(content.Type.Element!)), instruction);
+                return true;
+            }
+            case ("Fill", 1) when isSpan:
+            {
+                ModelValue raw = Pop(state, instruction);
+                ModelValue span = Self(), content = Read(state, span, instruction);
+                ModelValue filled = Narrow(state, raw, selfElem, instruction);
+                if (filled.Type != content.Type.Element) throw Refuse("a value of another type than its place", instruction);
+                Write(state, span, _values.Fill(content, filled), instruction);
+                return true;
+            }
+            case ("CopyTo", 1):
+            {
+                ModelValue destination = SpanOf(Pop(state, instruction), state, instruction);
+                ModelValue source = Self();
+                return CopySpan(source, destination, instruction, state, ref place);
+            }
+            case ("TryCopyTo", 1):
+            {
+                ModelValue destination = SpanOf(Pop(state, instruction), state, instruction);
+                ModelValue source = Self();
+                TryCopySpan(source, destination, instruction, state);
+                return true;
+            }
+            default:
+                throw Refuse($"the method {callee.Display}", instruction);
+        }
+
+        ModelValue Self() => SpanOf(Pop(state, instruction), state, instruction);
+    }
+
+    private bool? CallOfMemoryExtensions(CilMethod callee, CilType[] types, CilType returns, CilInstruction instruction, CodeState state, ref StepPlace? place)
+    {
+        if (callee is { Name: "AsSpan", TypeArguments.Count: 1 } && types.Length is >= 1 and <= 3 && types[0].Kind == CilTypeKind.Array && types.Skip(1).All(static t => t.Is(PrimitiveTypeCode.Int32)))
+        {
+            ModelValue? count = types.Length == 3 ? PopNumber(state, instruction) : null, start = types.Length >= 2 ? PopNumber(state, instruction) : null;
+            ModelValue raw = Pop(state, instruction);
+            if (start is not null) return PartOfNullOrSpan(raw, start, count, returns, instruction, state, ref place);
+            Push(state, NullOrSpanOf(raw, returns, state, instruction));
+            return true;
+        }
+        if (callee is { Name: "AsSpan", TypeArguments.Count: 0 } && types.Length is >= 1 and <= 3 && IsString(types[0]) && types.Skip(1).All(static t => t.Is(PrimitiveTypeCode.Int32)))
+        {
+            ModelValue? count = types.Length == 3 ? PopNumber(state, instruction) : null, start = types.Length >= 2 ? PopNumber(state, instruction) : null;
+            ModelValue units = _values.Units(PopText(state, instruction));
+            if (start is not null) return PartOfContent(units, sourceImmutable: true, sourceVar: null, start, count, returns, instruction, state, ref place);
+            MakeImmutableSpan(units, returns, instruction, state);
+            return true;
+        }
+        if (callee is { Name: "AsMemory", TypeArguments.Count: 1 } && types.Length is >= 1 and <= 3 && types[0].Kind == CilTypeKind.Array && types.Skip(1).All(static t => t.Is(PrimitiveTypeCode.Int32)))
+        {
+            ModelValue? count = types.Length == 3 ? PopNumber(state, instruction) : null, start = types.Length >= 2 ? PopNumber(state, instruction) : null;
+            ModelValue raw = Pop(state, instruction);
+            if (start is not null) return PartOfNullOrSpan(raw, start, count, returns, instruction, state, ref place);
+            Push(state, NullOrSpanOf(raw, returns, state, instruction));
+            return true;
+        }
+        if (callee is { Name: "AsMemory", TypeArguments.Count: 0 } && types.Length is >= 1 and <= 3 && IsString(types[0]) && types.Skip(1).All(static t => t.Is(PrimitiveTypeCode.Int32)))
+        {
+            ModelValue? count = types.Length == 3 ? PopNumber(state, instruction) : null, start = types.Length >= 2 ? PopNumber(state, instruction) : null;
+            ModelValue units = _values.Units(PopText(state, instruction));
+            if (start is not null) return PartOfContent(units, sourceImmutable: true, sourceVar: null, start, count, returns, instruction, state, ref place);
+            MakeImmutableSpan(units, returns, instruction, state);
+            return true;
+        }
+        if (callee.TypeArguments.Count == 0 && types.Length == 3
+            && IsCharReadOnlySpan(types[0]) && IsCharReadOnlySpan(types[1]) && types[2].Text == "System.StringComparison"
+            && callee.Name is "Equals" or "StartsWith" or "EndsWith" or "Contains" or "IndexOf" or "LastIndexOf")
+        {
+            RequireOrdinal(callee, Pop(state, instruction), instruction);
+            ModelValue second = SpanOf(Pop(state, instruction), state, instruction);
+            ModelValue first = SpanOf(Pop(state, instruction), state, instruction);
+            if (place is null) return false;
+            string targetName = callee.Name switch
+            {
+                "Equals" => "SequenceEqual",
+                "Contains" => "IndexOf",
+                _ => callee.Name,
+            };
+            CilMethod target = FindCharSpanSearch(callee, targetName) ?? throw Refuse($"the method {callee.Display}", instruction);
+            MethodModel model = _models(target);
+            if (_handled.Count > 0) RequireNothingCaught(ThrownBy(model), instruction);
+            if (_handled.Count > 0) RequireRoom(model, instruction);
+            if (HasEffect(model)) _instructionHasEffect = true;
+            ModelValue result = _values.Variable(model.Result, null);
+            StepPlace rest = place.Below();
+            place.Step = new CallStep(target, [Read(state, first, instruction), Read(state, second, instruction)], result, rest);
+            place = rest;
+            Push(state, callee.Name == "Contains"
+                ? _values.FromBool(_values.Not(_values.Equal(result, _values.Literal(32, NotFound))))
+                : result.Type == ModelType.Bool ? _values.FromBool(result) : result);
+            return true;
+        }
+        if (callee.TypeArguments is [var elemArg] && types.Length >= 3
+            && types[^1] is { Kind: CilTypeKind.Generic, Element.Text: "System.Collections.Generic.IEqualityComparer`1" } cmpType
+            && cmpType.Arguments[0].SameAs(elemArg)
+            && TrySearchElement(elemArg) is not null
+            && FindSpanSearchWithoutComparer(callee) is { } noComparer)
+        {
+            ModelValue comparer = Pop(state, instruction);
+            if (comparer != _null && comparer != _comparer) throw Refuse("a comparer that is not that of .NET", instruction);
+            int argCount = types.Length - 1;
+            var args = new ModelValue[argCount];
+            for (int i = argCount - 1; i >= 0; i--)
+            {
+                ModelValue raw = Pop(state, instruction);
+                args[i] = CodeTypes.ElementOfSpan(types[i]) is not null
+                    ? Read(state, SpanOf(raw, state, instruction), instruction)
+                    : Narrow(state, raw, elemArg, instruction);
+            }
+            if (place is null) return false;
+            MethodModel model = _models(noComparer);
+            if (_handled.Count > 0) RequireNothingCaught(ThrownBy(model), instruction);
+            if (_handled.Count > 0) RequireRoom(model, instruction);
+            if (HasEffect(model)) _instructionHasEffect = true;
+            ModelValue result = _values.Variable(model.Result, null);
+            StepPlace rest = place.Below();
+            place.Step = new CallStep(noComparer, args, result, rest);
+            place = rest;
+            Push(state, result.Type == ModelType.Bool ? _values.FromBool(result) : result);
+            return true;
+        }
+        return null;
+
+        static bool IsCharReadOnlySpan(CilType type)
+            => CodeTypes.ElementOfSpan(type) is { } elem && elem.Is(PrimitiveTypeCode.Char);
+    }
+
+    private static CilMethod? FindSpanSearchWithoutComparer(CilMethod callee)
+    {
+        CodeAssembly core = callee.Assembly;
+        CilType[] wanted = [.. callee.Signature.ParameterTypes.Take(callee.Signature.ParameterTypes.Length - 1)];
+        foreach (MethodDefinitionHandle handle in core.Metadata.GetTypeDefinition(callee.DeclaringType).GetMethods())
+        {
+            MethodDefinition def = core.Metadata.GetMethodDefinition(handle);
+            if ((def.Attributes & MethodAttributes.Static) == 0 || core.Metadata.GetString(def.Name) != callee.Name || def.GetGenericParameters().Count != 1) continue;
+            var candidate = new CilMethod(core, handle, callee.Context);
+            if (candidate.Signature.ParameterTypes.Length != wanted.Length) continue;
+            bool match = true;
+            for (int i = 0; i < wanted.Length; i++)
+                if (!candidate.Signature.ParameterTypes[i].SameAs(wanted[i])) { match = false; break; }
+            if (match && SpanSearchModel(candidate) is not null) return candidate;
+        }
+        return null;
+    }
+
+    private static CilMethod? FindCharSpanSearch(CilMethod callee, string name)
+    {
+        CodeAssembly core = callee.Assembly;
+        CilType charType = core.Types.GetPrimitiveType(PrimitiveTypeCode.Char);
+        var context = new CilContext([], [charType]);
+        foreach (MethodDefinitionHandle handle in core.Metadata.GetTypeDefinition(callee.DeclaringType).GetMethods())
+        {
+            MethodDefinition def = core.Metadata.GetMethodDefinition(handle);
+            if ((def.Attributes & MethodAttributes.Static) == 0 || core.Metadata.GetString(def.Name) != name || def.GetGenericParameters().Count != 1) continue;
+            var candidate = new CilMethod(core, handle, context);
+            if (candidate.Signature.ParameterTypes is [var a, var b]
+                && a.Kind == CilTypeKind.Generic && a.Element!.Text == "System.ReadOnlySpan`1" && a.Arguments[0].Is(PrimitiveTypeCode.Char)
+                && b.Kind == CilTypeKind.Generic && b.Element!.Text == "System.ReadOnlySpan`1" && b.Arguments[0].Is(PrimitiveTypeCode.Char))
+                return candidate;
+        }
+        return null;
+    }
+
+    private bool CopySpan(ModelValue source, ModelValue destination, CilInstruction instruction, CodeState state, ref StepPlace? place)
+    {
+        ModelValue srcContent = Read(state, source, instruction), dstContent = Read(state, destination, instruction);
+        if (srcContent.Type != dstContent.Type) throw Refuse("a copy into an array of another type", instruction);
+        ModelValue srcLen = _values.Length(srcContent);
+        ModelValue tooShort = _values.Compare(ModelOperation.UnsignedLess, _values.Length(dstContent), srcLen);
+        if (!Fails(tooShort, "System.ArgumentException", ref place)) return false;
+        if (place is not null) Write(state, destination, _values.Copy(srcContent, _values.Literal(32, 0), dstContent, _values.Literal(32, 0), srcLen), instruction);
+        return true;
+    }
+
+    private void TryCopySpan(ModelValue source, ModelValue destination, CilInstruction instruction, CodeState state)
+    {
+        ModelValue srcContent = Read(state, source, instruction), dstContent = Read(state, destination, instruction);
+        if (srcContent.Type != dstContent.Type) throw Refuse("a copy into an array of another type", instruction);
+        ModelValue srcLen = _values.Length(srcContent);
+        ModelValue fits = _values.Not(_values.Compare(ModelOperation.UnsignedLess, _values.Length(dstContent), srcLen));
+        ModelValue copied = _values.Copy(srcContent, _values.Literal(32, 0), dstContent, _values.Literal(32, 0), srcLen);
+        Write(state, destination, _values.Select(fits, copied, dstContent), instruction);
+        Push(state, _values.FromBool(fits));
+    }
+}

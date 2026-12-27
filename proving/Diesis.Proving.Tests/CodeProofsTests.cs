@@ -453,7 +453,7 @@ public class CodeProofsTests
         Assert.Contains("\n  1 in the statement of a theorem.\n", output, StringComparison.Ordinal);
         Assert.Contains("a model and no theorem, so only tests look at them:\n", output, StringComparison.Ordinal);
         Assert.Contains("\n    Diesis.Samples.Money: new(int, Diesis.Samples.Kind), new(int), ", output, StringComparison.Ordinal);
-        Assert.Contains(" because of a try block\n", output, StringComparison.Ordinal);
+        Assert.Contains(" because of a catch block with a condition\n", output, StringComparison.Ordinal);
         // What the compiler has written is nobody's work.
         Assert.DoesNotContain("Diesis.Samples.Point: get_Across", output, StringComparison.Ordinal);
 
@@ -548,9 +548,24 @@ public class CodeProofsTests
     // The helper has a model that is right for the call in the method, and not for every call.
     [InlineData("Claims.both_are_new", "Apart", ClaimStatus.Proved, "is proved")]
     [InlineData("Claims.helper_sets_both", "Apart", ClaimStatus.CodeChanged, "two references that may be to one place in Diesis.Samples.Helpers.SetBoth")]
+    [InlineData("Claims.helper_sets_both", "Helpers", ClaimStatus.CodeChanged, "For calls where that is not so there is Compiled.Diesis.Samples.Helpers.SetBoth.when, which asks for it in the statement.")]
+    [InlineData("Claims.helper_sets_each", "Helpers", ClaimStatus.Proved, "is proved")]
+    // What the properties of an interface give is right for steady ones only.
+    [InlineData("Claims.a_sale_has_a_limit_always", "Interfaces", ClaimStatus.CodeChanged, "properties of an interface that may not give the same each time in Diesis.Samples.Interfaces.Capped")]
+    [InlineData("Claims.a_sale_has_a_limit", "Interfaces", ClaimStatus.Proved, "is proved")]
+    // Texts, and one that differs in the last letter.
+    [InlineData("Claims.payments_add_in_any_order", "Payment", ClaimStatus.Proved, "is proved")]
+    [InlineData("Claims.in_dollars_has_that_currency", "Texts", ClaimStatus.Proved, "is proved")]
+    [InlineData("Claims.few_refuses_null", "Texts", ClaimStatus.Proved, "is proved")]
+    [InlineData("Claims.a_dollar_is_a_dollar", "Texts", ClaimStatus.CodeChanged, "`bool Diesis.Samples.Texts.IsDollar(string a)` is not the code that the proof is about.")]
     // A table in a static field is compared like the code.
     [InlineData("Claims.no_month_is_longer", "StaticFields", ClaimStatus.Proved, "is proved")]
     [InlineData("Claims.the_table_has_nine", "StaticFields", ClaimStatus.CodeChanged, "`static readonly int[] Diesis.Samples.StaticFields.Two` is not the code that the proof is about.\n  in the proof: (7#32 :: 9#32 :: ")]
+    // Proofs from a time when a model left null out.
+    [InlineData("Claims.needed_gives_the_length", "Errand", ClaimStatus.CodeChanged, "\n`values` may be null now: C# writes the parameter with a `?`, and the model takes `none` for null. "
+        + "What was proved is about calls without null, and is written `Compiled.Diesis.Samples.Errand.Needed (some values)` from now on.")]
+    [InlineData("Claims.address_has_a_stamp", "Address", ClaimStatus.CodeChanged, "\n`Stamp` may be null now: C# writes the field with a `?`, and the model has `none` for null. "
+        + "What was proved is about objects without null there, and is written with `Stamp := some x`, or with the assumption `s.Stamp = some x`, from now on.")]
     // The code calls the method for int, and the proof is about one that calls the method for uint.
     [InlineData("Claims.of_one_adds_two", "Overloads", ClaimStatus.CodeChanged, "`int Diesis.Samples.Overloads.OfOne(int x)` is not the code that the proof is about.")]
     [InlineData("Claims.sign_is_one_of_three", "Register", ClaimStatus.NotProved, "says nothing about Compiled.Diesis.Samples.Register")]
@@ -560,6 +575,22 @@ public class CodeProofsTests
         ClaimResult result = Proofs.Check(new CodeClaim { Theorem = theorem, States = states, Fingerprint = print, AboutTypes = [Sample(type)] });
         Assert.True(result.Message.Contains(message, StringComparison.Ordinal), result.Message);
         Assert.Equal(status, result.Status);
+    }
+
+    /// <summary>What must not be one place is a part of the statement, in the names of the code. A definition that asks for another condition is not that of the method.</summary>
+    [Fact]
+    public void A_statement_about_a_method_that_writes_to_one_of_two_places_says_that_they_are_two()
+    {
+        const string Theorem = "Claims.helper_sets_each";
+        Assert.StartsWith("∀ (a b : Array (BitVec 32)) (apart : Dotnet.DifferentPlaces \"a\" \"b\"), (Compiled.Diesis.Samples.Helpers.SetBoth.when a b", Agreed(Theorem, Sample("Helpers")).States, StringComparison.Ordinal);
+        WithChanged(static text => text.Replace("\"strVal\":\"b\"", "\"strVal\":\"a\"", StringComparison.Ordinal), static path =>
+        {
+            (string states, string print) = Asked(path, new CodeClaim { Theorem = Theorem, States = "", Fingerprint = "", AboutTypes = [Sample("Helpers")] });
+            Assert.Contains("Dotnet.DifferentPlaces \"a\" \"a\"", states, StringComparison.Ordinal);
+            ClaimResult result = CodeProofs.Open(path).Check(new CodeClaim { Theorem = Theorem, States = states, Fingerprint = print, AboutTypes = [Sample("Helpers")] });
+            Assert.Equal(ClaimStatus.CodeChanged, result.Status);
+            Assert.Contains("is not the code that the proof is about", result.Message, StringComparison.Ordinal);
+        });
     }
 
     /// <summary>A term can name a field by its place. So the same term says something else when two fields have changed places.</summary>
@@ -974,6 +1005,21 @@ public class CodeProofsTests
         foreach (LeanTerm word in LeanSyntax.Vocabulary()) words.Of(word);
         string[] named = [.. words.Constants.Order(StringComparer.Ordinal)];
         Assert.True(named.SequenceEqual(File.ReadAllLines(CompiledCodeSupport.Fixture("vocabulary.txt"))), "proving/fixtures/vocabulary.txt has to be:\n" + string.Join('\n', named));
+    }
+
+    [Fact]
+    public void A_text_in_a_statement_is_written_as_in_the_code()
+    {
+        Assert.Equal("∀ (p : Compiled.Diesis.Samples.Payment), (Compiled.Diesis.Samples.Texts.InDollars p).returns (fun (r : Compiled.Diesis.Samples.Payment) => r.Currency = \"USD\")",
+            string.Join(' ', Agreed("Claims.in_dollars_has_that_currency", Sample("Texts")).States.Split([' ', '\n'], StringSplitOptions.RemoveEmptyEntries)));
+        Assert.Equal("Compiled.Diesis.Samples.Texts.Few null = Dotnet.Outcome.throws Dotnet.Exn.argument", Agreed("Claims.few_refuses_null", Sample("Texts")).States);
+
+        var arena = new ExprArena(new LevelArena());
+        var table = new NameTable();
+        var terms = new KernelTerms(arena, table);
+        var values = new ModelValues();
+        foreach (string text in new[] { "", "eur", "a \"quoted\" \\ one", "\ud83d", "of more than thirty-two characters, and so in pieces" })
+            Assert.Equal(CodeText.Of(text), new StatementText(arena, table, static _ => null).Of(terms.Of(LeanSyntax.OfKnown(values.Characters(text)))));
     }
 
     private static void WithChanged(Func<string, string> change, Action<string> then)

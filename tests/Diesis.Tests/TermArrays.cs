@@ -96,12 +96,13 @@ internal static class TermArrays
 
     internal static ShapeNumbers.WideNames PlacedWideShapes(this ExprArena arena) => PlacedNames(arena.LoadedWideShapes);
 
-    internal static uint[] PlacedNames(uint[] numbers)
+    internal static uint[] PlacedNames(ushort[] numbers)
     {
         var placed = new uint[numbers.Length / TermNodes.Step];
         for (int i = 0; i < placed.Length; i++)
         {
-            uint number = numbers[i * TermNodes.Step], name = number & ShapeNumbers.Name;
+            uint number = MemoryMarshal.Read<uint>(MemoryMarshal.AsBytes(numbers.AsSpan(i * TermNodes.Step, 2)));
+            uint name = number & ShapeNumbers.Name;
             placed[i] = (number & ShapeNumbers.Named) != 0 || name == ShapeNumbers.BareVar ? number : (number & ShapeNumbers.Repeated) | Place(name);
         }
         return placed;

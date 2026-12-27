@@ -326,7 +326,7 @@ public sealed class Round39Slot315Tests
         for (int i = 0; i < 1 << 18; i++) text.Append("{\"bvar\":0,\"ie\":").Append(next++).Append("}\n");
         ExportFile file = new ExportReader(new ExportReaderOptions { InternLoadedNodes = false, DecodeAhead = false })
             .Read(new MemoryStream(Encoding.UTF8.GetBytes(text.ToString())));
-        uint[] numbers = ShapeNumbers.Number(file.Exprs.LoadedNodes, ShapeNumbers.SlotsFor(file.Exprs.LoadedCount), out _);
+        ushort[] numbers = ShapeNumbers.Number(file.Exprs.LoadedNodes, ShapeNumbers.SlotsFor(file.Exprs.LoadedCount), out _);
         typeof(ExprArena).GetField("_shapeNumbers", Hidden)!.SetValue(file.Exprs, numbers);
         var store = new ValueStore();
         var checker = new ValueChecker(new TypeChecker(new Env(), file.Exprs), new Env(), file.Exprs, file.Levels, store);

@@ -1396,10 +1396,10 @@ internal sealed partial class ValueChecker
     private bool TryReduceCases(uint val, out uint result, byte deltaMode = 0)
     {
         result = 0;
-        ref readonly ValNode n = ref base.Nodes[val];
+        ref readonly ValNode n = ref base.ValueAt(val);
         if (n.Kind != ValKind.NeuApp) return false;
         uint headVal = n.A;
-        ref readonly ValNode hn = ref base.Nodes[headVal];
+        ref readonly ValNode hn = ref base.ValueAt(headVal);
         if (hn.Kind != ValKind.NeuConst) return false;
         ConstantInfo? info = FindConstant(new NameId((int)hn.A));
         if (info is null) return false;
@@ -1678,7 +1678,7 @@ internal sealed partial class ValueChecker
                         if (node.ConstMinorSlot >= 0)
                         {
                             uint minorVal = ReadCaseSlot(node.ConstMinorSlot, minArity, isRec, ref args, workArgs, fieldSlots);
-                            ref readonly ValNode mv = ref base.Nodes[minorVal];
+                            ref readonly ValNode mv = ref base.ValueAt(minorVal);
                             if (mv.Kind == ValKind.Lam && node.Meta!.TryConstantMinor(_a, new ExprId(mv.A), out _))
                             {
                                 stuck = true;
@@ -1712,7 +1712,7 @@ internal sealed partial class ValueChecker
                     // Fast NatLit dispatch for Nat.rec without allocating Nat.succ/Nat.zero.
                     if (node.OnNat)
                     {
-                        ref readonly ValNode natNode = ref base.Nodes[major];
+                        ref readonly ValNode natNode = ref base.ValueAt(major);
                         if (natNode.Kind == ValKind.LitNatSmall)
                         {
                             ulong small = ((ulong)natNode.B << 32) | natNode.A;
@@ -1745,7 +1745,7 @@ internal sealed partial class ValueChecker
                         && TryEtaExpandStructure(rec, major, out uint reassembled))
                         major = reassembled;
 
-                    ref readonly ValNode mn = ref base.Nodes[major];
+                    ref readonly ValNode mn = ref base.ValueAt(major);
                     uint ctorHead;
                     int ctorStart = 0;
                     int ctorLen = 0;
@@ -1755,11 +1755,11 @@ internal sealed partial class ValueChecker
                         ctorHead = mn.A;
                         ctorStart = (int)mn.B;
                         ctorLen = (int)mn.C;
-                        if (base.Nodes[ctorHead].Kind != ValKind.NeuConst) { stuck = true; break; }
+                        if (base.ValueAt(ctorHead).Kind != ValKind.NeuConst) { stuck = true; break; }
                     }
                     else { stuck = true; break; }
 
-                    ConstructorMeta? ctor = seen ?? FindVisibleConstructor(new NameId((int)base.Nodes[ctorHead].A));
+                    ConstructorMeta? ctor = seen ?? FindVisibleConstructor(new NameId((int)base.ValueAt(ctorHead).A));
                     if (ctor is null || ctor.InductiveName != rec.InductiveName
                         || (uint)ctorLen != ctor.NumParams + ctor.NumFields)
                     {
@@ -1947,7 +1947,7 @@ internal sealed partial class ValueChecker
     private CasesBranch? KnownBranch(CasesNode node, uint major, out int fieldsAt)
     {
         fieldsAt = 0;
-        ref readonly ValNode n = ref base.Nodes[major];
+        ref readonly ValNode n = ref base.ValueAt(major);
         uint head = major;
         int length = 0, start = 0;
         if (n.Kind == ValKind.NeuApp)
@@ -1956,7 +1956,7 @@ internal sealed partial class ValueChecker
             start = (int)n.B;
             length = (int)n.C;
         }
-        ref readonly ValNode hn = ref base.Nodes[head];
+        ref readonly ValNode hn = ref base.ValueAt(head);
         if (hn.Kind != ValKind.NeuConst) return null;
         CasesBranch[] branches = node.Branches;
         if (branches.Length > MostKnownBranches) return null;
@@ -2564,7 +2564,7 @@ internal sealed partial class ValueChecker
             && TryEtaExpandStructure(rec, major, out uint reassembled))
             major = reassembled;
 
-        ref readonly ValNode mn = ref base.Nodes[major];
+        ref readonly ValNode mn = ref base.ValueAt(major);
         uint ctorHead;
         int ctorStart = 0;
         int ctorLen = 0;
@@ -2574,11 +2574,11 @@ internal sealed partial class ValueChecker
             ctorHead = mn.A;
             ctorStart = (int)mn.B;
             ctorLen = (int)mn.C;
-            if (base.Nodes[ctorHead].Kind != ValKind.NeuConst) return false;
+            if (base.ValueAt(ctorHead).Kind != ValKind.NeuConst) return false;
         }
         else return false;
 
-        ConstructorMeta? ctor = seen ?? FindVisibleConstructor(new NameId((int)base.Nodes[ctorHead].A));
+        ConstructorMeta? ctor = seen ?? FindVisibleConstructor(new NameId((int)base.ValueAt(ctorHead).A));
         if (ctor is null || ctor.InductiveName != rec.InductiveName
             || (uint)ctorLen != ctor.NumParams + ctor.NumFields)
             return false;
@@ -2707,7 +2707,7 @@ internal sealed partial class ValueChecker
             && TryEtaExpandStructure(rec, major, out uint reassembled))
             major = reassembled;
 
-        ref readonly ValNode mn = ref base.Nodes[major];
+        ref readonly ValNode mn = ref base.ValueAt(major);
         uint ctorHead;
         int ctorStart = 0;
         int ctorLen = 0;
@@ -2717,11 +2717,11 @@ internal sealed partial class ValueChecker
             ctorHead = mn.A;
             ctorStart = (int)mn.B;
             ctorLen = (int)mn.C;
-            if (base.Nodes[ctorHead].Kind != ValKind.NeuConst) return RecProjResult.StuckMajor;
+            if (base.ValueAt(ctorHead).Kind != ValKind.NeuConst) return RecProjResult.StuckMajor;
         }
         else return RecProjResult.StuckMajor;
 
-        ConstructorMeta? ctor = seen ?? FindVisibleConstructor(new NameId((int)base.Nodes[ctorHead].A));
+        ConstructorMeta? ctor = seen ?? FindVisibleConstructor(new NameId((int)base.ValueAt(ctorHead).A));
         if (ctor is null || ctor.InductiveName != rec.InductiveName
             || (uint)ctorLen != ctor.NumParams + ctor.NumFields)
             return RecProjResult.StuckMajor;
@@ -2769,7 +2769,7 @@ internal sealed partial class ValueChecker
             }
 
             uint sub = branch.FieldHasLevelParam[field]
-                ? base.InternSubForConst(info.Name, info.LevelParams, base.Nodes[headVal].B)
+                ? base.InternSubForConst(info.Name, info.LevelParams, base.ValueAt(headVal).B)
                 : ValueStore.EmptySub;
             result = EvalRev(branch.FieldExprs[field], revEnv, sub, NextRevEpoch());
             return RecProjResult.Reduced;

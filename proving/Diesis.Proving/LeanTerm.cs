@@ -293,6 +293,9 @@ internal sealed class LeanNotation(LeanTerm term, string format, LeanTightness t
     /// <summary>What the text stands for.</summary>
     public LeanTerm Term { get; } = term;
 
+    /// <summary>The text, with <c>{0}</c> and so on for the parts.</summary>
+    public string Format => format;
+
     internal override LeanTightness Tightness => tightness;
 
     internal override void WriteBare(StringBuilder text, int indent)

@@ -14,6 +14,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Diesis.Cli;
 using Diesis.Kernel;
+using KernelStart = Diesis.Load.KernelStart;
 using Xunit;
 
 namespace Diesis.Tests;
@@ -39,6 +40,52 @@ public sealed class LibraryTests : IDisposable
         string path = Path.Combine(_dir, name);
         File.WriteAllText(path, string.Join('\n', lines) + "\n");
         return path;
+    }
+
+    // ---- before the first check ----------------------------------------------------------------
+
+    private const string Unfit = "this runtime is not the one the program was made for";
+
+    // What the program assumes about the runtime is compared before anything is read. The library has no program
+    // of its own to ask, so its driver asks.
+    [Fact]
+    public void The_library_checks_nothing_on_a_runtime_that_does_not_fit()
+    {
+        KernelStart.Pretended.Value = Unfit;
+        try
+        {
+            string missing = Path.Combine(_dir, "missing.ndjson");
+            Assert.Equal(Unfit, Assert.Throws<CheckerFaultException>(() => ProofChecker.Check(Fixture)).InnerException!.Message);
+            Assert.Equal(Unfit, Assert.Throws<CheckerFaultException>(() => ProofChecker.Check(missing)).InnerException!.Message);
+            Assert.Equal(Unfit, Assert.Throws<CheckerFaultException>(() => ProofSession.Open(Fixture)).InnerException!.Message);
+        }
+        finally { KernelStart.Pretended.Value = null; }
+        Assert.Equal(CheckVerdict.Accepted, ProofChecker.Check(Fixture).Verdict);
+    }
+
+    // The tool for all versions of Lean loads the program of one kernel and calls its entry point, so this holds for it too.
+    [Theory]
+    [InlineData()]
+    [InlineData("--version")]
+    [InlineData("--check-export", "x")]
+    [InlineData("--arena-export", "x")]
+    [InlineData("--compare", "x", "y")]
+    [InlineData("--why", "x")]
+    [InlineData("--seal", "x")]
+    [InlineData("--changed", "x")]
+    [InlineData("--serve")]
+    public void The_program_that_the_tool_starts_asks_first_whatever_it_is_told_to_do(params string[] args)
+    {
+        Assert.Equal(typeof(Program).GetMethod(nameof(Program.Main)), typeof(Program).Assembly.EntryPoint);
+        KernelStart.Pretended.Value = Unfit;
+        try
+        {
+            (int exit, string output, string error) = Cli.Run(args);
+            Assert.Equal(CheckExport.ExitInternalError, exit);
+            Assert.Empty(output);
+            Assert.Equal($"diesis: internal error: {Unfit}", error.TrimEnd());
+        }
+        finally { KernelStart.Pretended.Value = null; }
     }
 
     // ---- the answer, against the command line's ------------------------------------------------

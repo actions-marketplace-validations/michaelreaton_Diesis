@@ -170,7 +170,7 @@ internal sealed class ProvedCommand(TextWriter output, TextWriter error)
     {
         try
         {
-            new CodeModels().Add(method);
+            new CodeModels().AddWithCondition(method);
             return null;
         }
         catch (NotModeledException problem)

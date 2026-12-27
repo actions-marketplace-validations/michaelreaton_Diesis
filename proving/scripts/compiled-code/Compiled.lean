@@ -361,6 +361,10 @@ def Compiled.Diesis.Samples.Helpers.SetBoth (a b : Array (BitVec 32)) : Dotnet.O
     else .throws .indexOutOfRange
   else .throws .indexOutOfRange
 
+/-- `void Diesis.Samples.Helpers.SetBoth(int[] a, int[] b)` for calls in which `a` and `b` are different places -/
+def Compiled.Diesis.Samples.Helpers.SetBoth.when (a b : Array (BitVec 32)) (_apart : Dotnet.DifferentPlaces "a" "b") : Dotnet.Outcome (Array (BitVec 32) × Array (BitVec 32)) :=
+  Compiled.Diesis.Samples.Helpers.SetBoth a b
+
 /-- `int Diesis.Samples.Apart.BothAreNew()` -/
 def Compiled.Diesis.Samples.Apart.BothAreNew : Dotnet.Outcome (BitVec 32) :=
   let v1 : Array (BitVec 32) := Array.replicate (1#32).toNat 0#32
@@ -405,3 +409,87 @@ def Compiled.Diesis.Samples.Overloads.Of_Diesis_Samples_Whole_Range (x : Compile
 /-- `int Diesis.Samples.Overloads.OfOne(int x)` -/
 def Compiled.Diesis.Samples.Overloads.OfOne (x : BitVec 32) : Dotnet.Outcome (BitVec 32) :=
   Compiled.Diesis.Samples.Overloads.Of_uint x
+
+/-- `class Diesis.Samples.Payment` -/
+structure Compiled.Diesis.Samples.Payment where
+  Cents : BitVec 64
+  Currency : Dotnet.Text
+
+/-- `new Diesis.Samples.Payment(Diesis.Samples.Payment original)` -/
+def Compiled.Diesis.Samples.Payment.new_Diesis_Samples_Payment (original : Compiled.Diesis.Samples.Payment) : Dotnet.Outcome Compiled.Diesis.Samples.Payment :=
+  .value original
+
+/-- `Diesis.Samples.Payment Diesis.Samples.Payment.<Clone>$()` -/
+def Compiled.Diesis.Samples.Payment.«<Clone>$» (self : Compiled.Diesis.Samples.Payment) : Dotnet.Outcome Compiled.Diesis.Samples.Payment :=
+  Compiled.Diesis.Samples.Payment.new_Diesis_Samples_Payment self
+
+/-- `Diesis.Samples.Payment Diesis.Samples.Payment.Plus(Diesis.Samples.Payment other)` -/
+def Compiled.Diesis.Samples.Payment.Plus (self other : Compiled.Diesis.Samples.Payment) : Dotnet.Outcome Compiled.Diesis.Samples.Payment :=
+  if self.Currency = other.Currency then
+    (Compiled.Diesis.Samples.Payment.«<Clone>$» self).bind fun (r1 : Compiled.Diesis.Samples.Payment) =>
+      .value { r1 with Cents := self.Cents + other.Cents }
+  else .throws .invalidOperation
+
+/-- `Diesis.Samples.Payment Diesis.Samples.Texts.InDollars(Diesis.Samples.Payment p)` -/
+def Compiled.Diesis.Samples.Texts.InDollars (p : Compiled.Diesis.Samples.Payment) : Dotnet.Outcome Compiled.Diesis.Samples.Payment :=
+  (Compiled.Diesis.Samples.Payment.«<Clone>$» p).bind fun (r1 : Compiled.Diesis.Samples.Payment) =>
+    .value { r1 with Currency := Dotnet.Text.of #[85#16, 83#16, 68#16] /- "USD" -/ }
+
+/-- `int Diesis.Samples.Texts.Few(string code)` -/
+def Compiled.Diesis.Samples.Texts.Few (code : Dotnet.Text) : Dotnet.Outcome (BitVec 32) :=
+  if code = Dotnet.Text.of #[111#16, 110#16, 101#16] /- "one" -/ then .value 1#32
+  else if code = Dotnet.Text.of #[116#16, 119#16, 111#16] /- "two" -/ then .value 2#32
+  else if code = Dotnet.Text.of #[116#16, 104#16, 114#16, 101#16, 101#16] /- "three" -/ then .value 3#32
+  else .throws .argument
+
+/-- `System.Numerics.BigInteger Diesis.Samples.BigIntegers.Share(System.Numerics.BigInteger amount, int percent)` -/
+def Compiled.Diesis.Samples.BigIntegers.Share (amount : Dotnet.BigInteger) (percent : BitVec 32) : Dotnet.Outcome Dotnet.BigInteger :=
+  (Dotnet.BigInteger.mul amount (Dotnet.BigInteger.ofInt64 (percent.signExtend 64))).bind fun (r1 : Dotnet.BigInteger) =>
+    Dotnet.BigInteger.div r1 (Dotnet.BigInteger.of 100)
+
+/-- `System.Numerics.BigInteger Diesis.Samples.BigIntegers.OfBytes(byte[] a)` -/
+def Compiled.Diesis.Samples.BigIntegers.OfBytes (a : Array (BitVec 8)) : Dotnet.Outcome Dotnet.BigInteger :=
+  Dotnet.BigInteger.ofBytes a false false
+
+/-- `System.Numerics.BigInteger Diesis.Samples.BigIntegers.OfBytes(byte[] a)` for calls in which every BigInteger made from bytes or by a shift has at most 2147483584 bits -/
+def Compiled.Diesis.Samples.BigIntegers.OfBytes.when (a : Array (BitVec 8)) (_fit : Dotnet.BigIntegersFit) : Dotnet.Outcome Dotnet.BigInteger :=
+  Compiled.Diesis.Samples.BigIntegers.OfBytes a
+
+/-- `byte[] Diesis.Samples.BigIntegers.ToBytes(System.Numerics.BigInteger a)` -/
+def Compiled.Diesis.Samples.BigIntegers.ToBytes (a : Dotnet.BigInteger) : Dotnet.Outcome (Array (BitVec 8)) :=
+  .value (Dotnet.BigInteger.toBytes a false)
+
+/-- `struct System.Nullable<int>` -/
+structure Compiled.System.Nullable_of_int where
+  hasValue : Bool
+  value : BitVec 32
+
+/-- What the properties of `interface Diesis.Samples.IRules` give. Nothing is said here about: Steps (an array or object that can change) -/
+structure Compiled.Diesis.Samples.IRules where
+  IsSale : Bool
+  Rate : Dotnet.Decimal
+  Closed : BitVec 32
+  Bonus : Compiled.System.Nullable_of_int
+  Name : Dotnet.Text
+  Largest : BitVec 32
+  Asked : BitVec 32
+  Limit : BitVec 64
+
+/-- `long System.Math.Min(long val1, long val2)` -/
+def Compiled.System.Math.Min_long_long (val1 val2 : BitVec 64) : Dotnet.Outcome (BitVec 64) :=
+  .value (if val2.slt val1 then val2
+          else val1)
+
+/-- `long Diesis.Samples.Interfaces.Capped(Diesis.Samples.IRules rules, long amount)` -/
+def Compiled.Diesis.Samples.Interfaces.Capped (rules : Compiled.Diesis.Samples.IRules) (amount : BitVec 64) : Dotnet.Outcome (BitVec 64) :=
+  if rules.IsSale then Compiled.System.Math.Min_long_long amount rules.Limit
+  else .value amount
+
+/-- `long Diesis.Samples.Interfaces.Capped(Diesis.Samples.IRules rules, long amount)` for calls in which the properties of every `Diesis.Samples.IRules` give the same each time, throw nothing and change nothing -/
+def Compiled.Diesis.Samples.Interfaces.Capped.when (rules : Compiled.Diesis.Samples.IRules) (amount : BitVec 64) (_steady : Dotnet.SteadyProperties "Diesis.Samples.IRules") : Dotnet.Outcome (BitVec 64) :=
+  Compiled.Diesis.Samples.Interfaces.Capped rules amount
+
+/-- `class Diesis.Samples.Stamp` -/
+structure Compiled.Diesis.Samples.Stamp where
+  Day : BitVec 32
+  Value : BitVec 32
