@@ -12,7 +12,27 @@ It works for calculating code: parsers, geometry, number formats, rules of a gam
 
 ## What it saves
 
-FIGURES
+We went through the last pushes of two public libraries whose tests calculate much. For each push all tests ran, and this command ran, in alternating order, on four processors of a busy machine. The builds are not in these times.
+
+| | Pushes | All tests | With this command | On the clock | Processor time |
+|---|---:|---:|---:|---:|---:|
+| [ChessLib](https://github.com/rudzen/ChessLib), rules of chess, 467 tests | 10 | 930 s | 462 s | 50 % less | 59 % less, in the nine where we could count it |
+| [FixedMathSharp](https://github.com/mrdav30/FixedMathSharp), geometry with whole numbers, 7,710 tests | 14 | 1,672 s | 1,379 s | 18 % less | 35 % less |
+
+In all 26 pairs of runs both ways said the same. One real push of ChessLib breaks 78 tests, and the command names the same 78.
+
+**It is all or little.** Where a push did not touch what the slow tests can reach, 82 s became 4 s. Where it did, everything slow ran, and the command costs some seconds of its own. In ChessLib five of ten pushes saved nearly everything, and in FixedMathSharp
+six of fourteen saved between 47 and 64 percent. A change to its type for numbers, or a new version of a package, runs every test, as it should.
+
+**Do not use it for a small suite.** A suite of a third library, which runs for less than half a minute, took *longer* with it.
+
+For ChessLib we had looked at seven names in the report and accepted them with `--also`, among them the clock and a package that makes objects. For FixedMathSharp there were three. Without the clock, nothing slow is left out in ChessLib.
+
+Measure it on your own project before you decide. This goes through its last ten pushes and writes a table. It builds and runs the code of the project:
+
+```sh
+bash proving/scripts/changed-tests-cost.sh https://github.com/you/shop tests/Shop.Tests/Shop.Tests.csproj 10 /tmp/shop-cost
+```
 
 ## What it looks at
 
