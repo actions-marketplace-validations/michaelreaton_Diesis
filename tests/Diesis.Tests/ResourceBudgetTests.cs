@@ -379,6 +379,7 @@ public sealed class ProcessMemoryGroup
 public sealed class ProcessMemorySamplerTests
 {
     private const int Bytes = 256 * 1024 * 1024;
+    private const int Rounds = 20;
 
     [Fact]
     public void Sampler_observes_memory_committed_after_its_first_sample()
@@ -389,16 +390,22 @@ public sealed class ProcessMemorySamplerTests
         Func<long> sampler = ResourceGuard.CreateProcessMemorySampler();
         long before = sampler();
 
+        // A system short of memory may take pages back between the writing and the reading: macOS
+        // compresses them, and they no longer count as resident. Writing brings them back, so a fresh
+        // sampler sees most of them in one of the rounds. A stale one reports no growth in any.
         byte[] allocation = new byte[Bytes];
-        for (int offset = 0; offset < allocation.Length; offset += 4096)
-            allocation[offset] = 1;
-
-        long after = sampler();
+        var readings = new List<long>();
+        do
+        {
+            for (int offset = 0; offset < allocation.Length; offset += 4096)
+                allocation[offset]++;
+            readings.Add(sampler());
+        }
+        while (readings[^1] - before < Bytes / 2 && readings.Count < Rounds);
         GC.KeepAlive(allocation);
 
-        // A stale sampler reports no growth at all; a fresh one sees most of the touched pages.
         Assert.True(
-            after - before >= Bytes / 2,
-            $"sampler did not observe the committed pages: before={before}, after={after}");
+            readings[^1] - before >= Bytes / 2,
+            $"sampler did not observe the committed pages: before={before}, after={string.Join(", ", readings)}");
     }
 }
