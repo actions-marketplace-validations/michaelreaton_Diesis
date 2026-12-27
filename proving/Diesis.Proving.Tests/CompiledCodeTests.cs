@@ -86,7 +86,7 @@ public class CompiledCodeTests
     private const string LongSwitch = "Diesis.Samples.LongSwitch";
 
     /// <summary>Types, methods and fields with names that the texts of the models use themselves.</summary>
-    private const string Words = "Diesis.Samples.Words.Array Diesis.Samples.Words.Nat";
+    private const string Words = "Diesis.Samples.Words.Array Diesis.Samples.Words.Nat Diesis.Samples.Words.Search";
 
     /// <summary>Structs and an object that say where their fields lie.</summary>
     private const string Placed = "Diesis.Samples.LongKey Diesis.Samples.KeyRange Diesis.Samples.PlacedCounter";

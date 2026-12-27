@@ -72,9 +72,50 @@ internal sealed class CodeModels
         foreach (ModelValue parameter in model.Parameters) Add(parameter.Type);
         Add(model.Result);
         foreach (ModelValue constant in ConstantsIn(model.Root)) Add(constant);
-        _definitions.AddRange(ModelWriter.Write(model));
+        IReadOnlyList<LeanDefinition> written = ModelWriter.Write(model);
+        AddOwnRecords(model.Root, written);
+        _definitions.AddRange(written);
         _methods.Add((model, name));
         return name;
+    }
+
+    /// <summary>Adds the structures that a method has only for itself, as in an array that it makes and does not give away.</summary>
+    private void AddOwnRecords(StepPlace root, IReadOnlyList<LeanDefinition> written)
+    {
+        ModelRecord[] own = [.. TypesIn(root).Where(r => !_structures.ContainsKey(r))];
+        if (own.Length == 0) return;
+        var named = new HashSet<string>();
+        foreach (LeanDefinition definition in written) definition.CollectNames(named);
+        // Of others, the text has only the parts.
+        foreach (ModelRecord record in own)
+            if (named.Contains(record.Name) || named.Contains(record.Name + ".mk") || record.Fields.Any(f => named.Contains($"{record.Name}.{f.Name}"))) Add(record);
+    }
+
+    /// <summary>The structures of all values in some steps, each once.</summary>
+    private static HashSet<ModelRecord> TypesIn(StepPlace root)
+    {
+        var found = new HashSet<ModelRecord>();
+        var seen = new HashSet<ModelValue>();
+        var places = new Stack<StepPlace>([root]);
+        while (places.TryPop(out StepPlace? place))
+        {
+            var open = new Stack<ModelValue>(place.Step.Values);
+            while (open.TryPop(out ModelValue? value))
+            {
+                if (!seen.Add(value)) continue;
+                Collect(value.Type);
+                foreach (ModelValue argument in value.Arguments) open.Push(argument);
+            }
+            if (place.Step is LoopStep loop) places.Push(loop.Round);
+            foreach (StepPlace next in place.Step.Places) places.Push(next);
+        }
+        return found;
+
+        void Collect(ModelType type)
+        {
+            if (type.Kind == ModelTypeKind.Record) found.Add(type.Record!);
+            if (type.Element is { } element) Collect(element);
+        }
     }
 
     /// <summary>Whether a method gives back a text that .NET makes for a message. In a caller such a text may become a part of an exception, but nothing can be said about it.</summary>

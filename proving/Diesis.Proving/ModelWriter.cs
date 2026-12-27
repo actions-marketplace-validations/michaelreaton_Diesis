@@ -23,6 +23,37 @@ internal sealed record LeanDefinition(string Name, string About, IReadOnlyList<L
 
     public LeanTerm Value => LeanTerm.Lambda(Parameters, Body);
 
+    /// <summary>Adds the names of all constants in the definition.</summary>
+    public void CollectNames(HashSet<string> names)
+    {
+        var seen = new HashSet<LeanTerm>(ReferenceEqualityComparer.Instance);
+        var open = new Stack<LeanTerm>([Type, Value]);
+        while (open.TryPop(out LeanTerm? term))
+        {
+            if (!seen.Add(term)) continue;
+            switch (term)
+            {
+                case LeanNotation written: open.Push(written.Term); break;
+                case LeanChoice choice: open.Push(choice.Term); break;
+                case LeanRecord record: open.Push(record.Term); break;
+                case LeanConst constant: names.Add(constant.Name); break;
+                case LeanApplication application:
+                    open.Push(application.Function);
+                    open.Push(application.Argument);
+                    break;
+                case LeanLambda lambda:
+                    open.Push(lambda.Binder.Type);
+                    open.Push(lambda.Body);
+                    break;
+                case LeanLet let:
+                    open.Push(let.Binder.Type);
+                    open.Push(let.Value);
+                    open.Push(let.Body);
+                    break;
+            }
+        }
+    }
+
     public string Write()
         => $"/-- {(Remark is null ? About : $"{About}. {Remark}").Replace("-/", "- /", StringComparison.Ordinal)} -/\ndef {Name}{WriteParameters()} : {Result.Write()} :=\n  {Body.Write(2)}\n";
 
