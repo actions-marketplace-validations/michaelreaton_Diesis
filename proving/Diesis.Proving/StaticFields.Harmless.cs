@@ -159,7 +159,11 @@ internal sealed partial class StaticFields
 
     private sealed record MethodOfDelegate(EntityHandle Token);
 
-    private static bool NeverFails(CodeAssembly home, CilMethod called, object?[] given)
+    /// <summary>Whether a method of .NET, or the constructor of a delegate, ends without an exception for what it is given, and changes nothing but what it makes.</summary>
+    /// <param name="home">The assembly with the call.</param>
+    /// <param name="called">The method.</param>
+    /// <param name="given">A number, a text, null, or anything else that is there.</param>
+    public static bool NeverFails(CodeAssembly home, CilMethod called, object?[] given)
     {
         // .NET refuses to make a delegate that would call a method of an object on null. A static method needs no object.
         if (CodeTypes.IsDelegate(called.Assembly, called.DeclaringType)) return called.IsConstructor && given is [var target, MethodOfDelegate method] && (target is not null || CilMethod.Resolve(home, method.Token, CilContext.None).IsStatic);

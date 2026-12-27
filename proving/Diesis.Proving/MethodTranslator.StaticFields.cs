@@ -85,7 +85,7 @@ internal sealed partial class MethodTranslator
             {
                 HashSet<ModelValue> objects = [];
                 ModelValue value = _values.Explained(() => Known(known), objects);
-                if (objects.Count > 0) NoteMadeAgain(value, objects, Reason.Always, initializer is not null && _models(initializer).ResultWhole is { IsAlways: true } ? Reason.Always : null);
+                if (objects.Count > 0) NoteMadeAgain(value, objects, Reason.Always, initializer?.Initializer is { IsWhole: true } || (initializer is not null && _models(initializer).ResultWhole is { IsAlways: true }) ? Reason.Always : null);
                 return value;
             }
         }

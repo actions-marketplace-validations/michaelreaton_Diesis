@@ -28,10 +28,23 @@ public class InitializerTests
         "DelegatesInMethods.OfWhatIsAskedFor", "DelegatesInMethods.OfAConstantText", "DelegatesInMethods.OfATextInALoop", "DelegatesInMethods.OfAnObject",
     ];
 
+    /// <summary>Of <c>WholeConstructors</c>, those with a model.</summary>
+    private static readonly string[] Whole =
+    [
+    ];
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public void Each_thing_that_a_static_constructor_does_is_as_in_NET(bool optimized)
+    public void Each_thing_that_a_static_constructor_does_is_as_in_NET(bool optimized) => Compare("Initializers", Modeled, 100, optimized);
+
+    /// <summary>A constructor with loops, objects and calls is followed as a whole. What it leaves behind has to be what .NET has, and whatever depends on more than its code has to be refused.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void What_a_whole_static_constructor_leaves_behind_is_as_in_NET(bool optimized) => Compare("WholeConstructors", Whole, 10, optimized);
+
+    private static void Compare(string within, string[] expected, int leastFailing, bool optimized)
     {
         string path = CompiledCodeSupport.Samples(optimized);
         var context = new System.Runtime.Loader.AssemblyLoadContext("initializers", isCollectible: true);
@@ -41,7 +54,7 @@ public class InitializerTests
         var random = new Random(5);
         List<string> wrong = [], modeled = [], failing = [];
         MetadataReader metadata = samples.Metadata;
-        TypeDefinitionHandle all = metadata.TypeDefinitions.Single(t => metadata.GetString(metadata.GetTypeDefinition(t).Name) == "Initializers");
+        TypeDefinitionHandle all = metadata.TypeDefinitions.Single(t => metadata.GetString(metadata.GetTypeDefinition(t).Name) == within);
         foreach (TypeDefinitionHandle type in metadata.GetTypeDefinition(all).GetNestedTypes().Where(t => IsAsked(metadata.GetTypeDefinition(t))))
             foreach (CilMethod method in CilMethod.OfType(samples, type).Where(static m => m.IsStatic && !m.IsConstructor && m.Name != ".cctor"))
             {
@@ -55,7 +68,7 @@ public class InitializerTests
                 catch (NotModeledException problem)
                 {
                     // One that is refused has to be asked, too, or this test would say nothing about what fails.
-                    if (method.Signature.ParameterTypes.Length == 0 && Fails(CompiledCodeSupport.Loaded(loaded, method))) failing.Add($"{name}: {problem.Construct}");
+                    if (method.Signature.ParameterTypes.Length == 0 && !method.Name.StartsWith("Never", StringComparison.Ordinal) && Fails(CompiledCodeSupport.Loaded(loaded, method))) failing.Add($"{name}: {problem.Construct}");
                     continue;
                 }
                 modeled.Add(name);
@@ -71,8 +84,8 @@ public class InitializerTests
             }
         context.Unload();
         Assert.True(wrong.Count == 0, $"{wrong.Count} wrong: {string.Join("\n", wrong)}");
-        Assert.Equal(Modeled.Order(StringComparer.Ordinal), modeled.Order(StringComparer.Ordinal));
-        Assert.True(failing.Count >= 100, $"only {failing.Count} fail in .NET: {string.Join("\n", failing)}");
+        Assert.Equal(expected.Order(StringComparer.Ordinal), modeled.Order(StringComparer.Ordinal));
+        Assert.True(failing.Count >= leastFailing, $"only {failing.Count} fail in .NET: {string.Join("\n", failing)}");
 
         // Those behind them are only used by the others.
         bool IsAsked(TypeDefinition type) => type.GetGenericParameters().Count == 0 && metadata.GetString(type.Name) is not ("DerivedOfFailing" or "IFine" or "IFailing" or "Boxes" or "Failing");

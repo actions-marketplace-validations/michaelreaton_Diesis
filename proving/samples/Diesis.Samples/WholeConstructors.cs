@@ -1,0 +1,139 @@
+// Copyright 2026 The Diesis contributors, https://github.com/michaelreaton/Diesis
+// SPDX-License-Identifier: Apache-2.0
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+
+namespace Diesis.Samples;
+
+/// <summary>
+/// Types with a static constructor that is more than a row of calculations: it has loops, fills tables, makes objects of the program and calls its own methods. Each has a number or table that a public
+/// method reads. For those that stand with <c>Refused</c>, the value depends on something that is not in the constructor, or could change after it.
+/// </summary>
+internal static class WholeConstructors
+{
+    // ---- tables that are filled ----
+    internal static class Checksums
+    {
+        private static readonly uint[] Table = new uint[256];
+        static Checksums() { for (uint i = 0; i < 256; i++) { uint x = i; for (int k = 0; k < 8; k++) x = (x & 1) != 0 ? 0xedb88320u ^ (x >> 1) : x >> 1; Table[i] = x; } }
+        public static uint At(byte i) => Table[i];
+        public static uint Next(uint before, byte one) => Table[(before ^ one) & 0xff] ^ (before >> 8);
+    }
+    internal static class FilledByAMethod { private static readonly int[] Squares = Fill(9); private static int[] Fill(int n) { var all = new int[n]; for (int i = 0; i < n; i++) all[i] = i * i; return all; } public static int At(int i) => Squares[i & 7]; }
+    internal static class FilledAfterwards { private static readonly int[] Table = new int[4]; private static readonly int First; static FilledAfterwards() { First = Table[1]; for (int i = 0; i < 4; i++) Table[i] = i + 5; Table[2] = -1; } public static int At(int i) => Table[i & 3] + First; }
+    internal static class SmallNumbers { private static readonly sbyte[] Signed = new sbyte[4]; private static readonly ushort[] Unsigned = new ushort[4]; static SmallNumbers() { int x = 200; for (int i = 0; i < 4; i++) { Signed[i] = (sbyte)(x + i * 30); Unsigned[i] = (ushort)(-x * i * 400); } } public static int At(int i) => Signed[i & 3] * 3 + Unsigned[i & 3]; }
+    internal static class LongNumbers { private static readonly ulong[] Powers = new ulong[70]; static LongNumbers() { ulong x = 1; for (int i = 0; i < 70; i++) { Powers[i] = x; x = unchecked(x * 10); } } public static ulong At(int i) => Powers[i & 63]; }
+    internal static class Doubles { private static readonly double[] Halves = new double[5]; private static readonly float s_single; private static readonly int Steps; static Doubles() { double x = 1; for (int i = 0; i < 5; i++) { Halves[i] = x; x /= 2; } double e = 1; while (1 + e / 2 > 1) { e /= 2; Steps++; } s_single = 0.1f + 0.2f; } public static double At(int i) => Halves[i & 3]; public static int Of() => Steps; public static bool Is() => s_single > 0; }
+
+    // ---- objects of the program ----
+    internal static class MakesObjects
+    {
+        private static readonly Node First = new(3, new Node(4, null)); private static readonly int Sum;
+        static MakesObjects() { Node? one = First; while (one is not null) { Sum += one.Number; one = one.Next; } }
+        public static int Of() => Sum;
+    }
+    internal static class CallsVirtually { private static readonly int X = Both(new Circle(3), new Square(5)); private static int Both(Shape a, Shape b) => a.Size() * 100 + b.Size(); public static int Of() => X; }
+    internal static class CallsThroughAnInterface { private static readonly int X; static CallsThroughAnInterface() { ISized[] all = [new Circle(3), new Square(5)]; foreach (ISized one in all) X = X * 100 + one.Size(); } public static int Of() => X; }
+    internal static class AsksForTypes { private static readonly int X; static AsksForTypes() { Shape[] all = [new Circle(3), new Square(5)]; foreach (Shape one in all) X = X * 10 + (one is Square ? 2 : one is Circle circle ? circle.Radius : 9); } public static int Of() => X; }
+    internal static class OfAStruct { private static readonly Tally One; private static readonly int Before; static OfAStruct() { Tally some = default; some.Number = 5; Tally copy = some; some.Next(); Before = copy.Number; One = some; some.Next(); } public static int Of() => One.Number * 10 + Before; }
+    internal static class StructsInAnArray { private static readonly Tally[] All = new Tally[3]; static StructsInAnArray() { for (int i = 0; i < 3; i++) { ref Tally one = ref All[i]; one.Number = i * 7; one.Next(); } } public static int At(int i) => All[i & 1].Number; }
+    internal static class AnObjectThatStays { private static readonly Pair Both; static AnObjectThatStays() { int n = 0; for (int i = 0; i < 4; i++) n += i; Both = new Pair(n, n + 1); } public static int Of() => Both.First * 10 + Both.Second; }
+
+    // ---- what stands beside the number ----
+    internal static class LeavesATry { private static readonly int X; static LeavesATry() { try { X = 1; try { X += 2; } finally { X *= 10; } } finally { X += 5; } } public static int Of() => X; }
+    internal static class LeavesATryInALoop { private static readonly int X; static LeavesATryInALoop() { for (int i = 0; i < 5; i++) { try { if (i == 1) continue; if (i == 3) break; X += 100; } finally { X += i; } } } public static int Of() => X; }
+    internal static class KeysOfADictionary { private static readonly Dictionary<string, int> Names = new() { { "a", 1 }, { "b", 2 } }; private static readonly Dictionary<int, string> Numbers = new() { [1] = "a", [1] = "b" }; private static readonly int X = 42; public static int Of() => X; public static int Others() => Names.Count + Numbers.Count; }
+    internal static class KeysInTwoCases { private static readonly Dictionary<string, int> Names = new(StringComparer.Ordinal) { { "a", 1 }, { "A", 2 } }; private static readonly int X = 42; public static int Of() => X; public static int Others() => Names.Count; }
+    internal static class ListOfObjects { private static readonly List<Node> Nodes = [new Node(1, null), new Node(2, null)]; private static readonly int X = 42; public static int Of() => X; public static int Others() => Nodes.Count; }
+    internal static class LambdaWithAVariable { private static readonly Func<int> Next; private static readonly int X; static LambdaWithAVariable() { int n = Math.Min(3, 4); Next = () => n; X = 42; } public static int Of() => X; public static int Others() => Next(); }
+    internal static class WithARoot { private static readonly double Root = Math.Sqrt(2); private static readonly int Digits = (int)Math.Floor(Math.Log10(12345)); private static readonly Node Other = new(Digits, null); public static double Of(double x) => x * Root; public static int Others() => Other.Number + Digits; }
+
+    // ---- other types ----
+    internal static class ReadsAnother { private static readonly int X; static ReadsAnother() { for (int i = 0; i < 3; i++) X += ATable.Of(i) + ATable.Numbers[i]; } public static int Of() => X; }
+    internal static class OfTwoTypeArguments { private static readonly int X = SizeOf<int>.Number * 100 + SizeOf<string>.Number * 10 + SizeOf<Tally>.Number; public static int Of() => X; }
+    internal static class OfThoseOfTheRuntime { private static readonly TimeSpan Pause; static OfThoseOfTheRuntime() { TimeSpan all = TimeSpan.Zero; for (int i = 0; i < 3; i++) all += TimeSpan.FromTicks(i * 1000L); Pause = all; } public static long Of() => Pause.Ticks; }
+
+    // ---- read before it is written, written twice, written by place ----
+    internal static class ReadTooEarly { private static readonly int First = Second + 1; private static readonly int Second = Math.Min(4, 5); private static readonly double Root = Math.Sqrt(Third); private static readonly int Third = First + 8; public static int Of() => First * 100 + Second * 10 + Third; public static double OfRoot() => Root; }
+    internal static class WrittenTwice { private static readonly int X; private static readonly double Y; static WrittenTwice() { Y = Math.Sqrt(2); X = 3; X = X * 5; Y = Math.Sqrt(3); } public static int Of() => X; public static double Other() => Y; }
+    internal static class WrittenByPlace { private static readonly int X = 1; private static readonly double Y = Math.Sqrt(2); private static readonly int Z; static WrittenByPlace() { Raise(ref X); Clear(out Y); Z = X * 2; } private static void Raise(ref int a) => a += 6; private static void Clear(out double a) => a = 0.5; public static int Of() => X * 100 + Z; public static double Other() => Y; }
+    internal static class WrittenInALoop { private static readonly double Y; private static readonly int X; static WrittenInALoop() { int i = 0; do { Y = Math.Sqrt(i); i++; X = i; } while (i < 5); } public static int Of() => X; public static double Other() => Y; }
+
+    // ---- arrays that something else can change ----
+    internal static class RefusedArrayOfAnother { private static readonly int[] Table = new int[4]; static RefusedArrayOfAnother() { for (int i = 0; i < 4; i++) Table[i] = i; } public static void Change(int i) => Table[i & 3]++; public static int At(int i) => Table[i & 3]; }
+    internal static class RefusedArrayTwice { private static readonly int[] One; private static readonly int[] Same; static RefusedArrayTwice() { var all = new int[4]; for (int i = 0; i < 4; i++) all[i] = i; One = all; Same = all; } public static void Change(int i) => Same[i & 3]++; public static int At(int i) => One[i & 3]; }
+    internal static class RefusedArrayInAnObject { private static readonly int[] One; private static readonly Holder Other; static RefusedArrayInAnObject() { var all = new int[4]; for (int i = 0; i < 4; i++) all[i] = i; One = all; Other = new Holder(all); } public static void Change(int i) => Other.All[i & 3]++; public static int At(int i) => One[i & 3]; }
+    internal static class RefusedArrayInAStruct { private static readonly int[] One; private static readonly Wrapped Other; static RefusedArrayInAStruct() { var all = new int[4]; for (int i = 0; i < 4; i++) all[i] = i; One = all; Other.All = all; } public static void Change(int i) => Other.All[i & 3]++; public static int At(int i) => One[i & 3]; }
+    internal static class RefusedArrayInAList { private static readonly int[] One; private static readonly List<int[]> Other = []; static RefusedArrayInAList() { var all = new int[4]; for (int i = 0; i < 4; i++) all[i] = i; One = all; Other.Add(all); } public static void Change(int i) => Other[0][i & 3]++; public static int At(int i) => One[i & 3]; }
+    internal static class RefusedArrayInALambda { private static readonly int[] One; private static readonly Action<int> Other; static RefusedArrayInALambda() { var all = new int[4]; for (int i = 0; i < 4; i++) all[i] = i; One = all; Other = i => all[i & 3]++; } public static void Change(int i) => Other(i); public static int At(int i) => One[i & 3]; }
+    internal static class RefusedArrayInARow { private static readonly int[] One; private static readonly int[][] Other; static RefusedArrayInARow() { var all = new int[4]; for (int i = 0; i < 4; i++) all[i] = i; One = all; Other = [all]; } public static void Change(int i) => Other[0][i & 3]++; public static int At(int i) => One[i & 3]; }
+    internal static class RefusedArrayOfADelegate { private static readonly int[] One; private static readonly Func<int> Other; static RefusedArrayOfADelegate() { var all = new int[4]; for (int i = 0; i < 4; i++) all[i] = i; One = all; Other = all.Raise; } public static int Change() => Other(); public static int At(int i) => One[i & 3]; }
+
+    // ---- what another type may have changed since then ----
+    internal static class RefusedReadsWhatChanges { private static readonly int X; static RefusedReadsWhatChanges() { for (int i = 0; i < 3; i++) X += Changing.Number; } public static int Of() => X; }
+    internal static class RefusedReadsAnArrayThatChanges { private static readonly int X; static RefusedReadsAnArrayThatChanges() { for (int i = 0; i < 3; i++) X += Changing.Table[i]; } public static int Of() => X; }
+    internal static class RefusedReadsARowThatChanges { private static readonly int X; static RefusedReadsARowThatChanges() { for (int i = 0; i < 3; i++) X += Changing.One(i); } public static int Of() => X; }
+    internal static class RefusedReadsAnObjectThatChanges { private static readonly int X; static RefusedReadsAnObjectThatChanges() { for (int i = 0; i < 3; i++) X += Changing.Counted.Number; } public static int Of() => X; }
+    internal static class RefusedWritesToAnObject { private static readonly int X = Changing.Counted.Next(); private static readonly int Y = 5; public static int Of() => X; public static int Other() => Y; }
+    internal static class RefusedWritesToAnArray { private static readonly int X; static RefusedWritesToAnArray() { ATable.All[1] = 77; X = 5; } public static int Of() => X; }
+    internal static class RefusedWritesToAList { private static readonly int X; static RefusedWritesToAList() { Changing.List.Add(1); X = 5; } public static int Of() => X; }
+    internal static class RefusedWritesToADictionary { private static readonly int X; static RefusedWritesToADictionary() { Changing.Names["b"] = 1; X = 5; } public static int Of() => X; }
+    internal static class RefusedTellsAnother { private static readonly int X = 5; static RefusedTellsAnother() { Changing.Number++; } public static int Of() => X; }
+
+    // ---- rings, in which it matters who is asked first ----
+    internal static class RefusedRing { public static readonly int X; static RefusedRing() { for (int i = 0; i < 3; i++) X += RefusedRingToo.Y + 1; } public static int Of() => X; }
+    internal static class RefusedRingToo { public static readonly int Y; static RefusedRingToo() { for (int i = 0; i < 2; i++) Y += RefusedRing.X + 10; } public static int Of() => Y; }
+    internal static class RefusedAsksARing { private static readonly int X; static RefusedAsksARing() { for (int i = 0; i < 2; i++) X += RefusedRingToo.Y; } public static int Of() => X; }
+
+    // ---- what is not in the constructor ----
+    internal static class RefusedTime { private static readonly long X; static RefusedTime() { for (int i = 0; i < 2; i++) X += Environment.TickCount64; } public static long Of() => X; }
+    internal static class RefusedThread { [ThreadStatic] private static int s_own; private static readonly int X; static RefusedThread() { for (int i = 0; i < 2; i++) s_own += 3; X = s_own; } public static int Of() => X; public static int Own() => s_own; }
+    internal static class RefusedStartsAThread { private static readonly int X; static RefusedStartsAThread() { var one = new Thread(static () => { }); one.Start(); X = 5; } public static int Of() => X; }
+    internal static class RefusedFinalizer { private static readonly int X; static RefusedFinalizer() { for (int i = 0; i < 2; i++) _ = new Ending(); X = 5; } public static int Of() => X; }
+    internal static class RefusedHash { private static readonly int X = new object().GetHashCode() | 1; public static int Of() => X; }
+
+    // ---- constructors that fail ----
+    internal static class RefusedKeyTwice { private static readonly Dictionary<string, int> Names; private static readonly int X = 5; static RefusedKeyTwice() { Names = []; for (int i = 0; i < 2; i++) Names.Add("a", i); } public static int Of() => X; public static int Others() => Names.Count; }
+    internal static class RefusedKeyInTwoCases { private static readonly Dictionary<string, int> Names = new(StringComparer.OrdinalIgnoreCase) { { "a", 1 }, { "A", 2 } }; private static readonly int X = 5; public static int Of() => X; public static int Others() => Names.Count; }
+    internal static class RefusedKeyInTwoNumbers { private static readonly Dictionary<byte, int> Names; private static readonly int X = 5; static RefusedKeyInTwoNumbers() { Names = []; for (int i = 0; i < 2; i++) Names.Add((byte)(i * 256), i); } public static int Of() => X; public static int Others() => Names.Count; }
+    internal static class RefusedComparesItself { private static readonly HashSet<Awkward> All = [new Awkward()]; private static readonly int X = 5; public static int Of() => X; public static int Others() => All.Count; }
+    internal static class RefusedBehindTheEnd { private static readonly int[] Table = new int[4]; static RefusedBehindTheEnd() { for (int i = 0; i <= 4; i++) Table[i] = i; } public static int At(int i) => Table[i & 3]; }
+    internal static class RefusedWrongElement { private static readonly int X; static RefusedWrongElement() { Shape[] all = new Circle[2]; for (int i = 0; i < 2; i++) all[i] = new Square(i); X = 5; } public static int Of() => X; }
+    internal static class RefusedWrongCast { private static readonly int X; static RefusedWrongCast() { Shape[] all = [new Circle(3), new Square(5)]; foreach (Shape one in all) X += ((Circle)one).Radius; } public static int Of() => X; }
+    internal static class RefusedNoObject { private static readonly int X; static RefusedNoObject() { Node? one = new Node(1, null); for (int i = 0; i < 2; i++) { X += one!.Number; one = one.Next; } } public static int Of() => X; }
+    internal static class RefusedOverflow { private static readonly int X; static RefusedOverflow() { int x = 1; for (int i = 0; i < 32; i++) x = checked(x * 2); X = x; } public static int Of() => X; }
+    internal static class RefusedDivision { private static readonly int X; static RefusedDivision() { for (int i = 3; i >= 0; i--) X += 12 / i; } public static int Of() => X; }
+    internal static class RefusedNoEnd { private static readonly int X; static RefusedNoEnd() { while (X >= 0) X = (X + 1) & 7; } public static int Never() => X; }
+    internal static class RefusedDeep { private static readonly int X = Deep(1_000_000); private static int Deep(int n) => n == 0 ? 0 : Deep(n - 1) + 1; public static int Never() => X; }
+
+    // ---- those that are used ----
+    internal static class ATable { public static readonly int[] All = new int[4]; internal static readonly Numbered Numbers = new(); static ATable() { for (int i = 0; i < 4; i++) All[i] = i * 3; } public static int Of(int i) => i * 11; }
+    internal sealed class Numbered { private readonly int _step = 4; public int this[int i] => i * _step; }
+    internal static class SizeOf<T> { public static readonly int Number; static SizeOf() { Number = typeof(T) == typeof(int) ? 4 : typeof(T).IsValueType ? 1 : 8; } }
+    internal static class Changing
+    {
+        public static int Number = 5;
+        internal static readonly int[] Table = [1, 2, 3];
+        private static readonly int[][] Rows = [[1, 2, 3], [4, 5, 6]];
+        public static readonly Counter Counted = new();
+        public static readonly List<int> List = [];
+        public static readonly Dictionary<string, int> Names = [];
+        public static int One(int i) => Rows[1][i];
+        public static void Change() { Number++; Table[0]++; int[] row = Rows[1]; row[0]++; Counted.Next(); }
+    }
+    internal sealed class Counter { public int Number = 3; public int Next() => ++Number; }
+    internal sealed class Node(int number, Node? next) { public int Number { get; } = number; public Node? Next { get; } = next; }
+    internal sealed class Pair(int first, int second) { public readonly int First = first; public readonly int Second = second; }
+    internal sealed class Holder(int[] all) { public readonly int[] All = all; }
+    internal struct Wrapped { public int[] All; }
+    internal interface ISized { int Size(); }
+    internal abstract class Shape : ISized { public abstract int Size(); }
+    internal sealed class Circle(int radius) : Shape { public int Radius => radius; public override int Size() => 3 * radius * radius; }
+    internal sealed class Square(int side) : Shape { public override int Size() => side * side; }
+    internal sealed class Ending { ~Ending() => Changing.Number++; }
+    internal sealed class Awkward { public override int GetHashCode() => throw new InvalidOperationException(); public override bool Equals(object? obj) => Enumerable.Empty<int>().First() == 0; }
+    internal static int Raise(this int[] all) => ++all[0];
+}

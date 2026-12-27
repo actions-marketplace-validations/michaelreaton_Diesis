@@ -37,7 +37,8 @@ internal sealed partial class CilMethod
     /// <param name="from">The assembly with the call.</param>
     /// <param name="token">What the call names.</param>
     /// <param name="context">What stands for the type parameters of the method that calls.</param>
-    public static CilMethod ResolveIn(CilType type, CodeAssembly from, EntityHandle token, CilContext context)
+    /// <param name="isExactly">Whether the object is known to be of this class and of none below it.</param>
+    public static CilMethod ResolveIn(CilType type, CodeAssembly from, EntityHandle token, CilContext context, bool isExactly = false)
     {
         if (token.Kind is not (HandleKind.MemberReference or HandleKind.MethodDefinition)) throw new NotModeledException("a call through an interface");
         CilMethod wanted = Resolve(from, token, context);
@@ -48,7 +49,7 @@ internal sealed partial class CilMethod
         if (CodeTypes.IsInterface(assembly, definition)) throw new NotModeledException("a call through an interface");
         bool isStruct = CodeTypes.IsStruct(assembly, definition);
         // An object of a class derived from this one may fill the place in its own way.
-        if (!wanted.IsStatic && !isStruct && (assembly.Metadata.GetTypeDefinition(definition).Attributes & TypeAttributes.Sealed) == 0) throw doubt;
+        if (!wanted.IsStatic && !isStruct && !isExactly && (assembly.Metadata.GetTypeDefinition(definition).Attributes & TypeAttributes.Sealed) == 0) throw doubt;
         List<Level> levels = LevelsOf(new Level(assembly, definition, new CilContext(type.Arguments, [])));
         // What a struct has from its base class runs on a copy of it in an object.
         if (isStruct) levels.RemoveRange(1, levels.Count - 1);
