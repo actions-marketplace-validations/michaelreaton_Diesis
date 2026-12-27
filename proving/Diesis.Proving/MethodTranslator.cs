@@ -447,11 +447,12 @@ internal sealed partial class MethodTranslator
         Dictionary<ModelValue, ModelValue> same = FindUnchanged();
         (StepPlace Place, ReturnStep Step)[] ends = [.. Roots().SelectMany(PlacesUnder).Where(static p => p.Step is ReturnStep).Select(static p => (p, (ReturnStep)p.Step))];
         RequirePlacesApart();
+        bool[] hasWrite = [.. Enumerable.Range(0, _parameters.Count).Select(i => _writtenPlaces.Any(w => w.Parameter == i))];
         int[] written = [.. Enumerable.Range(0, _parameters.Count).Where(i => _parameters[i].IsPlace
             // In an object without fields there is nothing to write.
-            && (_parameters[i].IsOnlyWritten || (before[i] is not { Type: { HasParts: true, Parts.Count: 0 } } && ends.Any(e => e.Step.Left![i] is not { } left || Resolve(left, same) != before[i]))))];
+            && (_parameters[i].IsOnlyWritten || (before[i] is not { Type: { HasParts: true, Parts.Count: 0 } } && ends.Any(e => e.Step.Left![i] is not { } left || (Resolve(left, same) is var now && now != before[i] && (hasWrite[i] || !IsSame(now, before[i]!)))))))];
         // What has another value in the end was written to. If no write was noted, nobody was asked about a second reference to it.
-        if (written.Any(i => !_parameters[i].IsOnlyWritten && !_writtenPlaces.Any(w => w.Parameter == i))) throw Refuse("a change that no instruction makes");
+        if (written.Any(i => !_parameters[i].IsOnlyWritten && !hasWrite[i])) throw Refuse("a change that no instruction makes");
         foreach ((StepPlace place, ReturnStep step) in ends)
         {
             IEnumerable<ModelValue> left = written.Select(i => step.Left![i] ?? throw Refuse("a result that is not written"));
@@ -496,6 +497,10 @@ internal sealed partial class MethodTranslator
         }
         return same;
     }
+
+    /// <summary>Whether two values are the same in all their parts. Objects of a class without fields have one value, so a round has nothing for them.</summary>
+    private bool IsSame(ModelValue one, ModelValue other)
+        => one == other || (one.Type == other.Type && one.Type.HasParts && Enumerable.Range(0, one.Type.Parts.Count).All(i => IsSame(_values.Part(one, i), _values.Part(other, i))));
 
     private ModelValue Resolve(ModelValue value, Dictionary<ModelValue, ModelValue> same)
     {
