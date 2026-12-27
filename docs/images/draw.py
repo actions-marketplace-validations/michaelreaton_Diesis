@@ -21,8 +21,8 @@ THEMES = {
 }
 SECONDS = [  # Mathlib on Lean 4.38.0-rc1
     ("Lean's kernel", "one thread", 649.23, "649 s"),
-    ("Diesis", "processor time of its eight threads", 66.99, "67 s"),
-    ("Diesis", "on the clock", 15.81, "16 s"),
+    ("Diesis", "processor time of its eight threads", 59.68, "60 s"),
+    ("Diesis", "on the clock", 13.53, "14 s"),
 ]
 
 
@@ -83,8 +83,8 @@ def times(c):
         out.append(f'<path d="M{left} {y - 14}h{length - 4:.1f}a4 4 0 0 1 4 4v10a4 4 0 0 1 -4 4h-{length - 4:.1f}z" '
                    f'fill="{c["accent"] if ours else c["bar"]}"/>')
         out.append(text(left + length + 10, y, says, 14, c["ink"], 600))
-    return picture(816, y + 14, "Seconds to check all of Mathlib. Lean's kernel with one thread: 649. Diesis: 67 of processor time over "
-                                "eight threads, and 16 on the clock.", out)
+    return picture(816, y + 14, "Seconds to check all of Mathlib. Lean's kernel with one thread: 649. Diesis: 60 of processor time over "
+                                "eight threads, and 14 on the clock.", out)
 
 
 def main():

@@ -132,7 +132,8 @@ rest on, 2,296 declarations. Only Lean's own axioms: Classical.choice, Quot.soun
 It refuses to say PASS when a file was edited after the build or a proof is unfinished. It has a kernel for
 each of Lean 4.35.0, 4.36.0, 4.37.0, 4.37.1 and 4.38.0-rc1 and takes the one your project uses.
 
-<a id="check-every-pull-request"></a>**On every pull request**, with the [GitHub Action](docs/github-action.md).
+<a id="check-every-pull-request"></a>**On every pull request**, with the [GitHub Action](docs/github-action.md), also on the
+[Marketplace](https://github.com/marketplace/actions/check-lean-proofs-with-diesis).
 A wrong proof, a `sorry` or a new axiom fails the run and is marked at its line:
 
 ```yaml
@@ -172,17 +173,17 @@ CheckResult result = ProofChecker.Check("proof.ndjson",
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/mathlib-dark.svg">
-  <img alt="Seconds to check all of Mathlib. Lean's kernel with one thread: 649. Diesis: 67 of processor time over eight threads, and 16 on the clock." src="docs/images/mathlib-light.svg" width="816">
+  <img alt="Seconds to check all of Mathlib. Lean's kernel with one thread: 649. Diesis: 60 of processor time over eight threads, and 14 on the clock." src="docs/images/mathlib-light.svg" width="816">
 </picture>
 
 Both are official results of the [Lean Kernel Arena](https://arena.lean-lang.org/) for the same exported file, on
 Lean 4.38.0-rc1 and the same type of machine, from runs on different days:
-[Diesis 1.7.4](https://github.com/leanprover/lean-kernel-arena/actions/runs/51921097405/job/160528745743) on 26 December 2026,
+[Diesis 2.0.0](https://github.com/leanprover/lean-kernel-arena/actions/runs/52032793062/job/160883575477) on 27 December 2026,
 [Lean's kernel](https://github.com/leanprover/lean-kernel-arena/actions/runs/50504251074/job/155834633679) on 19 December.
 
 <a id="lean-kernel-arena-benchmarks"></a><a id="published-mathlib-results"></a><a id="measured-results"></a>In that Arena,
-**Diesis 1.7.4 placed 5th of 32** and gave the expected verdict on all 502 tests that have one. The first four
-have no wrong verdict either and use fewer instructions; by time on the clock, three checkers are faster.
+**Diesis 2.0.0 placed 4th of 35** and gave the expected verdict on all 502 tests that have one. The first three
+have no wrong verdict either and use fewer instructions; by time on the clock, five other checkers are faster.
 [The ranking and all figures](docs/arena.md)
 
 <a id="what-it-tells-you-and-what-it-does-not"></a>
