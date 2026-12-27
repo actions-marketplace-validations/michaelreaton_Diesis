@@ -1238,8 +1238,15 @@ public sealed class ExprArena
 
     private static bool MayNumber(int terms)
         => ShapeNumbers.IsSupported && terms is >= FewestNumbered and <= ShapeNumbers.MostTerms
-            && ShapeNumbers.BytesFor(terms) <= (GC.GetGCMemoryInfo().TotalAvailableMemoryBytes - GC.GetTotalMemory(false)) / 2;
+            && HasRoom(2 * ShapeNumbers.BytesFor(terms));
 #endif
+
+    /// <summary>What the process has not taken of its memory. With <c>true</c>, after a collection. A test can put another answer here.</summary>
+    internal static Func<bool, long> FreeMemory { get; set; } = static afterCollection => GC.GetGCMemoryInfo().TotalAvailableMemoryBytes - GC.GetTotalMemory(afterCollection);
+
+    // The first answer counts what is dead and not collected yet, so it depends on when the collector
+    // ran last. Only where that seems too little is it worth a collection to know.
+    private static bool HasRoom(long bytes) => bytes <= FreeMemory(false) || bytes <= FreeMemory(true);
 
     /// <summary>
     /// Enters non-interning bulk load mode on a fresh empty arena. Every term added until
@@ -1286,8 +1293,7 @@ public sealed class ExprArena
         if (preBlocks <= 0) return;
 
         int preLen = TermNodes.From((long)preBlocks << BulkBlockShift);
-        long available = GC.GetGCMemoryInfo().TotalAvailableMemoryBytes - GC.GetTotalMemory(false);
-        if ((long)preLen * TermNodes.UnitBytes > available / 2) return;
+        if (!HasRoom(2L * preLen * TermNodes.UnitBytes)) return;
 
         TermUnit[] contig;
         try { contig = LargePages.AllocateUninitialized<TermUnit>(preLen); }
@@ -1380,8 +1386,7 @@ public sealed class ExprArena
             || _loaded.Length != 0 || length == 0 || length > Array.MaxLength)
             return false;
 #endif
-        long available = GC.GetGCMemoryInfo().TotalAvailableMemoryBytes - GC.GetTotalMemory(false);
-        if ((long)length * TermNodes.UnitBytes > available) return false;
+        if (!HasRoom((long)length * TermNodes.UnitBytes)) return false;
 
         TermUnit[] loaded;
 #if DIESIS_V5

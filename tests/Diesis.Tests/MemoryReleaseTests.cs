@@ -297,6 +297,32 @@ public sealed class MemoryReleaseTests
     }
 #endif
 
+#if DIESIS_V5
+    /// <summary>What is dead and not collected yet counts as taken at first. How a file is loaded must not depend on when the collector ran last.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Memory_that_a_collection_gives_back_counts_as_free(bool isEnough)
+    {
+        const int Terms = 1 << 18;
+        Func<bool, long> usual = ExprArena.FreeMemory;
+        var asked = new List<bool>();
+        ExprArena.FreeMemory = afterCollection => { asked.Add(afterCollection); return afterCollection && isEnough ? long.MaxValue : 0; };
+        try
+        {
+            var a = new ExprArena(new LevelArena(), blockShift: 18);
+            a.BeginBulkLoad(Terms);
+            for (int i = 0; i < Terms; i++) a.BVar((uint)(i % 4_093));
+            a.EndBulkLoad();
+            Assert.Equal([false, true], asked);
+            Assert.Equal(isEnough, a.LoadedNodes.Length != 0);
+            Assert.Equal(isEnough, a.CompactLoadedBlocks());
+            for (uint i = 0; i < Terms; i++) Assert.Equal(i % 4_093, a.BVarIndex(Nth(i)));
+        }
+        finally { ExprArena.FreeMemory = usual; }
+    }
+#endif
+
     [Theory]
     [InlineData(1 << 18, (2 << 18) + 123)]
     [InlineData(3 << 18, (1 << 18) + 77)]

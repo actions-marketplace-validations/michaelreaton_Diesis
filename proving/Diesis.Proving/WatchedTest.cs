@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Diagnostics.CodeAnalysis;
 using System.Diagnostics.Tracing;
 using System.IO;
@@ -12,6 +13,7 @@ using System.Reflection;
 using System.Reflection.Emit;
 using System.Runtime.CompilerServices;
 using System.Runtime.Loader;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace Diesis.Proving;
@@ -44,8 +46,10 @@ internal static class WatchedTest
             using Events events = Listen();
             again.Invoke(self, BindingFlags.DoNotWrapExceptions, null, [reason], null);
             events.WaitForMark(s_patience);
+            Assembly[] ofTheProject = [.. copy.Assemblies.Where(a => project.Contains(a))];
+            Compiled[] compiled = events.UntilNow();
             AssemblyLoadContext original = AssemblyLoadContext.GetLoadContext(tests) ?? AssemblyLoadContext.Default;
-            return [.. MethodsOf([.. copy.Assemblies.Where(a => project.Contains(a))], original, events).Distinct()];
+            return [.. MethodsOf([.. copy.Assemblies], ofTheProject, original, compiled, events).Distinct()];
         }
         finally
         {
@@ -103,18 +107,19 @@ internal static class WatchedTest
     /// </summary>
     [RequiresDynamicCode("It compiles a method.")]
     [RequiresUnreferencedCode("It looks for methods by their names.")]
-    private static IEnumerable<MethodBase> MethodsOf(Assembly[] copies, AssemblyLoadContext original, Events events)
+    private static IEnumerable<MethodBase> MethodsOf(Assembly[] copies, Assembly[] ofTheProject, AssemblyLoadContext original, Compiled[] compiled, Events events)
     {
-        Compiled[] compiled = events.UntilNow();
-        Assembly[] named = [.. copies.Where(a => compiled.Any(m => TypeOf(a, m.Type) is not null))];
-        ulong[] modules = [.. named.Select(a => events.ModuleOf(a, compiled))];
+        // The assembly of the tests is one of them. A method of the project can have become part of a method there.
+        Assembly[] used = [.. copies.Where(a => compiled.Any(m => TypeOf(a, m.Type) is not null))], named = [.. used.Intersect(ofTheProject)];
+        ulong[] modules = [.. used.Select(a => events.ModuleOf(a, compiled))];
+        Assembly[] shared = [.. AppDomain.CurrentDomain.GetAssemblies().Where(a => !a.IsDynamic && !copies.Any(c => c.GetName().Name == a.GetName().Name))];
         // Without the number of a module, the names decide alone. That can only be too much.
         bool isExact = !modules.Contains(0UL);
         foreach (Compiled method in compiled)
         {
             bool isOfOthers = isExact && method.Module != 0 && !modules.Contains(method.Module);
-            // Code of .NET can have a method of the project in it. Its module says nothing.
-            if (isOfOthers && (method.Within is null || named.Any(a => TypeOf(a, method.Within) is not null))) continue;
+            // Code of .NET, which all tests share, can have a method of the project in it. Its module does not say for whom.
+            if (isOfOthers && (method.Within is null || (used.Any(a => TypeOf(a, method.Within) is not null) && !shared.Any(a => TypeOf(a, method.Within) is not null)))) continue;
             foreach (Assembly copy in named)
             {
                 if (TypeOf(copy, method.Type) is not { } declaring || original.LoadFromAssemblyName(copy.GetName()).GetType(declaring.FullName!) is not { } known) continue;
@@ -136,9 +141,12 @@ internal static class WatchedTest
     /// <param name="Name">Its name there.</param>
     /// <param name="Token">0 for a method that became part of another one: the events give only its name, and then all of that name count.</param>
     /// <param name="Method">The number that .NET has given to the method, 0 for one that became part of another.</param>
-    /// <param name="Module">The number of the module that it is in. For a method that became part of another, the module of that one. 0 when it is not known.</param>
+    /// <param name="Module">The number of the module that it is in. For a method that became part of another, the module of that one. 0 when it is not certain.</param>
     /// <param name="Within">The type of the method that it became part of.</param>
     private readonly record struct Compiled(string Type, string Name, int Token, ulong Method, ulong Module, string? Within);
+
+    /// <summary>A method that a thread has begun to compile.</summary>
+    private readonly record struct Begun(string Type, string Name, ulong Method, ulong Module);
 
     /// <summary>What .NET compiles from now on, in this whole process.</summary>
     private sealed class Events : EventListener
@@ -147,8 +155,8 @@ internal static class WatchedTest
 
         private readonly ConcurrentQueue<Compiled> _compiled = [];
 
-        /// <summary>For each thread, what became part of the method that it compiles. Which module that one is in, only the event at its end says.</summary>
-        private readonly ConcurrentDictionary<long, ConcurrentQueue<(string Type, string Name, Compiled Part)>> _open = [];
+        /// <summary>For each thread, the methods that it has begun to compile and not ended. To compile one, .NET may have to run others first, and compile them on the same thread.</summary>
+        private readonly ConcurrentDictionary<long, ImmutableList<Begun>> _begun = [];
         private readonly ConcurrentDictionary<string, TaskCompletionSource> _marks = [];
 
         public Events()
@@ -181,20 +189,28 @@ internal static class WatchedTest
             {
                 string type = Text("MethodNamespace"), name = Text("MethodName");
                 if (_marks.TryGetValue(name, out TaskCompletionSource? mark)) mark.TrySetResult();
-                ulong module = Value("ModuleID") as ulong? ?? 0;
-                _compiled.Enqueue(new(type, name, (int)(Value("MethodToken") as uint? ?? 0), Value("MethodID") as ulong? ?? 0, module, null));
-                if (!_open.TryGetValue(eventData.OSThreadId, out var parts)) return;
-                while (parts.TryDequeue(out var part))
-                    _compiled.Enqueue(part.Part with { Module = part.Type == type && part.Name == name ? module : 0 });
+                ulong method = Value("MethodID") as ulong? ?? 0;
+                _compiled.Enqueue(new(type, name, (int)(Value("MethodToken") as uint? ?? 0), method, Value("ModuleID") as ulong? ?? 0, null));
+                if (_begun.TryGetValue(eventData.OSThreadId, out var begun) && begun.FindLastIndex(b => b.Method == method) is >= 0 and int ended) _begun[eventData.OSThreadId] = begun.RemoveAt(ended);
+            }
+            else if (eventData.EventName?.StartsWith("MethodJittingStarted", StringComparison.Ordinal) == true)
+            {
+                var one = new Begun(Text("MethodNamespace"), Text("MethodName"), Value("MethodID") as ulong? ?? 0, Value("ModuleID") as ulong? ?? 0);
+                _begun.AddOrUpdate(eventData.OSThreadId, _ => [one], (_, all) => all.Add(one));
             }
             else if (eventData.EventName?.StartsWith("MethodJitInliningSucceeded", StringComparison.Ordinal) == true)
             {
-                string within = Text("MethodBeingCompiledNamespace");
-                _open.GetOrAdd(eventData.OSThreadId, static _ => []).Enqueue((within, Text("MethodBeingCompiledName"), new(Text("InlineeNamespace"), Text("InlineeName"), 0, 0, 0, within)));
+                string within = Text("MethodBeingCompiledNamespace"), its = Text("MethodBeingCompiledName");
+                // Begun before anybody listened, and so before the old test ran.
+                if (!_begun.TryGetValue(eventData.OSThreadId, out var begun) || begun.IsEmpty) return;
+                // The event does not say which module the whole is in. The one at the beginning did. When that is not certain, the names decide.
+                ulong[] modules = [.. begun.Where(b => b.Type == within && b.Name == its).Select(static b => b.Module).Distinct()];
+                _compiled.Enqueue(new(Text("InlineeNamespace"), Text("InlineeName"), 0, 0, modules.Length == 1 ? modules[0] : 0, within));
             }
         }
 
-        public Compiled[] UntilNow() => [.. _compiled, .. _open.Values.SelectMany(static q => q).Select(static p => p.Part)];
+        /// <summary>All of now. Nothing here waits for a method that is still being compiled, for its beginning has said already whose it is.</summary>
+        public Compiled[] UntilNow() => [.. _compiled];
 
         /// <summary>The number that .NET has given to the module of an assembly, 0 when that cannot be found out. A method tells it, and if none was compiled, one is.</summary>
         [RequiresUnreferencedCode("It looks at the methods of an assembly.")]

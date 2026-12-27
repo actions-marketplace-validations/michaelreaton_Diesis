@@ -201,13 +201,15 @@ internal sealed class ProposeCommand
         return From(first).SequenceEqual(From(second)) && first.Signature.ReturnType.SameAs(second.Signature.ReturnType) ? ClaimKind.Same : ClaimKind.Back;
     }
 
+    private const int MostInputs = 10_000;
+
     /// <summary>Says the claim and looks for an example against it. False when there is one.</summary>
     private static bool Settle(MethodClaim claim, Options options)
     {
         Console.WriteLine(SafeText.Of(claim.InWords()));
         foreach (string beyond in claim.Test?.Beyond ?? []) Console.WriteLine(SafeText.Of("  " + beyond));
         var search = new ClaimSearch(claim);
-        if (search.Run(TimeSpan.FromSeconds(3)) is var (values, wrong))
+        if (search.Run(MostInputs) is var (values, wrong))
         {
             Console.WriteLine(SafeText.Of("  NO: " + claim.Example(values, wrong)));
             return false;

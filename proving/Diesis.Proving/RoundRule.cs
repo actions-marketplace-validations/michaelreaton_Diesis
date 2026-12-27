@@ -3,7 +3,6 @@
 
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Linq;
 
 namespace Diesis.Proving;
@@ -15,6 +14,9 @@ namespace Diesis.Proving;
 internal sealed class RoundRule
 {
     private const long Steps = 20_000;
+
+    /// <summary>A number of tries and not a time, so that a slow machine finds the same rule as a fast one.</summary>
+    private const int MostStates = 100_000;
 
     private readonly OldTestSteps _steps;
     private readonly MethodClaim _claim;
@@ -33,14 +35,13 @@ internal sealed class RoundRule
     }
 
     /// <summary>The rule, or null when no guess is kept by all rounds that were tried.</summary>
-    public MethodModel? Find(TimeSpan most)
+    public MethodModel? Find()
     {
-        var clock = Stopwatch.StartNew();
-        Reach(most / 4);
+        Reach();
         foreach (IEnumerable<MethodModel> guesses in (IEnumerable<MethodModel>[])[_steps.Rules, _steps.Rules.Concat(Comparisons().Select(Model))])
         {
             List<MethodModel> left = [.. guesses.Where(g => _reached.TrueForAll(s => IsTrue(g, s)))];
-            if (Settle(left, clock.Elapsed + most / 3, clock)) return Together(left);
+            if (Settle(left)) return Together(left);
         }
         return null;
     }
@@ -75,10 +76,9 @@ internal sealed class RoundRule
     private bool IsTrue(MethodModel rule, object state) => _runner.Follow(rule, [state], Steps) is { Ended: true, Result: true };
 
     /// <summary>Collects what the test comes to when it goes on by chance.</summary>
-    private void Reach(TimeSpan most)
+    private void Reach()
     {
-        var clock = Stopwatch.StartNew();
-        for (int run = 0; run < 400 && clock.Elapsed < most; run++)
+        for (int run = 0; run < 400; run++)
         {
             object[] given = [.. _claim.Inputs.SkipLast(1).Select(i => _values.Any(i.Type))];
             if (!_claim.IsMeant([.. given, Array.Empty<object>()])) continue;
@@ -92,11 +92,11 @@ internal sealed class RoundRule
     }
 
     /// <summary>Drops every guess that a round breaks. False when what is left does not keep the test from failing.</summary>
-    private bool Settle(List<MethodModel> left, TimeSpan until, Stopwatch clock)
+    private bool Settle(List<MethodModel> left)
     {
         int good = 0;
         var chance = new Random(406);
-        while (good < 3_000 && clock.Elapsed < until)
+        for (int tried = 0; good < 3_000 && tried < MostStates; tried++)
         {
             object state = _reached.Count > 0 && chance.Next(2) == 0 ? Changed(_reached[chance.Next(_reached.Count)], _state.Type, chance) : _values.Any(_state.Type);
             if (!left.TrueForAll(g => IsTrue(g, state))) continue;

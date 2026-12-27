@@ -194,7 +194,7 @@ public sealed class LeanAgreementTests : IDisposable
         ExportFile all = _samples.FileOf([.. _samples.All]);
         ExportFile small = new Reducer(static file => file.Declarations.Any(static declaration => declaration.Terms
             .Any(static term => term.Inside().Any(static t => t.Kind == TermKind.Pi && t.Parts[1].Kind == TermKind.Variable))),
-            TimeSpan.FromMinutes(1)).Reduce(all);
+            TimeSpan.MaxValue).Reduce(all);
         Declaration left = Assert.Single(small.Declarations);
         Assert.Contains(left.Terms, static term => term.Size == 3);
     }

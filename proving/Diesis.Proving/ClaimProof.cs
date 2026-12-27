@@ -133,7 +133,7 @@ internal sealed partial class ClaimProof(MethodClaim claim, ProofFolder folder)
     {
         string[] names = [.. claim.Models.Definitions.Select(static d => d.Name).Where(static n => !n.Contains(".loop", StringComparison.Ordinal))];
         if (Walks() is not var (walks, before)) yield break;
-        if ((Rule ??= new RoundRule(claim).Find(TimeSpan.FromSeconds(6))) is not { } rule) yield break;
+        if ((Rule ??= new RoundRule(claim).Find()) is not { } rule) yield break;
         LeanDefinition text = ModelWriter.Write(rule)[0];
         OldTestSteps steps = claim.Test!.Steps!;
         string state = steps.Definition.Parameters[0].Name.TrimStart('_'), rounds = claim.Inputs[^1].Name;

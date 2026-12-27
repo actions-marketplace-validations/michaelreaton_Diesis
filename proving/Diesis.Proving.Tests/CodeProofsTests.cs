@@ -8,6 +8,8 @@ using System.IO.Compression;
 using System.Linq;
 using System.Reflection;
 using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 using Diesis.Cli;
 using Diesis.Load;
 using Xunit;
@@ -786,6 +788,35 @@ public class CodeProofsTests
         finally
         {
             AppContext.SetData("Diesis.Samples.Others", null);
+        }
+    }
+
+    /// <summary>.NET says of which module a method is when it has compiled it. When the old test ends, it may be in the middle of one that another test has called.</summary>
+    [Fact]
+    public async Task What_is_still_being_compiled_for_other_tests_is_not_counted()
+    {
+        string path = Old("SignAndHidden").Method.Module.Assembly.Location;
+        using var stop = new CancellationTokenSource();
+        Task[] others = [.. Enumerable.Range(0, 4).Select(_ => Task.Factory.StartNew(() =>
+        {
+            while (!stop.IsCancellationRequested)
+            {
+                var context = new System.Runtime.Loader.AssemblyLoadContext("others", isCollectible: true);
+                context.LoadFromAssemblyPath(CompiledCodeSupport.Samples(true));
+                Type tests = context.LoadFromAssemblyPath(path).GetTypes().Single(static t => t.GetMethod("Busy") is not null);
+                Assert.Equal(3, tests.GetMethod("Busy")!.Invoke(null, [3]));
+                context.Unload();
+            }
+        }, stop.Token, TaskCreationOptions.LongRunning, TaskScheduler.Default))];
+        try
+        {
+            for (int i = 0; i < 20; i++)
+                Assert.Equal(["Diesis.Samples.Counter.Next()", "Diesis.Samples.Counter.new()"], LeftOut(Run("SignAndHidden", Sample("Shelf"))));
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            await Task.WhenAll(others);
         }
     }
 

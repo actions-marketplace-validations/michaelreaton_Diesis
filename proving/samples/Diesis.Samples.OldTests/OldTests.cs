@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System;
+using System.Runtime.CompilerServices;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
@@ -94,6 +95,10 @@ internal sealed class OldTests
         Sign();
         (AppContext.GetData("Diesis.Samples.Others") as Action)?.Invoke();
     }
+
+    /// <summary>What another test may run. .NET makes one method of the four at once, and that takes it a while.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    public static int Busy(int x) => Takers.Through(x, static y => y + 1) + Takers.Both(x, static y => y * 3, static y => y - 7) + Takers.AtTwoPlaces(x, static y => y ^ 5);
 
     public static void Fields() => Require(new Counter { Count = 2 }.Count < Shelf.Largest);
 
