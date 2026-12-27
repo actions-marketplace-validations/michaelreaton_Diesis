@@ -24,6 +24,8 @@ In all 26 pairs of runs both ways said the same. One real push of ChessLib break
 On one core with two threads, which is what GitHub counts as two processors, the same ten pushes of ChessLib took 1,099 s with all tests and 534 s with the command. **The build stays**: with 30 s of it for each push, the saving for build and tests together was
 40 percent. FixedMathSharp takes three minutes to build there: its tests took 21 percent less, and build and tests together only 7 percent. GitHub counts whole minutes for each job and has its own steps before the build, so the bill falls by less.
 
+**It has missed no fault that all tests find.** We planted 89 faults in the two libraries, 70 of them chosen by chance, and wrote them down before the first run. All tests together find 51 of them, and so does the command. Nobody finds the other 38, as no test looks there.
+
 **It is all or little.** Where a push did not touch what the slow tests can reach, 82 s became 4 s. Where it did, everything slow ran, and the command costs some seconds of its own. In ChessLib five of ten pushes saved nearly everything, and in FixedMathSharp
 six of fourteen saved between 47 and 64 percent. A change to its type for numbers, or a new version of a package, runs every test, as it should.
 
