@@ -5,6 +5,7 @@ using System;
 using System.Globalization;
 using System.IO;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using Diesis.Cli;
@@ -16,7 +17,8 @@ namespace Diesis.Proving;
 /// for each file and each build of Diesis. The first kernel checks the file in every run.
 /// </summary>
 /// <remarks>
-/// Whoever can write into the folder can write such a record, but also the program beside it. A build server keeps no record and reads none: there both kernels check each time.
+/// Whoever can write into the folder can write such a record, but also the program beside it. A build server keeps no record and reads none, so there both kernels check each time,
+/// unless it is given a folder for them, see <see cref="CodeProofs.RecordsVariable"/>.
 /// </remarks>
 /// <param name="folder">Where the records are, or null to have none.</param>
 /// <param name="proofs">The bytes of the proof file.</param>
@@ -65,7 +67,7 @@ internal sealed class SecondOpinions(string? folder, byte[] proofs)
         }
     }
 
-    /// <summary>Another file or another build of what asks and of what answers has another key.</summary>
+    /// <summary>Another file, another build of what asks and of what answers, another version of Lean or .NET, and another kind of processor each have another key.</summary>
     private static string Key(byte[] proofs)
     {
         Assembly asks = typeof(AcceptedExport).Assembly;
@@ -73,7 +75,7 @@ internal sealed class SecondOpinions(string? folder, byte[] proofs)
         hash.AppendData(SHA256.HashData(proofs));
         hash.AppendData(asks.ManifestModule.ModuleVersionId.ToByteArray());
         hash.AppendData(Assembly.Load("Diesis.Second").ManifestModule.ModuleVersionId.ToByteArray());
-        hash.AppendData(Encoding.UTF8.GetBytes(LeanProfile.Version));
+        hash.AppendData(Encoding.UTF8.GetBytes($"{LeanProfile.Version} {Environment.Version} {RuntimeInformation.ProcessArchitecture}"));
         return Convert.ToHexStringLower(hash.GetHashAndReset());
     }
 }

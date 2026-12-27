@@ -20,6 +20,7 @@ internal sealed class Terms(Names names, Levels levels, Action pause)
 {
     private readonly HashSet<Expr> _kept = new(new SameParts());
     private readonly HashSet<Expr> _passing = new(new SameParts());
+    private HashSet<Expr>.AlternateLookup<Application>? _keptApplications, _passingApplications;
     private int _variables;
 
     public Names Names { get; } = names;
@@ -68,7 +69,21 @@ internal sealed class Terms(Names names, Levels levels, Action pause)
 
     public Expr Const(string name, params Level[] at) => Const(Names.Of(name), at);
 
-    public Expr App(Expr f, Expr a) => Unique(new Expr { Kind = ExprKind.App, A = f, B = a });
+    /// <summary>An application. Most terms are one, and half of those that are asked for are there already, so that is looked up before a new one is made.</summary>
+    public Expr App(Expr f, Expr a)
+    {
+        Application parts = new(f, a);
+        if ((f.Lasts && a.Lasts && (_keptApplications ??= _kept.GetAlternateLookup<Application>()).TryGetValue(parts, out Expr? old))
+            || (!Keeping && (_passingApplications ??= _passing.GetAlternateLookup<Application>()).TryGetValue(parts, out old)))
+        {
+            return old;
+        }
+
+        Expr made = new Expr { Kind = ExprKind.App, A = f, B = a }.Finish();
+        made.Lasts = Keeping;
+        (Keeping ? _kept : _passing).Add(made);
+        return made;
+    }
 
     public Expr App(Expr f, params ReadOnlySpan<Expr> arguments)
     {
@@ -155,7 +170,7 @@ internal sealed class Terms(Names names, Levels levels, Action pause)
             // Shared parts are done once. Small terms are not worth a table.
             if (_done is null && ++_visits > 32)
             {
-                _done = [];
+                _done = new(SamePlace.Only);
             }
 
             if (_done is not null && _done.TryGetValue((e, depth), out Expr? known))
@@ -255,21 +270,63 @@ internal sealed class Terms(Names names, Levels levels, Action pause)
             }
         }
 
-        return Replace(e, (x, depth) =>
+        return new Instantiation(this, by, count, pause).Apply(e, 0);
+    }
+
+    /// <summary>What <see cref="Replacement"/> does, for the most frequent rule. A part without a variable to replace is left at once.</summary>
+    private sealed class Instantiation(Terms t, Expr[] by, int count, Action pause)
+    {
+        private Dictionary<(Expr, int), Expr>? _done;
+        private int _visits;
+
+        public Expr Apply(Expr e, int depth)
         {
-            if (x.Loose <= depth)
+            if (e.Loose <= depth)
             {
-                return x;
+                return e;
             }
 
-            if (x.Kind != ExprKind.BVar)
+            if (e.Kind == ExprKind.BVar)
             {
-                return null;
+                int at = e.Index - depth;
+                return at < by.Length ? by[by.Length - 1 - at] : t.BVar(e.Index - count);
             }
 
-            int at = x.Index - depth;
-            return at < by.Length ? by[by.Length - 1 - at] : BVar(x.Index - count);
-        });
+            // Shared parts are done once. Small terms are not worth a table.
+            if (_done is null && ++_visits > 32)
+            {
+                _done = new(SamePlace.Only);
+            }
+
+            if (_done is not null && _done.TryGetValue((e, depth), out Expr? known))
+            {
+                return known;
+            }
+
+            RuntimeHelpers.EnsureSufficientExecutionStack();
+            pause();
+            Expr a = Apply(e.A, depth);
+            Expr result = e.Kind switch
+            {
+                ExprKind.App => t.App(a, Apply(e.B, depth)),
+                ExprKind.Let => t.Let(a, Apply(e.B, depth), Apply(e.C, depth + 1), e.Index),
+                ExprKind.MData => t.MData(a),
+                ExprKind.Proj => t.Proj(e.Name, e.Index, a),
+                _ => t.Bind(e.Kind, a, Apply(e.B, depth + 1)),
+            };
+            _done?.Add((e, depth), result);
+            return result;
+        }
+    }
+
+    /// <summary>A part of a term below a number of binders. Terms are unique objects.</summary>
+    private sealed class SamePlace : IEqualityComparer<(Expr Part, int Depth)>
+    {
+        public static readonly SamePlace Only = new();
+
+        public bool Equals((Expr Part, int Depth) x, (Expr Part, int Depth) y) => ReferenceEquals(x.Part, y.Part) && x.Depth == y.Depth;
+
+        public int GetHashCode((Expr Part, int Depth) place) => (place.Part.Hash * 31) + place.Depth;
     }
 
     /// <summary>abstract.cpp: the first <paramref name="count"/> of the variables become bound ones.</summary>

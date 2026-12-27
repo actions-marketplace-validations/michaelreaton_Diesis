@@ -358,6 +358,44 @@ public class CodeProofsTests
         Assert.Contains("Proofs/.lake/diesis/" + SecondOpinions.Folder + "/*.txt", File.ReadAllText(CompiledCodeSupport.Fixture("Diesis.Proving.targets")), StringComparison.Ordinal);
     }
 
+    /// <summary>A build server that keeps a folder from run to run may ask the second kernel once for a file. Everything else is as before.</summary>
+    [Fact]
+    public void A_build_server_with_a_folder_for_records_asks_the_second_kernel_once()
+    {
+        const string Earlier = "The second one, which is slow, did so on ";
+        string? before = Environment.GetEnvironmentVariable("CI"), folderBefore = Environment.GetEnvironmentVariable(CodeProofs.RecordsVariable);
+        string folder = Directory.CreateTempSubdirectory("diesis-records-").FullName;
+        try
+        {
+            string records = Path.Combine(folder, "records");
+            Environment.SetEnvironmentVariable("CI", "true");
+            Environment.SetEnvironmentVariable(CodeProofs.RecordsVariable, records);
+            ClaimResult first = CodeProofs.Open(ProofPath).Check(Sign()), second = CodeProofs.Open(ProofPath).Check(Sign());
+            Assert.Equal((ClaimStatus.Proved, 2), (first.Status, first.Kernels));
+            Assert.DoesNotContain(Earlier, first.Message, StringComparison.Ordinal);
+            Assert.Equal((ClaimStatus.Proved, 2), (second.Status, second.Kernels));
+            Assert.Contains(Earlier, second.Message, StringComparison.Ordinal);
+            string record = Assert.Single(Directory.GetFiles(records));
+
+            // A record under the name of a wrong file does not make it right: the first kernel checks it all the same.
+            WithChanged(OtherProof, wrong =>
+            {
+                File.Copy(record, Path.Combine(records, new SecondOpinions(records, File.ReadAllBytes(wrong)).Name));
+                Assert.Equal(ClaimStatus.NotProved, CodeProofs.Open(wrong).Check(Sign()).Status);
+            });
+
+            // A path that begins somewhere else in each run would keep nothing, and nobody would notice.
+            Environment.SetEnvironmentVariable(CodeProofs.RecordsVariable, "records");
+            Assert.Contains(CodeProofs.RecordsVariable, Assert.Throws<CodeProofException>(() => CodeProofs.Open(ProofPath).Check(Sign())).Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("CI", before);
+            Environment.SetEnvironmentVariable(CodeProofs.RecordsVariable, folderBefore);
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
     // ---- methods named by a text ------------------------------------------------------------------
 
     private static ClaimResult AboutNames(params string[] names)

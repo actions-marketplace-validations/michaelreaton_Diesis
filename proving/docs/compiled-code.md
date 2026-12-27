@@ -84,15 +84,51 @@ every change of the code, also one that is right: then the proof has to be made 
 the message says why. If they contradict each other, nothing is proved.
 
 The second one is many times slower. So on your own machine it is asked **once for each proof file**, and the first one in every run. What is kept is one small file with the day on which
-the second kernel accepted the proofs, in `diesis-second-kernel` beside the test program and in `Proofs/.lake/diesis`. Its name is a SHA-256 hash over four things:
+the second kernel accepted the proofs, in `diesis-second-kernel` beside the test program and in `Proofs/.lake/diesis`. Its name is a SHA-256 hash over these things:
 
 - the SHA-256 hash of the proof file, byte for byte;
 - the build of the program with the first kernel, and the build of the second one (the module version ids of `diesis.dll` and `Diesis.Second.dll`);
-- the version of Lean.
+- the version of Lean, the version of .NET that runs the tests, and the kind of processor.
 
 If one of them is another, the name is another, and the second kernel is asked again. Whether the proof fits your *code* is never kept: this is compared in every run. **A build server neither reads
-nor writes such a file, so there both kernels check everything each time.** Whoever can write into your output folder can write such a file, but could change the test program just as well. To have
+nor writes such a file, so there both kernels check everything each time**, unless you [give it a folder](#a-build-server-that-remembers) for them. Whoever can write into your output folder can write such a file, but could change the test program just as well. To have
 both kernels again, delete the folders, or set `CI=true` for one run.
+
+### A build server that remembers
+
+A proof file seldom changes, and most of the time of a check goes into asking the second kernel about it again. A build server can keep the answer too, if you say where: `DIESIS_SECOND_KERNEL_RECORDS` is the whole path
+of a folder that stays from one run to the next. On GitHub that is a cache:
+
+```yaml
+- uses: actions/cache@v4
+  with:
+    path: ${{ runner.temp }}/diesis-second-kernel
+    key: diesis-${{ runner.os }}-${{ hashFiles('**/Proofs/proofs.ndjson.gz') }}
+- run: dotnet test -c Release
+  env:
+    DIESIS_SECOND_KERNEL_RECORDS: ${{ runner.temp }}/diesis-second-kernel
+```
+
+**Every run still does this:** the first kernel checks the whole proof file, and each claim is compared with the code that is loaded. **Only this is left out:** that the second kernel looks again at a file that it has accepted
+before, byte for byte the same, with the same builds of both kernels. A new or changed file is always checked by both.
+
+**What you trust in addition is the folder.** Whoever can write there can say that the second kernel has accepted a file. A wrong proof still has to get past the first one. GitHub does not check what is in a cache, but
+[a pull request cannot write one that other branches read](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching). If you want nothing to rest on an earlier run, as before a release, leave
+the variable out there.
+
+Measured with the 15 proofs of the [Shop example](../example/README.md), on four processors of a busy machine with 16 GB, whole runs of `dotnet test` in five alternating turns, medians:
+
+| On a build server | on the clock |
+|---|---:|
+| the 15 old tests, with up to five million inputs each | 19.8 s |
+| the proofs, both kernels in every run | 35.4 s |
+| the proofs, with the kept answer | 10.0 s |
+| the one run after the proofs have changed | 47.2 s |
+
+`bash proving/scripts/ci-cost.sh` measures it again on your machine. We chose the number of inputs of the old tests, so take the difference between the proofs with and without the kept answer from this table, and the
+time of old tests from your own.
+
+### What still needs a test
 
 **Keep a cheap test of what stands around the method.** A proof is about the method that it names. The lines that fetch its input and use its result were in the old test too, and nobody looks at them any more
 when it is gone. In a trial on a real program we planted faults, and the first proofs
@@ -470,7 +506,7 @@ Measured with the two [examples](../example/README.md), whole runs of `dotnet te
 - **Each further proof** from the same file takes 0.07 s, mostly to read the compiled method and to compare it.
 - **It takes the same time for any number of inputs.** The old tests of Shop try up to five million each. With ten times as many they take ten times as long.
 
-So the old tests of this small example are *faster* than its proofs on a build server. A proof is there for the answer about every input. It also saves time where it stands for tests that take longer than the
+So the old tests of this small example are *faster* than its proofs on a build server, unless it [keeps the answer of the second kernel](#a-build-server-that-remembers). A proof is there for the answer about every input. It also saves time where it stands for tests that take longer than the
 proofs do together, such as a heavy calculation that was repeated for many inputs.
 
 **Which .NET.** The packages have a build for .NET 10 and one for .NET 11. Our tests run on both, with each of the four versions of Lean, and each release runs the Shop example on both. Before 2.0.0 we also
