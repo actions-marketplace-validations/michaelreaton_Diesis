@@ -1,0 +1,6 @@
+# Read and compared byte for byte.
+*.trees -text
+check.sh text eol=lf
+# Made by programs. README.md and check.sh say how.
+Diesis.Largo.Machine/CheckedProgram.cs text eol=lf linguist-generated
+Proofs/Compiled.lean linguist-generated
