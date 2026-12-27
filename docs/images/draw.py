@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright 2026 The Diesis contributors, https://github.com/michaelreaton/Diesis
 # SPDX-License-Identifier: Apache-2.0
-"""Draws the banner, the way of a proof and the times of the README, each for a light and for a dark page.
+"""Draws the pictures of the README: the banner, the way of a proof and the times, each for a light and for a dark page, and the badges.
 
   python3 docs/images/draw.py
 
@@ -23,6 +23,12 @@ SECONDS = [  # Mathlib on Lean 4.38.0-rc1
     ("Lean's kernel", "one thread", 649.23, "649 s"),
     ("Diesis", "processor time of its eight threads", 59.68, "60 s"),
     ("Diesis", "on the clock", 13.53, "14 s"),
+]
+BADGES = [  # file, words on the left and on the right with their widths, colour
+    ("nuget", "NuGet", 34, "Diesis", 35, "#6d4aff"),
+    ("lean", "Lean", 26, "4.35 to 4.38", 70, "#6d4aff"),
+    ("licence", "licence", 39, "Apache-2.0", 62, "#6d4aff"),
+    ("agents", "\U0001f916 AI & agents", 79, "welcome", 51, "#1a7f37"),
 ]
 
 
@@ -87,10 +93,24 @@ def times(c):
                                 "eight threads, and 14 on the clock.", out)
 
 
+def badge(left, left_width, right, right_width, colour):
+    """Drawn here, so that the README needs no other site for it."""
+    middle, wide = left_width + 10, left_width + right_width + 20
+    font = "Verdana,'DejaVu Sans',Geneva,sans-serif"
+    return picture(wide, 20, f"{left}: {right}", [
+        f'<clipPath id="r"><rect width="{wide}" height="20" rx="3"/></clipPath>',
+        f'<g clip-path="url(#r)"><path fill="#555" d="M0 0h{middle}v20H0z"/><path fill="{colour}" d="M{middle} 0h{right_width + 10}v20H{middle}z"/></g>',
+        text(5, 14, left, 11, "#fff", font=font, more=f' textLength="{left_width}"'),
+        text(middle + 5, 14, right, 11, "#fff", font=font, more=f' textLength="{right_width}"'),
+    ])
+
+
 def main():
     for theme, colours in THEMES.items():
         for name, draw in (("banner", banner), ("how-it-works", way), ("mathlib", times)):
             (OUT / f"{name}-{theme}.svg").write_text(draw(colours), encoding="utf-8")
+    for name, *parts in BADGES:
+        (OUT / f"badge-{name}.svg").write_text(badge(*parts), encoding="utf-8")
 
 
 if __name__ == "__main__":
