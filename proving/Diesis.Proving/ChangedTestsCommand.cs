@@ -147,7 +147,7 @@ internal sealed partial class ChangedTestsCommand(TextWriter output, TextWriter 
                 KeptClass[] these = [.. outOf.Select(Plain).Where(c => !ran.ContainsKey(c)).Select(c => kept!.Classes[c])];
                 int left = these.Sum(static c => c.Tests);
                 if (left > 0)
-                    Line($"Left out {left} of {left + ran.Values.Sum(static r => r.Tests)} tests, in {these.Length} of {these.Length + ran.Count} classes. They took {Seconds(these.Sum(static c => c.Seconds))} together when they passed, "
+                    Line($"Left out {left} of {left + ran.Values.Sum(static r => r.Tests)} tests, in {these.Length} of {these.Length + ran.Count} classes. Their own times add up to {Seconds(these.Sum(static c => c.Seconds))} from when they passed, "
                         + "and nothing that they can reach has changed since then.");
             }
         }

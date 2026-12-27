@@ -6,7 +6,7 @@ diesis --changed-tests Shop.Tests/bin/Release/net11.0/Shop.Tests.dll --kept .die
 ```
 
 This runs `dotnet test` on tests that are already built, and leaves out the classes of tests that have passed before and can reach nothing that has changed since then. It needs no proofs, no attributes and no change to the project.
-At the end it says what it left out, how long that took when it last ran, and why the rest ran.
+At the end it says what it left out, how long that took when it last ran, and why the rest ran. Tests that run side by side are all counted, so less than that is saved on the clock.
 
 It works for calculating code: parsers, geometry, number formats, rules of a game, prices. **It saves little for tests that work with files, threads, the clock, a database or a network**, because those always run.
 

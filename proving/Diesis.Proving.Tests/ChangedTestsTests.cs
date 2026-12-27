@@ -96,7 +96,7 @@ public sealed class ChangedTestsTests : IDisposable
         (int exit, string output, string error) = Run();
         Assert.Equal((CheckExport.ExitAccepted, ""), (exit, error));
         Assert.Equal($"FullyQualifiedName!~{Space}DirectTests.&FullyQualifiedName!~{Space}NothingTests.&FullyQualifiedName!~{Space}Outer+InsideTests.", LastFilter());
-        Assert.StartsWith("Left out 3 of 4 tests, in 3 of 4 classes. They took 65.0 s together when they passed, and nothing that they can reach has changed since then.\n", output, StringComparison.Ordinal);
+        Assert.StartsWith("Left out 3 of 4 tests, in 3 of 4 classes. Their own times add up to 65.0 s from when they passed, and nothing that they can reach has changed since then.\n", output, StringComparison.Ordinal);
         Assert.Contains($"\n  clock: 1 class, 10.0 s, such as {Space}ClockTests in {Space}ClockTests.Now\n", output, StringComparison.Ordinal);
         // The third time is as the second: what was left out is still remembered.
         Assert.Equal(output, Run().Output);
@@ -120,7 +120,7 @@ public sealed class ChangedTestsTests : IDisposable
         (int exit, string output, _) = Run(also: ["clock"]);
         // Nothing is left to run, and nothing is started.
         Assert.Equal((CheckExport.ExitAccepted, 1), (exit, _started.Count));
-        Assert.Equal("Left out 4 of 4 tests, in 4 of 4 classes. They took 75.0 s together when they passed, and nothing that they can reach has changed since then.\n", output);
+        Assert.Equal("Left out 4 of 4 tests, in 4 of 4 classes. Their own times add up to 75.0 s from when they passed, and nothing that they can reach has changed since then.\n", output);
         (exit, _, string error) = Run(also: ["reflection"]);
         Assert.Equal(CheckExport.ExitRefused, exit);
         Assert.StartsWith("Reflection cannot be left aside", error, StringComparison.Ordinal);
