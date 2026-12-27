@@ -19,7 +19,7 @@ internal static class CompareFixtures
     private static string Prepare(string directory, params ReadOnlySpan<string> names)
     {
         string source = Path.Combine(AppContext.BaseDirectory, "fixtures", directory);
-        string target = Directory.CreateDirectory(Path.Combine(source, LeanProfile.Version)).FullName;
+        string target = OwnFolder.Create(directory);
         foreach (string name in names)
         {
             using var reader = new StreamReader(

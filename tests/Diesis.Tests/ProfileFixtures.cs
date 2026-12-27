@@ -32,15 +32,11 @@ internal static class ProfileFixtures
     {
         string source = Path.Combine(AppContext.BaseDirectory, "fixtures", "gate");
         if (LeanProfile.Version == "4.36.0") return source;
-        string target = Directory.CreateDirectory(Path.Combine(DirectoryPath, "gate")).FullName;
+        string target = OwnFolder.Create("gate");
         foreach (string path in Directory.EnumerateFiles(source, "*.ndjson"))
         {
-            // A suite may run as several processes, which share this directory. One of them must not find
-            // a file that another has only begun to write, so a file gets its name when it is complete.
-            string part = Path.Combine(target, Path.GetRandomFileName());
-            File.WriteAllText(part, LeanProfile.Renovated
+            File.WriteAllText(Path.Combine(target, Path.GetFileName(path)), LeanProfile.Renovated
                 ? Read438(Path.GetFileNameWithoutExtension(path)) : ForBuild(File.ReadAllText(path)));
-            File.Move(part, Path.Combine(target, Path.GetFileName(path)), overwrite: true);
         }
         return target;
     }

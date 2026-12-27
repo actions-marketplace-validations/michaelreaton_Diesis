@@ -66,7 +66,9 @@ public class NullWaysTests(ITestOutputHelper output)
             Type home = loaded.GetType("Diesis.Samples.NullWays+" + of)!;
             Type kind = home.GetMethod("Same", Any)!.ReturnType;
             List<Caller> callers = Write(home, kind, path);
-            Assembly compiled = context.LoadFromAssemblyPath(path);
+            // From memory, since Windows does not delete the file of an assembly that is loaded.
+            using var file = new MemoryStream(File.ReadAllBytes(path));
+            Assembly compiled = context.LoadFromStream(file);
             object there = kind.IsArray ? new[] { 7 } : kind.GetConstructors()[0].GetParameters().Length == 0 ? Activator.CreateInstance(kind)! : Activator.CreateInstance(kind, 7)!;
             callers.InsertRange(0, OfSamples(home, kind, there));
             int next = -1;
