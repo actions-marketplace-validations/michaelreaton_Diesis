@@ -236,6 +236,11 @@ internal sealed partial class ClaimProof(MethodClaim claim, ProofFolder folder)
         if (claim.Kind == ClaimKind.Same || (unfolded.Length > 0 && claim.First.Root.Step is ReturnStep { Result.Operation: ModelOperation.True }))
             yield return new ProofWay("step by step", unfolded.TrimEnd('\n'));
         if (UsesDecimal) yield return new ProofWay("by the rules of rounding", unfolded + "by_rounding");
+        if (UsesDateTime)
+        {
+            string kept = names.Length == 0 ? "" : $"simp (config := {{ zeta := false }}) only [{string.Join(", ", names)}, Outcome.value_bind, Outcome.throws_bind]\n";
+            yield return new ProofWay("step by step, as plain numbers", kept + "by_its_steps");
+        }
         if (claim.HasTexts) yield return new ProofWay("one question about a text after the other", unfolded + "by_its_texts");
         yield return new ProofWay("bit by bit", unfolded + "by_its_bits");
         yield return new ProofWay("as plain numbers", unfolded + "by_its_numbers");
@@ -309,6 +314,10 @@ internal sealed partial class ClaimProof(MethodClaim claim, ProofFolder folder)
 
     private bool UsesDecimal => claim.Models.Methods.Any(static m => PlacesIn(m.Model.Root).Any(static p => p.Step is CallStep { Function: { } function } && function.Arguments.Contains(ModelType.Decimal))
         || ValuesIn(m.Model.Root).Any(static v => v.Operation == ModelOperation.Calculate && v.Arguments.Any(static a => a.Type == ModelType.Decimal)));
+
+    private bool UsesDateTime => claim.Models.Methods.Any(static m => m.Model.Method.TypeName == "System.DateTime"
+        || m.Model.Parameters.Any(static p => p.Type.Name == "System.DateTime")
+        || ValuesIn(m.Model.Root).Any(static v => v.Type.Name == "System.DateTime"));
 
     /// <summary>What is known of a <c>BigInteger</c> by theorems and not by trying its bits.</summary>
     private bool UsesBitsOfBigIntegers => claim.Models.Methods.Any(static m => PlacesIn(m.Model.Root).Any(static p => p.Step is CallStep { Function: { } function } && function.Arguments.Contains(ModelType.BigInteger)

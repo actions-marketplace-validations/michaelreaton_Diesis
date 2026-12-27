@@ -2535,6 +2535,7 @@ internal sealed partial class MethodTranslator
         if (CallOfDelegate(callee, instruction, state, ref place) is { } called) return called;
         if (CallOfLinq(callee, instruction, state, ref place) is { } walked) return walked;
         if (CallOfKnownConstant(callee, instruction, state) is { } isAsked) return isAsked;
+        if (CallOfDateTime(callee, instruction, state, ref place) is { } date) return date;
         if ((CallOfList(callee, instruction, state, ref place) ?? CallOfDictionary(callee, instruction, state) ?? CallOfComparer(callee, instruction, state) ?? CallOfReals(callee, instruction, state, ref place) ?? CallOfWide(callee, instruction, state, ref place) ?? CallOfBits(callee, instruction, state) ?? CallOfBigInteger(callee, instruction, state, ref place)) is { } done) return done;
         if (CallOfInterface(callee, instruction, state) is { } known) return known;
         if (instruction.Operation == ILOpCode.Callvirt && callee.IsOverridable) throw Refuse("a call that may be of another method", instruction);
