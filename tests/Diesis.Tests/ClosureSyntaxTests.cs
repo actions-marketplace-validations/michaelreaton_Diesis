@@ -45,6 +45,9 @@ public sealed class ClosureSyntaxTests
     [InlineData(2000, false)]
     [InlineData(2000, true)]
     public void A_function_proved_under_another_binder_must_capture_the_stated_variable(int size, bool wrong)
+        => DriverStack.Run(() => CheckCapture(size, wrong));
+
+    private static void CheckCapture(int size, bool wrong)
     {
         var f = new Fixture();
         ExprArena a = f.Arena;
