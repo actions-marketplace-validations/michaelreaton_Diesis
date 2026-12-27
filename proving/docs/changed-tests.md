@@ -19,7 +19,10 @@ We went through the last pushes of two public libraries whose tests calculate mu
 | [ChessLib](https://github.com/rudzen/ChessLib), rules of chess, 467 tests | 10 | 930 s | 462 s | 50 % less | 59 % less, in the nine where we could count it |
 | [FixedMathSharp](https://github.com/mrdav30/FixedMathSharp), geometry with whole numbers, 7,710 tests | 14 | 1,672 s | 1,379 s | 18 % less | 35 % less |
 
-In all 26 pairs of runs both ways said the same. One real push of ChessLib breaks 78 tests, and the command names the same 78.
+In all 26 pairs of runs both ways said the same. One real push of ChessLib breaks 78 tests, and the command names the same 78. One test of it, which fails on our machine before any change, was left out of both ways.
+
+On two processors, as GitHub's smallest machine for private projects has, the same ten pushes of ChessLib took 1,099 s with all tests and 534 s with the command. **The build stays**: with 30 s of it for each push, the saving for build and tests together was
+40 percent. GitHub counts whole minutes for each job and has its own steps before the build, so the bill falls by less.
 
 **It is all or little.** Where a push did not touch what the slow tests can reach, 82 s became 4 s. Where it did, everything slow ran, and the command costs some seconds of its own. In ChessLib five of ten pushes saved nearly everything, and in FixedMathSharp
 six of fourteen saved between 47 and 64 percent. A change to its type for numbers, or a new version of a package, runs every test, as it should.
