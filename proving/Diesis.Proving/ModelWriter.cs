@@ -16,12 +16,15 @@ namespace Diesis.Proving;
 /// <param name="Body">What it gives.</param>
 internal sealed record LeanDefinition(string Name, string About, IReadOnlyList<LeanBinder> Parameters, LeanTerm Result, LeanTerm Body)
 {
+    /// <summary>What a reader has to know about the parameters. Null when there is nothing.</summary>
+    public string? Remark { get; init; }
+
     public LeanTerm Type => LeanTerm.Arrow(Parameters, Result);
 
     public LeanTerm Value => LeanTerm.Lambda(Parameters, Body);
 
     public string Write()
-        => $"/-- {About.Replace("-/", "- /", StringComparison.Ordinal)} -/\ndef {Name}{WriteParameters()} : {Result.Write()} :=\n  {Body.Write(2)}\n";
+        => $"/-- {(Remark is null ? About : $"{About}. {Remark}").Replace("-/", "- /", StringComparison.Ordinal)} -/\ndef {Name}{WriteParameters()} : {Result.Write()} :=\n  {Body.Write(2)}\n";
 
     /// <summary>The parameters with their types, and a blank before each.</summary>
     public string WriteParameters()
@@ -102,7 +105,22 @@ internal sealed class ModelWriter
             text += " where " + string.Join(" and ", method.KnownTypes.Select(t => $"{method.ParameterNames()[t.Parameter] ?? $"argument {t.Parameter + 1}"} is `typeof({t.Type.Display})`"));
         var written = new List<LeanDefinition>();
         new ModelWriter(model.Root, LeanNames.Of(method), "", text, LeanSyntax.TypeOf(model.Result), written) { _itself = CodeModels.CalledBy(model.Root).Contains(method) ? method : null }.Run(model.Parameters);
+        string[] tested = [.. Tested(model)];
+        if (tested.Length > 0) written[^1] = written[^1] with { Remark = string.Join(". ", tested) };
         return written;
+    }
+
+    /// <summary>What <c>none</c> stands for in a parameter that is an <c>object</c> in the code.</summary>
+    public static IEnumerable<string> Tested(MethodModel model)
+    {
+        for (int i = 0; i < model.Inputs.Count && !model.IsOfTest; i++)
+        {
+            CodeParameter parameter = model.Method.Parameters[i];
+            if (!parameter.IsTested || model.Inputs[i] is not { } input) continue;
+            string name = $"`{parameter.Name ?? $"argument {i + 1}"}`", type = $"`{parameter.Type.Text}`";
+            yield return input.Type.Element!.IsOptional ? $"For {name}, `none` is null, and `some none` is any object that is not of the type {type}"
+                : $"For {name}, `none` is null or any object that is not of the type {type}";
+        }
     }
 
     /// <summary>The definition with a second name that asks for what the model rests on. Without that the first one is wrong.</summary>

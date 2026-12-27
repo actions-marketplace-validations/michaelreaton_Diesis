@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -69,6 +70,12 @@ public class CompiledCodeTests
     /// <summary>Fields and results that may be null.</summary>
     private const string Nulls = "Diesis.Samples.Parcel Diesis.Samples.Voucher Diesis.Samples.Impatient Diesis.Samples.Errand Diesis.Samples.Address Diesis.Samples.Reservoir";
 
+    /// <summary>Objects of any type that are tested for one, as in <c>Equals(object)</c>.</summary>
+    private const string OfOneType = "Diesis.Samples.Mark Diesis.Samples.Badge Diesis.Samples.Tested";
+
+    /// <summary>Such methods where the models of both builds are written in two ways.</summary>
+    private const string InTwoWays = "Diesis.Samples.TestedLater";
+
     /// <summary>Equality as people write it, which first asks whether both are one object.</summary>
     private const string Equality = "Diesis.Samples.Coin.op_Equality Diesis.Samples.Coin.op_Inequality Diesis.Samples.Coin.GetHashCode Diesis.Samples.Envelope Diesis.Samples.Coins";
 
@@ -116,6 +123,10 @@ public class CompiledCodeTests
     [InlineData(Written, false, 24, 400)]
     [InlineData(ArrayMethods, true, 24, 350)]
     [InlineData(ArrayMethods, false, 24, 350)]
+    [InlineData(OfOneType, true, 24, 400)]
+    [InlineData(OfOneType, false, 24, 400)]
+    [InlineData(InTwoWays, true, 24, 20)]
+    [InlineData(InTwoWays, false, 24, 20)]
     [InlineData(Equality, true, 24, 300)]
     [InlineData(Equality, false, 24, 300)]
     [InlineData(Nulls, true, 24, 600)]
@@ -204,6 +215,10 @@ public class CompiledCodeTests
     [InlineData(Written, false, 200, 2500)]
     [InlineData(ArrayMethods, true, 400, 4000)]
     [InlineData(ArrayMethods, false, 400, 4000)]
+    [InlineData(OfOneType, true, 400, 6000)]
+    [InlineData(OfOneType, false, 400, 6000)]
+    [InlineData(InTwoWays, true, 400, 300)]
+    [InlineData(InTwoWays, false, 400, 300)]
     [InlineData(Equality, true, 400, 4000)]
     [InlineData(Equality, false, 400, 4000)]
     [InlineData(Nulls, true, 400, 8000)]
@@ -279,7 +294,7 @@ public class CompiledCodeTests
     [Fact]
     public void Lean_reads_the_text_of_each_model_as_the_term_that_is_compared()
     {
-        CodeModels models = ModelsOf(CompiledCodeSupport.Samples(true), $"{Integers} {Corners} {Wide} {Bits} {Loops} Diesis.Samples.Endless {Arrays} {Places} {Lists} {Generics} {Derived} {Written} {Functions} {Attempts} {Records} Diesis.Samples.RecordsOfReals {Recursions} Diesis.Samples.DeepRecursions {ArrayMethods} {Statics} {Reals} {Processors} {Spans} {Texts} {Words} {Placed} {LongSwitch} {Nulls} {Equality}");
+        CodeModels models = ModelsOf(CompiledCodeSupport.Samples(true), $"{Integers} {Corners} {Wide} {Bits} {Loops} Diesis.Samples.Endless {Arrays} {Places} {Lists} {Generics} {Derived} {Written} {Functions} {Attempts} {Records} Diesis.Samples.RecordsOfReals {Recursions} Diesis.Samples.DeepRecursions {ArrayMethods} {Statics} {Reals} {Processors} {Spans} {Texts} {Words} {Placed} {LongSwitch} {Nulls} {Equality} {OfOneType} {InTwoWays}");
         AddWithConditions(models, CompiledCodeSupport.Samples(true), BigIntegers);
         if (Environment.GetEnvironmentVariable("DIESIS_SAMPLE_MODELS") is { Length: > 0 } write)
         {
@@ -306,6 +321,7 @@ public class CompiledCodeTests
     [InlineData(Spans)]
     [InlineData(Statics)]
     [InlineData(Nulls)]
+    [InlineData(OfOneType)]
     [InlineData(Equality)]
     [InlineData(Functions)]
     [InlineData(Attempts)]
@@ -523,8 +539,8 @@ public class CompiledCodeTests
     [InlineData("Shown", "a call that may be of another method")]
     [InlineData("ByObject", "a call that may be of another method")]
     [InlineData("AsObject", "the type object")]
-    [InlineData("IsText", "the instruction isinst")]
-    [InlineData("FromObject", "the instruction castclass")]
+    [InlineData("IsText", "a test whether an object is a string")]
+    [InlineData("FromObject", "a test whether an object is a string")]
     [InlineData("OfNumber", "a static field that can change")]
     public void What_a_model_cannot_say_about_texts_is_refused_by_name(string method, string construct)
     {
@@ -595,6 +611,39 @@ public class CompiledCodeTests
     {
         foreach (bool optimized in new[] { true, false })
             Assert.Equal(construct, Assert.Throws<NotModeledException>(() => ModelsOf(CompiledCodeSupport.Samples(optimized), "Diesis.Samples.RefusedNulls." + method)).Construct);
+    }
+
+    [Theory]
+    [InlineData("OfTwoTypes", "the instruction isinst")]
+    [InlineData("IsText", "a test whether an object is a string")]
+    [InlineData("IsArray", "a test whether an object is a int[]")]
+    [InlineData("IsRules", "a test whether an object is a Diesis.Samples.IRules")]
+    [InlineData("CastNumber", "the instruction unbox.any")]
+    [InlineData("AreOne", "a comparison of objects")]
+    [InlineData("OfUnknown", "an object of a type that is not known")]
+    [InlineData("HandedOn", "an object of a type that is not known")]
+    [InlineData("SameType", "a method that the runtime replaces")]
+    [InlineData("OfBadge", "a call that may be of another method")]
+    public void What_a_model_cannot_say_about_an_object_of_any_type_is_refused_by_name(string method, string construct)
+    {
+        foreach (bool optimized in new[] { true, false })
+            Assert.Equal(construct, Assert.Throws<NotModeledException>(() => ModelsOf(CompiledCodeSupport.Samples(optimized), "Diesis.Samples.RefusedTested." + method)).Construct);
+    }
+
+    /// <summary>Null and an object of another type are one case, unless the method can tell them apart.</summary>
+    [Theory]
+    [InlineData("Mark.Equals(object)", "(obj : Option Compiled.Diesis.Samples.Mark)", "For `obj`, `none` is null or any object that is not of the type `Diesis.Samples.Mark`")]
+    [InlineData("Tested.IsAbove", "(obj : Option (BitVec 32)) (limit : BitVec 32)", "For `obj`, `none` is null or any object that is not of the type `int`")]
+    [InlineData("Tested.Which", "(obj : Option (Option Compiled.Diesis.Samples.Badge))", "For `obj`, `none` is null, and `some none` is any object that is not of the type `Diesis.Samples.Badge`")]
+    [InlineData("Tested.CastMark", "(obj : Option (Option Compiled.Diesis.Samples.Mark))", "`some none` is any object that is not of the type `Diesis.Samples.Mark`")]
+    public void A_model_says_which_objects_have_no_value_in_it(string method, string parameters, string remark)
+    {
+        foreach (bool optimized in new[] { true, false })
+        {
+            string text = ModelsOf(CompiledCodeSupport.Samples(optimized), "Diesis.Samples." + method).Write();
+            Assert.Contains(parameters, text, StringComparison.Ordinal);
+            Assert.Contains(remark, text, StringComparison.Ordinal);
+        }
     }
 
     [Theory]
@@ -1004,31 +1053,60 @@ public class CompiledCodeTests
         {
             byte[] damaged = [.. whole];
             foreach ((int at, byte value) in round.Damage) damaged[at] = value;
-            string path = Path.Combine(Path.GetTempPath(), $"diesis-{Guid.NewGuid():N}.dll");
-            try
-            {
-                File.WriteAllBytes(path, damaged);
-                using CodeLibrary library = CodeLibrary.Beside(path);
-                CodeAssembly assembly = library.Open(path);
-                foreach (CilMethod method in CodeModels.Find(assembly, round.Type))
-                {
-                    try
-                    {
-                        _ = new CodeModels().Add(method);
-                    }
-                    catch (NotModeledException problem)
-                    {
-                        Interlocked.Increment(ref refused);
-                        Assert.False(string.IsNullOrEmpty(problem.Construct));
-                    }
-                }
-            }
-            finally
-            {
-                File.Delete(path);
-            }
+            Interlocked.Add(ref refused, RefusedIn(damaged, round.Type));
         });
         Assert.True(refused > 1000, $"only {refused} refused");
+    }
+
+    /// <summary>For which type a method tests an object is read before anything else of its code. There may be no such type, or something that is none.</summary>
+    [Fact]
+    public void A_test_for_a_type_that_does_not_exist_is_refused()
+    {
+        const string type = "Diesis.Samples.Tested";
+        byte[] whole = File.ReadAllBytes(CompiledCodeSupport.Samples(true));
+        // isinst, castclass and unbox.any, each with a type of this file, of another one, or one that is put together.
+        int[] places = [.. BodiesOf(whole).Where(static b => b.Type == type).SelectMany(static b => Enumerable.Range(b.Start, b.Length - 5))
+            .Where(at => whole[at] is 0x74 or 0x75 or 0xA5 && whole[at + 4] is 0x01 or 0x02 or 0x1B).Select(static at => at + 1)];
+        Assert.True(places.Length > 10, $"only {places.Length} tests");
+        uint[] tokens = [0, 0x01000000, 0x02000000, 0x1B000000, 0x01FFFFFF, 0x02FFFFFF, 0x1BFFFFFF, 0x06000001, 0x0A000001, 0x11000001, 0x2B000001, 0x70000001, 0x72000001, 0x7F000001, 0x80000001, 0xFFFFFFFF];
+        Assert.Equal(0, RefusedIn(whole, type));
+        Parallel.ForEach(tokens, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(2, Environment.ProcessorCount) }, token =>
+        {
+            byte[] damaged = [.. whole];
+            foreach (int at in places) BinaryPrimitives.WriteUInt32LittleEndian(damaged.AsSpan(at), token);
+            // Two of its methods call only one of another type. All others test an object, or call one here that does.
+            Assert.Equal(16, RefusedIn(damaged, type));
+        });
+    }
+
+    /// <summary>How many methods of a type have no model. Any other end than a refusal fails the test.</summary>
+    private static int RefusedIn(byte[] file, string type)
+    {
+        int refused = 0;
+        string path = Path.Combine(Path.GetTempPath(), $"diesis-{Guid.NewGuid():N}.dll");
+        try
+        {
+            File.WriteAllBytes(path, file);
+            using CodeLibrary library = CodeLibrary.Beside(path);
+            CodeAssembly assembly = library.Open(path);
+            foreach (CilMethod method in CodeModels.Find(assembly, type))
+            {
+                try
+                {
+                    _ = new CodeModels().Add(method);
+                }
+                catch (NotModeledException problem)
+                {
+                    refused++;
+                    Assert.False(string.IsNullOrEmpty(problem.Construct));
+                }
+            }
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+        return refused;
     }
 
     private static (string Type, int Start, int Length)[] BodiesOf(byte[] file)

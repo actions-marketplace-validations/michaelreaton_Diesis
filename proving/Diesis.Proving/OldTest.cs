@@ -139,6 +139,7 @@ internal sealed class OldTest
             ModelValue[] inputs = [.. kept.Select(i => _inputs[i])];
             var model = new MethodModel(old._test, inputs, ModelType.Bool, root, inputs, [], false, false, [], MethodTranslator.InterfacesIn(inputs))
             {
+                IsOfTest = true,
                 NeedsBigIntegerLimit = MethodTranslator.NeedsBigIntegerLimitIn(root, old._models),
             };
             LeanDefinition definition = ModelWriter.Write(model)[0];
@@ -217,6 +218,7 @@ internal sealed class OldTest
             ModelValue[] inputs = [.. given.Select(i => _inputs[i])];
             var first = new MethodModel(old._test, inputs, type, start, inputs, [], false, false, [], MethodTranslator.InterfacesIn(inputs))
             {
+                IsOfTest = true,
                 NeedsBigIntegerLimit = MethodTranslator.NeedsBigIntegerLimitIn(start, old._models),
             };
             LeanDefinition text = ModelWriter.Write(first)[0];
@@ -224,6 +226,7 @@ internal sealed class OldTest
             Dictionary<ModelValue, CilType> types = given.ToDictionary(i => _inputs[i], i => _types[i]);
             var step = new MethodModel(old._test, [_state, draw], type, round, [_state, draw], [], false, false, [], MethodTranslator.InterfacesIn([_state, draw]))
             {
+                IsOfTest = true,
                 NeedsBigIntegerLimit = MethodTranslator.NeedsBigIntegerLimitIn(round, old._models),
             };
             return new OldTestClaim(first, text, [.. given.Select(i => _types[i])], string.Join(" && ", limits.Select(l => TextOf(l.Condition, l.Holds, names, types))), [.. _beyond], true,
@@ -346,6 +349,7 @@ internal sealed class OldTest
                 last.Step = new ReturnStep(condition);
                 return new MethodModel(old._test, [_state!], ModelType.Bool, root, [_state!], [], false, false, [], MethodTranslator.InterfacesIn([_state!]))
                 {
+                    IsOfTest = true,
                     NeedsBigIntegerLimit = MethodTranslator.NeedsBigIntegerLimitIn(root, old._models),
                 };
             }

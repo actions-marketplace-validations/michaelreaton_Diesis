@@ -387,24 +387,19 @@ internal sealed partial class MethodTranslator
         Push(state, _opaque);
     }
 
-    private void UnboxValue(CilInstruction instruction, CodeState state)
+    private bool UnboxValue(CilInstruction instruction, CodeState state, ref StepPlace? place)
     {
+        CilType cilType = TypeIn(instruction);
+        // The type parameter of a method can stand for a class.
+        if (cilType.IsReference) return CastObject(instruction, state, ref place);
         ModelValue value = Pop(state, instruction);
-        CilType cilType;
-        try
-        {
-            cilType = CodeTypes.AsInSignature(CilMethod.TypeAt(_assembly, Token(instruction), _method.Context));
-        }
-        catch (NotModeledException problem)
-        {
-            throw Refuse(problem.Construct, instruction);
-        }
+        if (CastBox(value, cilType, ref place) is { } failed) return failed;
         if (_boxed.TryGetValue(value, out (ModelValue Value, KnownType Type) entry)
             && KnownType.TryFrom(_assembly, cilType) is { } target
             && entry.Type.Equals(target))
         {
             Push(state, Widen(entry.Value, cilType, instruction));
-            return;
+            return true;
         }
         throw Refuse("the instruction unbox.any", instruction);
     }

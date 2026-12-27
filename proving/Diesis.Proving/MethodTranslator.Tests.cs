@@ -51,7 +51,7 @@ internal sealed partial class MethodTranslator
         {
             CodeParameter parameter = _parameters[i];
             // What the class of a test has in its fields was put there by code that is not read.
-            if (parameter.IsThis || parameter.Type.Is(PrimitiveTypeCode.Object))
+            if (parameter.IsThis || parameter.IsTested || parameter.Type.Is(PrimitiveTypeCode.Object))
             {
                 arguments[i] = _opaque;
                 continue;

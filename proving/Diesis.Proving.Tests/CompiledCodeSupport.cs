@@ -130,7 +130,7 @@ internal static class CompiledCodeSupport
             if (HasNothing(parameters[i], model.Inputs[i])) given[i] = type == typeof(object) ? null : Empty(type);
             else if (parameters[i] is { IsThis: true, IsOnlyWritten: true }) given[i] = Empty(type);
             else if (model.Inputs[i] is not { } input) given[i] = parameters[i].IsPlace ? null : leaves[next++];
-            else given[i] = Make(input.Type, type, leaves, ref next);
+            else given[i] = parameters[i].IsTested ? MakeTested(input.Type, type, leaves, ref next) : Make(input.Type, type, leaves, ref next);
         }
         if (instead is not null) given = [.. given.Select(instead)];
         Type[] declared = [.. (compiled.IsStatic ? [] : (Type[])[compiled.DeclaringType!.IsValueType ? compiled.DeclaringType.MakeByRefType() : compiled.DeclaringType]), .. compiled.GetParameters().Select(static p => p.ParameterType)];
@@ -144,7 +144,7 @@ internal static class CompiledCodeSupport
             if (!sharing.HasShared) return ([], null, null);
         }
         for (int i = 0; i < given.Length; i++)
-            if (model.Inputs[i] is { } input && !HasNothing(parameters[i], input)) before[i] = ValueOf(values, input.Type, given[i]);
+            if (model.Inputs[i] is { } input && !HasNothing(parameters[i], input)) before[i] = ValueOf(values, input.Type, given[i], parameters[i].IsTested ? TypeOfPlace(model, compiled, i) : null);
         ModelValue[] inputs = [.. before.OfType<ModelValue>()];
         for (int i = 0; i < given.Length; i++)
         {
@@ -183,8 +183,9 @@ internal static class CompiledCodeSupport
         sharing?.ReadBack(given);
         for (int i = 0; i < given.Length; i++)
         {
-            if (model.Written.Contains(i)) results.Add(ValueOf(values, parts[results.Count], given[i]!));
-            else if (before[i] is { } was && ValueOf(values, was.Type, given[i]) != was) changed(parameters[i].Name!);
+            Type? tested = parameters[i].IsTested ? TypeOfPlace(model, compiled, i) : null;
+            if (model.Written.Contains(i)) results.Add(ValueOf(values, parts[results.Count], given[i]!, tested));
+            else if (before[i] is { } was && ValueOf(values, was.Type, given[i], tested) != was) changed(parameters[i].Name!);
         }
         return (inputs, values.Tuple(results), null);
     }
@@ -197,6 +198,11 @@ internal static class CompiledCodeSupport
         return method.TypeArguments.Count > 0 ? ((MethodInfo)found).MakeGenericMethod([.. method.TypeArguments.Select(TypeOf)]) : found;
     }
 
+    /// <summary>For which type a method tests a parameter.</summary>
+    internal static Type TestedType(CilType type, Assembly samples) => type.Kind == CilTypeKind.Generic ? TestedType(type.Element!, samples).MakeGenericType([.. type.Arguments.Select(TypeOf)])
+        : type.Kind == CilTypeKind.Named && samples.GetType(type.Text) is { } own ? own
+            : type.Text == "System.Numerics.BigInteger" ? typeof(BigInteger) : TypeOf(type);
+
     /// <summary>The numbers and <c>bool</c>, which are the only type arguments in the samples.</summary>
     private static Type TypeOf(CilType type) => Type.GetType(type.Kind == CilTypeKind.Primitive ? "System." + type.Primitive : type.Text, throwOnError: true)!;
 
@@ -205,6 +211,7 @@ internal static class CompiledCodeSupport
         CodeParameter asked = model.Method.Parameters[parameter];
         if (asked.IsThis || (parameter == 0 && !compiled.IsStatic)) return compiled.DeclaringType!;
         if (asked.Function is { } function) return function.Method.IsStatic || function.Same is not null ? typeof(object) : Loaded(HomeOf(function.Method, compiled), function.Method).DeclaringType!;
+        if (asked.IsTested) return TestedType(asked.Type, compiled.Module.Assembly);
         Type type = compiled.GetParameters()[parameter - (compiled.IsStatic ? 0 : 1)].ParameterType;
         return type.IsByRef ? type.GetElementType()! : SameObjects.IsSpan(type) ? type.GetGenericArguments()[0].MakeArrayType() : type;
     }
@@ -265,6 +272,31 @@ internal static class CompiledCodeSupport
     private static Type LeafOf(Type type) => IsDictionary(type) ? typeof(KeyValuePair<,>).MakeGenericType(type.GetGenericArguments()) : ElementOf(type);
 
     private static object PairOf(Type type, object? key, object? value) => Activator.CreateInstance(type, key ?? "none", value)!;
+
+    /// <summary>What a method is given for an <c>object</c>: null, one of the type that it tests for, or something else. A number in a box is told from the same number of another type.</summary>
+    private static object? MakeTested(ModelType model, Type type, IReadOnlyList<object?> leaves, ref int next)
+    {
+        bool one = (bool)leaves[next++]!, two = (bool)leaves[next++]!;
+        object other = OtherThan(type, leaves.ElementAtOrDefault(next)?.ToString()?.Length ?? 0);
+        object? content = Make(ContentOf(model), type, leaves, ref next);
+        return model.Element!.IsOptional ? (!one ? null : two ? content : other) : one ? content : two ? other : null;
+    }
+
+    /// <summary>One of several objects that are not of a type.</summary>
+    internal static object OtherThan(Type type, int which)
+    {
+        object[] others = [.. new object[] { new(), "text", 7, 7u, DayOfWeek.Friday, 7.5, (short)7, 'a', new int[1], new Version(1, 2) }.Where(o => !type.IsInstanceOfType(o))];
+        return others[which % others.Length];
+    }
+
+    internal static ModelType ContentOf(ModelType model) => model.IsOptional ? ContentOf(model.Element!) : model;
+
+    private static ModelValue ValueOf(ModelValues values, ModelType model, object? value, Type? tested)
+    {
+        if (tested is null) return ValueOf(values, model, value);
+        if (value is not null && tested.IsInstanceOfType(value)) return model.Element!.IsOptional ? values.Some(ValueOf(values, model.Element, value)) : ValueOf(values, model, value);
+        return value is not null && model.Element!.IsOptional ? values.Some(values.None(model.Element)) : values.None(model);
+    }
 
     /// <summary>A struct or an object whose fields have the next of some values.</summary>
     private static object? Make(ModelType model, Type type, IReadOnlyList<object?> leaves, ref int next)
@@ -366,7 +398,12 @@ internal static class CompiledCodeSupport
         var leaves = new List<Type>();
         for (int i = 0; i < model.Inputs.Count; i++)
         {
-            if (model.Inputs[i] is { } input) AddLeaves(leaves, input.Type, TypeOfPlace(model, compiled, i));
+            if (model.Inputs[i] is { } tested && model.Method.Parameters[i].IsTested)
+            {
+                leaves.AddRange([typeof(bool), typeof(bool)]);
+                AddLeaves(leaves, ContentOf(tested.Type), TypeOfPlace(model, compiled, i));
+            }
+            else if (model.Inputs[i] is { } input) AddLeaves(leaves, input.Type, TypeOfPlace(model, compiled, i));
             else if (!model.Method.Parameters[i].IsPlace && !HasNothing(model.Method.Parameters[i], null)) leaves.Add(TypeOfPlace(model, compiled, i));
         }
         return leaves;

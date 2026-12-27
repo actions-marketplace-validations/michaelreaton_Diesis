@@ -394,7 +394,7 @@ internal sealed partial class MethodTranslator
                 given[i] = Narrow(state, argument, parameters[i].Type, instruction);
                 continue;
             }
-            given[i] = IsPerhapsNull(parameters[i], argument) ? argument : Taken(i, argument);
+            given[i] = parameters[i].IsTested ? ToTest(state, argument, parameters[i], instruction) : IsPerhapsNull(parameters[i], argument) ? argument : Taken(i, argument);
         }
         for (int i = 0; i < given.Length; i++)
             if (given[i] is { } argument && IsPerhapsNull(parameters[i], argument) && !IsOptional(parameters[i])) given[i] = Taken(i, argument);
@@ -433,8 +433,8 @@ internal sealed partial class MethodTranslator
             }
         }
         RequireAnswers(model, given, [.. arguments.Values], state, instruction);
-        foreach ((ModelValue input, ModelValue argument) in arguments.ToArray())
-            arguments[input] = HandedOver(argument, input.Type, instruction);
+        for (int i = 0; i < given.Length; i++)
+            if (model.Inputs[i] is { } input && arguments.TryGetValue(input, out ModelValue? argument)) arguments[input] = HandedOver(argument, parameters[i], input.Type, instruction);
         if (model.FollowsFields && NullsIn([.. arguments.Values]).Count > 0) throw Refuse("the use of a field that may be null", instruction);
         _followsFields |= model.FollowsFields;
 

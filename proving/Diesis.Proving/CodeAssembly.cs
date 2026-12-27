@@ -608,8 +608,10 @@ internal sealed partial class CilMethod : IEquatable<CilMethod>
                 marked[parameter.SequenceNumber - 1] = !IsEqualityOfRecord && Assembly.NullMarkOf(parameter, _definition) == 2;
         }
         CilType nothing = Assembly.Types.GetPrimitiveType(PrimitiveTypeCode.Object);
+        CilType?[] tested = TestedTypes();
         IEnumerable<CodeParameter> own = Signature.ParameterTypes.Select((t, i) => Functions.FirstOrDefault(f => f.Parameter == i) is { } function ? ObjectOf(function, names[i])
             : KnownTypes.FirstOrDefault(k => k.Parameter == i) is { } known ? new CodeParameter(names[i], nothing, false, false) { KnownType = known.Type }
+            : tested[i] is { } one ? new CodeParameter(names[i], one, CodeTypes.HasPlace(one), false) { IsTested = true, MayBeNull = true }
             : t.IsPlace ? new CodeParameter(names[i], t.Element!, true, written[i]) : new CodeParameter(names[i], t, CodeTypes.HasPlace(t), false) { MayBeNull = marked[i] && t.IsReference });
         if (IsStatic) return [.. own];
         if (HasNoObject) return [new CodeParameter("self", nothing, false, false), .. own];
@@ -621,6 +623,42 @@ internal sealed partial class CilMethod : IEquatable<CilMethod>
         CodeParameter ObjectOf(CodeFunction function, string? name)
             => function.Method.IsStatic || function.Method.HasNoObject || function.Same is not null ? new CodeParameter(name, nothing, false, false) { Function = function }
                 : function.Method.Parameters[0] is var self ? new CodeParameter(name, self.Type, CodeTypes.HasPlace(self.Type), false) { Function = function } : throw new InvalidOperationException();
+    }
+
+    /// <summary>For each parameter of the type <c>object</c>: the type for which the method tests it, as <c>Equals(object)</c> does. Null when there is none, or more than one.</summary>
+    private CilType?[] TestedTypes()
+    {
+        var tested = new CilType?[Signature.ParameterTypes.Length];
+        if (Address == 0 || Initializer is not null || IsOpen || (Implementation & (MethodImplAttributes.CodeTypeMask | MethodImplAttributes.Unmanaged)) != 0
+            || !Signature.ParameterTypes.Any(static p => p.Is(PrimitiveTypeCode.Object))) return tested;
+        var others = new HashSet<int>();
+        try
+        {
+            int loaded = -1;
+            foreach (CilInstruction instruction in CilCode.Read(Assembly.BodyAt(Address).GetILReader(), Display))
+            {
+                if (instruction.Operation == ILOpCode.Nop) continue;
+                if (loaded >= 0 && loaded < tested.Length && instruction.Operation is ILOpCode.Isinst or ILOpCode.Castclass or ILOpCode.Unbox_any && Signature.ParameterTypes[loaded].Is(PrimitiveTypeCode.Object))
+                {
+                    CilType type = CodeTypes.AsInSignature(TypeAt(Assembly, CilStack.TokenOf(instruction), Context));
+                    if (tested[loaded] is { } before && !before.SameAs(type)) others.Add(loaded);
+                    tested[loaded] = type;
+                }
+                loaded = instruction.Operation switch
+                {
+                    >= ILOpCode.Ldarg_0 and <= ILOpCode.Ldarg_3 => instruction.Operation - ILOpCode.Ldarg_0,
+                    ILOpCode.Ldarg or ILOpCode.Ldarg_s => (int)instruction.Operand,
+                    _ => -1,
+                } - (IsStatic ? 0 : 1);
+            }
+        }
+        catch (Exception problem) when (problem is NotModeledException or BadImageFormatException)
+        {
+            // The translator reads the same code, and refuses it by name.
+            return new CilType?[tested.Length];
+        }
+        foreach (int number in others) tested[number] = null;
+        return tested;
     }
 
     public bool IsStatic { get; }
@@ -729,6 +767,9 @@ internal sealed record CodeParameter(string? Name, CilType Type, bool IsPlace, b
 
     /// <summary>Whether C# writes its type with a <c>?</c>, for a type whose variables have references.</summary>
     public bool MayBeNull { get; init; }
+
+    /// <summary>Whether it is an <c>object</c> in the code, which the method tests for <see cref="Type"/>.</summary>
+    public bool IsTested { get; init; }
 
     /// <summary>The delegate that a call hands over here. <see cref="Type"/> is then that of the object it runs its method on.</summary>
     public CodeFunction? Function { get; init; }

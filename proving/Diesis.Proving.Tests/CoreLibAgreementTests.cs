@@ -398,6 +398,8 @@ public class CoreLibAgreementTests(Xunit.Abstractions.ITestOutputHelper output)
                 given[i] = NewUninitialized(type, concreteSub);
             else if (model.Inputs[i] is not { } input)
                 given[i] = parameters[i].IsPlace ? null : leaves[next++];
+            else if (parameters[i].IsTested)
+                before[i] = ValueOfTested(values, input.Type, given[i] = MakeTested(input.Type, type, leaves, ref next, concreteSub), type);
             else
                 before[i] = ValueOf(values, input.Type, given[i] = Make(input.Type, type, leaves, ref next, concreteSub));
         }
@@ -440,7 +442,7 @@ public class CoreLibAgreementTests(Xunit.Abstractions.ITestOutputHelper output)
 
         for (int i = 0; i < given.Length; i++)
         {
-            if (!model.Written.Contains(i) && before[i] is { } was && ValueOf(values, was.Type, given[i]) != was)
+            if (!model.Written.Contains(i) && before[i] is { } was && (parameters[i].IsTested ? ValueOfTested(values, was.Type, given[i], TypeOfPlace(model, compiled, i)) : ValueOf(values, was.Type, given[i])) != was)
                 changed(parameters[i].Name ?? $"arg{i}");
         }
 
@@ -459,15 +461,32 @@ public class CoreLibAgreementTests(Xunit.Abstractions.ITestOutputHelper output)
             if (!model.Written.Contains(i)) continue;
             ModelType partType = parts[results.Count];
             if (partType.Kind == ModelTypeKind.Opaque) return (inputs, null, null, true, rawRet);
-            results.Add(ValueOf(values, partType, given[i]));
+            results.Add(parameters[i].IsTested ? ValueOfTested(values, partType, given[i], TypeOfPlace(model, compiled, i)) : ValueOf(values, partType, given[i]));
         }
         return (inputs, values.Tuple(results), null, false, rawRet);
+    }
+
+    /// <summary>What a method is given for an <c>object</c> that it tests for one type: null, one of that type, or something else.</summary>
+    private static object? MakeTested(ModelType model, Type type, object?[] leaves, ref int next, Dictionary<Type, Type?> concreteSub)
+    {
+        bool one = (bool)leaves[next++]!, two = (bool)leaves[next++]!;
+        object other = CompiledCodeSupport.OtherThan(type, leaves.ElementAtOrDefault(next)?.ToString()?.Length ?? 0);
+        object? content = Make(CompiledCodeSupport.ContentOf(model), type, leaves, ref next, concreteSub);
+        return model.Element!.IsOptional ? (!one ? null : two ? content : other) : one ? content : two ? other : null;
+    }
+
+    private static ModelValue ValueOfTested(ModelValues values, ModelType model, object? value, Type tested)
+    {
+        bool tellsNull = model.Element!.IsOptional;
+        if (value is not null && tested.IsInstanceOfType(value)) return tellsNull ? values.Some(ValueOf(values, model.Element, value)) : ValueOf(values, model, value);
+        return value is not null && tellsNull ? values.Some(values.None(model.Element)) : values.None(model);
     }
 
     private static Type TypeOfPlace(MethodModel model, MethodBase compiled, int parameter)
     {
         CodeParameter asked = model.Method.Parameters[parameter];
         if (asked.IsThis || (parameter == 0 && !compiled.IsStatic)) return compiled.DeclaringType!;
+        if (asked.IsTested) return CompiledCodeSupport.TestedType(asked.Type, compiled.Module.Assembly);
         Type type = compiled.GetParameters()[parameter - (compiled.IsStatic ? 0 : 1)].ParameterType;
         return type.IsByRef ? type.GetElementType()! : type;
     }
@@ -624,7 +643,13 @@ public class CoreLibAgreementTests(Xunit.Abstractions.ITestOutputHelper output)
         for (int i = 0; i < model.Inputs.Count; i++)
         {
             bool isThis = model.Method.Parameters[i].IsThis || (i == 0 && !compiled.IsStatic);
-            if (model.Inputs[i] is { } input) AddLeaves(leaves, nonNull, input.Type, TypeOfPlace(model, compiled, i), isThis);
+            if (model.Inputs[i] is { } tested && model.Method.Parameters[i].IsTested)
+            {
+                leaves.AddRange([typeof(bool), typeof(bool)]);
+                nonNull.AddRange([false, false]);
+                AddLeaves(leaves, nonNull, CompiledCodeSupport.ContentOf(tested.Type), TypeOfPlace(model, compiled, i), false);
+            }
+            else if (model.Inputs[i] is { } input) AddLeaves(leaves, nonNull, input.Type, TypeOfPlace(model, compiled, i), isThis);
             else if (!model.Method.Parameters[i].IsPlace && !HasNothing(model.Method.Parameters[i], null))
             {
                 leaves.Add(TypeOfPlace(model, compiled, i));

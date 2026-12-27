@@ -127,6 +127,8 @@ internal sealed partial class MethodTranslator
         bool HoldsFor(ModelValue value)
         {
             if (IsFunction(value) || IsKnownType(value) || value.Type.Kind == ModelTypeKind.Exception) return true;
+            // A number or struct in a box, and an object that was found to be of another type.
+            if ((_boxed.TryGetValue(value, out (ModelValue Value, KnownType Type) box) && !box.Type.IsNullable) || _ofOtherType.ContainsKey(value)) return true;
             if (!value.Type.CanBeNull || _values.OfUnknownOrigin.Contains(value)) return false;
             bool hasReason = _thereBecause.TryGetValue(value, out List<Reason?>? reasons);
             if (hasReason && !Follow(reasons!)) return false;
@@ -341,7 +343,7 @@ internal sealed partial class MethodTranslator
             Require(asked is null ? throw Refuse(question, instruction) : new Answer(asked.There, asked.Whole, question, instruction));
         }
         for (int i = 0; i < given.Length; i++)
-            if (model.Inputs[i] is { } input && given[i] is { Type.IsOptional: false } argument && argument != _null && (argument.Place is null ? input.Type.IsOptional : IsContentFor(input.Type, argument, state)))
+            if (model.Inputs[i] is { } input && given[i] is { Type.IsOptional: false } argument && !IsNoObjectOfType(argument) && (argument.Place is null ? input.Type.IsOptional : IsContentFor(input.Type, argument, state)))
                 RequireThere(argument, state, instruction);
     }
 
