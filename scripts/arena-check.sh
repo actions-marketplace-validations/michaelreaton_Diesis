@@ -65,8 +65,9 @@ if [[ $1 == dotnet && -z ${DOTNET_TC_CallCountThreshold-} ]]; then
         export DOTNET_TC_CallCountThreshold=7000
     fi
 fi
+# One kernel decides every file, large or small: the second one would only have the time for small ones.
 # Only one checker runs, including on failure.
-"$@" --arena-export "$file" --jobs 8 && exit 0
+"$@" --arena-export "$file" --jobs 8 --second off && exit 0
 status=$?
 if [[ $status == 75 ]]; then exit 2; fi
 exit "$status"

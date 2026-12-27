@@ -67,6 +67,10 @@ every file. It looks at the size of the file and at the time, never at names or 
 Since the limit is a time, whether a file near the limit is checked twice can differ from run to run. The verdict
 cannot differ by that, unless the two kernels disagree.
 
+The entry in the Lean Kernel Arena does not ask it (`--second off`). With the usual limit it would answer for the small
+tests and not for Mathlib, and the tests of correctness would then run in another configuration than those of speed. There one kernel
+decides every test.
+
 `diesis` in a project folder asks it in the same way. A PASS says "two kernels checked them" or "one kernel checked them", and
 `--json` says why the second one had no answer.
 The server for agents, `diesis mcp`, asks it only for a `check` with the argument `second`, such as `10s`, and says so in the answer.
