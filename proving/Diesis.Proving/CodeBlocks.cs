@@ -66,7 +66,8 @@ internal sealed class CodeBlocks
         }
         if (handlers is not null) AddHandlers(handlers);
         Order();
-        HashSet<int> inLoop = FindLoops(arguments, method);
+        HashSet<int> inLoop = FindLoops(arguments);
+        if (JumpIntoLoop is not null) return;
         if (directOnly is not null)
             foreach (int v in directOnly)
                 if (v < _liveReferred.Length && !inLoop.Contains(v)) _liveReferred[v] = false;
@@ -90,6 +91,9 @@ internal sealed class CodeBlocks
         foreach (int start in _starts)
             if (handlers(_code[start].Offset) is { Length: > 0 } some) _handlers.Add(start, [.. some.Select(h => _indexAt[h])]);
     }
+
+    /// <summary>Where a loop begins that is entered in the middle as well. Null when there is none. The blocks are of no use otherwise.</summary>
+    public int? JumpIntoLoop { get; private set; }
 
     public int Count => _first.Count;
 
@@ -175,7 +179,7 @@ internal sealed class CodeBlocks
         foreach (int first in _first) _next.Add([.. NextOf(first).ConvertAll(n => _blockAt[n])]);
     }
 
-    private HashSet<int> FindLoops(int arguments, string method)
+    private HashSet<int> FindLoops(int arguments)
     {
         var touchedInLoop = new HashSet<int>();
         // The nearest block that every way to a block leads through.
@@ -215,7 +219,11 @@ internal sealed class CodeBlocks
                 int way = b;
                 while (way > first) way = above[way];
                 // C# has no such loop but with goto.
-                if (way != first) throw new NotModeledException("a jump into the middle of a loop", method, _code[_first[first]].Offset);
+                if (way != first)
+                {
+                    JumpIntoLoop = _code[_first[first]].Offset;
+                    return touchedInLoop;
+                }
 
                 if (!_loops.TryGetValue(first, out bool[]? written)) _loops.Add(first, written = [.. _referred]);
                 var inside = new HashSet<int> { first };

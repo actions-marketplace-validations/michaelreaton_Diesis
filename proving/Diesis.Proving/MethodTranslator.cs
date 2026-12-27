@@ -270,9 +270,6 @@ internal sealed partial class MethodTranslator
         }
         ForgetKeptDelegates(code);
         ReadRegions(body, code);
-        foreach (CilInstruction instruction in code)
-            if (instruction.Operation is ILOpCode.Newarr or ILOpCode.Newobj or ILOpCode.Call or ILOpCode.Callvirt or ILOpCode.Stfld or ILOpCode.Ldflda or ILOpCode.Ldsfld or ILOpCode.Ldsflda or ILOpCode.Initobj) _madeAt.Add(instruction.Offset, _parameters.Count + _madeAt.Count);
-        FindArraysOfParts(code);
         HashSet<int>? directOnly = null;
         if (!_localTypes.Any(static t => t.IsPlace))
         {
@@ -280,8 +277,26 @@ internal sealed partial class MethodTranslator
                 if (CodeTypes.ElementOfSpan(_localTypes[i]) is not null || CodeTypes.ElementOfMemory(_localTypes[i]) is not null || IsInterpolatedStringHandler(_localTypes[i]))
                     (directOnly ??= []).Add(_parameters.Count + i);
         }
-        _blocks = new CodeBlocks(code, _parameters.Count, _localTypes.Length, _parameters.Count + _madeAt.Count, method.Display, _handled.Count == 0 ? null : HandlersOf, directOnly);
+        _blocks = ReadBlocks();
+        if (_blocks.JumpIntoLoop is not null)
+        {
+            if (!new LoopEntries(code, _copiedFrom, HandlersOf).MakeSingle()) throw RefuseJump();
+            _blocks = ReadBlocks();
+            if (_blocks.JumpIntoLoop is not null) throw RefuseJump();
+        }
+        // Both look at the code as it is now, with the parts of loops that are there twice.
+        FindArraysOfParts(code);
         ComputeMustThrow();
+
+        NotModeledException RefuseJump() => new("a jump into the middle of a loop", method.Display, OriginOf(_blocks.JumpIntoLoop!.Value));
+
+        CodeBlocks ReadBlocks()
+        {
+            _madeAt.Clear();
+            foreach (CilInstruction instruction in code)
+                if (instruction.Operation is ILOpCode.Newarr or ILOpCode.Newobj or ILOpCode.Call or ILOpCode.Callvirt or ILOpCode.Stfld or ILOpCode.Ldflda or ILOpCode.Ldsfld or ILOpCode.Ldsflda or ILOpCode.Initobj) _madeAt.Add(instruction.Offset, _parameters.Count + _madeAt.Count);
+            return new CodeBlocks(code, _parameters.Count, _localTypes.Length, _parameters.Count + _madeAt.Count, method.Display, _handled.Count == 0 ? null : HandlersOf, directOnly);
+        }
     }
 
     private static bool IsIntegerMath(CilMethod method)
