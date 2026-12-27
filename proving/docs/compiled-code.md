@@ -157,6 +157,7 @@ At the end come the seconds of each group. The first two together are **the most
 
 **Expect little from an ordinary suite.** We asked about the suites of twelve public libraries, 11,539 test methods that took 2,183 seconds together. Of these, 3 seconds were in tests of the first two groups. The slow tests there start
 many threads, write and read files, play whole games or work with objects that have no model. Proofs lower the cost of a suite that tries very many inputs of one calculation. If yours has none of these, a proof is worth it for what it says, and not for the time.
+What can save time there without any proof is to [run only the tests that a change can reach](changed-tests.md).
 
 ## From an old test to a proof with one command
 
