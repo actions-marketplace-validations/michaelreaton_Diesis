@@ -37,7 +37,8 @@ internal enum SlowTestAnswer
 /// <param name="Method">The method, without arguments.</param>
 /// <param name="Cases">How many results it has.</param>
 /// <param name="Time">What they took together.</param>
-internal sealed record TestTime(string Type, string Method, int Cases, TimeSpan Time)
+/// <param name="Failed">How many of the results are a failure.</param>
+internal sealed record TestTime(string Type, string Method, int Cases, TimeSpan Time, int Failed = 0)
 {
     public string Name => $"{Type}.{Method}";
 }
@@ -52,7 +53,7 @@ internal sealed record TestTimes(IReadOnlyList<TestTime> Tests, TimeSpan? Clock)
     /// <exception cref="InvalidDataException">The file is no list of test results.</exception>
     public static TestTimes Read(Stream file)
     {
-        var times = new Dictionary<string, (int Cases, TimeSpan Time)>();
+        var times = new Dictionary<string, (int Cases, TimeSpan Time, int Failed)>();
         var names = new Dictionary<string, (string Type, string Method)>();
         TimeSpan? clock = null;
         try
@@ -70,8 +71,8 @@ internal sealed record TestTimes(IReadOnlyList<TestTime> Tests, TimeSpan? Clock)
                         break;
                     // The rows of a test are inside the result of the whole test, which has the sum.
                     case "UnitTestResult" when reader.Depth == 2 && reader.GetAttribute("testId") is { } id:
-                        (int cases, TimeSpan time) = times.GetValueOrDefault(id);
-                        times[id] = (cases + 1, time + (TimeSpan.TryParse(reader.GetAttribute("duration"), CultureInfo.InvariantCulture, out TimeSpan took) ? took : TimeSpan.Zero));
+                        (int cases, TimeSpan time, int failed) = times.GetValueOrDefault(id);
+                        times[id] = (cases + 1, time + (TimeSpan.TryParse(reader.GetAttribute("duration"), CultureInfo.InvariantCulture, out TimeSpan took) ? took : TimeSpan.Zero), failed + (reader.GetAttribute("outcome") is "Failed" or "Error" or "Timeout" or "Aborted" ? 1 : 0));
                         break;
                     case "UnitTest":
                         test = reader.GetAttribute("id") ?? "";
@@ -87,7 +88,7 @@ internal sealed record TestTimes(IReadOnlyList<TestTime> Tests, TimeSpan? Clock)
             throw new InvalidDataException($"This is no file of test results (.trx): {problem.Message}", problem);
         }
         return new TestTimes([.. times.Where(t => names.ContainsKey(t.Key)).GroupBy(t => (Type: TypeIn(names[t.Key].Type), Method: MethodIn(names[t.Key].Method, names[t.Key].Type)))
-            .Select(static g => new TestTime(g.Key.Type, g.Key.Method, g.Sum(static t => t.Value.Cases), g.Aggregate(TimeSpan.Zero, static (sum, t) => sum + t.Value.Time)))
+            .Select(static g => new TestTime(g.Key.Type, g.Key.Method, g.Sum(static t => t.Value.Cases), g.Aggregate(TimeSpan.Zero, static (sum, t) => sum + t.Value.Time), g.Sum(static t => t.Value.Failed)))
             .OrderByDescending(static t => t.Time).ThenBy(static t => t.Name, StringComparer.Ordinal)], clock);
     }
 

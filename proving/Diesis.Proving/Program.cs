@@ -23,6 +23,8 @@ internal static class Program
                 return ClaimsCommand.Run(args.AsSpan(1), Cli.Program.RunGuarded);
             case ["--proved", ..]:
                 return ProvedCommand.Run(args.AsSpan(1), Cli.Program.RunGuarded);
+            case ["--changed-tests", ..]:
+                return ChangedTestsCommand.Run(args.AsSpan(1), Cli.Program.RunGuarded);
             case ["--slow-tests", ..]:
                 return SlowTestsCommand.Run(args.AsSpan(1), Cli.Program.RunGuarded);
         }
@@ -36,6 +38,7 @@ internal static class Program
             Console.Error.WriteLine(ClaimsCommand.Usage);
             Console.Error.WriteLine(ProvedCommand.Usage);
             Console.Error.WriteLine(SlowTestsCommand.Usage);
+            Console.Error.WriteLine(ChangedTestsCommand.Usage);
         }
         return exit;
     }
