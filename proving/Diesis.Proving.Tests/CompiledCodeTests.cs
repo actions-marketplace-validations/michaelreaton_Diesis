@@ -658,7 +658,10 @@ public class CompiledCodeTests
         IReadOnlyList<CilMethod> found = CodeModels.Find(library.Open(CompiledCodeSupport.Samples(true)), RuntimeInformation.ProcessArchitecture == Architecture.Arm64
             ? "System.Runtime.Intrinsics.Arm.ArmBase.LeadingZeroCount, System.Private.CoreLib" : "System.Runtime.Intrinsics.X86.Bmi1.AndNot, System.Private.CoreLib");
         Assert.NotEmpty(found);
-        Assert.All(found, static m => Assert.Equal("a method that calls itself", Assert.Throws<NotModeledException>(() => new CodeModels().Add(m)).Construct));
+        // The one of Arm is there for numbers of the size of a pointer, too, and those have no model at all.
+        Assert.All(found, static m => Assert.Equal(m.Parameters[0].Type.Text is ("nint" or "nuint") and var size ? "the type " + size : "a method that calls itself",
+            Assert.Throws<NotModeledException>(() => new CodeModels().Add(m)).Construct));
+        Assert.Contains(found, static m => m.Parameters[0].Type.Text is not ("nint" or "nuint"));
     }
 
     [Theory]

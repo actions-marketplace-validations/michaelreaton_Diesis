@@ -648,9 +648,49 @@ internal sealed partial class MethodTranslator
         Push(state, _values.Address(new ModelPlace(variable, [])));
     }
 
+    /// <summary>The places that a variable or the stack has a reference to.</summary>
+    private static IEnumerable<ModelPlace> HeldPlaces(CodeState state)
+        => state.Arguments.Concat(state.Locals).Concat(state.Stack).OfType<ModelValue>()
+            .SelectMany(static v => (IsFunction(v) ? ObjectOf(v) : v)?.Place is { } at ? (v.Pipeline?.Places ?? []).Prepend(at) : v.Pipeline?.Places ?? [])
+            .Concat(EnumeratorsOf(state).Select(ListOf));
+
     /// <summary>Whether a variable or the stack has a reference to a place or somewhere in it.</summary>
-    private static bool HoldersOf(ModelPlace place, CodeState state)
-        => state.Arguments.Concat(state.Locals).Concat(state.Stack).Any(v => (v is null || !IsFunction(v) ? v : ObjectOf(v))?.Place is { } at && at.IsIn(place) || v?.Pipeline?.Places.Any(p => p.IsIn(place)) == true) || EnumeratorsOf(state).Any(e => ListOf(e).IsIn(place));
+    private static bool HoldersOf(ModelPlace place, CodeState state) => HeldPlaces(state).Any(at => at.IsIn(place));
+
+    /// <summary>
+    /// Whether a method may have put another array or object where a place leads to, or where it goes through. A field that only a constructor can write has the same one as before, unless it is in a struct:
+    /// that is written as a whole, with all its fields.
+    /// </summary>
+    /// <param name="held">The place.</param>
+    /// <param name="written">What the method was given and has written into.</param>
+    /// <param name="type">What is there.</param>
+    /// <param name="isConstructor">Whether the method can write each field.</param>
+    private static bool MayBeReplaced(ModelPlace held, ModelPlace written, ModelType type, bool isConstructor)
+    {
+        if (!held.IsIn(written)) return false;
+        // The method has the reference to an array or object itself, and its caller has another one. Of a struct it has the place.
+        bool isWritable = !type.LeadsToReference;
+        foreach (PlaceStep step in held.Path.AsSpan()[written.Path.Length..])
+        {
+            if (step.Index is not null)
+            {
+                // A list only gets more elements, and an element that is or has a reference is never written to: Write refuses that.
+                type = type.Element!;
+                isWritable = false;
+            }
+            else if (type.IsOptional) type = type.Element!;
+            // The method knows the object by its base class, and not the fields that come after those.
+            else if (step.Field >= type.Parts.Count) return false;
+            else
+            {
+                isWritable |= isConstructor || !type.Parts[step.Field].IsReadOnly;
+                type = type.Parts[step.Field].Type;
+            }
+            if (!type.LeadsToReference) continue;
+            if (isWritable) return true;
+        }
+        return false;
+    }
 
     /// <summary>What is in one place goes to another, and every reference to it goes with it.</summary>
     private void Move(ModelPlace from, ModelPlace to, CodeState state)
@@ -2500,7 +2540,7 @@ internal sealed partial class MethodTranslator
             ModelPlace written = given[model.Written[i]]!.Place ?? throw Refuse("a change in an object that does not change", instruction);
             if (_readOnly.Contains(written.Variable)) throw Refuse("a change in an object that does not change", instruction);
             // The method may have put another array into a field. Which one a variable has then is not known.
-            if (left.Type.HasReferences && Beneath(left.Type, []).Any(p => HoldersOf(written with { Path = written.Path.AddRange(p) }, state)))
+            if (left.Type.HasReferences && HeldPlaces(state).Any(at => MayBeReplaced(at, written, left.Type, callee.IsConstructor)))
                 throw Refuse("an array or object that a call may have replaced", instruction);
             if (_values.At(state.Variable(written.Variable) ?? left, written.Path.AsSpan()) is var whole && whole.Type != left.Type && whole.Type.Record is { IsObject: true })
             {
@@ -2526,22 +2566,6 @@ internal sealed partial class MethodTranslator
         }
         else Push(state, Widen(returned, returns, instruction));
         return true;
-
-        // A field that only a constructor can write has the same one as before.
-        IEnumerable<PlaceStep[]> Beneath(ModelType type, PlaceStep[] path)
-        {
-            if (type.IsOptional)
-            {
-                foreach (PlaceStep[] further in Beneath(type.Element!, [.. path, new PlaceStep(0, null)])) yield return further;
-                yield break;
-            }
-            for (int i = 0; i < type.Parts.Count; i++)
-            {
-                PlaceStep[] below = [.. path, new PlaceStep(i, null)];
-                if (type.Parts[i].Type.LeadsToReference && (callee.IsConstructor || !type.Parts[i].IsReadOnly)) yield return below;
-                else foreach (PlaceStep[] further in Beneath(type.Parts[i].Type, below)) yield return further;
-            }
-        }
     }
 
     /// <summary>

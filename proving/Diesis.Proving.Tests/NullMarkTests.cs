@@ -21,7 +21,7 @@ public class NullMarkTests
     /// <summary>Those in which null can never be without a warning of C#. A question about them has its answer, and their fields are no <c>Option</c>.</summary>
     private static readonly string[] NeverNull =
     [
-        "Plain", "PlainProperty", "SetterThatReplacesNull", "GetterThatCounts", "GetterWithoutAQuestion", "Object", "ObjectProperty", "FilledByAMethod", "RequiredIsPromised", "Inside", "SetterThatPutsOneOfTwo", "SetterThatThrows",
+        "Plain", "PlainProperty", "GetterThatCounts", "GetterWithoutAQuestion", "Object", "ObjectProperty", "FilledByAMethod", "RequiredIsPromised", "Inside", "SetterThatPutsOneOfTwo", "SetterThatThrows",
         "SetterThatAsksANumber",
     ];
 

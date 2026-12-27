@@ -78,9 +78,9 @@ internal sealed partial class CodeAssembly
             if (!accessors.Setter.IsNil)
             {
                 MethodDefinition setter = Metadata.GetMethodDefinition(accessors.Setter);
-                // What somebody has written puts something else in the place of null, or C# warns. But a way that puts nothing there, or what was there before, leaves the null with which the field begins,
-                // and C# says nothing.
-                if (IsWrittenByCompiler(setter) ? TakesNull(setter) : !AlwaysPuts(setter, handle)) return true;
+                // With [AllowNull], what somebody has written puts something else in the place of null, or C# warns. But it does not warn where #nullable is switched off, which can be for a few lines of the setter,
+                // and the compiled file does not say so. A way that puts nothing there, or what was there before, leaves the null with which the field begins, and C# never says anything about that.
+                if (TakesNull(setter) || !(IsWrittenByCompiler(setter) || AlwaysPuts(setter, handle))) return true;
             }
         }
         return false;

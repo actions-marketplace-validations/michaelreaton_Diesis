@@ -128,6 +128,9 @@ internal sealed record ModelType(ModelTypeKind Kind, int Width = 0, ModelRecord?
     /// <summary>Whether a value of this type has a reference somewhere in it. For an array or an object the question is about its elements or fields.</summary>
     public bool HasReferences => Parts.Any(static p => p.Type.IsReference || p.Type.HasReferences) || Element is { } e && (e.IsReference || e.HasReferences);
 
+    /// <summary>Whether a variable of this type has a reference anywhere, itself or in a field of a struct. Only what has none is a value that nobody else can write to.</summary>
+    public bool HoldsReference => IsReference || HasReferences;
+
     public static ModelType Of(ModelRecord record) => new(ModelTypeKind.Record, 0, record);
 
     /// <summary>Several values as one. One value is itself, and none is <see cref="Unit"/>.</summary>

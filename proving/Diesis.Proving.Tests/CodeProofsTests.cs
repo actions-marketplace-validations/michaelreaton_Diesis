@@ -8,8 +8,6 @@ using System.IO.Compression;
 using System.Linq;
 using System.Reflection;
 using System.Text;
-using System.Threading;
-using System.Threading.Tasks;
 using Diesis.Cli;
 using Diesis.Load;
 using Xunit;
@@ -24,18 +22,18 @@ public class CodeProofsTests
 {
     private static readonly string ProofPath = CompiledCodeSupport.Fixture($"claims-{LeanProfile.Version}.ndjson.gz");
 
-    private static readonly CodeProofs Proofs = CodeProofs.Open(ProofPath);
+    internal static readonly CodeProofs Proofs = CodeProofs.Open(ProofPath);
 
     private static readonly Lazy<Assembly> Samples = new(static () => Assembly.LoadFrom(CompiledCodeSupport.Samples(true)));
 
     // These tests let old tests run, also where they run themselves on a build server.
     static CodeProofsTests() => Environment.SetEnvironmentVariable(CodeProofs.RequiredVariable, "0");
 
-    private static Type Sample(string name) => Samples.Value.GetType("Diesis.Samples." + name, throwOnError: true)!;
+    internal static Type Sample(string name) => Samples.Value.GetType("Diesis.Samples." + name, throwOnError: true)!;
 
-    private static Delegate Method(string name) => Method(Sample("Integers").GetMethod(name)!, null);
+    internal static Delegate Method(string name) => Method(Sample("Integers").GetMethod(name)!, null);
 
-    private static Delegate Method(MethodInfo method, object? self) => method.CreateDelegate(
+    internal static Delegate Method(MethodInfo method, object? self) => method.CreateDelegate(
         System.Linq.Expressions.Expression.GetDelegateType([.. method.GetParameters().Select(static p => p.ParameterType), method.ReturnType]), self);
 
     private static (string States, string Print) Agreed(string theorem, Type about) => Asked(ProofPath, new CodeClaim { Theorem = theorem, States = "", Fingerprint = "", AboutTypes = [about] });
@@ -53,7 +51,7 @@ public class CodeProofsTests
         };
 
     /// <summary>What the test has to say, as the failing test itself prints it.</summary>
-    private static (string States, string Print) Agreed(string theorem, string method = "Sign")
+    internal static (string States, string Print) Agreed(string theorem, string method = "Sign")
         => Asked(ProofPath, new CodeClaim { Theorem = theorem, States = "", Fingerprint = "", About = [Method(method)] });
 
     private static (string States, string Print) Asked(string path, CodeClaim claim)
@@ -670,7 +668,7 @@ public class CodeProofsTests
 
     private static readonly Lazy<MethodInfo> OldTests = new(static () => Assembly.LoadFrom(CompiledCodeSupport.OldTests(true)).GetType("Diesis.Samples.OldTests.Catalog", throwOnError: true)!.GetMethod("Of")!);
 
-    private static Action<string> Old(string name) => (Action<string>)OldTests.Value.Invoke(null, [name, (Func<int, int>)Math.Abs])!;
+    internal static Action<string> Old(string name) => (Action<string>)OldTests.Value.Invoke(null, [name, (Func<int, int>)Math.Abs])!;
 
     private static ClaimResult Replace(string oldTest, Delegate[]? apart = null, Type[]? apartTypes = null)
     {
@@ -682,7 +680,7 @@ public class CodeProofsTests
     }
 
     /// <summary>What the message lists, which has a line for each method that is left out.</summary>
-    private static string[] LeftOut(ClaimResult result)
+    internal static string[] LeftOut(ClaimResult result)
     {
         Assert.Equal(ClaimStatus.DoesNotReplace, result.Status);
         Assert.Contains("does not replace the old test", result.Message, StringComparison.Ordinal);
@@ -776,96 +774,6 @@ public class CodeProofsTests
         Assert.NotEmpty(LeftOut(Replace("SignAndMidpoint", [Method("Clamp")], [Sample("Shelf")])));
     }
 
-    private static ClaimResult Run(string oldTest, params Type[] apart)
-    {
-        (string states, string print) = Agreed("Claims.sign_is_one_of_three");
-        return Proofs.CheckByRunning(new CodeClaim
-        {
-            Theorem = "Claims.sign_is_one_of_three", States = states, Fingerprint = print, About = [Method("Sign")], Otherwise = Old(oldTest), ApartTypes = apart,
-        });
-    }
-
-    [Theory]
-    [InlineData("SignThroughHelpers")]
-    [InlineData("Later")]
-    [InlineData("InGenericType")]
-    public void A_test_that_runs_nothing_else_is_replaced(string oldTest)
-    {
-        ClaimResult result = Run(oldTest);
-        Assert.True(result.Status == ClaimStatus.Proved, result.Message);
-        // The second time has a copy of its own again.
-        Assert.Equal(ClaimStatus.Proved, Run(oldTest).Status);
-    }
-
-    /// <summary>Test classes run side by side, so while an old test runs, .NET compiles methods of the same names for other tests.</summary>
-    [Fact]
-    public void What_other_tests_run_at_the_same_time_is_not_counted()
-    {
-        int calls = 0;
-        AppContext.SetData("Diesis.Samples.Others", () =>
-        {
-            var others = new System.Runtime.Loader.AssemblyLoadContext("others", isCollectible: true);
-            Type integers = others.LoadFromAssemblyPath(CompiledCodeSupport.Samples(true)).GetType("Diesis.Samples.Integers", throwOnError: true)!;
-            Assert.Equal(3, integers.GetMethod("Midpoint")!.Invoke(null, [2, 4]));
-            others.Unload();
-            calls++;
-        });
-        try
-        {
-            ClaimResult result = Run("SignWhileOthersRun");
-            Assert.True(result.Status == ClaimStatus.Proved, result.Message);
-            Assert.Equal(1, calls);
-        }
-        finally
-        {
-            AppContext.SetData("Diesis.Samples.Others", null);
-        }
-    }
-
-    /// <summary>.NET says of which module a method is when it has compiled it. When the old test ends, it may be in the middle of one that another test has called.</summary>
-    [Fact]
-    public async Task What_is_still_being_compiled_for_other_tests_is_not_counted()
-    {
-        string path = Old("SignAndHidden").Method.Module.Assembly.Location;
-        using var stop = new CancellationTokenSource();
-        Task[] others = [.. Enumerable.Range(0, 4).Select(_ => Task.Factory.StartNew(() =>
-        {
-            while (!stop.IsCancellationRequested)
-            {
-                var context = new System.Runtime.Loader.AssemblyLoadContext("others", isCollectible: true);
-                context.LoadFromAssemblyPath(CompiledCodeSupport.Samples(true));
-                Type tests = context.LoadFromAssemblyPath(path).GetTypes().Single(static t => t.GetMethod("Busy") is not null);
-                Assert.Equal(3, tests.GetMethod("Busy")!.Invoke(null, [3]));
-                context.Unload();
-            }
-        }, stop.Token, TaskCreationOptions.LongRunning, TaskScheduler.Default))];
-        try
-        {
-            for (int i = 0; i < 20; i++)
-                Assert.Equal(["Diesis.Samples.Counter.Next()", "Diesis.Samples.Counter.new()"], LeftOut(Run("SignAndHidden", Sample("Shelf"))));
-        }
-        finally
-        {
-            await stop.CancelAsync();
-            await Task.WhenAll(others);
-        }
-    }
-
-    [Fact]
-    public void A_method_that_only_dotnet_calls_is_found_when_the_old_test_runs()
-    {
-        Assert.Equal(["Diesis.Samples.Counter.Next()", "Diesis.Samples.Counter.new()"], LeftOut(Run("SignAndHidden", Sample("Shelf"))));
-        Assert.Equal(["Diesis.Samples.Shelf.ToString()", "Diesis.Samples.Shelf.new(int)"], LeftOut(Run("SignAndHidden", Sample("Counter"))));
-    }
-
-    [Fact]
-    public void What_the_old_test_throws_is_not_hidden_when_it_runs()
-        => Assert.Equal("The old test failed.", Assert.Throws<InvalidOperationException>(static () => Run("SignAndFail")).Message);
-
-    [Fact]
-    public void A_test_that_needs_variables_cannot_be_run_again()
-        => Assert.Contains("uses no variables", Assert.Throws<CodeProofException>(static () => Run("SignOfGiven")).Message, StringComparison.Ordinal);
-
     [Fact]
     public void A_claim_that_leaves_something_out_fails_and_does_not_run_the_old_test()
     {
@@ -880,7 +788,7 @@ public class CodeProofsTests
 
     private static Delegate Either(Type of) => Method(Sample("Either").GetMethod("Of")!.MakeGenericMethod(of), null);
 
-    private static CodeClaim AboutEither(string? oldTest)
+    internal static CodeClaim AboutEither(string? oldTest)
     {
         const string Theorem = "Claims.either_is_one_of_two";
         Delegate[] about = [Either(typeof(int))];
@@ -894,7 +802,6 @@ public class CodeProofsTests
     {
         Assert.Equal(ClaimStatus.Proved, Proofs.Check(AboutEither(null)).Status);
         Assert.Equal(ClaimStatus.Proved, Proofs.Check(AboutEither("EitherOfInt")).Status);
-        Assert.Equal(ClaimStatus.Proved, Proofs.CheckByRunning(AboutEither("EitherOfInt")).Status);
         Assert.Equal(["Diesis.Samples.Either.Of<long>(bool, long, long)"], LeftOut(Proofs.Check(AboutEither("EitherOfLong"))));
         // What stands for the type parameter is only known to the caller of the helper.
         Assert.Equal(["Diesis.Samples.Either.Of<!!0>(bool, !!0, !!0)"], LeftOut(Proofs.Check(AboutEither("EitherThroughHelper"))));

@@ -30,13 +30,16 @@ public sealed class SharedObjectsTests
     public void An_object_that_two_have_is_seen_on_every_way_into_a_container_and_out_of_it(bool optimized)
     {
         var tried = new Ways(optimized);
-        Assert.True(tried.Wrong.Count == 0, string.Join("\n", tried.Wrong.Order().Take(40)));
-        Assert.True(tried.Methods > 8000 && tried.Differ > 5000, $"{tried.Methods} methods, and for {tried.Differ} of them it matters who has an object");
+        Assert.True(tried.Wrong.Count == 0, $"{tried.Wrong.Count} wrong of {tried.Methods}, {tried.Modeled.Count} models:\n{string.Join("\n", tried.Wrong.Order().Take(400))}");
+        Assert.True(tried.Methods > 13000 && tried.Differ > 8000, $"{tried.Methods} methods, and for {tried.Differ} of them it matters who has an object");
+        // The object in a struct in a field of an object that was given is known by its name, so the model has a condition about it.
+        string[] named = [.. tried.Modeled.Where(static m => m.StartsWith("WrapFieldOfAnObject.", StringComparison.Ordinal))], made = [.. tried.Modeled.Except(named)];
+        Assert.Equal(19, named.Length);
         // What was made here is still known to be new, wherever it is put. Each of these has nine ways out with a model.
         Assert.Equal(["ANestedNewList", "ANestedNewOne", "ANewList", "ANewOne", "ANewOneEach", "Added", "BesideACopy", "HeldNew", "LoopAdds", "LoopAddsNested", "MaybeNew", "NestedNewByCall", "NewByCall"],
-            tried.Modeled.Select(static m => m.Split('.')[0]).Distinct().Order(StringComparer.Ordinal));
-        Assert.Equal(["Again", "AgainArray", "AgainNested", "EachCall", "InALoop", "Index", "IntoAField", "Last", "LastIndex"], tried.Modeled.Select(static m => m.Split('.', '_')[1]).Distinct().Order(StringComparer.Ordinal));
-        Assert.True(tried.Modeled.Count >= 117, $"{tried.Modeled.Count} models");
+            made.Select(static m => m.Split('.')[0]).Distinct().Order(StringComparer.Ordinal));
+        Assert.Equal(["Again", "AgainArray", "AgainNested", "EachCall", "InALoop", "Index", "IntoAField", "Last", "LastIndex"], made.Select(static m => m.Split('.', '_')[1]).Distinct().Order(StringComparer.Ordinal));
+        Assert.True(made.Length >= 117, $"{made.Length} models");
     }
 
     /// <summary>A copy of a list in a list, an array, a dictionary, an object or a round of a loop. The first four are the ones that had a model without a condition.</summary>
@@ -68,6 +71,43 @@ public sealed class SharedObjectsTests
             using CodeLibrary library = CodeLibrary.Beside(Ways.PathOf(optimized));
             CilMethod method = Assert.Single(CodeModels.Find(library.Open(Ways.PathOf(optimized)), $"Diesis.Samples.Ways.In{into}.Index_b_PutBackTurned"));
             Assert.Equal(OnePlace, Assert.Throws<NotModeledException>(() => CodeModels.ModelOf(method)).Construct);
+        }
+    }
+
+    /// <summary>A struct, a tuple, a pair and a struct in a struct are copied with an array, and the object in them is not.</summary>
+    [Theory]
+    [InlineData("WrapOneToArray", "b")]
+    [InlineData("WrapOneByAPropertyToArray", "b")]
+    [InlineData("WrapTwoToArray", "b")]
+    [InlineData("WrapBesideToArray", "b")]
+    [InlineData("WrapTupleToArray", "b")]
+    [InlineData("WrapTupleInsideToArray", "b")]
+    [InlineData("WrapPairToArray", "b")]
+    [InlineData("WrapGenericOfWrapsToArray", "b")]
+    [InlineData("WrapSpread", "b")]
+    [InlineData("WrapByRef", "b")]
+    [InlineData("WrapByCall", "b")]
+    [InlineData("WrapInAField", "b")]
+    [InlineData("WrapOneArrayToList", "src")]
+    public void An_object_in_a_struct_in_an_array_is_one_of_others(string into, string holder)
+    {
+        foreach (bool optimized in (bool[])[true, false])
+        {
+            using CodeLibrary library = CodeLibrary.Beside(Ways.PathOf(optimized));
+            CilMethod method = Assert.Single(CodeModels.Find(library.Open(Ways.PathOf(optimized)), $"Diesis.Samples.Ways.In{into}.Itself_{holder}_PutBackTurned"));
+            Assert.Equal(OnePlace, Assert.Throws<NotModeledException>(() => CodeModels.ModelOf(method)).Construct);
+        }
+    }
+
+    /// <summary>A list gives a copy of the struct, which has no model at all, so the question for one place never comes.</summary>
+    [Fact]
+    public void A_struct_with_an_object_is_not_copied_out_of_a_list()
+    {
+        foreach (bool optimized in (bool[])[true, false])
+        {
+            using CodeLibrary library = CodeLibrary.Beside(Ways.PathOf(optimized));
+            CilMethod method = Assert.Single(CodeModels.Find(library.Open(Ways.PathOf(optimized)), "Diesis.Samples.Ways.InWrapOneToArray.Itself_src_PutBackTurned"));
+            Assert.Equal("a copy of a struct that has an array or object", Assert.Throws<NotModeledException>(() => CodeModels.ModelOf(method)).Construct);
         }
     }
 
@@ -121,13 +161,13 @@ public sealed class SharedObjectsTests
 
             string name = method.TypeName["Diesis.Samples.Ways.In".Length..] + "." + method.Name;
             string? differs = null, wrong = null;
-            foreach ((string who, Func<bool, object[]> make) in compiled.GetParameters()[0].Name == "deep" ? DeepOnes() : PlainOnes())
+            foreach ((string who, Func<bool, object[]> make) in OnesFor(compiled.GetParameters()))
             {
                 object[] shared = make(true);
                 string one = Answer(compiled, shared), two = Answer(compiled, make(false));
                 if (one == two) continue;
                 differs = who;
-                bool isExcluded = model is not null && model.DifferentPlaces().Any(p => IsOneParameter(compiled, shared, p.First, p.Second));
+                bool isExcluded = model is not null && model.DifferentPlaces().Any(p => AreShared(compiled, shared, p.First, p.Second));
                 if (model is not null && !isExcluded) wrong ??= $"{name} gives {one} and not {two} when {who}, and the model does not say so";
             }
             if (model is not null) wrong ??= Compared(method, compiled, model, models);
@@ -140,10 +180,34 @@ public sealed class SharedObjectsTests
             }
         }
 
-        private static bool IsOneParameter(MethodBase method, object[] given, string first, string second)
+        /// <summary>Whether what two parameters have shares an object, which the condition <c>DifferentPlaces</c> excludes. A name is that of a parameter, or of a field in it.</summary>
+        private static bool AreShared(MethodBase method, object[] given, string first, string second)
         {
-            string[] names = [.. method.GetParameters().Select(static p => p.Name!)];
-            return Array.IndexOf(names, first) is >= 0 and int a && Array.IndexOf(names, second) is >= 0 and int b && ReferenceEquals(given[a], given[b]);
+            var all = new HashSet<object>(ReferenceEqualityComparer.Instance);
+            Reach(At(first), all);
+            var others = new HashSet<object>(ReferenceEqualityComparer.Instance);
+            Reach(At(second), others);
+            return all.Overlaps(others);
+
+            object? At(string name)
+            {
+                string[] parts = name.Split('.');
+                object? at = given[Array.FindIndex(method.GetParameters(), p => p.Name == parts[0])];
+                foreach (string field in parts.Skip(1)) at = at!.GetType().GetField(field, BindingFlags.Instance | BindingFlags.Public)!.GetValue(at);
+                return at;
+            }
+        }
+
+        private static void Reach(object? value, HashSet<object> found)
+        {
+            if (value is null or string || value.GetType().IsPrimitive || (!value.GetType().IsValueType && !found.Add(value))) return;
+            if (value is IEnumerable all)
+            {
+                foreach (object? one in all) Reach(one, found);
+                return;
+            }
+
+            foreach (FieldInfo field in value.GetType().GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)) Reach(field.GetValue(value), found);
         }
 
         /// <summary>The model beside the method, for objects of which none is given twice.</summary>
@@ -169,6 +233,82 @@ public sealed class SharedObjectsTests
             {
                 return problem.InnerException!.GetType().Name;
             }
+        }
+
+        private IEnumerable<(string Who, Func<bool, object[]> Make)> OnesFor(ParameterInfo[] parameters)
+            => parameters[0].Name == "deep" ? DeepOnes() : parameters[0].ParameterType == typeof(List<>).MakeGenericType(_thing) ? PlainOnes() : OnesOf(parameters[0].ParameterType);
+
+        /// <summary>
+        /// Two of any type with things somewhere in them, and one thing beside them. All things have a number. Those of a group have the same one, and are one thing or as many as there are.
+        /// </summary>
+        private IEnumerable<(string Who, Func<bool, object[]> Make)> OnesOf(Type type)
+        {
+            int inOne = 0;
+            Built(type, () => Thing(inOne++));
+            var groups = new List<(string Who, int[] Group)>();
+            int last = inOne - 1, b = 2 * inOne;
+            for (int i = 0; i < inOne; i++) groups.Add(($"b is thing {i} of src", [i, b]));
+            for (int i = 0; i < inOne; i++) groups.Add(($"thing {i} of src is in other", [i, inOne + i]));
+            groups.Add(("the last of src is the first of other", [last, inOne]));
+            groups.Add(("b is in other", [inOne, b]));
+            groups.Add(("all are one", [.. Enumerable.Range(0, b + 1)]));
+            groups.Add(("src has one thing everywhere", [.. Enumerable.Range(0, inOne)]));
+            foreach ((string who, int[] group) in groups)
+            {
+                yield return (who, one =>
+                {
+                    int next = 0;
+                    object? shared = null;
+                    object Next()
+                    {
+                        int number = next++;
+                        return !group.Contains(number) ? Thing(number + 2) : one ? shared ??= Thing(1) : Thing(1);
+                    }
+
+                    return [Built(type, Next), Built(type, Next), Next()];
+                });
+            }
+
+            yield return ("src is other", one =>
+            {
+                int next = 0;
+                object src = Built(type, () => Thing(next++));
+                next = 0;
+                return [src, one ? src : Built(type, () => Thing(next++)), Thing(50)];
+            });
+        }
+
+        /// <summary>A value of a type, with two elements in each list and array.</summary>
+        private object Built(Type type, Func<object> next)
+        {
+            if (type == _thing) return next();
+            if (type == typeof(int)) return 3;
+            if (type.IsArray)
+            {
+                var made = Array.CreateInstance(type.GetElementType()!, 2);
+                for (int i = 0; i < 2; i++) made.SetValue(Built(type.GetElementType()!, next), i);
+                return made;
+            }
+
+            Type? of = type.IsGenericType ? type.GetGenericTypeDefinition() : null;
+            Type[] arguments = type.GetGenericArguments();
+            if (of == typeof(Nullable<>)) return Built(arguments[0], next);
+            if (of == typeof(KeyValuePair<,>)) return Activator.CreateInstance(type, Built(arguments[0], next), Built(arguments[1], next))!;
+            object all = type.IsValueType ? System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(type) : Activator.CreateInstance(type)!;
+            if (all is IDictionary pairs)
+            {
+                foreach (string key in (string[])["a", "b"]) pairs.Add(key, Built(arguments[1], next));
+            }
+            else if (all is IList list)
+            {
+                for (int i = 0; i < 2; i++) list.Add(Built(arguments[0], next));
+            }
+            else
+            {
+                foreach (FieldInfo field in type.GetFields(BindingFlags.Instance | BindingFlags.Public)) field.SetValue(all, Built(field.FieldType, next));
+            }
+
+            return all;
         }
 
         // Each of these is made twice: with one object in two places, and with two objects that have the same number.

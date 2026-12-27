@@ -27,7 +27,7 @@ internal sealed partial class MethodTranslator
     {
         if (_givenAway.Contains(place.Variable) && !_staticFields.ContainsValue(place.Variable)) return true;
         for (int i = 0; i < place.Path.Length; i++)
-            if (place.Path[i].Index is not null && TypeIn(place with { Path = place.Path[..(i + 1)] }, state) is not { LeadsToReference: false }) return true;
+            if (place.Path[i].Index is not null && TypeIn(place with { Path = place.Path[..(i + 1)] }, state) is not { HoldsReference: false }) return true;
         return false;
     }
 

@@ -45,7 +45,8 @@ public sealed class KnownByNameTests(Xunit.Abstractions.ITestOutputHelper output
         ["char"] = ([typeof(char), typeof(bool)], 993),
         ["string"] = ([typeof(string)], 467),
         ["bits"] = ([typeof(BitOperations), typeof(BitConverter), typeof(BinaryPrimitives)], 349),
-        ["dates"] = ([typeof(TimeSpan), typeof(DateTime), typeof(DateOnly), typeof(TimeOnly)], 1005),
+        // On Windows, a DateTime with a time of day asks the system whether it counts leap seconds, and that is refused.
+        ["dates"] = ([typeof(TimeSpan), typeof(DateTime), typeof(DateOnly), typeof(TimeOnly)], OperatingSystem.IsWindows() ? 881 : 1005),
         ["Nullable"] = ([typeof(Nullable), typeof(int?), typeof(double?), typeof(decimal?), typeof(bool?), typeof(Enum), typeof(object), typeof(DayOfWeek)], 509),
         ["lists"] = ([typeof(Array), typeof(List<int>), typeof(List<double>), typeof(List<string>), typeof(EqualityComparer<double>), typeof(EqualityComparer<int>), typeof(EqualityComparer<string>), typeof(EqualityComparer<decimal>), typeof(Comparer<double>)], 742),
         ["Dictionary"] = ([typeof(IDictionary<int, int>), typeof(IDictionary<string, double>), typeof(KeyValuePair<int, double>)], 35),

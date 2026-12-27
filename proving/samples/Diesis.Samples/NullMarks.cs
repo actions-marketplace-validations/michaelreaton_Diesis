@@ -54,6 +54,49 @@ internal static class NullMarks
     internal sealed class SetterThatHandsItOn { public SetterThatHandsItOn() => Items = []; private static int[] Of(SetterThatHandsItOn a) => a.Items; public int[] Items { get; set => field = value.Length > 0 ? value : Of(this); } public static bool IsNull(SetterThatHandsItOn a) => a.Items is null; public static int Length(SetterThatHandsItOn a) => a.Items is null ? -1 : a.Items.Length; public static SetterThatHandsItOn Null() => new(); }
     internal sealed class SetterThatPutsAnotherField { public SetterThatPutsAnotherField() => (Items, _other) = (Array.Empty<int>(), [1]); private readonly int[] _other; public int[] Items { get; set => field = value.Length > 0 ? value : _other; } public static bool IsNull(SetterThatPutsAnotherField a) => a.Items is null; public static int Length(SetterThatPutsAnotherField a) => a.Items is null ? -1 : a.Items.Length; public static SetterThatPutsAnotherField Null() => new(); }
     internal sealed class SetterThatAsksANumber { private int _least; public One Item { get; set { if (value.Number < _least) throw new ArgumentException("small"); field = value; _least++; } } = new(5); public static bool IsNull(SetterThatAsksANumber a) => a.Item is null; public static int Number(SetterThatAsksANumber a) => a.Item.Number; }
+    internal sealed class SetterWithoutNullable
+    {
+        public SetterWithoutNullable() => Items = null;
+
+        [AllowNull]
+        public int[] Items
+        {
+            get;
+#nullable disable
+            set { field = value; }
+#nullable enable
+        }
+
+        public static bool IsNull(SetterWithoutNullable a) => a.Items is null;
+
+        public static int Length(SetterWithoutNullable a) => a.Items is null ? -1 : a.Items.Length;
+
+        public static SetterWithoutNullable Null() => new();
+    }
+
+    internal sealed class SetterWithALineWithoutNullable
+    {
+        public SetterWithALineWithoutNullable() => Items = null;
+
+        [AllowNull]
+        public int[] Items
+        {
+            get;
+            set
+            {
+#nullable disable
+                field = value;
+#nullable enable
+            }
+        }
+
+        public static bool IsNull(SetterWithALineWithoutNullable a) => a.Items is null;
+
+        public static int Length(SetterWithALineWithoutNullable a) => a.Items is null ? -1 : a.Items.Length;
+
+        public static SetterWithALineWithoutNullable Null() => new();
+    }
+
     internal sealed class GetterThatReplacesNull { [AllowNull] public One Item { get => field ?? new One(5); set; } public static bool IsNull(GetterThatReplacesNull a) => a.Item is null; public static int Number(GetterThatReplacesNull a) => a.Item.Number; public static GetterThatReplacesNull Null() => new() { Item = null }; }
     internal sealed class GetterThatFillsIn { public One Item => field ??= new One(5); public static bool IsNull(GetterThatFillsIn a) => a.Item is null; public static int Number(GetterThatFillsIn a) => a.Item.Number; public static GetterThatFillsIn Null() => new(); }
     internal sealed class GetterThatAsks { public One Item { get { if (field is null) return new One(5); return field; } set; } public static bool IsNull(GetterThatAsks a) => a.Item is null; public static int Number(GetterThatAsks a) => a.Item.Number; public static GetterThatAsks Null() => new(); }

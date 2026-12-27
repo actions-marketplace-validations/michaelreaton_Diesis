@@ -256,7 +256,7 @@ A method with two references that could be to one place does something else when
 can be to an element, a field or a value of a dictionary, whatever stands there: a number, a text, or a record that never changes. If the
 method that calls it gives it two different ones, the caller has a model. The method itself has one [for calls with different places](#two-places-and-not-one).
 So is one that gives away an array or object that it goes on using. Copy it, or write the loop yourself, and there is a model. Where a method calls such a method, it has no model either.
-Two objects out of lists, arrays or dictionaries can be one, and so can one of them and what was put in. So a method that hands both to another one, which needs them to be two, has no model. A copy of a list has the objects of the list, also when the copy stands in another list or in an object. Only where all of them were made in the method itself, or by one that was given no array or object, are they known to be others than those of the caller. Refused too is `ref`, `in` or `out` to an array or an object that can change: a model has what is in the object, and not which
+Two objects out of lists, arrays or dictionaries can be one, and so can one of them and what was put in. So a method that hands both to another one, which needs them to be two, has no model. A copy of a list has the objects of the list, also when the copy stands in another list or in an object, and also when the objects are in the fields of a struct or tuple in the list. Only where all of them were made in the method itself, or by one that was given no array or object, are they known to be others than those of the caller. Refused too is `ref`, `in` or `out` to an array or an object that can change: a model has what is in the object, and not which
 one stands in the caller's variable.
 
 Of a text, everything is refused that depends on a language or on more than its characters: `Compare`, `CompareTo`, `ToUpper`, `ToLower`, `Trim`, `StartsWith` with a text, `Equals` with another `StringComparison` than `Ordinal`, a text made from a number,
@@ -384,8 +384,11 @@ Also assumed:
   method that it replaces is refused.
 - `new DateTime(year, month, day)` runs in two ways: .NET leaves out the question for a leap year when the compiler knows that the month is January. The model asks always, and both ways give the same, which the tests
   compare. Every other method in which .NET asks what the compiler knows is refused, and so is this one as soon as a version of .NET has other instructions for it.
-  With a time of day, as in `new DateTime(2026, 12, 27, 9, 30, 0)`, it has a model on Linux and macOS only. On Windows .NET first asks the system whether it counts leap seconds, and that is refused by name. So a
-  proof that was made on Linux does not count on Windows: the old test runs there, and on a build server the test fails.
+  With a time of day, as in `new DateTime(2026, 12, 27, 9, 30, 0)`, it has a model on Linux and macOS only, and so has `new DateTimeOffset`. On Windows .NET first asks the system whether it counts leap
+  seconds, and that is refused. `new DateTime(new DateOnly(2026, 12, 27), new TimeOnly(9, 30))` has the same model everywhere.
+- A few more methods have no model on Windows, because .NET asks the system there or has other code: `DateTime.FromFileTimeUtc`, `Stopwatch.Frequency`, `Stopwatch.GetElapsedTime` with two times, `Path.GetPathRoot`,
+  and some calendars. What is not the same on each system, such as `Environment.NewLine` and `Path.DirectorySeparatorChar`, has a model of its own on each. A proof with one of these that was made on Linux does not
+  count on Windows: the old test runs there, and on a build server the test fails.
 - A calculation with `double` gives the same for the same operands, wherever in the program it is made. .NET on x64 and Arm64 does so. Which bits stand for "not a number" is left open.
 - The processor always gives the same answer to `Bmi2.X64.IsSupported`. A model does not say which: it is `Dotnet.Processor.bmi2X64`, and nothing is known about that. So a theorem
   holds on a processor that has these instructions and on one that has not. Begin its proof with `cases Dotnet.Processor.bmi2X64`. Every other question of this kind is refused.
@@ -402,7 +405,7 @@ Also assumed:
 - No element of an array that is an array or an object is null, and no field is, except a field that C# writes with a `?`, one for which `[AllowNull]` or `[MaybeNull]` stands at the field, its property or an accessor,
   and the field of a property whose getter does more with the word `field` than give it, `Rates => field ??= Load()`, or whose setter does not put something new there on each way, `set { if (value.Length > 0) field = value; }` or `set => field = value ?? field`.
   A model has both cases for such a field. In code that has `#nullable` switched on, a field without the `?` counts as never null, and a test of it has the answer that it is there. That is what C# says, but a
-  caller can break it with `null!`. One case leaves no trace in the compiled file: `[AllowNull]` at a property without a setter, which a constructor may give null. And C# does not warn when a constructor
+  caller can break it with `null!`, and so can code in which `#nullable` is switched off. One case leaves no trace in the compiled file: `[AllowNull]` at a property without a setter, which a constructor may give null. And C# does not warn when a constructor
   calls a method or property that reads a field before the constructor has filled it: `Item = Get(); _other = new();` with `Item Get() => _other`. No model speaks about an object that has null in such a field. In code without `#nullable`, a test whether a field is null is refused. The same goes for what a property of an interface gives.
 - Before version 2.1.0 a model left null out for each parameter and field. A proof from that time about one with a `?` is not accepted any more: the message names the parameter, and shows the call that says the same as before,
   `Shop.Total (some prices)`. `diesis --model` says it too when it writes the models of a folder again.
