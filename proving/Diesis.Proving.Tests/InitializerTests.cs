@@ -21,7 +21,7 @@ public class InitializerTests
         "DelegateOfAnExtensionOfNull.Of", "DelegateOfAnExtension.Of", "DelegateOfAText.Of", "DelegateOfANewObject.Of", "DelegateOfAStaticMethod.Of",
         "DelegateOfAGenericMethod.Of", "DelegateOfAMethodOfAFailingType.Of", "Lambda.Of", "LambdaThatWouldFail.Of", "LambdaInAConstructor.Of",
         "TwoLambdas.Of", "WritesAHarmlessType.Pure", "WritesATypeWithoutAConstructor.Pure", "WritesTwoOwnFields.Of", "AsksForAFailingType.Of",
-        "ReadsAConstantOfAFailingType.Of", "UsesOthers.OfAStaticMethodBesideAFailingBase", "UsesOthers.OfAStructThatIsNotAsked", "UsesOthers.OfAConstant", "UsesOthers.OfAnInterfaceThatIsFine",
+        "ReadsAConstantOfAFailingType.Of", "UsesOthers.OfAStaticMethodBesideAFailingBase", "UsesOthers.OfAStructThatIsNotAsked", "UsesOthers.OfAConstant", "UsesOthers.OfAnInterfaceThatIsFine", "UsesOthers.OfTheType",
         "Wraps.Of", "Wraps.Other", "TextAsAnObject.Of", "TextAsAnObject.Is", "Texts.Of",
         "Texts.Other", "NoTexts.Of", "Collections.Of", "NullComparers.Of", "Objects.Of",
         "DoesNothing.Of", "DoesNothing.Pure", "FailsOnlyInAField.Pure", "DelegatesInMethods.OfWhatMayBeNull", "DelegatesInMethods.OfWhatIsNotNull",

@@ -549,7 +549,7 @@ public class CompiledCodeTests
     [InlineData("AsObject", "the type object")]
     [InlineData("IsText", "a test whether an object is a string")]
     [InlineData("FromObject", "a test whether an object is a string")]
-    [InlineData("OfNumber", "a static field that can change")]
+    [InlineData("OfNumber", "a text that is not known")]
     public void What_a_model_cannot_say_about_texts_is_refused_by_name(string method, string construct)
     {
         // The code of .NET that makes the letters large is another one on Windows, with a buffer that is not cleared in its static constructor.

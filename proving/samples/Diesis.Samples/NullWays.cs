@@ -85,6 +85,9 @@ internal static class NullWays
         public static void Number(Case made) => made.Number = 2;
         public static One Same(One x) => x;
         public static One? OrNull(One? x) => x;
+        public static One Made() => new One(5);
+        public static One MadeUnless(bool flag, One x) => flag ? x : new One(5);
+        public static One MadeWhen(bool flag, One x) => flag ? new One(5) : x;
         public static One? When(bool flag, One x) => flag ? x : null;
         public static One Either(bool flag, One x, One y) => flag ? x : y;
         public static New Make(One x) => new(x);
@@ -317,6 +320,9 @@ internal static class NullWays
         public static void Number(Case made) => made.Number = 2;
         public static Box Same(Box x) => x;
         public static Box? OrNull(Box? x) => x;
+        public static Box Made() => new Box();
+        public static Box MadeUnless(bool flag, Box x) => flag ? x : new Box();
+        public static Box MadeWhen(bool flag, Box x) => flag ? new Box() : x;
         public static Box? When(bool flag, Box x) => flag ? x : null;
         public static Box Either(bool flag, Box x, Box y) => flag ? x : y;
         public static New Make(Box x) => new(x);
@@ -538,6 +544,9 @@ internal static class NullWays
         public static void Number(Case made) => made.Number = 2;
         public static int[] Same(int[] x) => x;
         public static int[]? OrNull(int[]? x) => x;
+        public static int[] Made() => [5];
+        public static int[] MadeUnless(bool flag, int[] x) => flag ? x : [5];
+        public static int[] MadeWhen(bool flag, int[] x) => flag ? [5] : x;
         public static int[]? When(bool flag, int[] x) => flag ? x : null;
         public static int[] Either(bool flag, int[] x, int[] y) => flag ? x : y;
         public static New Make(int[] x) => new(x);

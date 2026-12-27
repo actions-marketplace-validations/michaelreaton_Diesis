@@ -177,7 +177,7 @@ public class ElementTests
         Assert.True(wrong.Count == 0, $"{wrong.Count} wrong: {string.Join("\n", wrong.DistinctBy(static w => w[..w.IndexOf(" on (", StringComparison.Ordinal)]))}\nrefused: {string.Join("\n", refused)}");
         // An object of the derived record would run a method of its own. The questions that no method answers have a model, and so have all of the sealed record.
         const string another = "a call that may be of another method";
-        string[] expected = [.. AnsweredByAMethod.Select(static name => $"{name}: {another}"), .. AnsweredByABaseRecord.Select(static name => $"{name}: an argument that is null"), "EqualsOfTwo: the type object", "InAText: the field _provider (an interface)", "AreOne: a comparison of objects",
+        string[] expected = [.. AnsweredByAMethod.Select(static name => $"{name}: {another}"), .. AnsweredByABaseRecord.Select(static name => $"{name}: an argument that is null"), "EqualsOfTwo: the type object", "InAText: the text of a value of the type Diesis.Samples.OpenDot", "AreOne: a comparison of objects",
             "ByTheComparer: the method System.Collections.Generic.EqualityComparer<Diesis.Samples.OpenDot>.get_Default()"];
         Assert.Equal(expected.Order(StringComparer.Ordinal), refused.Order(StringComparer.Ordinal));
     }

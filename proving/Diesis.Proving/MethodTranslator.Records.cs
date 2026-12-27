@@ -28,7 +28,7 @@ internal sealed partial class MethodTranslator
     /// <summary>Whether a method is <c>==</c>, or <c>Equals</c> for its own type, as the compiler writes it for a record class.</summary>
     private static bool IsEqualityOfRecord(CilMethod method)
         => method.IsMadeByCompiler && method.Name == (method.IsStatic ? "op_Equality" : "Equals") && !CodeTypes.IsStruct(method.Assembly, method.DeclaringType)
-            && method.Parameters is [var a, var b] && a.Type.SameAs(b.Type);
+            && method.Parameters is [var a, { IsTested: false } b] && a.Type.SameAs(b.Type);
 
     /// <summary>
     /// Whether two references are to one object, asked in a method that gives a <c>bool</c> for two objects of one type, such as <c>Equals</c>. A model does not know that. The method is

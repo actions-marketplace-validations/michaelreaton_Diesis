@@ -200,7 +200,7 @@ internal static class CompiledCodeSupport
 
     /// <summary>For which type a method tests a parameter.</summary>
     internal static Type TestedType(CilType type, Assembly samples) => type.Kind == CilTypeKind.Generic ? TestedType(type.Element!, samples).MakeGenericType([.. type.Arguments.Select(TypeOf)])
-        : type.Kind == CilTypeKind.Named && samples.GetType(type.Text) is { } own ? own
+        : type.Kind == CilTypeKind.Named && samples.GetTypes().FirstOrDefault(t => t.FullName?.Replace('+', '.') == type.Text) is { } own ? own
             : type.Text == "System.Numerics.BigInteger" ? typeof(BigInteger) : TypeOf(type);
 
     /// <summary>The numbers and <c>bool</c>, which are the only type arguments in the samples.</summary>
@@ -278,8 +278,29 @@ internal static class CompiledCodeSupport
     {
         bool one = (bool)leaves[next++]!, two = (bool)leaves[next++]!;
         object other = OtherThan(type, leaves.ElementAtOrDefault(next)?.ToString()?.Length ?? 0);
-        object? content = Make(ContentOf(model), type, leaves, ref next);
+        object? content = other;
+        if (HasObjects(type)) content = Make(ContentOf(model), type, leaves, ref next);
+        else
+        {
+            var skipped = new List<Type>();
+            AddLeaves(skipped, ContentOf(model), type);
+            next += skipped.Count;
+        }
         return model.Element!.IsOptional ? (!one ? null : two ? content : other) : one ? content : two ? other : null;
+    }
+
+    /// <summary>Whether there can be an object of a class. There is none when its static constructor fails.</summary>
+    private static bool HasObjects(Type type)
+    {
+        try
+        {
+            RuntimeHelpers.RunClassConstructor(type.TypeHandle);
+            return true;
+        }
+        catch (TypeInitializationException)
+        {
+            return false;
+        }
     }
 
     /// <summary>One of several objects that are not of a type.</summary>

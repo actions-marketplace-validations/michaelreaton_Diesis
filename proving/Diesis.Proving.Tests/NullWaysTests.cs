@@ -302,6 +302,11 @@ public class NullWaysTests(ITestOutputHelper output)
         yield return new Way("through When", il => { Behind(il); Call(il, "When"); });
         yield return new Way("through Often", il => { LocalBuilder local = Keep(il); il.Emit(OpCodes.Ldc_I4_3); il.Emit(OpCodes.Ldloc, local); Call(il, "Often"); });
         yield return new Way("through Either", il => { LocalBuilder local = Keep(il); il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Ldloc, local); il.Emit(OpCodes.Ldloc, local); Call(il, "Either"); });
+        yield return new Way("or a new one", il => Choose(il, l => Call(l, "Made")));
+        yield return new Way("a new one, or it", il => { LocalBuilder local = Keep(il); Call(il, "Made"); Choose(il, l => l.Emit(OpCodes.Ldloc, local)); });
+        foreach (string name in (string[])["MadeUnless", "MadeWhen"]) yield return new Way($"through {name}", il => { Behind(il); Call(il, name); });
+        yield return new Way("through Either with a new one", il => { Behind(il); Call(il, "Made"); Call(il, "Either"); });
+        yield return new Way("through Either behind a new one", il => { LocalBuilder local = Keep(il); il.Emit(OpCodes.Ldarg_0); Call(il, "Made"); il.Emit(OpCodes.Ldloc, local); Call(il, "Either"); });
         yield return new Way("or null", il => Choose(il, static l => l.Emit(OpCodes.Ldnull)));
         yield return new Way("in New.Sure", il => { il.Emit(OpCodes.Newobj, own.GetConstructors(Any)[0]); Load(il, own.GetField("Sure", Any)!); });
         yield return new Way("in New.SureValue", il => { il.Emit(OpCodes.Newobj, own.GetConstructors(Any)[0]); Load(il, Getter(own, "SureValue")); });
