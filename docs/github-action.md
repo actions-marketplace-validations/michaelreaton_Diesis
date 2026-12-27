@@ -2,7 +2,8 @@
 
 The action builds your Lean project, exports its declarations and checks every proof again with
 Diesis, a kernel written independently of Lean's. A pull request with a wrong proof, a `sorry` or
-a new axiom fails, and the message stands at the line it is about.
+a new axiom fails, and the message stands at the line it is about. It is also on the
+[GitHub Marketplace](https://github.com/marketplace/actions/check-lean-proofs-with-diesis).
 
 ```yaml
 name: Proofs
