@@ -653,6 +653,9 @@ internal sealed partial class CilMethod : IEquatable<CilMethod>
     /// <summary>The known <c>System.Type</c> values that a call hands over. A method has a model of its own for each choice of them.</summary>
     public IReadOnlyList<CodeTypeArgument> KnownTypes { get; }
 
+    /// <summary>For a method that a class inherits and that calls what the class has in its own way: the class. The method then has a model of its own for each such class. Else null.</summary>
+    public CilType? On { get; init; }
+
     /// <summary>Whether it is a lambda without captured variables. It has an object without fields, of which nobody ever asks anything.</summary>
     public bool HasNoObject => !IsStatic && !IsConstructor && Assembly.IsMadeByCompiler(DeclaringType) && !CodeTypes.IsStruct(Assembly, DeclaringType)
         && Assembly.Metadata.GetTypeDefinition(DeclaringType).GetFields().All(f => (Assembly.Metadata.GetFieldDefinition(f).Attributes & FieldAttributes.Static) != 0);
@@ -672,6 +675,12 @@ internal sealed partial class CilMethod : IEquatable<CilMethod>
         && !Assembly.IsLast(DeclaringType);
 
     public bool IsVirtual => (_definition.Attributes & MethodAttributes.Virtual) != 0;
+
+    /// <summary>Whether no class further down can have another method in its place.</summary>
+    public bool IsFinal => (_definition.Attributes & MethodAttributes.Final) != 0;
+
+    /// <summary>Whether a derived class in any assembly can see it.</summary>
+    public bool IsForDerivedClasses => (_definition.Attributes & MethodAttributes.MemberAccessMask) is MethodAttributes.Public or MethodAttributes.Family or MethodAttributes.FamORAssem;
 
     private CodeParameter[] ReadParameters()
     {
@@ -696,7 +705,7 @@ internal sealed partial class CilMethod : IEquatable<CilMethod>
         if (HasNoObject) return [new CodeParameter("self", nothing, false, false), .. own];
         TypeDefinitionHandle type = DeclaringType;
         CilType self = Assembly.Types.GetTypeFromDefinition(Assembly.Metadata, type, 0);
-        return [new CodeParameter("self", Context.OfType.Count == 0 ? self : Assembly.Types.GetGenericInstantiation(self, [.. Context.OfType]), true, IsConstructor) { IsThis = true }, .. own];
+        return [new CodeParameter("self", On is { } below ? below : Context.OfType.Count == 0 ? self : Assembly.Types.GetGenericInstantiation(self, [.. Context.OfType]), true, IsConstructor) { IsThis = true }, .. own];
 
         // In place of a delegate, the object that it runs its method on.
         CodeParameter ObjectOf(CodeFunction function, string? name)
@@ -821,18 +830,18 @@ internal sealed partial class CilMethod : IEquatable<CilMethod>
     public static IEnumerable<CilMethod> OfType(CodeAssembly assembly, TypeDefinitionHandle type)
         => assembly.Metadata.GetTypeDefinition(type).GetMethods().Select(m => new CilMethod(assembly, m));
 
-    private static bool SameSignature(MethodSignature<CilType> a, MethodSignature<CilType> b)
+    internal static bool SameSignature(MethodSignature<CilType> a, MethodSignature<CilType> b)
         => a.Header == b.Header && a.GenericParameterCount == b.GenericParameterCount && a.ReturnType.SameAs(b.ReturnType)
             && a.ParameterTypes.Length == b.ParameterTypes.Length
             && a.ParameterTypes.Zip(b.ParameterTypes).All(static p => p.First.SameAs(p.Second));
 
     public bool Equals(CilMethod? other) => other is not null && other.Assembly == Assembly && other.Handle == Handle
         && CilContext.TextOf(Context.OfType) == CilContext.TextOf(other.Context.OfType) && CilContext.TextOf(TypeArguments) == CilContext.TextOf(other.TypeArguments)
-        && Functions.SequenceEqual(other.Functions) && KnownTypes.SequenceEqual(other.KnownTypes) && Initializer == other.Initializer;
+        && Functions.SequenceEqual(other.Functions) && KnownTypes.SequenceEqual(other.KnownTypes) && Initializer == other.Initializer && On?.Text == other.On?.Text && (On?.Element ?? On)?.Assembly == (other.On?.Element ?? other.On)?.Assembly;
 
     public override bool Equals(object? obj) => Equals(obj as CilMethod);
 
-    public override int GetHashCode() => HashCode.Combine(Assembly, Handle, Initializer, KnownTypes.Count);
+    public override int GetHashCode() => HashCode.Combine(Assembly, Handle, Initializer, KnownTypes.Count, On?.Text);
 }
 
 /// <summary>Something that a call hands to a method.</summary>

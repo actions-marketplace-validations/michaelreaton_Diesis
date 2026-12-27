@@ -43,6 +43,8 @@ public sealed class SameObjectTests
                 continue;
             }
             MethodBase compiled = CompiledCodeSupport.Loaded(loaded, model.Method);
+            // There is no object of such a class. What its methods do is compared on objects of the classes below.
+            if (compiled.GetParameters().Select(static p => p.ParameterType).Append(compiled.IsStatic ? typeof(object) : compiled.DeclaringType!).Any(static t => t is { IsClass: true, IsAbstract: true })) continue;
             ModelRunner? runner = null;
             int shared = 0, tried = 0;
             var sharing = new SameObjects(random, f => f.Module.Assembly == loaded && CodeTypes.MayBeReferredTo(samples, (FieldDefinitionHandle)MetadataTokens.EntityHandle(f.MetadataToken)));

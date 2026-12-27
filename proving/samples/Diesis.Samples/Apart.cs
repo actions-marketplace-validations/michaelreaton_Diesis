@@ -26,6 +26,19 @@ internal sealed class Rack
     public int[] Items = [];
 }
 
+internal struct MapCorner
+{
+    public int X;
+    public int Y;
+    public (int Left, int Right) Sides;
+}
+
+internal sealed class SiteMap
+{
+    public MapCorner From;
+    public MapCorner To;
+}
+
 /// <summary>Helpers that write to one of two places. What they do depends on whether the two are one, so only their callers can have a model.</summary>
 internal static class Helpers
 {
@@ -50,6 +63,8 @@ internal static class Apart
     public static int[] OfOneNewObject(int[] values) { var both = new TwoRows { Upper = new int[2], Lower = new int[4] }; both.Upper[0] = values.Length; Helpers.Into(both.Upper, both.Lower); return both.Lower; }
     public static int WithANewArray(Rack rack, int by) { var each = new int[2]; each[0] = by; each[1] = by * 2; Helpers.Lift(rack, each); return each[0]; }
     public static int OfGiven(int[]? values) { var copy = new int[4]; int count = Helpers.IntoIfGiven(values, copy) + Helpers.IntoIfGiven(null, copy); return copy[0] + count; }
+    public static int OfTwoFieldsOfAStruct(MapCorner spot) { Helpers.Exchange(ref spot.X, ref spot.Y); Helpers.Exchange(ref spot.Sides.Right, ref spot.X); return spot.X - spot.Y * 3; }
+    public static void OfTwoFieldsOfAnObject(SiteMap map) { Helpers.Exchange(ref map.From.X, ref map.To.X); Helpers.Exchange(ref map.To.Sides.Left, ref map.To.Y); }
     public static int BothAreNew() { int[] a = new int[1], b = new int[1]; Helpers.SetBoth(a, b); return a[0]; }
     private static int[] Fresh(int[] values) { var copy = new int[values.Length]; Helpers.Between(values, copy); return copy; }
     public static int[] OfAResult(int[] values) { int[] first = Fresh(values), second = Fresh(first); Helpers.Into(first, second); return second; }
@@ -65,6 +80,7 @@ internal static class RefusedApart
     public static void TwoFields(TwoRows rows) => Helpers.Into(rows.Upper, rows.Lower);
     public static void TheOldArray(TwoRows rows, int[] into) { int[] old = rows.Upper; rows.Upper = new int[1]; Helpers.Into(old, into); }
     public static int OneVariable(int x) { Helpers.Exchange(ref x, ref x); return x; }
+    public static int OneField(MapCorner spot) { Helpers.Exchange(ref spot.X, ref spot.X); return spot.X; }
     public static void TwoElements(int[] values) => Helpers.Exchange(ref values[0], ref values[1]);
     public static int ElementsOfANewArray(int x, int i, int j) { int[] made = [x, 2]; Helpers.Exchange(ref made[i & 1], ref made[j & 1]); return made[0]; }
     public static int APartOfIt(int[] values) => values.Length < 3 ? 0 : LookedAt(values, values.AsSpan(0, 2));

@@ -55,7 +55,16 @@ internal sealed record MethodModel(
     public bool UsesThrowOnlyMessages { get; init; }
 
     /// <summary>Whether the model is right for some calls only.</summary>
-    public bool HasConditions => Apart.Count > 0 || SteadyInterfaces.Count > 0 || NeedsBigIntegerLimit;
+    public bool HasConditions => Apart.Count > 0 || SteadyInterfaces.Count > 0 || NeedsBigIntegerLimit || ExactClasses.Count > 0;
+
+    /// <summary>The classes of the objects that the method is given and calls a virtual method of. Each such object has to be of exactly this class, or the model is wrong. A theorem has to say this, too.</summary>
+    public IReadOnlyList<ModelRecord> ExactClasses { get; init; } = [];
+
+    /// <summary>For a constructor: whether it is right for new objects of its own class only, and not when the constructor of a derived class calls it.</summary>
+    public bool IsOfItsOwnClass { get; init; }
+
+    /// <summary>The classes under whose name the method may leave an object of a derived class, in its result or anywhere else.</summary>
+    public IReadOnlyCollection<ModelRecord> Mixed { get; init; } = [];
 
     /// <summary>What a theorem about the method has to say, each once and always in the same order.</summary>
     public IEnumerable<ModelCondition> Conditions()
@@ -63,6 +72,7 @@ internal sealed record MethodModel(
         foreach ((string first, string second) in DifferentPlaces()) yield return new ModelCondition(ConditionKind.DifferentPlaces, first, second);
         foreach (string iface in SteadyInterfaces) yield return new ModelCondition(ConditionKind.SteadyProperties, iface);
         if (NeedsBigIntegerLimit) yield return new ModelCondition(ConditionKind.BigIntegersFit);
+        foreach (ModelRecord type in ExactClasses) yield return new ModelCondition(ConditionKind.ExactClass, MethodTranslator.NameOf(type));
     }
 
     /// <summary>What <see cref="Apart"/> asks for, in the words of the code: two parameters, or fields of them as in <c>rows.Upper</c>. The order does not depend on how the compiler wrote the method.</summary>
@@ -103,11 +113,12 @@ internal enum ConditionKind
     DifferentPlaces,
     SteadyProperties,
     BigIntegersFit,
+    ExactClass,
 }
 
-/// <summary>What has to be true of a call, or the model of the method is wrong: two places that are not one, an interface of which each property gives the same each time, or that every <c>BigInteger</c> made stays within 2,147,483,584 bits.</summary>
+/// <summary>What has to be true of a call, or the model of the method is wrong: two places that are not one, an interface of which each property gives the same each time, a class of which each object is exactly that, or that every <c>BigInteger</c> made stays within 2,147,483,584 bits.</summary>
 /// <param name="Kind">Which kind of condition this is.</param>
-/// <param name="First">A place, or the interface. Null for <see cref="ConditionKind.BigIntegersFit"/>.</param>
+/// <param name="First">A place, the interface or the class. Null for <see cref="ConditionKind.BigIntegersFit"/>.</param>
 /// <param name="Second">The other place. Only for <see cref="ConditionKind.DifferentPlaces"/>.</param>
 internal sealed record ModelCondition(ConditionKind Kind, string? First = null, string? Second = null)
 {
@@ -116,6 +127,7 @@ internal sealed record ModelCondition(ConditionKind Kind, string? First = null, 
     {
         ConditionKind.DifferentPlaces => "apart",
         ConditionKind.SteadyProperties => "steady",
+        ConditionKind.ExactClass => "exact",
         _ => "fit",
     };
 
@@ -123,6 +135,7 @@ internal sealed record ModelCondition(ConditionKind Kind, string? First = null, 
     {
         ConditionKind.DifferentPlaces => LeanSyntax.DifferentPlaces(First!, Second!),
         ConditionKind.SteadyProperties => LeanSyntax.SteadyProperties(First!),
+        ConditionKind.ExactClass => LeanSyntax.ExactClass(First!),
         _ => LeanSyntax.BigIntegersFit,
     };
 
@@ -132,6 +145,7 @@ internal sealed record ModelCondition(ConditionKind Kind, string? First = null, 
     {
         ConditionKind.DifferentPlaces => $"{quote}{First}{quote} and {quote}{Second}{quote} are different places",
         ConditionKind.SteadyProperties => $"the properties of every {quote}{First}{quote} give the same each time, throw nothing and change nothing",
+        ConditionKind.ExactClass => $"every {quote}{First}{quote} is of exactly this class and not of one derived from it",
         _ => "every BigInteger made from bytes or by a shift has at most 2147483584 bits",
     };
 }
@@ -381,6 +395,9 @@ internal sealed partial class MethodTranslator
             NeedsBigIntegerLimit = needsBigIntegerLimit,
             GivesBack = GivesBack(),
             UsesThrowOnlyMessages = _usedThrowOnlyMessages,
+            ExactClasses = ExactClasses(inputs),
+            IsOfItsOwnClass = _method.IsConstructor && _parameters[0].IsThis && TypeOfPlace(_parameters[0]).Record is { } own && _exact.Contains(own),
+            Mixed = _mixed,
         };
     }
 
@@ -635,6 +652,7 @@ internal sealed partial class MethodTranslator
     public static string WhyNotForAll(MethodModel model)
         => model.Apart.Count > 0 ? OnePlace
             : model.SteadyInterfaces.Count > 0 ? "properties of an interface that may not give the same each time"
+            : model.ExactClasses.Count > 0 ? AnotherMethod
             : BigIntegerMayExceedLimit;
 
     /// <summary>Looks at a call of a method whose model is right for different places only. What this method cannot know itself, its own callers have to see.</summary>
@@ -657,6 +675,8 @@ internal sealed partial class MethodTranslator
             // An object and one in a field of it are two when they were made here. When they were given, they can be one, and the callers have to say that they are not.
             if (isWithin && (a.Path.Length == b.Path.Length || !IsObjectAt(a, state) || !IsObjectAt(b, state))) throw Refuse(OnePlace, instruction);
             if (!isWithin && (a.Path[same].Index is not null || b.Path[same].Index is not null)) throw Refuse(OnePlace, instruction);
+            // Two fields are two places. Only what they refer to can be one thing.
+            if (!isWithin && HasItsOwnPlace(a, same) && HasItsOwnPlace(b, same)) return;
         }
         if (_aside.Contains(a.Variable) || _aside.Contains(b.Variable)) throw Refuse(OnePlace, instruction);
         // What a variable has, and what was made here, nobody can have brought along.
@@ -680,6 +700,14 @@ internal sealed partial class MethodTranslator
                 place = place.Below(field);
             }
             return place;
+        }
+
+        // Whether a value stands in the fields themselves, from one of them on, and has no reference in it.
+        bool HasItsOwnPlace(ModelPlace place, int from)
+        {
+            for (int i = from + 1; i <= place.Path.Length; i++)
+                if (TypeAt(_values.Address(place with { Path = place.Path[..i] }), instruction).IsReference) return false;
+            return !TypeOf(TypeAt(_values.Address(place), instruction), instruction).HasReferences;
         }
 
         // A struct that is handed over is a copy, but an array in it is not.
@@ -1562,6 +1590,7 @@ internal sealed partial class MethodTranslator
             _givesOwn |= made.Variable < FirstMade || _givenAway.Contains(made.Variable) || IsOutOfAContainer(made, state);
             ModelValue content = Read(state, result, instruction);
             NoteGivenBack(made, ContentOf(content.Type) == TypeOf(type, instruction), content.Type.IsOptional);
+            Mix(content.Type, TypeOf(type, instruction));
             result = AsBase(content, TypeOf(type, instruction), instruction) ?? throw Refuse("a result of another type than the method says", instruction);
         }
         else if (result == _null && !IsString(type))
@@ -1594,6 +1623,7 @@ internal sealed partial class MethodTranslator
                 int local = i - kept.Arguments.Length;
                 if (local >= 0 && local < kept.LocalHasEffect.Length) kept.LocalHasEffect[local] = false;
             }
+        ForgetClasses(kept);
         place.Step = LoopAt(target, place.Root) is { } loop ? Next(loop, kept, place) : new JumpStep(target, kept);
     }
 
@@ -2287,7 +2317,7 @@ internal sealed partial class MethodTranslator
             bool isQuery = value.Pipeline is not null && CodeTypes.ElementOfList(_localTypes[number]) is not null;
             bool isException = (value.Type.Kind == ModelTypeKind.Exception && _localTypes[number].IsReference)
                 || (value == _null && IsExceptionType(_localTypes[number]));
-            state.Locals[number] = isQuery || isException ? value : Narrow(state, value, _localTypes[number], instruction);
+            state.Locals[number] = isQuery || isException || IsNewOfAnotherClass(value, _localTypes[number], state) ? value : Narrow(state, value, _localTypes[number], instruction);
             return true;
         }
 
@@ -2537,8 +2567,11 @@ internal sealed partial class MethodTranslator
         if (CallOfKnownConstant(callee, instruction, state) is { } isAsked) return isAsked;
         if ((CallOfList(callee, instruction, state, ref place) ?? CallOfDictionary(callee, instruction, state) ?? CallOfComparer(callee, instruction, state) ?? CallOfReals(callee, instruction, state, ref place) ?? CallOfWide(callee, instruction, state, ref place) ?? CallOfBits(callee, instruction, state) ?? CallOfBigInteger(callee, instruction, state, ref place)) is { } done) return done;
         if (CallOfInterface(callee, instruction, state) is { } known) return known;
-        if (instruction.Operation == ILOpCode.Callvirt && callee.IsOverridable) throw Refuse("a call that may be of another method", instruction);
-        if (!callee.IsConstructor && IsExceptionType(callee.Signature.ReturnType)) return false;
+        // Nothing is derived from a struct, which generic code calls in this way too, nor from a last class.
+        if (instruction.Operation == ILOpCode.Callvirt && callee.IsOverridable) callee = Overriding(callee, instruction, state);
+        if (!callee.IsConstructor && IsExceptionType(callee.Signature.ReturnType))
+            // Such a call was followed before it came here, unless only the method that runs says what it gives.
+            return place is null ? false : throw Refuse("an exception from a method that says less", instruction);
         return Call(callee, false, instruction, state, ref place);
     }
 
@@ -2596,6 +2629,11 @@ internal sealed partial class MethodTranslator
         }
         if (given.Length > 0 && (GivesOwnField(callee, given[0], instruction, state) || SetsOwnField(callee, given, instruction, state))) return true;
         if (given is [{ } nullable]) RequireAskedWhetherThere(callee, nullable, state, place, instruction);
+        if (OnItsClass(callee, given.Length > 0 ? given[0] : null, instruction, state) is { } below)
+        {
+            callee = below;
+            parameters = callee.Parameters;
+        }
         MethodModel model = _models(callee);
         if (model.GivesOwn && (model.GivesBack is not { } own || (given[own.Parameter] is { } from && from != _null && from.Place is null))) throw Refuse("a result that the caller may have already", instruction);
         if (HasEffect(model, isNew)) _instructionHasEffect = true;
@@ -2609,17 +2647,19 @@ internal sealed partial class MethodTranslator
             _untouched.Add(nothing);
             Make(nothing, parameters[0].Type, instruction, state);
             given[0] = Pop(state, instruction);
+            _new.Add(given[0]!.Place!.Variable);
         }
         // What a method makes can have in its containers what others have, when it was given anything with an object in it.
         bool knowsOthers = given.Where((_, i) => !isNew || i > 0).Any(g => g is not null && g != _null && (g.Place is not null || g.Type.IsReference || g.Type.HasReferences || IsFunction(g)));
         var arguments = new Dictionary<ModelValue, ModelValue>();
+        var handed = new List<ModelType>();
         for (int i = 0; i < given.Length; i++)
         {
             if (parameters[i].IsPlace && given[i] is { } address)
             {
                 if (parameters[i] is { IsOnlyWritten: true, IsThis: false }) continue;
                 ModelValue there = address.Place is null ? address : Read(state, address, instruction);
-                if (parameters[i].IsThis) there = AsBase(there, CodeTypes.OfThis(callee), instruction) ?? throw Refuse("a method of a base class", instruction);
+                if (parameters[i].IsThis) there = AsThisOf(callee, there, handed, instruction);
                 // One constructor of a class calls another one, or one of the base class, before anything is written there.
                 if (parameters[i].IsOnlyWritten && !CodeTypes.IsStruct(callee.Assembly, callee.DeclaringType) && !IsUntouched(there))
                     throw Refuse("a constructor that is called again", instruction);
@@ -2633,7 +2673,8 @@ internal sealed partial class MethodTranslator
         Reason? resultThere = For(model.ResultThere, given, arguments.Values, state, instruction), resultWhole = For(model.ResultWhole, given, arguments.Values, state, instruction);
         for (int i = 0; i < given.Length; i++)
             if (model.Inputs[i] is { } input && arguments.TryGetValue(input, out ModelValue? argument))
-                arguments[input] = HandedOver(argument, parameters[i], input.Type, instruction);
+                arguments[input] = AsInputOf(parameters[i], input.Type, argument, handed, instruction);
+        RequireClasses(model, isNew, handed, instruction);
 
         CilType returns = callee.Signature.ReturnType;
         bool isVoid = returns.Is(PrimitiveTypeCode.Void);
@@ -2745,7 +2786,7 @@ internal sealed partial class MethodTranslator
     /// <summary>
     /// An object as one of a class that its own is derived from: the fields of that class, which are the first ones. Null when it is no such object.
     /// </summary>
-    private ModelValue? AsBase(ModelValue value, ModelType type, CilInstruction instruction)
+    private ModelValue? AsBase(ModelValue value, ModelType type, CilInstruction? instruction)
     {
         if (value.Type == type) return value;
         if (AsAskedFor(value, type, instruction) is { } asked) return asked;
@@ -2870,7 +2911,11 @@ internal sealed partial class MethodTranslator
         ModelType into = TypeOf(type, instruction);
         if ((into.HasParts || into.Kind == ModelTypeKind.Real) && value.Type == into) return value;
         if (into == ModelType.Characters) throw Refuse("a text that is not known", instruction);
-        if (into.HasParts && AsBase(value, into, instruction) is { } known) return known;
+        if (into.HasParts && AsBase(value, into, instruction) is { } known)
+        {
+            Mix(value.Type, into);
+            return known;
+        }
         if (!into.IsBits && into != ModelType.Bool) throw Refuse("a value of another type than its variable", instruction);
         if (!value.Type.IsBits || value.Type.Width != Math.Max(into.Width, 32)) throw Refuse("a value of another type than its variable", instruction);
         if (into != ModelType.Bool) return _values.Resize(value, into.Width, signed: false);

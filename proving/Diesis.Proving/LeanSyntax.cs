@@ -520,6 +520,9 @@ internal static class LeanSyntax
     /// <summary>The condition that every <c>BigInteger</c> made from bytes or by a shift stays within 2,147,483,584 bits.</summary>
     public static LeanTerm BigIntegersFit { get; } = LeanTerm.Const("Dotnet.BigIntegersFit");
 
+    /// <summary>The condition that every object of a class is of exactly that class.</summary>
+    public static LeanTerm ExactClass(string type) => LeanTerm.Apply(LeanTerm.Const("Dotnet.ExactClass"), LeanTerm.Text(type));
+
     /// <summary>Terms that together have every constant a model can have.</summary>
     public static IEnumerable<LeanTerm> Vocabulary()
     {
@@ -570,6 +573,7 @@ internal static class LeanSyntax
         yield return DifferentPlaces("", "");
         yield return SteadyProperties("");
         yield return BigIntegersFit;
+        yield return ExactClass("");
         // What the library has for statements.
         yield return LeanTerm.Const("Dotnet.Outcome.returns");
         yield return LeanTerm.Const("Dotnet.Outcome.ifReturns");
@@ -701,6 +705,7 @@ internal static class LeanNames
         }
         foreach (CodeTypeArgument known in method.KnownTypes)
             name += "_type_" + PlainText(known.Type.Display);
+        if (method.On is { } below) name += "_on_" + PlainText(below.Text);
         return $"{around}.{Own(name)}";
     }
 

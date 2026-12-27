@@ -551,6 +551,10 @@ public class CodeProofsTests
     // What the properties of an interface give is right for steady ones only.
     [InlineData("Claims.a_sale_has_a_limit_always", "Interfaces", ClaimStatus.CodeChanged, "properties of an interface that may not give the same each time in Diesis.Samples.Interfaces.Capped")]
     [InlineData("Claims.a_sale_has_a_limit", "Interfaces", ClaimStatus.Proved, "is proved")]
+    // A call of a virtual method is that of the class which the code names, or of the sealed one.
+    [InlineData("Claims.the_fee_is_one_always", "Overridden", ClaimStatus.CodeChanged, "a call that may be of another method in Diesis.Samples.Overridden.FeeOf")]
+    [InlineData("Claims.the_fee_is_one", "Overridden", ClaimStatus.Proved, "is proved")]
+    [InlineData("Claims.the_fee_at_night", "Overridden", ClaimStatus.Proved, "is proved")]
     // Texts, and one that differs in the last letter.
     [InlineData("Claims.payments_add_in_any_order", "Payment", ClaimStatus.Proved, "is proved")]
     [InlineData("Claims.in_dollars_has_that_currency", "Texts", ClaimStatus.Proved, "is proved")]

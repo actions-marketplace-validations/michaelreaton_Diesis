@@ -75,6 +75,8 @@ internal sealed partial class MethodTranslator
             FollowJumps(target, jumps);
         }
         RequireAnswers();
+        // The statement is that of the test, where nothing says of which class an object is.
+        if (ExactClasses(_open!.Keys).Length > 0) throw Refuse(AnotherMethod);
         Dictionary<ModelValue, ModelValue> same = FindUnchanged();
         CilType[] made = [.. Enumerable.Range(FirstMade, _madeAt.Count).Select(n => _madeTypes.GetValueOrDefault(n) ?? _method.Signature.ReturnType)];
         var names = _localNames.ToDictionary(n => n.Key + _parameters.Count, static n => n.Value);

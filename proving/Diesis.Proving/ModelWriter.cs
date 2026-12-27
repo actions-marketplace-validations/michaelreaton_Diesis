@@ -103,6 +103,7 @@ internal sealed class ModelWriter
             text += " where " + string.Join(" and ", method.Functions.Select(f => $"{method.ParameterNames()[f.Parameter] ?? $"argument {f.Parameter + 1}"} is {(f.Method.Assembly.CompilerNames.AboutOf(f.Method.Handle) ?? $"`{f.Method.Display}`")}"));
         if (method.KnownTypes.Count > 0)
             text += " where " + string.Join(" and ", method.KnownTypes.Select(t => $"{method.ParameterNames()[t.Parameter] ?? $"argument {t.Parameter + 1}"} is `typeof({t.Type.Display})`"));
+        if (method.On is { } below) text += $" on an object of `{below.Text}`";
         var written = new List<LeanDefinition>();
         new ModelWriter(model.Root, LeanNames.Of(method), "", text, LeanSyntax.TypeOf(model.Result), written) { _itself = CodeModels.CalledBy(model.Root).Contains(method) ? method : null }.Run(model.Parameters);
         string[] tested = [.. Tested(model)];

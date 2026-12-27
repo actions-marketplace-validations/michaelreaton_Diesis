@@ -108,6 +108,7 @@ public class DifferentPlacesTests
     [InlineData("RefusedApart.OneArray")]
     [InlineData("RefusedApart.OneArrayIfGiven")]
     [InlineData("RefusedApart.OneVariable")]
+    [InlineData("RefusedApart.OneField")]
     [InlineData("RefusedApart.TwoElements")]
     [InlineData("RefusedApart.ElementsOfANewArray")]
     [InlineData("RefusedApart.ANewArrayTwice")]
