@@ -180,10 +180,13 @@ public class ElementTests
         // An object of the derived record would run a method of its own. So the model says that there is none, or there is no model. The questions that no method answers have a model without a condition,
         // and so have all of the sealed record.
         Assert.Equal(AnsweredByAMethod.Order(StringComparer.Ordinal), exact.Order(StringComparer.Ordinal));
-        string[] expected = [.. AnsweredByABaseRecord.Select(static name => $"{name}: an argument that is null"), "AreEqualOrNullBelowPlain: a comparison of objects", "EqualsNull: an argument that is null", "EqualsAnyNull: the instruction isinst", "EqualsAny: the type object", "EqualsOfTwo: the type object", "AreOne: a comparison of objects",
-            "Hash: the method System.Collections.Generic.EqualityComparer<System.Type>.get_Default()", "Text: the method System.String.GetRawStringData()", "InAText: the field _provider (an interface)",
+        // The Equals for objects hands null to the one for the record's own type when it has null or an object of another type, and the model of that one does not take null.
+        string[] expected = [.. AnsweredByABaseRecord.Append("EqualsNull").Append("EqualsAnyNull").Append("EqualsAny").Select(static name => $"{name}: an argument that is null"),
+            "AreEqualOrNullBelowPlain: a comparison of objects", "EqualsOfTwo: the type object", "AreOne: a comparison of objects",
+            // The class is known here, but neither the hash code nor the text of a record has a model.
+            "Hash: the method System.Collections.Generic.EqualityComparer<System.Type>.get_Default()", "Text: the method System.String.GetRawStringData()", "InAText: the text of a value of the type Diesis.Samples.OpenDot",
             "ByTheComparer: the method System.Collections.Generic.EqualityComparer<Diesis.Samples.OpenDot>.get_Default()"];
-        Assert.Equal(expected.Order(StringComparer.Ordinal), refused.Order(StringComparer.Ordinal));
+        Assert.True(expected.Order(StringComparer.Ordinal).SequenceEqual(refused.Order(StringComparer.Ordinal)), $"not refused: {string.Join("; ", expected.Except(refused))}\nrefused: {string.Join("; ", refused.Except(expected))}");
     }
 
     private static TypeDefinitionHandle TypeNamed(CodeAssembly samples, string name) => samples.Metadata.TypeDefinitions.Single(t => samples.Metadata.GetString(samples.Metadata.GetTypeDefinition(t).Name) == name);

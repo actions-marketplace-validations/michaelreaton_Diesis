@@ -18,6 +18,9 @@ internal class Locker(int size)
     public int ByAnother(int x) => Of(this, x);
     public void PutInto(List<Locker> all) => all.Add(this);
     public int SizeOf() => Size;
+    public virtual int Weight(int x) => Size + x;
+    public int OrFail(int x) => x < 0 ? throw Refusal(x) : x;
+    private ArgumentException Refusal(int x) => new($"no room: {Weight(x)}");
     private static int Of(Locker locker, int x) => locker.Room(x);
 }
 
@@ -25,6 +28,7 @@ internal class DeepLocker(int size) : Locker(size)
 {
     public override int Room(int x) => Size * 1000 - x;
     public override int Name => 2;
+    public override int Weight(int x) => x < -5 ? throw new NotSupportedException() : Size;
 }
 
 internal class LockerKept : Locker
@@ -179,6 +183,39 @@ internal static class WaysOfLocker
     public static int GivenInAGenericMethod(Locker a, int x) => AskAny(a, x);
     public static int GivenAndOnlyRead(Locker a, int x) => a.Size + x;
 
+    // ---- tested for the class ----
+    public static int TestedAndAsked(object? o, int x) => o is Locker a ? a.Room(x) : -1;
+    public static int TestedForNullToo(object? o, int x) => o is null ? -2 : o is Locker a ? a.Room(x) : -1;
+    public static int TestedAndRead(object? o) => o is Locker a ? a.Size : -1;
+    public static int TestedAndHandedOn(object? o, int x) => o is Locker a ? AskOver(a, x) : -1;
+    public static int TestedAndItsOwnMethod(object? o, int x) => o is Locker a ? a.RoomTwice(x) : -1;
+    public static int TestedAndBack(object? o, int x) => o is Locker a ? Back(a).Room(x) : -1;
+    public static int MadeAndTested(int x) { Locker a = new DeepLocker(x); return TestedAndAsked(a, x); }
+    public static int MadeAndTestedForNullToo(int x) => TestedForNullToo(new DeepLocker(x), x);
+    public static int MadeAndTestedAndRead(int x) => TestedAndRead(new DeepLocker(x));
+    public static int MadeOfTheClassAndTested(int x) => TestedAndAsked(new Locker(x), x);
+    public static int MadeAndBackFromATest(int x) => WhenLocker(new DeepLocker(x))?.Room(x) ?? -1;
+    public static int GivenAndTested(Locker a, int x) => TestedAndAsked(a, x);
+    public static int GivenBelowAndTested(DeepLocker a, int x) => TestedAndAsked(a, x);
+    public static int GivenAndBackFromATest(Locker a, int x) => WhenLocker(a)?.Room(x) ?? -1;
+    private static Locker? WhenLocker(object? o) => o as Locker;
+
+    // ---- in a message of an exception. The class below throws another one while the message is made ----
+    public static int InAMessage(Locker a, int x) { if (x < 0) throw new ArgumentException($"no room: {a.Weight(x)}"); return x; }
+    public static int InAMessageOfOneMade(int x) { Locker a = new DeepLocker(x); if (x < 0) throw new ArgumentException($"no room: {a.Weight(x)}"); return x; }
+    public static int InAMessageOfAMethod(Locker a, int x) => x < 0 ? throw NoRoom(a, x) : x;
+    public static int InAMessageOfAMethodForOneMade(int x) => x < 0 ? throw NoRoom(new DeepLocker(x), x) : x;
+    public static int InAMessageOfItsOwnMethod(Locker a, int x) => a.OrFail(x);
+    public static int InAMessageOfItsOwnMethodForOneMade(int x) => new DeepLocker(x).OrFail(x);
+    private static ArgumentException NoRoom(Locker a, int x) => new($"no room: {a.Weight(x)}");
+
+    // ---- given back and changed ----
+    public static int GivenBackAndChanged(Locker a, int x) { Back(a).Size++; return a.Itself().Room(x) + a.Size; }
+    public static int GivenBelowBackAndChanged(DeepLocker a, int x) { Locker b = Back(a); b.Size++; return b.Room(x) + a.Size; }
+    public static int GivenBelowAndItselfChanged(DeepLocker a, int x) { a.Itself().Size++; return a.Itself().Room(x); }
+    public static int MadeBackAndChanged(int x) { var a = new DeepLocker(x); Back(a).Size++; return Back(a).Room(x); }
+    public static int MadeOfTheClassBackAndChanged(int x) { var a = new Locker(x); Back(a).Size++; return Back(a).Room(x) + a.Size; }
+
     // ---- helpers ----
     private static int Ask(Locker a, int x) => a.Room(x);
     public static int AskFirst(IReadOnlyList<Locker> all) => all[0].Room(1);
@@ -220,6 +257,9 @@ internal class Stone(int size)
     public int ByAnother(int x) => Of(this, x);
     public void PutInto(List<Stone> all) => all.Add(this);
     public int SizeOf() => Size;
+    public virtual int Weight(int x) => Size + x;
+    public int OrFail(int x) => x < 0 ? throw Refusal(x) : x;
+    private ArgumentException Refusal(int x) => new($"no room: {Weight(x)}");
     private static int Of(Stone stone, int x) => stone.Room(x);
 }
 
@@ -227,6 +267,7 @@ internal class RareStone(int size) : Stone(size)
 {
     public override int Room(int x) => Size * 1000 - x;
     public override int Name => 2;
+    public override int Weight(int x) => x < -5 ? throw new NotSupportedException() : Size;
 }
 
 internal class StoneKept : Stone
@@ -380,6 +421,32 @@ internal static class WaysOfStone
     public static int GivenInALoopLeftByGoto(Stone a, int x) { for (int i = 0; i < 4; i++) for (int j = 0; j < 4; j++) if (i * j == x) goto after; return 1; after: return a.Room(x); }
     public static int GivenInAGenericMethod(Stone a, int x) => AskAny(a, x);
     public static int GivenAndOnlyRead(Stone a, int x) => a.Size + x;
+
+    // ---- tested for the class ----
+    public static int TestedAndAsked(object? o, int x) => o is Stone a ? a.Room(x) : -1;
+    public static int TestedForNullToo(object? o, int x) => o is null ? -2 : o is Stone a ? a.Room(x) : -1;
+    public static int TestedAndRead(object? o) => o is Stone a ? a.Size : -1;
+    public static int TestedAndHandedOn(object? o, int x) => o is Stone a ? AskOver(a, x) : -1;
+    public static int TestedAndItsOwnMethod(object? o, int x) => o is Stone a ? a.RoomTwice(x) : -1;
+    public static int TestedAndBack(object? o, int x) => o is Stone a ? Back(a).Room(x) : -1;
+    public static int MadeAndTested(int x) { Stone a = new RareStone(x); return TestedAndAsked(a, x); }
+    public static int MadeAndTestedForNullToo(int x) => TestedForNullToo(new RareStone(x), x);
+    public static int MadeAndTestedAndRead(int x) => TestedAndRead(new RareStone(x));
+    public static int MadeOfTheClassAndTested(int x) => TestedAndAsked(new Stone(x), x);
+    public static int MadeAndBackFromATest(int x) => WhenStone(new RareStone(x))?.Room(x) ?? -1;
+    public static int GivenAndTested(Stone a, int x) => TestedAndAsked(a, x);
+    public static int GivenBelowAndTested(RareStone a, int x) => TestedAndAsked(a, x);
+    public static int GivenAndBackFromATest(Stone a, int x) => WhenStone(a)?.Room(x) ?? -1;
+    private static Stone? WhenStone(object? o) => o as Stone;
+
+    // ---- in a message of an exception. The class below throws another one while the message is made ----
+    public static int InAMessage(Stone a, int x) { if (x < 0) throw new ArgumentException($"no room: {a.Weight(x)}"); return x; }
+    public static int InAMessageOfOneMade(int x) { Stone a = new RareStone(x); if (x < 0) throw new ArgumentException($"no room: {a.Weight(x)}"); return x; }
+    public static int InAMessageOfAMethod(Stone a, int x) => x < 0 ? throw NoRoom(a, x) : x;
+    public static int InAMessageOfAMethodForOneMade(int x) => x < 0 ? throw NoRoom(new RareStone(x), x) : x;
+    public static int InAMessageOfItsOwnMethod(Stone a, int x) => a.OrFail(x);
+    public static int InAMessageOfItsOwnMethodForOneMade(int x) => new RareStone(x).OrFail(x);
+    private static ArgumentException NoRoom(Stone a, int x) => new($"no room: {a.Weight(x)}");
 
     // ---- helpers ----
     private static int Ask(Stone a, int x) => a.Room(x);

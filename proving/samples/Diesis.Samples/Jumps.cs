@@ -40,6 +40,38 @@ internal static class Jumps
         return sum;
     }
 
+    /// <summary>Each part makes the message of an exception, so the one that is there twice does.</summary>
+    public static int ThrownInTheMiddle(int n, bool isLate)
+    {
+        int sum = n & 63, i = 0;
+        if (isLate) goto middle;
+    top:
+        if (sum > 40) throw new InvalidOperationException($"{sum} before round {i}");
+        sum += i;
+    middle:
+        i++;
+        if (sum > 50) throw new ArgumentException($"{sum} in round {i}");
+        sum = sum * 2 + 1;
+        if (i < 5) goto top;
+        return sum;
+    }
+
+    /// <summary>Each part puts a text together from five others, for which the compiler makes an array.</summary>
+    public static int JoinedInTheMiddle(string a, string b, bool isLate)
+    {
+        int sum = 0, i = 0;
+        if (isLate) goto middle;
+    top:
+        string other = b + "/" + a + "*" + b;
+        sum += other.Length > 2 * i ? other[2 * i] * 3 : 1;
+    middle:
+        i++;
+        string all = a + "-" + b + "+" + a;
+        sum += all.Length + (all.Length > i ? all[i] : 0);
+        if (i < 3) goto top;
+        return sum;
+    }
+
     /// <summary>The part that is entered has a loop itself.</summary>
     public static int WithALoopInside(int[] values, bool isLate)
     {

@@ -20,21 +20,27 @@ public class WaysToACallTests
     private const string KnownOfLocker =
         "InAVariable AsTheSame OverTwoVariables OnTwoWays OnTwoWaysTurned OnTwoWaysAsked OnTwoWaysTwice OneOfTwoVariables ByASwitch OrNothing OrAnother FilledLater Swapped InALoop LeftByGoto "
         + "AfterATry InAFinally ByAListOfTheExactClass ByAResultOfTheExactClass ByItsOwnMethod ByItsOwnMethodDirectly ByItsOwnProperty BelowTheClassBelow InAnExactArrayAsAbove "
-        + "GivenAndOnlyRead Give GiveOrNot";
+        + "GivenAndOnlyRead Give GiveOrNot BackFromAGenericMethodOfTheExactClass MadeOfTheClassBackAndChanged TestedAndRead MadeAndTestedAndRead MadeOfTheClassAndTested InAMessageOfOneMade "
+        + "InAMessageOfItsOwnMethodForOneMade";
 
     private const string KnownOfStone =
-        "InAVariable AsTheSame ByItsOwnMethod ByItsOwnMethodDirectly ByItsOwnProperty BelowTheClassBelow InAnExactArrayAsAbove GivenAndOnlyRead Give GiveOrNot";
+        "InAVariable AsTheSame ByItsOwnMethod ByItsOwnMethodDirectly ByItsOwnProperty BelowTheClassBelow InAnExactArrayAsAbove GivenAndOnlyRead Give GiveOrNot TestedAndRead "
+        + "MadeAndTestedAndRead MadeOfTheClassAndTested InAMessageOfItsOwnMethodForOneMade";
 
     /// <summary>Those on which an object is given, and the model says of which class it has to be.</summary>
+    private const string ExactOfBoth =
+        " TestedAndAsked TestedForNullToo TestedAndHandedOn TestedAndItsOwnMethod TestedAndBack GivenAndTested GivenAndBackFromATest InAMessage InAMessageOfAMethod InAMessageOfItsOwnMethod";
+
     private const string ExactOfLocker =
         "ReadOnlyBesideAGivenOne GivenBesideOneOfTheClassBelow Given GivenAsTheClassBelow GivenOrNew GivenOrNewAbove OneOfTwoGiven OneOfTwoClassesGiven GivenThatMayBeNull "
         + "GivenThatMayBeNullWithoutAsking GivenInAnArray GivenInAnArrayWalked GivenInAList GivenInAnObject GivenInAnObjectThatAsks GivenInARecord GivenInABox GivenAndSummed GivenAndSelected "
-        + "GivenAndCounted GivenToAFunction GivenToAMethod GivenAndItsOwnMethod GivenAndHandedOn GivenInALoopLeftByGoto AskFirst";
+        + "GivenAndCounted GivenToAFunction GivenToAMethod GivenAndItsOwnMethod GivenAndHandedOn GivenInALoopLeftByGoto AskFirst "
+        + "GivenAndBack GivenAndItself GivenBackAndChanged" + ExactOfBoth;
 
     private const string ExactOfStone =
         "ReadOnlyBesideAGivenOne GivenBesideOneOfTheClassBelow Given GivenAsTheClassBelow GivenOrNewAbove OneOfTwoGiven GivenThatMayBeNull GivenThatMayBeNullWithoutAsking GivenInAnArray "
         + "GivenInAnArrayWalked GivenInAList GivenInAnObject GivenInAnObjectThatAsks GivenInAStruct GivenInARecord GivenInATuple GivenInABox GivenAndSummed GivenAndSelected GivenAndCounted "
-        + "GivenAndFirst GivenToAFunction GivenInAFunction GivenToAMethod GivenAndBack GivenAndItself GivenAndItsOwnMethod GivenAndHandedOn GivenInALoopLeftByGoto AskFirst";
+        + "GivenAndFirst GivenToAFunction GivenInAFunction GivenToAMethod GivenAndBack GivenAndItself GivenAndItsOwnMethod GivenAndHandedOn GivenInALoopLeftByGoto AskFirst" + ExactOfBoth;
 
     [Theory]
     [InlineData(true, "Locker", "DeepLocker", KnownOfLocker, ExactOfLocker)]
@@ -96,7 +102,8 @@ public class WaysToACallTests
         }
         context.Unload();
         Assert.True(wrong.Count == 0, $"{wrong.Count} wrong: {string.Join("\n", wrong.DistinctBy(static w => w[..w.IndexOf(" on (", StringComparison.Ordinal)]))}");
-        Assert.Equal(expectedExact.Split(' ').Order(StringComparer.Ordinal), exact.Order(StringComparer.Ordinal));
+        string[] expected = expectedExact.Split(' ');
+        Assert.True(expected.Order(StringComparer.Ordinal).SequenceEqual(exact.Order(StringComparer.Ordinal)), $"no longer with a condition: {string.Join(" ", expected.Except(exact))}\nnew with one: {string.Join(" ", exact.Except(expected))}\nknown: {string.Join(" ", known)}");
         Assert.Empty(expectedKnown.Split(' ').Except(known));
     }
 }
