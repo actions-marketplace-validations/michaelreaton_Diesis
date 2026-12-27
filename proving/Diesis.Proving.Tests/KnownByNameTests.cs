@@ -140,7 +140,9 @@ public sealed class KnownByNameTests(Xunit.Abstractions.ITestOutputHelper output
         using var file = new PEReader(File.OpenRead(typeof(CodeModels).Assembly.Location));
         MetadataReader metadata = file.GetMetadataReader();
         var named = new HashSet<string>(StringComparer.Ordinal);
-        for (UserStringHandle at = metadata.GetNextHandle(default(UserStringHandle)); !at.IsNil; at = metadata.GetNextHandle(at)) named.Add(metadata.GetUserString(at));
+        // The command for changed tests has a list of its own of what a test can reach in .NET. No model comes from it.
+        foreach (MethodDefinitionHandle method in metadata.MethodDefinitions)
+            if (OutermostName(metadata, metadata.GetMethodDefinition(method).GetDeclaringType()) != nameof(OutsideWorld)) named.UnionWith(TextsIn(file, metadata, method));
         Assembly[] homes = [typeof(object).Assembly, typeof(BigInteger).Assembly, typeof(Enumerable).Assembly, typeof(Queue<>).Assembly];
         HashSet<string> lookedAt = [.. Groups.Values.SelectMany(static g => g.Types).Select(static t => (t.IsGenericType ? t.GetGenericTypeDefinition() : t).FullName!)];
         string[] missing = [.. named.Where(static n => n.StartsWith("System.", StringComparison.Ordinal)).Select(n => homes.Select(h => h.GetType(n)).FirstOrDefault(static t => t is not null))
@@ -148,6 +150,26 @@ public sealed class KnownByNameTests(Xunit.Abstractions.ITestOutputHelper output
             .Select(static t => t!.FullName!).Where(n => !lookedAt.Contains(n) && !Others.ContainsKey(n)).Order(StringComparer.Ordinal)];
         Assert.True(missing.Length == 0, $"The framework knows methods of these by name, and no test compares them with .NET: {string.Join(", ", missing)}");
         Assert.True(named.Contains("System.Math") && named.Contains("System.String"), "the names were not found");
+    }
+
+    private static string OutermostName(MetadataReader metadata, TypeDefinitionHandle type)
+    {
+        while (metadata.GetTypeDefinition(type).GetDeclaringType() is { IsNil: false } outer) type = outer;
+        return metadata.GetString(metadata.GetTypeDefinition(type).Name);
+    }
+
+    /// <summary>The texts that a method loads. The instruction is one byte, 0x72, and the token of the text after it. Another instruction may look like one, which only adds a text.</summary>
+    private static IEnumerable<string> TextsIn(PEReader file, MetadataReader metadata, MethodDefinitionHandle method)
+    {
+        int address = metadata.GetMethodDefinition(method).RelativeVirtualAddress;
+        if (address == 0) yield break;
+        byte[] code = file.GetMethodBody(address).GetILBytes()!;
+        int size = metadata.GetHeapSize(HeapIndex.UserString);
+        for (int i = 0; i + 4 < code.Length; i++)
+        {
+            int token = BinaryPrimitives.ReadInt32LittleEndian(code.AsSpan(i + 1));
+            if (code[i] == 0x72 && token >> 24 == 0x70 && (token & 0xFFFFFF) < size) yield return metadata.GetUserString(MetadataTokens.UserStringHandle(token & 0xFFFFFF));
+        }
     }
 
     private static Assembly Load(string path)
