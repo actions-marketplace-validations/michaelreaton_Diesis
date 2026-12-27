@@ -5,7 +5,7 @@
   <img alt="Diesis. QED, PDQ. Prove your C# code right for every input." src="docs/images/banner-light.svg" width="816">
 </picture>
 
-[![NuGet](https://img.shields.io/nuget/v/Diesis?label=NuGet&color=6d4aff)](https://www.nuget.org/packages/Diesis)
+[![NuGet](https://img.shields.io/badge/NuGet-Diesis-6d4aff)](https://www.nuget.org/packages/Diesis)
 [![CI](https://github.com/michaelreaton/Diesis/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/michaelreaton/Diesis/actions/workflows/ci.yml)
 [![Lean 4.35 to 4.38](https://img.shields.io/badge/Lean-4.35_to_4.38-6d4aff)](docs/lean-versions.md)
 [![Licence: Apache-2.0](https://img.shields.io/badge/licence-Apache--2.0-6d4aff)](LICENSE)
