@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Reads a file and asks the machine. Nothing is proved about this project. README.md says what that means. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>Diesis.Largo</RootNamespace>
+    <IsPackable>false</IsPackable>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <ServerGarbageCollector>false</ServerGarbageCollector>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="../prelude.trees" CopyToOutputDirectory="PreserveNewest" />
+    <ProjectReference Include="../Diesis.Largo.Machine/Diesis.Largo.Machine.csproj" />
+  </ItemGroup>
+
+</Project>

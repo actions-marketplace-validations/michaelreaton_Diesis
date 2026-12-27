@@ -21,6 +21,9 @@ trap 'rm -rf -- "$tmp"' EXIT
 results="$tmp"
 # dotnet on Windows needs a Windows path, which Git Bash does not derive inside an argument.
 if command -v cygpath >/dev/null; then results="$(cygpath -m "$tmp")"; fi
+# A thread that names no size gets 8 MB of stack on Linux and 1.5 MB on Windows. With the smaller one here too,
+# a test that needs more fails on Linux as well, and not only on Windows after the merge.
+if [[ "$(uname -s)" == Linux ]]; then ulimit -S -s 1536; fi
 
 # The classes that take longest, measured in December 2026, in three parts that take about as long as the rest.
 sessions=(SessionAgreesOnKernelRulesTests SessionAgreesOnChangedFilesTests SessionAgreesOnRuleBookTests

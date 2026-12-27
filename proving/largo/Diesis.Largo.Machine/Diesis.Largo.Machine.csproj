@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- A small machine that evaluates programs on trees and keeps a proof-like record of every step, written so that it has an exact model in Lean. README.md says what is proved about it. -->
+  <PropertyGroup>
+    <RootNamespace>Diesis.Largo</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+</Project>
