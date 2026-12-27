@@ -143,6 +143,9 @@ internal sealed class JoinStep(StepPlace joined, StepPlace rest) : ModelStep
     /// <summary>What all ways lead to.</summary>
     public StepPlace Joined { get; } = joined;
 
+    /// <summary>Whether ways come out of rounds of loops below this step. The parameters are then all that <see cref="Joined"/> knows.</summary>
+    public bool IsForRounds { get; init; }
+
     /// <summary>The ways. They end in a <see cref="GoStep"/> to this step.</summary>
     public StepPlace Rest { get; } = rest;
 
@@ -159,7 +162,7 @@ internal sealed class GoStep(JoinStep join, List<ModelValue> arguments) : ModelS
     public override IEnumerable<ModelValue> Values => Arguments;
 }
 
-/// <summary>Rounds that go on until one of them leaves. What comes after the loop is part of the round that leaves it.</summary>
+/// <summary>Rounds that go on until one of them leaves. What comes after the loop is part of the round that leaves it, or stands in a <see cref="JoinStep"/> around the loop.</summary>
 internal sealed class LoopStep : ModelStep
 {
     public LoopStep(int first, StepPlace outside)

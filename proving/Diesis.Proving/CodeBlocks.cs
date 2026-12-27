@@ -24,6 +24,9 @@ internal sealed class CodeBlocks
     /// <summary>For the first block of each loop, whether each variable is written anywhere in the loop.</summary>
     private readonly Dictionary<int, bool[]> _loops = [];
 
+    /// <summary>For the first block of each loop, all blocks from which there is another round.</summary>
+    private readonly Dictionary<int, HashSet<int>> _inLoop = [];
+
     /// <summary>
     /// The variables that instructions can reach without naming them, through a reference. They are read and written wherever the code
     /// goes.
@@ -133,6 +136,10 @@ internal sealed class CodeBlocks
     /// <summary>Whether a block is where the rounds of a loop begin.</summary>
     public bool BeginsLoop(int block) => _loops.ContainsKey(block);
 
+    public bool HasLoops => _loops.Count > 0;
+
+    public bool IsInLoop(int first, int block) => _inLoop[first].Contains(block);
+
     /// <summary>Whether a variable can have another value in the next round of the loop that begins at a block.</summary>
     public bool ChangesInLoop(int block, int variable) => _loops[block][variable];
 
@@ -231,6 +238,8 @@ internal sealed class CodeBlocks
                 while (open.TryPop(out int block))
                     if (inside.Add(block))
                         foreach (int from in before[block]) open.Push(from);
+                if (_inLoop.TryGetValue(first, out HashSet<int>? known)) known.UnionWith(inside);
+                else _inLoop.Add(first, [.. inside]);
                 foreach (int block in inside)
                 {
                     foreach (CilInstruction instruction in Instructions(block))

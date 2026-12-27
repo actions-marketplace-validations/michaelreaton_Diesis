@@ -68,10 +68,13 @@ internal static class LeanSyntax
     }
 
     /// <summary>The first outcome, and what follows with its value if it has one.</summary>
-    public static LeanTerm Then(ModelType from, LeanTerm to, LeanTerm first, LeanBinder result, LeanTerm rest)
+    public static LeanTerm Then(ModelType from, LeanTerm to, LeanTerm first, LeanBinder result, LeanTerm rest) => Then(TypeOf(from), to, first, result, rest);
+
+    /// <summary>The same where the type of the first result is written already.</summary>
+    public static LeanTerm Then(LeanTerm from, LeanTerm to, LeanTerm first, LeanBinder result, LeanTerm rest)
     {
         LeanTerm next = LeanTerm.Lambda([result], rest);
-        return LeanTerm.Written(LeanTerm.Apply(LeanTerm.Const("Dotnet.Outcome.bind"), TypeOf(from), to, first, next),
+        return LeanTerm.Written(LeanTerm.Apply(LeanTerm.Const("Dotnet.Outcome.bind"), from, to, first, next),
             "{0}.bind {1}", LeanTightness.Open, (first, LeanTightness.Name), (next, LeanTightness.Open));
     }
 
@@ -611,10 +614,10 @@ internal static class LeanNames
     /// <summary>The name of the method for that definition, else the name itself.</summary>
     public static string WithoutCondition(string name) => name.EndsWith(When, StringComparison.Ordinal) ? name[..^When.Length] : name;
 
-    /// <summary>Whether a name is that of a round of a loop in a method, or of one call of a method that calls itself.</summary>
+    /// <summary>Whether a name is that of a round of a loop in a method, of what comes after loops, or of one call of a method that calls itself.</summary>
     /// <param name="name">Any name.</param>
     /// <param name="method">The name of the model of the method.</param>
-    public static bool IsPartOf(string name, string method) => name.StartsWith(method + ".loop", StringComparison.Ordinal) || name == method + OneCall;
+    public static bool IsPartOf(string name, string method) => name.StartsWith(method + ".loop", StringComparison.Ordinal) || name.StartsWith(method + ".rest", StringComparison.Ordinal) || name == method + OneCall;
 
     // A word that is missing here gives a text that Lean refuses, and never another meaning.
     private static readonly HashSet<string> Words = [.. (

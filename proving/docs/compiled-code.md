@@ -237,6 +237,7 @@ status is 0 when each claim is proved and each assembly is the build that the te
 | a constructor | `Stock.new`, which gives the new value |
 | `(isBack ? a : b)[0]`, `ref first ? ref x : ref y`, `up ? Raise : Lower`: a choice between arrays, objects, places or delegates | an `if`, and what comes then stands in both branches, each with its own array. With more than 16 ways at once the method is refused |
 | a loop | `Dotnet.loop`, with one definition for a round. No limit is built in: a loop that does not end is `.unfinished`, and a theorem that says it returns something has to prove that it ends. Where a `goto` leads into the middle of a loop, what runs from there to the next round stands once more in front of the loop. Only when a `try` block of the loop is in the way of each such jump is the method refused |
+| several loops in loops, one after the other, that are left from the inside with `goto` | What comes after a loop is part of the round that leaves it. Where that would give a method more than about five copies of each part, it is a definition of its own, `NAME.rest1`, which each way out calls. A method with more than 5,000 parts on all its ways has no model |
 
 `(M x).returns fun r => …` says that the call returns a value, and that the value has a property. It is false for a call
 that throws or never ends. `(M x).ifReturns fun r => …` says it only for calls that return: use it where an exception is right, too.

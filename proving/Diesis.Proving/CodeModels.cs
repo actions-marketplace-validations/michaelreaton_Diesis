@@ -162,7 +162,7 @@ internal sealed class CodeModels
         models.Add(method, null);
         try
         {
-            MethodModel model = MethodTranslator.Translate(method, ModelOf);
+            MethodModel model = MethodTranslator.Translate(method, ModelOf, method.Assembly.Library.RoundsMeet);
             models[method] = model;
             return model;
         }

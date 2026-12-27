@@ -102,7 +102,7 @@ internal sealed partial class MethodTranslator
         bool isRecord = IsEqualityOfRecord(_method);
         if (!model.IsTrueOfOne) throw Refuse(isRecord ? "a record that may not be equal to itself" : "a comparison of objects");
         if (isRecord) return;
-        MethodModel ofOne = new MethodTranslator(_method, new ModelValues(), _models) { _isOne = true, _asksForNull = _asksForNull }.Run();
+        MethodModel ofOne = new MethodTranslator(_method, new ModelValues(), _models) { _isOne = true, _roundsMeet = _roundsMeet, _asksForNull = _asksForNull }.Run();
         if (!ofOne.IsTrueOfOne) throw Refuse("a comparison of objects");
     }
 

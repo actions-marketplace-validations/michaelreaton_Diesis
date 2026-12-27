@@ -26,6 +26,7 @@ public class CompiledCodeTests
     private const string Integers = "Diesis.Samples.Integers";
     private const string Corners = "Diesis.Samples.Corners Diesis.Samples.Overloads Diesis.Samples.Whole Diesis.Samples.Whole.Range";
     private const string Loops = "Diesis.Samples.Loops";
+    private const string LoopNests = "Diesis.Samples.LoopNests Diesis.Samples.MarkCounter.Count Diesis.Samples.MarkCounter.Walk Diesis.Samples.Locked.Sum Diesis.Samples.Locked.Add";
     private const string Wide = "Diesis.Samples.Wide";
 
     /// <summary>Arrays, and objects that have arrays or other objects.</summary>
@@ -112,6 +113,8 @@ public class CompiledCodeTests
     [InlineData(Wide, false, 60, 4000)]
     [InlineData(Loops, true, 12, 250)]
     [InlineData(Loops, false, 12, 250)]
+    [InlineData(LoopNests, true, 8, 100)]
+    [InlineData(LoopNests, false, 8, 100)]
     [InlineData(Arrays, true, 24, 1000)]
     [InlineData(Arrays, false, 24, 1000)]
     [InlineData(Places, true, 40, 2500)]
@@ -211,6 +214,8 @@ public class CompiledCodeTests
     [InlineData(Corners, true, 400, 14000)]
     [InlineData(Wide, true, 2500, 100000)]
     [InlineData(Loops, true, 60, 900)]
+    [InlineData(LoopNests, true, 1000, 5000)]
+    [InlineData(LoopNests, false, 1000, 5000)]
     [InlineData(Arrays, true, 200, 7000)]
     [InlineData(Places, true, 200, 7000)]
     [InlineData(Lists, true, 200, 7000)]
@@ -301,7 +306,7 @@ public class CompiledCodeTests
     [Fact]
     public void Lean_reads_the_text_of_each_model_as_the_term_that_is_compared()
     {
-        CodeModels models = ModelsOf(CompiledCodeSupport.Samples(true), $"{Integers} {Corners} {Wide} {Bits} {Loops} Diesis.Samples.Endless {Arrays} {Places} {Lists} {Generics} {Derived} {Written} {Functions} {Attempts} {Records} Diesis.Samples.RecordsOfReals {Recursions} Diesis.Samples.DeepRecursions {ArrayMethods} {Statics} {Reals} {Processors} {Spans} {Texts} {Words} {Placed} {LongSwitch} {Nulls} {Equality} {OfOneType} {InTwoWays} {Handed}");
+        CodeModels models = ModelsOf(CompiledCodeSupport.Samples(true), $"{Integers} {Corners} {Wide} {Bits} {Loops} {LoopNests} Diesis.Samples.Endless {Arrays} {Places} {Lists} {Generics} {Derived} {Written} {Functions} {Attempts} {Records} Diesis.Samples.RecordsOfReals {Recursions} Diesis.Samples.DeepRecursions {ArrayMethods} {Statics} {Reals} {Processors} {Spans} {Texts} {Words} {Placed} {LongSwitch} {Nulls} {Equality} {OfOneType} {InTwoWays} {Handed}");
         AddWithConditions(models, CompiledCodeSupport.Samples(true), BigIntegers);
         if (Environment.GetEnvironmentVariable("DIESIS_SAMPLE_MODELS") is { Length: > 0 } write)
         {
@@ -318,6 +323,7 @@ public class CompiledCodeTests
     [InlineData(Integers)]
     [InlineData(Wide)]
     [InlineData(Loops)]
+    [InlineData(LoopNests)]
     [InlineData(Arrays)]
     [InlineData(Places)]
     [InlineData(Lists)]

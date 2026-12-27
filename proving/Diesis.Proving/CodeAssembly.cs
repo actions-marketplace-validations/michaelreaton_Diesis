@@ -466,6 +466,9 @@ internal sealed class CodeLibrary(Func<string, string?> find, Action<CodeAssembl
 
     public IEnumerable<CodeAssembly> All => _loaded.Values;
 
+    /// <summary>Whether ways out of different loops meet in every method that is asked for from now on. Otherwise they do where the model would have many copies without that.</summary>
+    public bool RoundsMeet { get; set; }
+
     /// <summary>What was made of each method so far. Null while it is being translated.</summary>
     public Dictionary<CilMethod, MethodModel?> Models { get; } = [];
 

@@ -27,6 +27,9 @@ internal sealed record MethodModel(
     bool FollowsFields, bool GivesOwn, IReadOnlyList<PlacesApart> Apart, IReadOnlyList<string> SteadyInterfaces,
     IReadOnlyDictionary<string, (CodeAssembly Assembly, TypeDefinitionHandle Type)>? ExceptionTypes = null)
 {
+    /// <summary>How many blocks of the method were followed, each as often as there are copies of it.</summary>
+    public int Followed { get; init; }
+
     /// <summary>Whether it is known to give <c>true</c>, and to throw nothing, when it is given one value twice.</summary>
     public bool IsTrueOfOne { get; init; }
 
@@ -305,21 +308,32 @@ internal sealed partial class MethodTranslator
 
     /// <param name="method">The method.</param>
     /// <param name="models">Gives the model of a method that is called.</param>
-    public static MethodModel Translate(CilMethod method, Func<CilMethod, MethodModel> models)
+    /// <param name="roundsMeet">Whether ways out of different loops meet also where the model has few copies without that.</param>
+    public static MethodModel Translate(CilMethod method, Func<CilMethod, MethodModel> models, bool roundsMeet = false)
     {
         if (SpanSearchModel(method) is { } search) return search;
-        var translator = new MethodTranslator(method, new ModelValues(), models);
-        MethodModel model;
-        try
+        MethodTranslator translator;
+        MethodModel? model = null;
+        bool asksForNull = false;
+        do
         {
-            model = translator.Run();
+            translator = new MethodTranslator(method, new ModelValues(), models) { _roundsMeet = roundsMeet, _asksForNull = asksForNull };
+            try
+            {
+                model = translator.Run();
+            }
+            catch (ManyCopies) when (!roundsMeet)
+            {
+                roundsMeet = true;
+            }
+            catch (NotModeledException) when (!asksForNull && translator._nullOrOther.Count > 0)
+            {
+                // The method may have asked whether it has null or an object of another type. A model that tells them apart is made in the same way, and refuses what it cannot say.
+                asksForNull = true;
+            }
         }
-        catch (NotModeledException) when (translator._nullOrOther.Count > 0)
-        {
-            // The method may have asked whether it has null or an object of another type. A model that tells them apart is made in the same way, and refuses what it cannot say.
-            translator = new MethodTranslator(method, new ModelValues(), models) { _asksForNull = true };
-            model = translator.Run();
-        }
+        while (model is null);
+        model = model with { Followed = translator._followed };
         if (translator._tookAsTwo) translator.RequireTrueOfOneObject(model);
         return model;
     }
@@ -376,7 +390,9 @@ internal sealed partial class MethodTranslator
         Enter(0, new CodeState(arguments, locals, [.. places], []), _root);
         while (NextJumps() is var (target, jumps))
         {
-            if (CollapseChoices(jumps[0].Root, target)) continue;
+            bool hasChanged = false;
+            foreach (StepPlace root in jumps.Select(static j => j.Root).Distinct()) hasChanged |= CollapseChoices(root, target);
+            if (hasChanged) continue;
             FollowJumps(target, jumps);
         }
 
@@ -541,6 +557,10 @@ internal sealed partial class MethodTranslator
         return written;
     }
 
+    /// <summary>Whether two values are the same in all their parts. Objects of a class without fields have one value, so a round has nothing for them.</summary>
+    private bool IsSame(ModelValue one, ModelValue other)
+        => one == other || (one.Type == other.Type && one.Type.HasParts && Enumerable.Range(0, one.Type.Parts.Count).All(i => IsSame(_values.Part(one, i), _values.Part(other, i))));
+
     /// <summary>The variables of rounds and of joined ways that have one and the same value on every way, with this value.</summary>
     private Dictionary<ModelValue, ModelValue> FindUnchanged()
     {
@@ -560,10 +580,6 @@ internal sealed partial class MethodTranslator
         }
         return same;
     }
-
-    /// <summary>Whether two values are the same in all their parts. Objects of a class without fields have one value, so a round has nothing for them.</summary>
-    private bool IsSame(ModelValue one, ModelValue other)
-        => one == other || (one.Type == other.Type && one.Type.HasParts && Enumerable.Range(0, one.Type.Parts.Count).All(i => IsSame(_values.Part(one, i), _values.Part(other, i))));
 
     private ModelValue Resolve(ModelValue value, Dictionary<ModelValue, ModelValue> same)
     {
@@ -1071,7 +1087,7 @@ internal sealed partial class MethodTranslator
                 if (place.Step is not JumpStep jump || jump.Target > target) continue;
                 if (jump.Target < target) places.Clear();
                 target = jump.Target;
-                if (places.Count == 0 || places[0].Root == root) places.Add(place);
+                if (places.Count == 0 || places[0].Root == root || (_roundsMeet && ScopeOf(places[0], target) == ScopeOf(place, target))) places.Add(place);
             }
         }
         return places.Count == 0 ? null : (target, places);
@@ -1105,7 +1121,9 @@ internal sealed partial class MethodTranslator
     private void FollowJumps(int target, List<StepPlace> places)
     {
         RequireFewChoices(target, places);
-        foreach (IGrouping<string, StepPlace> same in places.GroupBy(p => WhatKeepsApart(((JumpStep)p.Step).State, target)).ToArray()) FollowTogether(target, [.. same]);
+        // The numbers in a place have other names in each loop, so ways out of different loops meet only when they have the same places.
+        bool areTogether = places.All(p => DefinitionOf(p) == DefinitionOf(places[0]));
+        foreach (var same in places.GroupBy(p => (WhatKeepsApart(((JumpStep)p.Step).State, target), areTogether ? "" : PlacesOf(((JumpStep)p.Step).State))).ToArray()) FollowTogether(target, [.. same]);
     }
 
     private void FollowTogether(int target, List<StepPlace> places)
@@ -1159,14 +1177,16 @@ internal sealed partial class MethodTranslator
 
     private void Join(int target, List<StepPlace> places)
     {
-        StepPlace common = places[0];
-        foreach (StepPlace place in places) common = StepPlace.Common(common, place);
+        bool isForRounds = places.Any(p => DefinitionOf(p) != DefinitionOf(places[0]));
+        StepPlace[] outside = isForRounds ? [.. places.Select(p => PlaceIn(ScopeOf(p, target), p))] : [.. places];
+        StepPlace common = outside[0];
+        foreach (StepPlace place in outside) common = StepPlace.Common(common, place);
         CodeState[] states = [.. places.Select(static p => ((JumpStep)p.Step).State)];
         if (states.Any(s => s.Stack.Count != states[0].Stack.Count)) throw Refuse("a stack of different heights");
 
         // What stands at the common place moves one place down, under the new step.
         ModelStep before = common.Step;
-        var join = new JoinStep(common.Below(), common.Below());
+        var join = new JoinStep(common.Below(), common.Below()) { IsForRounds = isForRounds };
         join.Rest.Step = before;
         foreach (StepPlace next in before.Places) next.MoveUnder(join.Rest);
         common.Step = join;
@@ -1202,8 +1222,8 @@ internal sealed partial class MethodTranslator
             ModelType type = ways[0].Type;
             if (ways.All(w => w == ways[0])) return ways[0];
             if (ways.Any(w => w.Type != type || !w.Type.IsWritable)) throw Refuse(ChoiceOf(ways[0]));
-            // When no way has null there, nothing has to be asked again.
-            if (type.IsOptional && ways.Select((w, i) => Known(_values.IsNone(w), places[i])).All(answer => answer == _values.False)) return _values.Some(MeetIn([.. ways.Select(_values.Content)], name));
+            // When no way has null there, nothing has to be asked again. Behind loops it is, as in each round: what no round changed is known there by being the same value.
+            if (!isForRounds && type.IsOptional && ways.Select((w, i) => Known(_values.IsNone(w), places[i])).All(answer => answer == _values.False)) return _values.Some(MeetIn([.. ways.Select(_values.Content)], name));
             RequireNullsWithFields(ways);
             if (type.HasParts) return OneOf(type, [.. type.Parts.Select((p, i) => MeetIn([.. ways.Select(w => _values.Part(w, i))], p.Name))], ways);
             // On the stack a bool is a number. As a parameter it is a bool again.
@@ -1502,6 +1522,7 @@ internal sealed partial class MethodTranslator
     /// <param name="isOpen">Whether the last of these may have left something of which more is to be asked.</param>
     private void Follow(int block, CodeState state, StepPlace at, int done = 0, bool isOpen = false)
     {
+        CountBlock();
         StepPlace? place = at;
         CilInstruction[] instructions = [.. _blocks.Instructions(block)];
         CilInstruction last = instructions[^1];
