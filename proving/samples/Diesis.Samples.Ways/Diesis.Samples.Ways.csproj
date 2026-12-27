@@ -2,7 +2,8 @@
 
   <!--
     Methods in which two names may be for one object. WaysIn.txt has the ways of an object into a container, and WaysOut.txt has those out of it. The build writes one method for each pair,
-    for each that may have the same object, and for each method that writes to it: a list of what to try, in place of ten thousand lines.
+    for each that may have the same object, and for each method that writes to it: a list of what to try, in place of ten thousand lines. KeptWays.txt has arrays, objects that keep
+    one in a field, and what is done with both, and there is a method for each three of them.
   -->
   <PropertyGroup>
     <RootNamespace>Diesis.Samples.Ways</RootNamespace>
@@ -11,6 +12,7 @@
     <Optimize>$(SamplesOptimize)</Optimize>
     <IntermediateOutputPath>$(BaseIntermediateOutputPath)samples-$(SamplesOptimize)/</IntermediateOutputPath>
     <WrittenWays>$(IntermediateOutputPath)Ways.g.cs</WrittenWays>
+    <WrittenKept>$(IntermediateOutputPath)Kept.g.cs</WrittenKept>
   </PropertyGroup>
 
   <UsingTask TaskName="WriteWays" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
@@ -24,18 +26,32 @@
     </Task>
   </UsingTask>
 
+  <UsingTask TaskName="WriteKept" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <From ParameterType="System.String" Required="true" />
+      <To ParameterType="System.String" Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Code Type="Class" Language="cs" Source="$(MSBuildThisFileDirectory)WriteKept.cs" />
+    </Task>
+  </UsingTask>
+
+  <Target Name="WriteKept" BeforeTargets="CoreCompile" Inputs="KeptWays.txt;WriteKept.cs;$(MSBuildProjectFullPath)" Outputs="$(WrittenKept)">
+    <WriteKept From="KeptWays.txt" To="$(WrittenKept)" />
+  </Target>
+
   <Target Name="WriteWays" BeforeTargets="CoreCompile" Inputs="WaysIn.txt;WaysOut.txt;WriteWays.cs;$(MSBuildProjectFullPath)" Outputs="$(WrittenWays)">
     <WriteWays In="WaysIn.txt" Out="WaysOut.txt" To="$(WrittenWays)" />
   </Target>
 
   <ItemGroup>
-    <Compile Remove="WriteWays.cs" />
+    <Compile Remove="WriteWays.cs;WriteKept.cs" />
   </ItemGroup>
 
   <!-- Also when the file is there already and nothing has to be written. -->
-  <Target Name="CompileWays" BeforeTargets="CoreCompile" DependsOnTargets="WriteWays">
+  <Target Name="CompileWays" BeforeTargets="CoreCompile" DependsOnTargets="WriteWays;WriteKept">
     <ItemGroup>
-      <Compile Include="$(WrittenWays)" />
+      <Compile Include="$(WrittenWays);$(WrittenKept)" />
     </ItemGroup>
   </Target>
 

@@ -507,7 +507,7 @@ internal sealed partial class MethodTranslator
         }
         if (IsItself(callee, instruction)) throw Refuse("a recursive method that gives back an exception", instruction);
 
-        MethodModel model = _models(callee);
+        MethodModel model = ModelOfOneThatKeepsNothing(callee, instruction);
         if (model.UsesThrowOnlyMessages && !_inThrowOnly) throw Refuse("a message of an exception that is not thrown", instruction);
         if (model.Written.Count > 0 || model.WrittenPlaces.Count > 0) throw Refuse("an exception from a method that changes state", instruction);
         if (_handled.Count > 0) RequireRoom(model, instruction);

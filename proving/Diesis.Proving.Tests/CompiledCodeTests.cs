@@ -73,8 +73,8 @@ public class CompiledCodeTests
     /// <summary>Objects of any type that are tested for one, as in <c>Equals(object)</c>.</summary>
     private const string OfOneType = "Diesis.Samples.Mark Diesis.Samples.Badge Diesis.Samples.Tested";
 
-    /// <summary>Methods that give the caller back what it handed them, or what is in a field of it.</summary>
-    private const string Handed = "Diesis.Samples.Jar Diesis.Samples.HandedBack";
+    /// <summary>Methods that give the caller back what it handed them, or what is in a field of it, and objects that keep it.</summary>
+    private const string Handed = "Diesis.Samples.Jar Diesis.Samples.HandedBack Diesis.Samples.Keepsake Diesis.Samples.Keepers";
 
     /// <summary>Such methods where the models of both builds are written in two ways.</summary>
     private const string InTwoWays = "Diesis.Samples.HandedBackLater Diesis.Samples.TestedLater";
@@ -843,8 +843,8 @@ public class CompiledCodeTests
     [InlineData("MadeOutsideOfTheLoop", "a loop that changes which array or object a variable has")]
     [InlineData("EitherOne", "a choice between objects")]
     [InlineData("CapturesAnArray", "a field for an array or object that others have")]
-    [InlineData("ChangesItsList", "a field for an array or object that others have")]
-    [InlineData("ChangesItsArray", "a field for an array or object that others have")]
+    [InlineData("ChangesItsList", "two references that may be to one place")]
+    [InlineData("ChangesItsArray", "two references that may be to one place")]
     [InlineData("Unknown", "a delegate")]
     [InlineData("ChangesAnElement", "a result that the caller may have already")]
     [InlineData("ChangesAnElementOfTheCopy", "a change of an object in an array")]
@@ -936,6 +936,13 @@ public class CompiledCodeTests
     [InlineData("Diesis.Samples.RefusedObject.Name", "the field _owner (the type object)")]
     [InlineData("Diesis.Samples.RefusedObject.CallsOpen", "a call that may be of another method")]
     [InlineData("Diesis.Samples.DerivedObject.Named", "the type object")]
+    [InlineData("Diesis.Samples.RefusedKeepers.NoLongerKept", "an array or object that a call may have replaced")]
+    [InlineData("Diesis.Samples.RefusedKeepers.InTwoFields", "a field for an array or object that others have")]
+    [InlineData("Diesis.Samples.RefusedKeepers.Sometimes", "a field for an array or object that others have")]
+    [InlineData("Diesis.Samples.RefusedKeepers.NotForLong", "a field for an array or object that others have")]
+    [InlineData("Diesis.Samples.RefusedKeepers.GivenBack", "a field for an array or object that others have")]
+    [InlineData("Diesis.Samples.RefusedKeepers.WrittenByTheName", "a field for an array or object that others have")]
+    [InlineData("Diesis.Samples.RefusedKeepers.WrittenByACall", "a field for an array or object that others have")]
     [InlineData("Diesis.Samples.RefusedDrawers.OfTheCaller", "a field for an array or object that others have")]
     [InlineData("Diesis.Samples.RefusedDrawers.OfAnother", "a field for an array or object that others have")]
     [InlineData("Diesis.Samples.RefusedDrawers.InTwoPlaces", "a field for an array or object that others have")]

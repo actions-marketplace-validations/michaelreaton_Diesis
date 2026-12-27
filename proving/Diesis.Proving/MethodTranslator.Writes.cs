@@ -162,6 +162,7 @@ internal sealed partial class MethodTranslator
             if (!model.Written.Contains(written.Parameter)) RequireNothingReplaced(callee, place, TypeKnown(model, written), state, instruction);
             NoteChange(place, state);
             NoteWrite(place, isField: false);
+            if (!(callee.IsConstructor && written.Parameter == 0 && written.Path.IsEmpty && argument.Place.Path.IsEmpty && !CodeTypes.IsStruct(callee.Assembly, callee.DeclaringType))) _writtenByCalls.Add(place);
         }
     }
 

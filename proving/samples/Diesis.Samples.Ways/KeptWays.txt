@@ -1,0 +1,82 @@
+// Where an array is from # the parameters # what makes it # its name
+sources
+Made # int n # int[] a = new int[] { n, 2 }; # a
+Given # int[] a, int n # if (a.Length < 2) return MISSING; # a
+OfAField # Bag from, int n # if (from.Items.Length < 2) return MISSING; # from.Items
+Maybe # int[]? a, int n # if (a is null || a.Length < 2) return MISSING; # a
+OfMade # int n # var from = new Bag(new int[] { n, 2 }); # from.Items
+// Who keeps it # how # its array # a write by a method of its own
+keepers
+Constructor # var k = new Bag({A}); # k.Items # k.SetFirst(9);
+Chained # var k = new Bag({A}, 5); # k.Items # k.SetFirst(9);
+Copied # var k = new Bag({A}, true); # k.Items # k.SetFirst(9);
+WrittenBefore # var k = new Bag({A}, (byte)4); # k.Items # k.SetFirst(9);
+WrittenAfter # var k = new Bag({A}, (sbyte)4); # k.Items # k.SetFirst(9);
+WrittenThere # var k = new Bag({A}, (short)4); # k.Items # k.SetFirst(9);
+Dropped # var k = new Bag({A}, (long)n); # k.Items # k.SetFirst(9);
+KeptIf # var k = new Bag({A}, (char)n); # k.Items # k.SetFirst(9);
+KeptAndRead # var k = new Bag({A}, (uint)n); # k.Items # k.SetFirst(9);
+WrittenByItsMethod # var k = new Bag({A}, (ulong)n); # k.Items # k.SetFirst(9);
+Set # var k = new Bag(); k.Set({A}); # k.Items # k.SetFirst(9);
+SetIf # var k = new Bag(); k.SetIf({A}, n > 1); # k.Items # k.SetFirst(9);
+SetTwice # var k = new Bag(); k.SetTwice({A}); # k.Items # k.SetFirst(9);
+SetThenDrop # var k = new Bag(); k.SetThenDrop({A}); # k.Items # k.SetFirst(9);
+SetAndCount # var k = new Bag(); n += k.SetAndCount({A}); # k.Items # k.SetFirst(9);
+Fluent # var k = new Bag().With({A}); # k.Items # k.SetFirst(9);
+FluentKept # var k = new Bag(); var m = k.With({A}); # m.Items # k.SetFirst(9);
+SetAndGive # var k = new Bag(); int[] same = k.SetAndGive({A}); # same # k.SetFirst(9);
+Swapped # var k = new Bag(); int[] old = k.Swap({A}); old[0] = 6; # k.Items # k.SetFirst(9);
+SwappedOut # var k = new Bag(); k.Set({A}); int[] old = k.Swap(new int[2]); # old # k.SetFirst(9);
+Property # var k = new Bag(); k.Prop = {A}; # k.Items # k.SetFirst(9);
+Field # var k = new Bag(); k.Items = {A}; # k.Items # k.SetFirst(9);
+Initializer # var k = new Bag { Items = {A}, Number = 3 }; # k.Items # k.SetFirst(9);
+FieldOnOneWay # var k = new Bag(new int[2]); if (n > 1) k.Items = {A}; # k.Items # k.SetFirst(9);
+Factory # var k = Bag.Of({A}); # k.Items # k.SetFirst(9);
+Base # var k = new HighBag({A}, 3); # k.Items # Bags.Write(k.Items);
+BaseAndOwn # var k = new BothBag({A}, 3); # k.Mine # Bags.Write(k.Items);
+First # var k = new TwoBags({A}, new int[2]); # k.A # Bags.Write(k.B);
+Second # var k = new TwoBags(new int[2], {A}); # k.B # Bags.Write(k.A);
+Twice # var k = new TwoBags({A}, {A}); # k.A # Bags.Write(k.B);
+MaybeKept # var k = new MaybeBag({A}); # k.Items! # Bags.Write(k.Items!);
+MaybeSet # var k = new MaybeBag(); k.Items = {A}; # k.Items! # Bags.Write(k.Items!);
+Checked # var k = new SureBag({A}); # k.Items # Bags.Write(k.Items);
+Record # var k = new RecBag({A}, 1); # k.Items # Bags.Write(k.Items);
+RecordWith # var k = new RecBag({A}, 1) with { Number = 2 }; # k.Items # Bags.Write(k.Items);
+InTwo # var k = new Bag({A}); var m = new Bag({A}); # k.Items # m.SetFirst(9);
+FromTheFirst # var m = new Bag({A}); var k = new Bag(m.Held); # k.Items # m.SetFirst(9);
+InAHolder # var h = new BagHolder(); h.In = new Bag({A}); Bag k = h.In; # k.Items # h.In.SetFirst(9);
+PutIntoAHolder # var h = new BagHolder(); var k = new Bag({A}); h.Put(k); # h.In.Items # k.SetFirst(9);
+InAList # var k = new Bag({A}); var all = new List<Bag> { k }; # all[0].Items # k.SetFirst(9);
+ByALambda # var k = new Bag(); int[] kept = {A}; Func<int, int> look = i => kept[i]; n += look(0); # kept # Bags.Write(kept);
+SetThenThrown # var k = new Bag(); try { k.SetOrFail({A}, n); } catch (InvalidOperationException) { n = 1; } # k.Items # k.SetFirst(9);
+ThrownThenSet # var k = new Bag(); try { k.FailOrSet({A}, n); } catch (InvalidOperationException) { n = 1; } # k.Items # k.SetFirst(9);
+ThrownWhenMade # var k = new Bag(); try { k = new Bag({A}, 1.0); } catch (InvalidOperationException) { n = 1; } # k.Items # k.SetFirst(9);
+Handed # var k = new Bag(); Bag.Hand(k, {A}); # k.Items # k.SetFirst(9);
+HandedToBoth # var k = new Bag(); var m = new Bag(); Bag.HandToBoth(k, m, {A}); # k.Items # m.SetFirst(9);
+HandedToOne # var k = new Bag(); Bag.HandToBoth(k, k, {A}); # k.Items # k.SetFirst(9);
+HandedOver # var m = new Bag({A}); var k = new Bag(); Bag.HandOver(m, k); # k.Items # m.SetFirst(9);
+InARound # var k = new Bag(); for (int i = 0; i < (n & 3); i++) k.Set({A}); # k.Items # k.SetFirst(9);
+InARoundMade # var k = new Bag(); for (int i = 0; i < (n & 3); i++) k = new Bag({A}); # k.Items # k.SetFirst(9);
+// What is done then # the type of the result # the statements
+uses
+Read # int # return {H}[0];
+ReadBoth # int # return {H}[0] * 10 + {A}[0];
+ReadByCall # int # return Bags.SeeBoth({A}, new Bag()) + {H}[0];
+WriteTheName # int # {A}[0] = 9; return {H}[0];
+WriteTheField # int # {H}[0] = 9; return {A}[0];
+WriteByTheKeeper # int # {W} return {A}[0] * 100 + {H}[0];
+WriteBoth # int # {W} {A}[0]++; return {H}[0] * 100 + {A}[0];
+PutBack # int # int was = {A}[0]; {A}[0] = 99; int seen = {H}[0]; {A}[0] = was; return seen;
+ByCall # int # Bags.Write({A}); return {H}[0];
+NameAgain # int # {A} = new int[] { 4, 4 }; {A}[0] = 5; return {H}[0];
+InALoop # int # int sum = 0; for (int i = 0; i < (n & 3); i++) { {A}[0] += i; sum += {H}[0]; } return sum;
+ReadInALoop # int # int sum = 0; for (int i = 0; i < (n & 3); i++) sum += {H}[0] + {A}[1]; return sum;
+Caught # int # try { {A}[0] = 9; Bags.Fail(n); } catch (InvalidOperationException) { } return {H}[0];
+OnOneWay # int # if (n > 2) {A}[0] = 9; return {H}[0];
+KeptAgain # int # var z = new Bag({A}); z.SetFirst(8); return {H}[0];
+KeptAgainAndRead # int # var z = new Bag({A}); return {H}[0] + z.First();
+GiveTheName # int[] # return {A};
+GiveTheField # int[] # return {H};
+GiveAKeeper # Bag # return new Bag({H});
+ByALambda # int # int[] name = {A}; Func<int, int> at = i => name[i]; {H}[0] = 9; return at(0);
+ByALambdaRead # int # int[] name = {A}; Func<int, int> at = i => name[i]; return at(0) + {H}[1];

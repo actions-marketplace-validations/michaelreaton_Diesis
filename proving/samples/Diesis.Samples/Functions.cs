@@ -127,7 +127,7 @@ internal static class RefusedFunctions
     public static Func<int, int> Given() => x => x;
     public static int Either(int x, bool up) { Func<int, int> f = up ? y => y + 1 : y => y - 1; return f(x); }
     public static int ChangesInTheLoop(int x, int n) { Func<int, int> f = y => y + 1; for (int i = 0; i < n; i++) { x = f(x); f = y => y - 1; } return x; }
-    public static int WithAnArrayOfTheCaller(int[] values, int x) { Func<int, int> f = y => values[y]; return f(x); }
+    public static int WithAnArrayOfTheCaller(int[] values, int x) { Func<int, int> f = y => values[y]; values[0] = x; return f(x); }
     public static int OfAStruct(Money money) { Func<int> f = money.Twice; return f(); }
 }
 

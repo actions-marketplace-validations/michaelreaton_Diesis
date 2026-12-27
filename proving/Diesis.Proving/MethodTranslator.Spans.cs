@@ -422,7 +422,7 @@ internal sealed partial class MethodTranslator
                 _ => callee.Name,
             };
             CilMethod target = FindCharSpanSearch(callee, targetName) ?? throw Refuse($"the method {callee.Display}", instruction);
-            MethodModel model = _models(target);
+            MethodModel model = ModelOfOneThatKeepsNothing(target, instruction);
             if (_handled.Count > 0) RequireNothingCaught(ThrownBy(model), instruction);
             if (_handled.Count > 0) RequireRoom(model, instruction);
             if (HasEffect(model)) _instructionHasEffect = true;
@@ -453,7 +453,7 @@ internal sealed partial class MethodTranslator
                     : Narrow(state, raw, elemArg, instruction);
             }
             if (place is null) return false;
-            MethodModel model = _models(noComparer);
+            MethodModel model = ModelOfOneThatKeepsNothing(noComparer, instruction);
             if (_handled.Count > 0) RequireNothingCaught(ThrownBy(model), instruction);
             if (_handled.Count > 0) RequireRoom(model, instruction);
             if (HasEffect(model)) _instructionHasEffect = true;

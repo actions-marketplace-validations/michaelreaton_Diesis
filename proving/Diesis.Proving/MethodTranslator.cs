@@ -42,6 +42,9 @@ internal sealed record MethodModel(
     /// <summary>What it gives back when that is always the same array or object of the caller, or null.</summary>
     public WrittenPlace? GivesBack { get; init; }
 
+    /// <summary>What it was given and has put into a field.</summary>
+    public IReadOnlyList<KeptPlace> Keeps { get; init; } = [];
+
     /// <summary>The arrays and objects that it writes into, also when it puts back what was there.</summary>
     public IReadOnlyList<WrittenPlace> WrittenPlaces { get; init; } = [];
 
@@ -375,6 +378,7 @@ internal sealed partial class MethodTranslator
         {
             IsTrueOfOne = written.Length == 0 && IsTrueOfOne(),
             WrittenPlaces = _writtenPlaces,
+            Keeps = _kept,
             Asked = asked,
             ResultThere = resultThere,
             ResultWhole = resultWhole,
@@ -484,6 +488,7 @@ internal sealed partial class MethodTranslator
             && (_parameters[i].IsOnlyWritten || (before[i] is not { Type: { HasParts: true, Parts.Count: 0 } } && ends.Any(e => e.Step.Left![i] is not { } left || (Resolve(left, same) is var now && now != before[i] && (hasWrite[i] || !IsSame(now, before[i]!)))))))];
         // What has another value in the end was written to. If no write was noted, nobody was asked about a second reference to it.
         if (written.Any(i => !_parameters[i].IsOnlyWritten && !hasWrite[i])) throw Refuse("a change that no instruction makes");
+        _kept = Kept(ends, before, same);
         foreach ((StepPlace place, ReturnStep step) in ends)
         {
             IEnumerable<ModelValue> left = written.Select(i => step.Left![i] ?? throw Refuse("a result that is not written"));
@@ -775,6 +780,7 @@ internal sealed partial class MethodTranslator
     private void Move(ModelPlace from, ModelPlace to, CodeState state)
     {
         if (EnumeratorsOf(state).Any(e => ListOf(e).IsIn(from))) throw Refuse("a list that is given away while a loop goes through it");
+        _leftHere.Add(from.Variable);
         for (int i = 0; i < state.Arguments.Length; i++) state.Arguments[i] = Moved(state.Arguments[i]);
         for (int i = 0; i < state.Locals.Length; i++) state.Locals[i] = Moved(state.Locals[i]);
         for (int i = 0; i < state.Stack.Count; i++) state.Stack[i] = Moved(state.Stack[i])!;
@@ -815,10 +821,12 @@ internal sealed partial class MethodTranslator
         ModelType wholeType = type;
         if (type.IsOptional) (field, type) = (field.Below(0), type.Element!);
         if (made == field) return;
-        if (made is not null && IsOfOthers(made)) throw Refuse("a field for an array or object that others have", instruction);
         if (made is not null && wholeType.IsOptional) RequireThere(value, state, instruction);
         ModelValue content = made is not null ? Read(state, value, instruction) : wholeType.IsOptional ? _values.None(wholeType) : NullOf(type, name);
         if (content.Type != (made is null ? wholeType : type)) throw Refuse("a value of another type than its place", instruction);
+        _fieldsSet.Add((field, instruction.Offset));
+        bool isKept = made is not null && IsOfOthers(made);
+        if (isKept) NoteShared(made!, field, instruction, state);
         if (HoldersOf(field, state))
         {
             // The old one goes on without the field.
@@ -829,7 +837,7 @@ internal sealed partial class MethodTranslator
             Move(field, new ModelPlace(aside, []), state);
         }
         Write(state, _values.Address(made is null ? whole : field), content, instruction, WriteKind.Field);
-        if (made is null) return;
+        if (made is null || isKept) return;
         Move(made, field, state);
         state.Variable(made.Variable) = null;
     }
@@ -1557,6 +1565,7 @@ internal sealed partial class MethodTranslator
         else if (result?.Place is { } made && CodeTypes.HasPlace(type))
         {
             NoteReturned(result, state, instruction);
+            _leftHere.Add(made.Variable);
             // When the method ends, nobody has the variables that it made.
             // What is in a new list may have come from a list of the caller.
             _givesOwn |= made.Variable < FirstMade || _givenAway.Contains(made.Variable) || IsOutOfAContainer(made, state);
@@ -2688,6 +2697,7 @@ internal sealed partial class MethodTranslator
             }
             Write(state, given[model.Written[i]]!, left, instruction, WriteKind.Noted);
         }
+        GoOnWithKept(model, given, state, instruction);
         if (isObject) Push(state, given[0]!);
         if (isVoid) return true;
         ModelValue returned = count == 1 ? result : _values.Part(result, 0);

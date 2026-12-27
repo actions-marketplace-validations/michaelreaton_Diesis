@@ -125,7 +125,7 @@ internal static class Refused
     public static int ChangesBesideAnArray(Sack sack) { sack.Used = 1; return sack.Used; }
     public static void MayBeTheField(Holder holder, Counter counter) { holder.Inner.Count++; counter.Count++; }
     public static void Written(out int[] a, int x) => a = [x];
-    public static void KeepsAnother(Holder holder, Counter counter) => holder.Inner = counter;
+    public static void KeepsAnother(Holder holder, Counter counter) { holder.Inner = counter; counter.Count++; }
     public static void IsShared(Holder a, Holder b) { a.Inner = new Counter(); b.Inner = a.Inner; }
     public static int TwoDimensions(int[,] a) => a[0, 0];
     public static int Either(bool first, int[] a, int[] b) => (first ? a : b)[0];

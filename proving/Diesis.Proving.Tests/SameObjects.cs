@@ -7,6 +7,7 @@ using System.Globalization;
 using System.Linq;
 using System.Reflection;
 using System.Reflection.Emit;
+using System.Reflection.Metadata.Ecma335;
 using System.Runtime.CompilerServices;
 
 namespace Diesis.Proving.Tests;
@@ -19,12 +20,13 @@ internal sealed class SameObjects(Random random, Func<FieldInfo, bool> mayBeRefe
 {
     /// <summary>Somewhere a reference is: a parameter, a field of an object or an element of an array.</summary>
     /// <param name="Name">How one gets there: the number of the parameter, then fields and elements.</param>
+    /// <param name="Way">The same with the number of each field in its assembly, as a model knows it.</param>
     /// <param name="Type">What can be put there.</param>
     /// <param name="Owner">The object that has the field or the element. Null for a parameter.</param>
     /// <param name="Member">The field or the element. The same one has another name when the way there is another.</param>
     /// <param name="Get">Gives the reference.</param>
     /// <param name="Set">Puts another one there.</param>
-    private sealed record Slot(string Name, Type Type, object? Owner, string Member, Func<object?> Get, Action<object> Set);
+    private sealed record Slot(string Name, string Way, Type Type, object? Owner, string Member, Func<object?> Get, Action<object> Set);
 
     /// <summary>What a <c>ref</c> parameter refers to, when it is no variable of its own.</summary>
     /// <param name="Same">The other parameter, or the one with the object that has the field or the element.</param>
@@ -49,8 +51,49 @@ internal sealed class SameObjects(Random random, Func<FieldInfo, bool> mayBeRefe
     /// </summary>
     public string? ResultIsAlso { get; private set; }
 
-    /// <summary>A place that got another array or object in the last call, and a second place that has the same one. Null when there are no two.</summary>
-    public string? FieldIsAlso { get; private set; }
+    /// <summary>The arrays and objects that are in more than one place after the last call, with their places, and whether each place got it in that call.</summary>
+    private readonly List<(Slot At, bool IsNew)[]> _twice = [];
+
+    /// <summary>What was in each place when the last call had ended, by the way there.</summary>
+    private Dictionary<string, object?>? _after;
+
+    /// <summary>
+    /// A place that got another array or object in the last call, and a second place that has the same one, when the model does not say so. Or what a model says to be kept, when it is not. Null when
+    /// all is as the model says.
+    /// </summary>
+    public string? FieldIsAlso(MethodModel model)
+    {
+        if (_after is null) return null;
+        (string From, string To)[] kept = [.. model.Keeps.Select(k => (WayTo(model, k.From), WayTo(model, k.To)))];
+        foreach ((string from, string to) in kept)
+            // What is in an object that has two names is listed under the first one.
+            if (_after.TryGetValue(from, out object? given) && _after.TryGetValue(to, out object? there) && given != there) return $"{from} only and not in {to}, where the model says it is";
+        foreach ((Slot At, bool IsNew)[] same in _twice)
+            if (same.Any(p => p.IsNew && !kept.Any(k => p.At.Way == k.To ? same.Any(o => o.At.Way == k.From) : p.At.Way.StartsWith(k.To + ".", StringComparison.Ordinal) || p.At.Way.StartsWith(k.To + "[", StringComparison.Ordinal))))
+                return string.Join(" and ", same.Select(static p => p.At.Name));
+        return null;
+    }
+
+    private static string WayTo(MethodModel model, WrittenPlace place)
+    {
+        string way = place.Parameter.ToString(CultureInfo.InvariantCulture);
+        // A constructor is given an object without content. What it leaves is the first of its results.
+        ModelType type = model.Inputs[place.Parameter]?.Type ?? (model.Written.Count == 1 ? model.Result : model.Result.Parts[0].Type);
+        while (type.IsOptional) type = type.Element!;
+        foreach (int number in place.Path)
+        {
+            // What is there of a nullable field is a step of its own.
+            if (type.IsOptional)
+            {
+                type = type.Element!;
+                continue;
+            }
+            ModelRecord record = type.Record!;
+            way += $".{MetadataTokens.GetToken(record.Fields[number].Handle):x}";
+            type = record.Fields[number].Type;
+        }
+        return way;
+    }
 
     /// <param name="given">What the method is given, <c>this</c> first. Objects in it are put into others.</param>
     /// <param name="types">The type of each, as the method declares it.</param>
@@ -91,6 +134,9 @@ internal sealed class SameObjects(Random random, Func<FieldInfo, bool> mayBeRefe
             given[i] = ValueAt(place, given);
             HasShared = true;
         }
+        // A call that ends with an exception says nothing about them.
+        _twice.Clear();
+        (ResultIsAlso, _after) = (null, null);
         _before.Clear();
         foreach (Slot slot in SlotsOf(given, types))
             if (slot.Get() is { } there) _before.Add((slot.Owner, slot.Member, there));
@@ -123,10 +169,11 @@ internal sealed class SameObjects(Random random, Func<FieldInfo, bool> mayBeRefe
     /// <summary>Looks for arrays and objects that are in two places now.</summary>
     private void LookAtWhatIsShared(object?[] given, Type[] types, object? result)
     {
-        (ResultIsAlso, FieldIsAlso) = (null, null);
-        (Slot At, object There)[] places = [.. SlotsOf(given, types).Where(static s => s.Get() is { } there && CanChange(there)).Select(static s => (s, s.Get()!))];
+        List<Slot> slots = SlotsOf(given, types);
+        _after = slots.ToDictionary(static s => s.Way, static s => s.Get());
+        (Slot At, object There)[] places = [.. slots.Where(static s => s.Get() is { } there && CanChange(there)).Select(static s => (s, s.Get()!))];
         foreach (IGrouping<object, (Slot At, object There)> same in places.GroupBy(static p => p.There, ReferenceEqualityComparer.Instance))
-            if (same.Count() > 1 && same.Any(p => !_before.Exists(b => b.Owner == p.At.Owner && b.Member == p.At.Member && b.There == p.There))) FieldIsAlso = string.Join(" and ", same.Select(static p => p.At.Name));
+            if (same.Count() > 1) _twice.Add([.. same.Select(p => (p.At, !_before.Exists(b => b.Owner == p.At.Owner && b.Member == p.At.Member && b.There == p.There)))]);
         if (result is null) return;
         foreach (Slot slot in SlotsOf([result], [result.GetType()]))
             if (slot.Get() is { } inside && CanChange(inside) && places.FirstOrDefault(p => p.There == inside) is { At: { } at }) ResultIsAlso = at.Name;
@@ -276,12 +323,12 @@ internal sealed class SameObjects(Random random, Func<FieldInfo, bool> mayBeRefe
         {
             int number = i;
             if (types[i].IsByRef || !HasReference(types[i])) continue;
-            slots.Add(new Slot(i.ToString(CultureInfo.InvariantCulture), types[i], null, i.ToString(CultureInfo.InvariantCulture), () => given[number], v => given[number] = v));
-            Within(given[i], i.ToString(CultureInfo.InvariantCulture));
+            slots.Add(new Slot(i.ToString(CultureInfo.InvariantCulture), i.ToString(CultureInfo.InvariantCulture), types[i], null, i.ToString(CultureInfo.InvariantCulture), () => given[number], v => given[number] = v));
+            Within(given[i], i.ToString(CultureInfo.InvariantCulture), i.ToString(CultureInfo.InvariantCulture));
         }
         return slots;
 
-        void Within(object? owner, string name)
+        void Within(object? owner, string name, string way)
         {
             if (owner is null || owner is string || owner is Delegate || owner.GetType().IsValueType || !seen.Add(owner)) return;
             if (owner is Array { Rank: 1 } array)
@@ -291,8 +338,8 @@ internal sealed class SameObjects(Random random, Func<FieldInfo, bool> mayBeRefe
                 for (int i = 0; i < Math.Min(array.Length, 4); i++)
                 {
                     int number = i;
-                    slots.Add(new Slot($"{name}[{i}]", element, owner, $"[{i}]", () => array.GetValue(number), v => array.SetValue(v, number)));
-                    Within(array.GetValue(i), $"{name}[{i}]");
+                    slots.Add(new Slot($"{name}[{i}]", $"{way}[{i}]", element, owner, $"[{i}]", () => array.GetValue(number), v => array.SetValue(v, number)));
+                    Within(array.GetValue(i), $"{name}[{i}]", $"{way}[{i}]");
                 }
                 return;
             }
@@ -301,8 +348,8 @@ internal sealed class SameObjects(Random random, Func<FieldInfo, bool> mayBeRefe
             foreach (FieldInfo field in FieldsOf(owner.GetType()))
             {
                 if (!HasReference(field.FieldType)) continue;
-                slots.Add(new Slot($"{name}.{field.DeclaringType!.Name}.{field.Name}", field.FieldType, owner, $"{field.DeclaringType.Name}.{field.Name}", () => field.GetValue(owner), v => field.SetValue(owner, v)));
-                Within(field.GetValue(owner), $"{name}.{field.DeclaringType.Name}.{field.Name}");
+                slots.Add(new Slot($"{name}.{field.DeclaringType!.Name}.{field.Name}", $"{way}.{field.MetadataToken:x}", field.FieldType, owner, $"{field.DeclaringType.Name}.{field.Name}", () => field.GetValue(owner), v => field.SetValue(owner, v)));
+                Within(field.GetValue(owner), $"{name}.{field.DeclaringType.Name}.{field.Name}", $"{way}.{field.MetadataToken:x}");
             }
         }
     }

@@ -160,7 +160,7 @@ internal static class RefusedQueries
     public static int HandedOn(int[] values) => Taken(values.Where(x => x > 0));
     public static int WalkedByHand(int[] values) { int sum = 0; foreach (int x in values.Where(x => x > 0)) sum += x; return sum; }
     public static int WithIndex(int[] values) => values.Where((x, i) => x > i).Count();
-    public static int CapturesAnArray(int[] values, int[] table) => values.Select(x => table[x & 3]).Count();
+    public static int CapturesAnArray(int[] values, int[] table) { int n = values.Select(x => table[x & 3]).Count(); table[0] = n; return n; }
     public static double LargestRealOfAList(List<double> values) => values.Max();
     public static int LastOne(int[] values) => values.Where(x => x > 0).Last();
     public static int Ordered(int[] values) => values.Select(x => x + 1).OrderBy(x => x).First();

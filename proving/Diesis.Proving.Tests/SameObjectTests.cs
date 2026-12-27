@@ -53,7 +53,7 @@ public sealed class SameObjectTests
                 if (sharing.HasShared) shared++;
                 else if (++tried == 50 && shared == 0) break;
                 else continue;
-                if (sharing.FieldIsAlso is { } two) wrong.Add($"{call} leaves one object in {two}, and the model says nothing about it");
+                if (sharing.FieldIsAlso(model) is { } two) wrong.Add($"{call} leaves one object in {two}, and the model says nothing about it");
                 if (sharing.ResultIsAlso is { } also && !model.GivesOwn) wrong.Add($"{call} gives back what is in {also}, and the model says nothing about it");
                 if (!(runner ??= new ModelRunner(models)).Agrees(model, given, result, exception, out string ends)) wrong.Add($"{call}: the model {ends}, the method {exception ?? "does not"}");
             }
