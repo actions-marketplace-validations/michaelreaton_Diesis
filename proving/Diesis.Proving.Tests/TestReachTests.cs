@@ -49,7 +49,9 @@ public sealed class TestReachTests
 
     private static string[] RunAgain(byte[] from, byte[] to) => RunAgain(Classes(Changed(File.ReadAllBytes(Tests), from, to)));
 
-    /// <summary>All that looks for code by itself reaches every change.</summary>
+    /// <summary>They look for code by a name, so every change reaches them.</summary>
+    private static readonly string[] s_reflecting = ["DelegateByNameTests", "ReflectionTests"];
+
     [Theory]
     [InlineData(0x51A70001, "Sums", "DirectTests", "InheritedTests", "StaticConstructorTests", "Counted")]
     [InlineData(0x51A70002, "Sums", "Outer", "Outer+InsideTests")]
@@ -65,8 +67,10 @@ public sealed class TestReachTests
     [InlineData(0x51A70012, "IteratorTests")]
     [InlineData(0x51A70013, "AsyncTests")]
     [InlineData(0x51A70014, "AttributeTests")]
+    [InlineData(0x51A70015, "MadeByLazy", "LazyTests")]
+    [InlineData(0x51A70016, "Animal", "AnimalToUnknownCodeTests", "EitherToUnknownCodeTests")]
     public void A_change_reaches_exactly_the_classes_that_can_run_it(int number, params string[] classes)
-        => Assert.Equal(classes.Append("ReflectionTests").Order(StringComparer.Ordinal), RunAgain(BitConverter.GetBytes(number), BitConverter.GetBytes(number ^ 0x01000000)));
+        => Assert.Equal(classes.Concat(s_reflecting).Order(StringComparer.Ordinal), RunAgain(BitConverter.GetBytes(number), BitConverter.GetBytes(number ^ 0x01000000)));
 
     /// <summary>What a framework or .NET runs before any test.</summary>
     [Theory]
@@ -80,13 +84,13 @@ public sealed class TestReachTests
     [InlineData(0x51A70008, "Tables", "TableTests", "ConstantTableTests")]
     [InlineData(0x51A70009, "Tables", "ConstantTableTests")]
     public void The_numbers_of_a_table_count(int number, params string[] classes)
-        => Assert.Equal(classes.Append("ReflectionTests").Order(StringComparer.Ordinal), RunAgain(BitConverter.GetBytes(number), BitConverter.GetBytes(number ^ 0x01000000)));
+        => Assert.Equal(classes.Concat(s_reflecting).Order(StringComparer.Ordinal), RunAgain(BitConverter.GetBytes(number), BitConverter.GetBytes(number ^ 0x01000000)));
 
     [Fact]
     public void A_text_and_the_names_of_an_enum_count()
     {
-        Assert.Equal(["ReflectionTests", "WordTests"], RunAgain(Encoding.Unicode.GetBytes("marker of a word"), Encoding.Unicode.GetBytes("marker of a work")));
-        Assert.Equal(["EnumTests", "ReflectionTests", "Weight"], RunAgain(Encoding.UTF8.GetBytes("MarkerOfPounds"), Encoding.UTF8.GetBytes("MarkerOfPound5")));
+        Assert.Equal(["DelegateByNameTests", "ReflectionTests", "WordTests"], RunAgain(Encoding.Unicode.GetBytes("marker of a word"), Encoding.Unicode.GetBytes("marker of a work")));
+        Assert.Equal(["DelegateByNameTests", "EnumTests", "ReflectionTests", "Weight"], RunAgain(Encoding.UTF8.GetBytes("MarkerOfPounds"), Encoding.UTF8.GetBytes("MarkerOfPound5")));
     }
 
     /// <summary>The numbers in the names that the compiler makes are not looked at, so nothing may get lost when two functions change places.</summary>
@@ -97,7 +101,7 @@ public sealed class TestReachTests
     {
         byte[] file = File.ReadAllBytes(Tests), a = BitConverter.GetBytes(one), b = BitConverter.GetBytes(other), none = BitConverter.GetBytes(0x51A700FF);
         file = Changed(Changed(Changed(file, a, none), b, a), none, b);
-        Assert.Equal(["FunctionTests", "ReflectionTests"], RunAgain(Classes(file)));
+        Assert.Equal(["DelegateByNameTests", "FunctionTests", "ReflectionTests"], RunAgain(Classes(file)));
     }
 
     [Theory]
@@ -112,6 +116,7 @@ public sealed class TestReachTests
     [InlineData("AsyncTests")]
     [InlineData("IteratorTests")]
     [InlineData("DirectTests")]
+    [InlineData("LazyTests")]
     // It may call any code of the project.
     [InlineData("ReflectionTests", "Diesis.Samples", "System.Diagnostics.Trace", "chance", "clock", "files", "machine", "threads")]
     public void What_a_class_asks_of_the_world_outside(string name, params string[] asks) => Assert.Equal(asks, s_before.Value[name].Asks.Keys);
@@ -138,7 +143,7 @@ public sealed class TestReachTests
         string beside = Path.Combine(AppContext.BaseDirectory, assembly + ".dll");
         using var file = new ReachAssembly(assembly.StartsWith("Diesis.Samples", StringComparison.Ordinal) ? Path.Combine(Path.GetDirectoryName(Tests)!, assembly + ".dll") : beside);
         foreach (IEnumerable<EntityHandle> places in (IEnumerable<EntityHandle>[])[file.Metadata.TypeDefinitions.Select(static h => (EntityHandle)h), file.Metadata.MethodDefinitions.Select(static h => (EntityHandle)h), file.Metadata.FieldDefinitions.Select(static h => (EntityHandle)h)])
-            Assert.Empty(places.Select(file.TextOf).CountBy(static n => n).Where(static n => n.Value > 1));
+            Assert.DoesNotContain(places.Select(file.TextOf).CountBy(static n => n), static n => n.Value > 1);
     }
 
     /// <summary>The compiler counts the methods before one in the names that it makes. If that stayed, a new method would be a change for all below it.</summary>

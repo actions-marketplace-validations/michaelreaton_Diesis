@@ -10,6 +10,9 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 
+// How these are written is what the tests are about, also where it could be shorter or faster.
+#pragma warning disable CA1822, CA1852, CA1859, CA2255
+
 // Each number from 0x51A70000 on, and each word with "marker", is in the compiled file once. The tests change it there and ask which classes can reach it.
 namespace Diesis.Samples.OldTests.Reached;
 
@@ -206,6 +209,60 @@ internal sealed class AnyObjectTests
         var square = new Square();
         Trace.Write(square);
     }
+}
+
+internal class Animal
+{
+    public int Legs => 0x51A70016;
+}
+
+/// <summary>What is written is a text, and nothing can be found in it.</summary>
+internal sealed class TextToUnknownCodeTests
+{
+    public static void Write(string text)
+    {
+        _ = new Animal();
+        Trace.WriteLine((object)text, "x");
+    }
+}
+
+/// <summary>Here two ways lead to the call, and what comes from each is not looked at.</summary>
+internal sealed class EitherToUnknownCodeTests
+{
+    public static void Write(string text, bool first)
+    {
+        _ = new Animal();
+        Trace.WriteLine((object)(first ? text : "none"), "x");
+    }
+}
+
+internal sealed class NumberToUnknownCodeTests
+{
+    public static void Write(int number)
+    {
+        _ = new Animal();
+        Trace.WriteLine(number * 2, "x");
+    }
+}
+
+internal sealed class AnimalToUnknownCodeTests
+{
+    public static void Write(Animal animal) => Trace.WriteLine(animal, "x");
+}
+
+internal sealed class MadeByLazy
+{
+    public int Value { get; } = 0x51A70015;
+}
+
+internal sealed class LazyTests
+{
+    public static int Made() => new Lazy<MadeByLazy>().Value.Value;
+}
+
+internal sealed class DelegateByNameTests
+{
+    public static Delegate Find(object of, string name) => Delegate.CreateDelegate(typeof(Action), of, name);
 }
 
 internal sealed class ClockTests

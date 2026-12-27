@@ -31,7 +31,7 @@ internal static class OutsideWorld
         "System.Int64", "System.UInt64", "System.Int128", "System.UInt128", "System.IntPtr", "System.UIntPtr", "System.Half", "System.Single", "System.Double", "System.Decimal", "System.Math", "System.MathF",
         "System.BitConverter", "System.Buffer", "System.Convert", "System.Nullable", "System.Index", "System.Range", "System.Tuple", "System.ValueTuple", "System.Span", "System.ReadOnlySpan", "System.Memory", "System.ReadOnlyMemory",
         "System.MemoryExtensions", "System.ArraySegment", "System.HashCode", "System.TimeSpan", "System.DateOnly", "System.TimeOnly", "System.DayOfWeek", "System.Version", "System.Uri", "System.Lazy",
-        "System.Delegate", "System.MulticastDelegate", "System.Attribute", "System.EventArgs", "System.StringComparer", "System.StringNormalizationExtensions", "System.FormattableString", "System.Void", "System.TypedReference",
+        "System.Attribute", "System.EventArgs", "System.StringComparer", "System.StringNormalizationExtensions", "System.FormattableString", "System.Void", "System.TypedReference",
         "System.IDisposable", "System.IAsyncDisposable", "System.IComparable", "System.IEquatable", "System.IFormattable", "System.ISpanFormattable", "System.IUtf8SpanFormattable", "System.IParsable", "System.ISpanParsable",
         "System.IUtf8SpanParsable", "System.IConvertible", "System.IFormatProvider", "System.ICustomFormatter", "System.ICloneable", "System.IObservable", "System.IObserver", "System.IProgress",
         "System.Action", "System.Func", "System.Predicate", "System.Comparison", "System.Converter", "System.EventHandler", "System.AsyncCallback", "System.IAsyncResult", "System.Base64FormattingOptions",
@@ -53,6 +53,9 @@ internal static class OutsideWorld
     {
         ["System.Type"] = (["GetTypeFromHandle", "op_Equality", "op_Inequality", "Equals", "GetHashCode", "ToString", "get_Name", "get_FullName", "get_Namespace", "get_IsValueType", "get_IsEnum", "get_IsPrimitive", "get_IsArray", "get_IsClass",
             "get_IsInterface", "get_IsGenericType", "GetTypeCode", "get_TypeHandle"], Reflection),
+        // The others find or call a method by its name.
+        ["System.Delegate"] = (["Combine", "Remove", "RemoveAll", "op_Equality", "op_Inequality", "Equals", "GetHashCode", "GetInvocationList", "get_Target"], Reflection),
+        ["System.MulticastDelegate"] = (["op_Equality", "op_Inequality", "Equals", "GetHashCode", "GetInvocationList"], Reflection),
         ["System.Reflection.MemberInfo"] = (["get_Name", "Equals", "ToString", "GetHashCode"], Reflection),
         ["System.DateTime"] = (["get_Now", "get_UtcNow", "get_Today", "ToLocalTime", "ToUniversalTime"], Clock),
         ["System.DateTimeOffset"] = (["get_Now", "get_UtcNow", "get_LocalDateTime", "ToLocalTime"], Clock),
@@ -90,6 +93,15 @@ internal static class OutsideWorld
     private static readonly string[] s_testFrameworks =
         ["xunit.", "nunit.framework", "Microsoft.VisualStudio.TestPlatform.TestFramework", "MSTest.TestFramework", "FluentAssertions", "AwesomeAssertions", "Shouldly"];
 
+    /// <summary>Whether a type of .NET is one that no type of the project can stand for: numbers, dates and collections of what is named beside them.</summary>
+    public static bool IsClosed(string type)
+        => type.StartsWith("System.Collections.Generic.", StringComparison.Ordinal) || type.StartsWith("System.Collections.Immutable.", StringComparison.Ordinal) || type.StartsWith("System.Numerics.", StringComparison.Ordinal)
+            || type is "System.Decimal" or "System.Guid" or "System.DateTime" or "System.DateTimeOffset" or "System.DateOnly" or "System.TimeOnly" or "System.TimeSpan" or "System.Half" or "System.Int128" or "System.UInt128" or "System.Index" or "System.Range"
+                or "System.Nullable`1" or "System.Span`1" or "System.ReadOnlySpan`1" or "System.Memory`1" or "System.ReadOnlyMemory`1";
+
+    /// <summary>Whether a type of .NET makes objects of its type argument by itself, so that nothing in the project names their constructor.</summary>
+    public static bool MakesObjects(string type) => type is "System.Lazy`1" or "System.Runtime.CompilerServices.ConditionalWeakTable`2";
+
     /// <summary>What code that is not the project's asks for, or null when it asks for nothing.</summary>
     /// <param name="assembly">Where it is.</param>
     /// <param name="type">The full name of the type, without type arguments.</param>
@@ -110,7 +122,7 @@ internal static class OutsideWorld
         if (Has("Equivalent") || Has("PropertiesComparer") || (Has("Property") && !Has("PropertyChanged"))) return Reflection;
         if (Has("Random")) return Chance;
         if (Has("Timeout") || Has("MaxTime") || Has("CancelAfter") || Has("CompleteWithin") || Has("ExecutionTime") || Has("Stopwatch") || Has("Delayed")) return Clock;
-        return Has("Directory") || Has("File") ? Files : null;
+        return Has("Directory") || Has("File") || Has("Deployment") || Has("Approved") ? Files : null;
 
         bool Has(string word) => type.Contains(word, StringComparison.Ordinal) || member.Contains(word, StringComparison.Ordinal);
     }

@@ -93,7 +93,7 @@ internal sealed partial class ChangedTestsCommand(TextWriter output, TextWriter 
         string? different = kept is null ? "Nothing is remembered from an earlier run." : kept.Machine != machine ? "The machine, .NET, Diesis or the arguments are not the same as in the last run." : Different(kept.Files, surroundings.Files);
         ReachedClass[] same = different is not null ? [] : [.. classes.Where(c => byName[Plain(c.Name)].Count() == 1 && kept!.Classes.TryGetValue(Plain(c.Name), out KeptClass? before) && before.Reach == c.Hash)];
         ReachedClass[] without = [.. same.Where(c => kept!.Classes[Plain(c.Name)].Tests == 0)];
-        HashSet<string> outOf = all ? [] : [.. LeftOut(tests, classes, [.. same.Except(without).Where(c => !Asks(c, also).Any())], kept)];
+        HashSet<string> outOf = all ? [] : [.. CanBeNamed(tests, classes, [.. same.Except(without).Where(c => !Asks(c, also).Any())], kept)];
         string? forAll = all ? "--all was asked for." : different;
 
         string results = Directory.CreateTempSubdirectory("diesis-tests-").FullName;
@@ -114,12 +114,13 @@ internal sealed partial class ChangedTestsCommand(TextWriter output, TextWriter 
                     times = TestTimes.Read(open);
                 }
             }
-            var ran = times.Tests.GroupBy(static t => t.Type).ToDictionary(static g => g.Key, static g => (Tests: g.Sum(static t => t.Cases), Seconds: g.Sum(static t => t.Time.TotalSeconds)));
+            Dictionary<string, (int Tests, double Seconds)> ran = times.Tests.GroupBy(static t => t.Type).ToDictionary(static g => g.Key, static g => (Tests: g.Sum(static t => t.Cases), Seconds: g.Sum(static t => t.Time.TotalSeconds)));
             if (exit != 0)
             {
                 Line("Some tests failed, or the run did not end. Nothing is remembered of it.");
                 string[] odd = [.. times.Tests.Where(static t => t.Failed > 0).Select(static t => t.Type).Distinct().Intersect(same.Select(static c => Plain(c.Name))).Order(StringComparer.Ordinal)];
                 if (odd.Length > 0) Line($"These failed, although nothing that they can reach has changed since they passed: {Some(odd)}. They depend on something else, such as another test, and without --all this could have stayed unseen.");
+                LeftOut();
                 return exit;
             }
             if (ran.Count == 0 && outOf.Count == 0) return Refuse("No test has run, so nothing is remembered. The tests need the adapter with which dotnet test runs them (a package such as xunit.runner.visualstudio).");
@@ -137,8 +138,18 @@ internal sealed partial class ChangedTestsCommand(TextWriter output, TextWriter 
                 else next[name] = new KeptClass(c.Hash, 0, 0);
             }
             new KeptTests(machine, surroundings.Files, next).Write(record);
-            Report([.. outOf.Select(Plain).Where(c => !ran.ContainsKey(c))], ran, kept, classes, same, also, forAll);
+            LeftOut();
+            Report(ran, classes, same, also, forAll);
             return CheckExport.ExitAccepted;
+
+            void LeftOut()
+            {
+                KeptClass[] these = [.. outOf.Select(Plain).Where(c => !ran.ContainsKey(c)).Select(c => kept!.Classes[c])];
+                int left = these.Sum(static c => c.Tests);
+                if (left > 0)
+                    Line($"Left out {left} of {left + ran.Values.Sum(static r => r.Tests)} tests, in {these.Length} of {these.Length + ran.Count} classes. They took {Seconds(these.Sum(static c => c.Seconds))} together when they passed, "
+                        + "and nothing that they can reach has changed since then.");
+            }
         }
         finally
         {
@@ -146,14 +157,8 @@ internal sealed partial class ChangedTestsCommand(TextWriter output, TextWriter 
         }
     }
 
-    private void Report(string[] leftOut, Dictionary<string, (int Tests, double Seconds)> ran, KeptTests? kept, ReachedClass[] classes, ReachedClass[] same, IReadOnlyList<string> also, string? forAll)
+    private void Report(Dictionary<string, (int Tests, double Seconds)> ran, ReachedClass[] classes, ReachedClass[] same, IReadOnlyList<string> also, string? forAll)
     {
-        if (leftOut.Length > 0)
-        {
-            KeptClass[] these = [.. leftOut.Select(c => kept!.Classes[c])];
-            Line($"Left out {these.Sum(static c => c.Tests)} of {these.Sum(static c => c.Tests) + ran.Values.Sum(static r => r.Tests)} tests, in {leftOut.Length} of {leftOut.Length + ran.Count} classes. They took {Seconds(these.Sum(static c => c.Seconds))} together when they passed, "
-                + "and nothing that they can reach has changed since then.");
-        }
         if (forAll is not null) Line($"Every test ran. {forAll}");
         var unchanged = same.Select(static c => Plain(c.Name)).ToHashSet();
         if (forAll is null)
@@ -175,7 +180,7 @@ internal sealed partial class ChangedTestsCommand(TextWriter output, TextWriter 
     /// <summary>
     /// Which of the unchanged classes the filter can leave out. It compares texts without regard to case, and leaves out every test whose name has the text in it, so it takes only what is in no other name.
     /// </summary>
-    private static List<string> LeftOut(string tests, ReachedClass[] all, ReachedClass[] unchanged, KeptTests? kept)
+    private static List<string> CanBeNamed(string tests, ReachedClass[] all, ReachedClass[] unchanged, KeptTests? kept)
     {
         byte[] file = File.ReadAllBytes(tests);
         var chosen = new List<string>();

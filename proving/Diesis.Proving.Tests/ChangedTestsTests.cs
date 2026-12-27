@@ -137,7 +137,7 @@ public sealed class ChangedTestsTests : IDisposable
         {
             (int exit, string output, _) = Run();
             Assert.Equal(1, exit);
-            Assert.Equal("Some tests failed, or the run did not end. Nothing is remembered of it.\n", output);
+            Assert.StartsWith("Some tests failed, or the run did not end. Nothing is remembered of it.\nLeft out 2 of 4 tests, in 2 of 4 classes.", output, StringComparison.Ordinal);
             Assert.DoesNotContain("DirectTests", LastFilter()!, StringComparison.Ordinal);
         }
     }

@@ -291,6 +291,7 @@ internal sealed partial class TestReach : IDisposable
         FieldDefinition field = a.Metadata.GetFieldDefinition(handle);
         text.Add(a.TextOf(handle)).Add((int)field.Attributes).Add(field.DecodeSignature(a.Text, null)).Add(field.GetOffset());
         if (!field.GetDefaultValue().IsNil) text.Add(a.Metadata.GetBlobBytes(a.Metadata.GetConstant(field.GetDefaultValue()).Value));
+        if (!field.GetMarshallingDescriptor().IsNil) text.Add(a.Metadata.GetBlobBytes(field.GetMarshallingDescriptor()));
         if (field.GetRelativeVirtualAddress() is not 0 and int address) text.Add(a.DataAt(address, field));
         Mention(a, ReachAssembly.TypesIn(field), found, Kind.Type);
         Attributes(a, text, field.GetCustomAttributes(), found, all: true);
@@ -340,11 +341,15 @@ internal sealed partial class TestReach : IDisposable
             text.Add(a.TextOf(region.CatchType));
             Mention(a, a.TypesIn(region.CatchType), found, Kind.Type);
         }
-        foreach (CilInstruction instruction in CilCode.Read(body.GetILReader(), "a method"))
+        List<CilInstruction> code = CilCode.Read(body.GetILReader(), "a method");
+        HandedOver? handed = null;
+        for (int i = 0; i < code.Count; i++)
         {
+            CilInstruction instruction = code[i];
+            int call = i;
             text.Add((int)instruction.Operation);
             if (instruction.Operation == ILOpCode.Ldstr) text.Add(a.Metadata.GetUserString(MetadataTokens.UserStringHandle((int)instruction.Operand & 0xFFFFFF)));
-            else if (HasToken(instruction.Operation)) Token(a, MetadataTokens.EntityHandle((int)instruction.Operand), instruction.Operation, text, found);
+            else if (HasToken(instruction.Operation)) Token(a, MetadataTokens.EntityHandle((int)instruction.Operand), instruction.Operation, text, found, n => (handed ??= new HandedOver(a, method, body, code)).Before(call, n));
             else
             {
                 text.Add(instruction.Operand);
@@ -357,7 +362,7 @@ internal sealed partial class TestReach : IDisposable
         or ILOpCode.Unbox or ILOpCode.Unbox_any or ILOpCode.Ldfld or ILOpCode.Ldflda or ILOpCode.Stfld or ILOpCode.Ldsfld or ILOpCode.Ldsflda or ILOpCode.Stsfld or ILOpCode.Stobj or ILOpCode.Box or ILOpCode.Newarr or ILOpCode.Ldelema
         or ILOpCode.Ldelem or ILOpCode.Stelem or ILOpCode.Refanyval or ILOpCode.Mkrefany or ILOpCode.Ldtoken or ILOpCode.Ldftn or ILOpCode.Ldvirtftn or ILOpCode.Initobj or ILOpCode.Constrained or ILOpCode.Sizeof;
 
-    private void Token(ReachAssembly a, EntityHandle token, ILOpCode operation, ReachText text, Found found)
+    private static void Token(ReachAssembly a, EntityHandle token, ILOpCode operation, ReachText text, Found found, Func<int, string?[]> arguments, bool closed = true)
     {
         switch (token.Kind)
         {
@@ -379,15 +384,16 @@ internal sealed partial class TestReach : IDisposable
             case HandleKind.MethodSpecification:
             {
                 MethodSpecification generic = a.Metadata.GetMethodSpecification((MethodSpecificationHandle)token);
-                foreach (string type in generic.DecodeSignature(a.Text, null)) text.Add(type);
+                ImmutableArray<string> types = generic.DecodeSignature(a.Text, null);
+                foreach (string type in types) text.Add(type);
                 var named = new List<EntityHandle>();
                 generic.DecodeSignature(new TypesNamed(named), null);
                 Mention(a, named, found, generic.Method.Kind == HandleKind.MemberReference && LooksInside(a, a.Metadata.GetMemberReference((MemberReferenceHandle)generic.Method).Parent) ? Kind.DeepType : Kind.Type);
-                Token(a, generic.Method, operation, text, found);
+                Token(a, generic.Method, operation, text, found, arguments, types.All(IsWritten) && named.TrueForAll(t => IsClosed(a, t)));
                 break;
             }
             case HandleKind.MemberReference:
-                Member(a, a.Metadata.GetMemberReference((MemberReferenceHandle)token), text, found);
+                Member(a, a.Metadata.GetMemberReference((MemberReferenceHandle)token), text, found, arguments, closed);
                 break;
             default:
                 throw new BadImageFormatException("An instruction names something that is no code.");
@@ -403,9 +409,10 @@ internal sealed partial class TestReach : IDisposable
 
     /// <summary>Whether code outside of the project may go through the fields and properties of a type that it is given: all of it but .NET's own collections and the like, and test frameworks.</summary>
     private static bool LooksInside(ReachAssembly a, EntityHandle parent)
-        => a.OuterOf(parent) is { Kind: HandleKind.TypeReference } type && a.Find(type) is null && !OutsideWorld.IsTestFramework(a.ScopeOf(type)) && OutsideWorld.AskedBy(a.ScopeOf(type), a.NameOf(type), "", 0) is not null;
+        => a.OuterOf(parent) is { Kind: HandleKind.TypeReference } type && a.Find(type) is null && !OutsideWorld.IsTestFramework(a.ScopeOf(type)) 
+            && (OutsideWorld.MakesObjects(a.NameOf(type)) || OutsideWorld.AskedBy(a.ScopeOf(type), a.NameOf(type), "", 0) is not null);
 
-    private void Member(ReachAssembly a, MemberReference member, ReachText text, Found found)
+    private static void Member(ReachAssembly a, MemberReference member, ReachText text, Found found, Func<int, string?[]> arguments, bool closed = true)
     {
         string name = a.Metadata.GetString(member.Name);
         bool isField = member.GetKind() == MemberReferenceKind.Field;
@@ -468,8 +475,37 @@ internal sealed partial class TestReach : IDisposable
             return;
         }
         found.Asks.Add(asks);
+        if (OutsideWorld.Kinds.Contains(asks) || isField) return;
+        bool typeClosed = member.Parent.Kind != HandleKind.TypeSpecification || (IsWritten(a.TextOf(member.Parent)) && a.TypesIn(member.Parent).TrueForAll(t => t == outer || IsClosed(a, t)));
+        if (!signature.ParameterTypes.Any(IsOpen)) return;
         // Unknown code that is given an object can look at all that is in it.
-        if (!OutsideWorld.Kinds.Contains(asks) && !isField && signature.ParameterTypes.Any(static t => t.Contains("System.Object", StringComparison.Ordinal))) found.To.Add(s_anyObject);
+        string?[] handed = arguments(signature.ParameterTypes.Length);
+        for (int i = 0; i < handed.Length; i++)
+        {
+            if (!IsOpen(signature.ParameterTypes[i])) continue;
+            if (handed[i] is { } type && IsPlain(type)) continue;
+            // Of these there are no others with more in them.
+            if (handed[i] is { } one && from.Types.TryGetValue(one, out TypeDefinitionHandle own) && (from.Metadata.GetTypeDefinition(own).Attributes & TypeAttributes.Sealed) != 0) found.To.Add(new Place(Kind.DeepType, from, own));
+            else found.To.Add(s_anyObject);
+        }
+
+        // An object, or whatever type the call was made with. What a package has declared itself it uses through the methods that it has declared.
+        // Two marks stand for a type argument of the method, and one for that of its type.
+        bool IsOpen(string type) => type.Contains("System.Object", StringComparison.Ordinal)
+            || (!type.StartsWith($"[{assembly}]", StringComparison.Ordinal) && ((!closed && type.Contains("!!", StringComparison.Ordinal)) || (!typeClosed && type.Replace("!!", "", StringComparison.Ordinal).Contains('!', StringComparison.Ordinal))));
+
+        static bool IsPlain(string type) => type is "null" or "System.String" or "System.Boolean" or "System.Char" or "System.SByte" or "System.Byte" or "System.Int16" or "System.UInt16" or "System.Int32" or "System.UInt32" or "System.Int64" or "System.UInt64"
+            or "System.Single" or "System.Double" or "System.IntPtr" or "System.UIntPtr";
+    }
+
+    /// <summary>Whether a type argument is known here: neither any object nor a type parameter of the code around it.</summary>
+    private static bool IsWritten(string type) => !type.Contains('!', StringComparison.Ordinal) && !type.Contains("System.Object", StringComparison.Ordinal);
+
+    /// <summary>Whether an object of a type cannot be of another type with more in it.</summary>
+    private static bool IsClosed(ReachAssembly a, EntityHandle type)
+    {
+        (ReachAssembly In, TypeDefinitionHandle Type)? own = type.Kind == HandleKind.TypeDefinition ? (a, (TypeDefinitionHandle)type) : a.Find(type);
+        return own is { } of ? (of.In.Metadata.GetTypeDefinition(of.Type).Attributes & TypeAttributes.Sealed) != 0 : OutsideWorld.IsClosed(a.NameOf(type));
     }
 
     private static void Use(ReachAssembly a, FieldDefinitionHandle field, Found found)
