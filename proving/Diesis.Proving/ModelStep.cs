@@ -31,8 +31,15 @@ internal sealed class StepPlace(StepPlace? above)
     public ModelStep Step
     {
         get => field ?? throw new InvalidOperationException("A place in the model was left empty.");
-        set;
+        set
+        {
+            field = value;
+            IsWritten = true;
+        }
     }
+
+    /// <summary>Whether the way that leads here has been followed to a step.</summary>
+    public bool IsWritten { get; private set; }
 
     public StepPlace Below() => new(this);
 
@@ -83,10 +90,13 @@ internal sealed class ReturnStep(ModelValue? result) : ModelStep
 }
 
 /// <summary>The method ends with an exception.</summary>
-internal sealed class ThrowStep(string exception) : ModelStep
+internal sealed class ThrowStep(string exception, (CodeAssembly Assembly, System.Reflection.Metadata.TypeDefinitionHandle Type)? type = null) : ModelStep
 {
     /// <summary>The full name of its type.</summary>
     public string Exception { get; } = exception;
+
+    /// <summary>The defining assembly and type handle of the exception, when known.</summary>
+    public (CodeAssembly Assembly, System.Reflection.Metadata.TypeDefinitionHandle Type)? Type { get; } = type;
 }
 
 internal sealed class ChoiceStep(ModelValue condition, StepPlace first, StepPlace second) : ModelStep
@@ -208,7 +218,9 @@ internal sealed class JumpStep(int target, CodeState state) : ModelStep
 }
 
 /// <summary>What the variables and the evaluation stack hold at one point of the code.</summary>
-internal sealed class CodeState(ModelValue?[] arguments, ModelValue?[] locals, ModelValue?[] places, List<ModelValue> stack)
+internal sealed class CodeState(
+    ModelValue?[] arguments, ModelValue?[] locals, ModelValue?[] places, List<ModelValue> stack,
+    List<bool>? stackHasEffect = null, bool[]? localHasEffect = null)
 {
     /// <summary>Null where a value is not used any more.</summary>
     public ModelValue?[] Arguments { get; } = arguments;
@@ -219,6 +231,20 @@ internal sealed class CodeState(ModelValue?[] arguments, ModelValue?[] locals, M
     public ModelValue?[] Places { get; } = places;
 
     public List<ModelValue> Stack { get; } = stack;
+
+    /// <summary>Whether evaluating each value currently on <see cref="Stack"/> may throw, write to state, or fail to end.</summary>
+    public List<bool> StackHasEffect { get; } = stackHasEffect ?? [.. new bool[stack.Count]];
+
+    /// <summary>Whether the value in each local came from an effect since the last branch.</summary>
+    public bool[] LocalHasEffect { get; } = localHasEffect ?? new bool[locals.Length];
+
+    public void ClearStack()
+    {
+        Stack.Clear();
+        StackHasEffect.Clear();
+    }
+
+    public void ClearLocalEffects() => Array.Clear(LocalHasEffect);
 
     /// <summary>A variable by its number: the arguments first, then the locals, then the places.</summary>
     public ref ModelValue? Variable(int number)
@@ -231,5 +257,5 @@ internal sealed class CodeState(ModelValue?[] arguments, ModelValue?[] locals, M
 
     public int VariableCount => Arguments.Length + Locals.Length + Places.Length;
 
-    public CodeState Copy() => new([.. Arguments], [.. Locals], [.. Places], [.. Stack]);
+    public CodeState Copy() => new([.. Arguments], [.. Locals], [.. Places], [.. Stack], [.. StackHasEffect], [.. LocalHasEffect]);
 }

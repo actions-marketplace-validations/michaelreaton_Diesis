@@ -11,12 +11,12 @@
     <AssemblyName>Diesis.Tool</AssemblyName>
     <IsPackable>true</IsPackable>
     <PackAsTool>true</PackAsTool>
-    <Version>2.0.0</Version>
+    <Version>2.1.0</Version>
     <PackageId>Diesis</PackageId>
     <ToolCommandName>diesis</ToolCommandName>
     <Authors>Diesis contributors</Authors>
-    <Description>Check a Lean project, or an export of one, with an independent proof kernel written in C#. Run diesis in the project's folder. One tool for Lean 4.35.0 to 4.38.0-rc1. A .NET 11 command-line tool.</Description>
-    <PackageTags>Lean;Lean4;Mathlib;lean4export;proof-checker;proof-verification;theorem-proving;formal-verification;axioms;dotnet-tool;CI;AI-agents</PackageTags>
+    <Description>Prove what your C# methods do for every input, and check Lean 4 proofs with an independent kernel written in C#. diesis --propose finds an input that breaks a claim or proves it. In the folder of a Lean project, diesis checks every theorem. One tool for Lean 4.35.0 to 4.38.0-rc1. A .NET 11 command-line tool.</Description>
+    <PackageTags>Lean;Lean4;Mathlib;lean4export;proof-checker;proof-verification;theorem-proving;formal-verification;csharp;unit-testing;axioms;dotnet-tool;CI;AI-agents</PackageTags>
     <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <RepositoryType>git</RepositoryType>

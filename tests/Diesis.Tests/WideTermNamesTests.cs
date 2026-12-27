@@ -460,7 +460,7 @@ public sealed class WideTermNamesTests
         Assert.True(a.NumberLoadedTerms());
         ShapeNumbers.WideNames wide = a.LoadedWideShapes;
         Assert.Equal(1 + Enumerable.Range(0, Terms).Count(i => i % 90 >= 63), wide.Count);
-        Assert.Equal(before with { LevelSideTableBytes = before.LevelSideTableBytes + 4L * Terms * TermNodes.Step + wide.Bytes }, a.RetainedBytes);
+        Assert.Equal(before with { LevelSideTableBytes = before.LevelSideTableBytes + 6L * Terms + wide.Bytes }, a.RetainedBytes);
         ExprArena.ArenaMark all = a.Mark();
         a.Freeze();
         ExprArena fork = a.Fork(a.Levels.Fork());

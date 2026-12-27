@@ -8,8 +8,6 @@ using System.IO.Compression;
 using System.Linq;
 using System.Reflection;
 using System.Text;
-using System.Threading;
-using System.Threading.Tasks;
 using Diesis.Cli;
 using Diesis.Load;
 using Xunit;
@@ -24,18 +22,18 @@ public class CodeProofsTests
 {
     private static readonly string ProofPath = CompiledCodeSupport.Fixture($"claims-{LeanProfile.Version}.ndjson.gz");
 
-    private static readonly CodeProofs Proofs = CodeProofs.Open(ProofPath);
+    internal static readonly CodeProofs Proofs = CodeProofs.Open(ProofPath);
 
     private static readonly Lazy<Assembly> Samples = new(static () => Assembly.LoadFrom(CompiledCodeSupport.Samples(true)));
 
     // These tests let old tests run, also where they run themselves on a build server.
     static CodeProofsTests() => Environment.SetEnvironmentVariable(CodeProofs.RequiredVariable, "0");
 
-    private static Type Sample(string name) => Samples.Value.GetType("Diesis.Samples." + name, throwOnError: true)!;
+    internal static Type Sample(string name) => Samples.Value.GetType("Diesis.Samples." + name, throwOnError: true)!;
 
-    private static Delegate Method(string name) => Method(Sample("Integers").GetMethod(name)!, null);
+    internal static Delegate Method(string name) => Method(Sample("Integers").GetMethod(name)!, null);
 
-    private static Delegate Method(MethodInfo method, object? self) => method.CreateDelegate(
+    internal static Delegate Method(MethodInfo method, object? self) => method.CreateDelegate(
         System.Linq.Expressions.Expression.GetDelegateType([.. method.GetParameters().Select(static p => p.ParameterType), method.ReturnType]), self);
 
     private static (string States, string Print) Agreed(string theorem, Type about) => Asked(ProofPath, new CodeClaim { Theorem = theorem, States = "", Fingerprint = "", AboutTypes = [about] });
@@ -53,7 +51,7 @@ public class CodeProofsTests
         };
 
     /// <summary>What the test has to say, as the failing test itself prints it.</summary>
-    private static (string States, string Print) Agreed(string theorem, string method = "Sign")
+    internal static (string States, string Print) Agreed(string theorem, string method = "Sign")
         => Asked(ProofPath, new CodeClaim { Theorem = theorem, States = "", Fingerprint = "", About = [Method(method)] });
 
     private static (string States, string Print) Asked(string path, CodeClaim claim)
@@ -453,7 +451,7 @@ public class CodeProofsTests
         Assert.Contains("\n  1 in the statement of a theorem.\n", output, StringComparison.Ordinal);
         Assert.Contains("a model and no theorem, so only tests look at them:\n", output, StringComparison.Ordinal);
         Assert.Contains("\n    Diesis.Samples.Money: new(int, Diesis.Samples.Kind), new(int), ", output, StringComparison.Ordinal);
-        Assert.Contains(" because of a try block\n", output, StringComparison.Ordinal);
+        Assert.Contains(" because of a catch block with a condition\n", output, StringComparison.Ordinal);
         // What the compiler has written is nobody's work.
         Assert.DoesNotContain("Diesis.Samples.Point: get_Across", output, StringComparison.Ordinal);
 
@@ -548,9 +546,24 @@ public class CodeProofsTests
     // The helper has a model that is right for the call in the method, and not for every call.
     [InlineData("Claims.both_are_new", "Apart", ClaimStatus.Proved, "is proved")]
     [InlineData("Claims.helper_sets_both", "Apart", ClaimStatus.CodeChanged, "two references that may be to one place in Diesis.Samples.Helpers.SetBoth")]
+    [InlineData("Claims.helper_sets_both", "Helpers", ClaimStatus.CodeChanged, "For calls where that is not so there is Compiled.Diesis.Samples.Helpers.SetBoth.when, which asks for it in the statement.")]
+    [InlineData("Claims.helper_sets_each", "Helpers", ClaimStatus.Proved, "is proved")]
+    // What the properties of an interface give is right for steady ones only.
+    [InlineData("Claims.a_sale_has_a_limit_always", "Interfaces", ClaimStatus.CodeChanged, "properties of an interface that may not give the same each time in Diesis.Samples.Interfaces.Capped")]
+    [InlineData("Claims.a_sale_has_a_limit", "Interfaces", ClaimStatus.Proved, "is proved")]
+    // Texts, and one that differs in the last letter.
+    [InlineData("Claims.payments_add_in_any_order", "Payment", ClaimStatus.Proved, "is proved")]
+    [InlineData("Claims.in_dollars_has_that_currency", "Texts", ClaimStatus.Proved, "is proved")]
+    [InlineData("Claims.few_refuses_null", "Texts", ClaimStatus.Proved, "is proved")]
+    [InlineData("Claims.a_dollar_is_a_dollar", "Texts", ClaimStatus.CodeChanged, "`bool Diesis.Samples.Texts.IsDollar(string a)` is not the code that the proof is about.")]
     // A table in a static field is compared like the code.
     [InlineData("Claims.no_month_is_longer", "StaticFields", ClaimStatus.Proved, "is proved")]
     [InlineData("Claims.the_table_has_nine", "StaticFields", ClaimStatus.CodeChanged, "`static readonly int[] Diesis.Samples.StaticFields.Two` is not the code that the proof is about.\n  in the proof: (7#32 :: 9#32 :: ")]
+    // Proofs from a time when a model left null out.
+    [InlineData("Claims.needed_gives_the_length", "Errand", ClaimStatus.CodeChanged, "\n`values` may be null now: C# writes the parameter with a `?`, and the model takes `none` for null. "
+        + "What was proved is about calls without null, and is written `Compiled.Diesis.Samples.Errand.Needed (some values)` from now on.")]
+    [InlineData("Claims.address_has_a_stamp", "Address", ClaimStatus.CodeChanged, "\n`Stamp` may be null now: C# writes the field with a `?`, and the model has `none` for null. "
+        + "What was proved is about objects without null there, and is written with `Stamp := some x`, or with the assumption `s.Stamp = some x`, from now on.")]
     // The code calls the method for int, and the proof is about one that calls the method for uint.
     [InlineData("Claims.of_one_adds_two", "Overloads", ClaimStatus.CodeChanged, "`int Diesis.Samples.Overloads.OfOne(int x)` is not the code that the proof is about.")]
     [InlineData("Claims.sign_is_one_of_three", "Register", ClaimStatus.NotProved, "says nothing about Compiled.Diesis.Samples.Register")]
@@ -560,6 +573,22 @@ public class CodeProofsTests
         ClaimResult result = Proofs.Check(new CodeClaim { Theorem = theorem, States = states, Fingerprint = print, AboutTypes = [Sample(type)] });
         Assert.True(result.Message.Contains(message, StringComparison.Ordinal), result.Message);
         Assert.Equal(status, result.Status);
+    }
+
+    /// <summary>What must not be one place is a part of the statement, in the names of the code. A definition that asks for another condition is not that of the method.</summary>
+    [Fact]
+    public void A_statement_about_a_method_that_writes_to_one_of_two_places_says_that_they_are_two()
+    {
+        const string Theorem = "Claims.helper_sets_each";
+        Assert.StartsWith("∀ (a b : Array (BitVec 32)) (apart : Dotnet.DifferentPlaces \"a\" \"b\"), (Compiled.Diesis.Samples.Helpers.SetBoth.when a b", Agreed(Theorem, Sample("Helpers")).States, StringComparison.Ordinal);
+        WithChanged(static text => text.Replace("\"strVal\":\"b\"", "\"strVal\":\"a\"", StringComparison.Ordinal), static path =>
+        {
+            (string states, string print) = Asked(path, new CodeClaim { Theorem = Theorem, States = "", Fingerprint = "", AboutTypes = [Sample("Helpers")] });
+            Assert.Contains("Dotnet.DifferentPlaces \"a\" \"a\"", states, StringComparison.Ordinal);
+            ClaimResult result = CodeProofs.Open(path).Check(new CodeClaim { Theorem = Theorem, States = states, Fingerprint = print, AboutTypes = [Sample("Helpers")] });
+            Assert.Equal(ClaimStatus.CodeChanged, result.Status);
+            Assert.Contains("is not the code that the proof is about", result.Message, StringComparison.Ordinal);
+        });
     }
 
     /// <summary>A term can name a field by its place. So the same term says something else when two fields have changed places.</summary>
@@ -639,7 +668,7 @@ public class CodeProofsTests
 
     private static readonly Lazy<MethodInfo> OldTests = new(static () => Assembly.LoadFrom(CompiledCodeSupport.OldTests(true)).GetType("Diesis.Samples.OldTests.Catalog", throwOnError: true)!.GetMethod("Of")!);
 
-    private static Action<string> Old(string name) => (Action<string>)OldTests.Value.Invoke(null, [name, (Func<int, int>)Math.Abs])!;
+    internal static Action<string> Old(string name) => (Action<string>)OldTests.Value.Invoke(null, [name, (Func<int, int>)Math.Abs])!;
 
     private static ClaimResult Replace(string oldTest, Delegate[]? apart = null, Type[]? apartTypes = null)
     {
@@ -651,7 +680,7 @@ public class CodeProofsTests
     }
 
     /// <summary>What the message lists, which has a line for each method that is left out.</summary>
-    private static string[] LeftOut(ClaimResult result)
+    internal static string[] LeftOut(ClaimResult result)
     {
         Assert.Equal(ClaimStatus.DoesNotReplace, result.Status);
         Assert.Contains("does not replace the old test", result.Message, StringComparison.Ordinal);
@@ -745,96 +774,6 @@ public class CodeProofsTests
         Assert.NotEmpty(LeftOut(Replace("SignAndMidpoint", [Method("Clamp")], [Sample("Shelf")])));
     }
 
-    private static ClaimResult Run(string oldTest, params Type[] apart)
-    {
-        (string states, string print) = Agreed("Claims.sign_is_one_of_three");
-        return Proofs.CheckByRunning(new CodeClaim
-        {
-            Theorem = "Claims.sign_is_one_of_three", States = states, Fingerprint = print, About = [Method("Sign")], Otherwise = Old(oldTest), ApartTypes = apart,
-        });
-    }
-
-    [Theory]
-    [InlineData("SignThroughHelpers")]
-    [InlineData("Later")]
-    [InlineData("InGenericType")]
-    public void A_test_that_runs_nothing_else_is_replaced(string oldTest)
-    {
-        ClaimResult result = Run(oldTest);
-        Assert.True(result.Status == ClaimStatus.Proved, result.Message);
-        // The second time has a copy of its own again.
-        Assert.Equal(ClaimStatus.Proved, Run(oldTest).Status);
-    }
-
-    /// <summary>Test classes run side by side, so while an old test runs, .NET compiles methods of the same names for other tests.</summary>
-    [Fact]
-    public void What_other_tests_run_at_the_same_time_is_not_counted()
-    {
-        int calls = 0;
-        AppContext.SetData("Diesis.Samples.Others", () =>
-        {
-            var others = new System.Runtime.Loader.AssemblyLoadContext("others", isCollectible: true);
-            Type integers = others.LoadFromAssemblyPath(CompiledCodeSupport.Samples(true)).GetType("Diesis.Samples.Integers", throwOnError: true)!;
-            Assert.Equal(3, integers.GetMethod("Midpoint")!.Invoke(null, [2, 4]));
-            others.Unload();
-            calls++;
-        });
-        try
-        {
-            ClaimResult result = Run("SignWhileOthersRun");
-            Assert.True(result.Status == ClaimStatus.Proved, result.Message);
-            Assert.Equal(1, calls);
-        }
-        finally
-        {
-            AppContext.SetData("Diesis.Samples.Others", null);
-        }
-    }
-
-    /// <summary>.NET says of which module a method is when it has compiled it. When the old test ends, it may be in the middle of one that another test has called.</summary>
-    [Fact]
-    public async Task What_is_still_being_compiled_for_other_tests_is_not_counted()
-    {
-        string path = Old("SignAndHidden").Method.Module.Assembly.Location;
-        using var stop = new CancellationTokenSource();
-        Task[] others = [.. Enumerable.Range(0, 4).Select(_ => Task.Factory.StartNew(() =>
-        {
-            while (!stop.IsCancellationRequested)
-            {
-                var context = new System.Runtime.Loader.AssemblyLoadContext("others", isCollectible: true);
-                context.LoadFromAssemblyPath(CompiledCodeSupport.Samples(true));
-                Type tests = context.LoadFromAssemblyPath(path).GetTypes().Single(static t => t.GetMethod("Busy") is not null);
-                Assert.Equal(3, tests.GetMethod("Busy")!.Invoke(null, [3]));
-                context.Unload();
-            }
-        }, stop.Token, TaskCreationOptions.LongRunning, TaskScheduler.Default))];
-        try
-        {
-            for (int i = 0; i < 20; i++)
-                Assert.Equal(["Diesis.Samples.Counter.Next()", "Diesis.Samples.Counter.new()"], LeftOut(Run("SignAndHidden", Sample("Shelf"))));
-        }
-        finally
-        {
-            await stop.CancelAsync();
-            await Task.WhenAll(others);
-        }
-    }
-
-    [Fact]
-    public void A_method_that_only_dotnet_calls_is_found_when_the_old_test_runs()
-    {
-        Assert.Equal(["Diesis.Samples.Counter.Next()", "Diesis.Samples.Counter.new()"], LeftOut(Run("SignAndHidden", Sample("Shelf"))));
-        Assert.Equal(["Diesis.Samples.Shelf.ToString()", "Diesis.Samples.Shelf.new(int)"], LeftOut(Run("SignAndHidden", Sample("Counter"))));
-    }
-
-    [Fact]
-    public void What_the_old_test_throws_is_not_hidden_when_it_runs()
-        => Assert.Equal("The old test failed.", Assert.Throws<InvalidOperationException>(static () => Run("SignAndFail")).Message);
-
-    [Fact]
-    public void A_test_that_needs_variables_cannot_be_run_again()
-        => Assert.Contains("uses no variables", Assert.Throws<CodeProofException>(static () => Run("SignOfGiven")).Message, StringComparison.Ordinal);
-
     [Fact]
     public void A_claim_that_leaves_something_out_fails_and_does_not_run_the_old_test()
     {
@@ -849,7 +788,7 @@ public class CodeProofsTests
 
     private static Delegate Either(Type of) => Method(Sample("Either").GetMethod("Of")!.MakeGenericMethod(of), null);
 
-    private static CodeClaim AboutEither(string? oldTest)
+    internal static CodeClaim AboutEither(string? oldTest)
     {
         const string Theorem = "Claims.either_is_one_of_two";
         Delegate[] about = [Either(typeof(int))];
@@ -863,7 +802,6 @@ public class CodeProofsTests
     {
         Assert.Equal(ClaimStatus.Proved, Proofs.Check(AboutEither(null)).Status);
         Assert.Equal(ClaimStatus.Proved, Proofs.Check(AboutEither("EitherOfInt")).Status);
-        Assert.Equal(ClaimStatus.Proved, Proofs.CheckByRunning(AboutEither("EitherOfInt")).Status);
         Assert.Equal(["Diesis.Samples.Either.Of<long>(bool, long, long)"], LeftOut(Proofs.Check(AboutEither("EitherOfLong"))));
         // What stands for the type parameter is only known to the caller of the helper.
         Assert.Equal(["Diesis.Samples.Either.Of<!!0>(bool, !!0, !!0)"], LeftOut(Proofs.Check(AboutEither("EitherThroughHelper"))));
@@ -974,6 +912,21 @@ public class CodeProofsTests
         foreach (LeanTerm word in LeanSyntax.Vocabulary()) words.Of(word);
         string[] named = [.. words.Constants.Order(StringComparer.Ordinal)];
         Assert.True(named.SequenceEqual(File.ReadAllLines(CompiledCodeSupport.Fixture("vocabulary.txt"))), "proving/fixtures/vocabulary.txt has to be:\n" + string.Join('\n', named));
+    }
+
+    [Fact]
+    public void A_text_in_a_statement_is_written_as_in_the_code()
+    {
+        Assert.Equal("∀ (p : Compiled.Diesis.Samples.Payment), (Compiled.Diesis.Samples.Texts.InDollars p).returns (fun (r : Compiled.Diesis.Samples.Payment) => r.Currency = \"USD\")",
+            string.Join(' ', Agreed("Claims.in_dollars_has_that_currency", Sample("Texts")).States.Split([' ', '\n'], StringSplitOptions.RemoveEmptyEntries)));
+        Assert.Equal("Compiled.Diesis.Samples.Texts.Few null = Dotnet.Outcome.throws Dotnet.Exn.argument", Agreed("Claims.few_refuses_null", Sample("Texts")).States);
+
+        var arena = new ExprArena(new LevelArena());
+        var table = new NameTable();
+        var terms = new KernelTerms(arena, table);
+        var values = new ModelValues();
+        foreach (string text in new[] { "", "eur", "a \"quoted\" \\ one", "\ud83d", "of more than thirty-two characters, and so in pieces" })
+            Assert.Equal(CodeText.Of(text), new StatementText(arena, table, static _ => null).Of(terms.Of(LeanSyntax.OfKnown(values.Characters(text)))));
     }
 
     private static void WithChanged(Func<string, string> change, Action<string> then)

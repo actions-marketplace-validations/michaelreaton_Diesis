@@ -12,6 +12,7 @@
 [![AI and agents welcome](https://img.shields.io/badge/%F0%9F%A4%96_AI_%26_agents-welcome-1a7f37)](#ai-is-welcome-here)
 
 **[Prove a C# method](#prove-a-c-method)** ·
+**[Bugs it found](#bugs-found-with-diesis)** ·
 **[Check a Lean project](#check-a-lean-project)** ·
 **[Speed](#speed)** ·
 **[What it does not tell you](#what-it-does-not-tell-you)** ·
@@ -38,8 +39,8 @@ Diesis is two things in one tool: **a prover for C# methods**, and the **indepen
 [Lean 4](https://lean-lang.org/)** that it stands on, which checks all of Mathlib in 16 seconds.
 
 > [!IMPORTANT]
-> Please update from any version before 1.7.4. They accept some invalid files made by hand, those before 1.7.1 even
-> [proofs of `False`](docs/changes.md#changes-in-171).
+> Please update to 2.1.0 if you prove C# methods with 2.0.0. Some of its models [did not say what .NET does](docs/changes.md#changes-in-210).
+> Versions before 1.7.4 accept some invalid files made by hand, those before 1.7.1 even [proofs of `False`](docs/changes.md#changes-in-171).
 
 <a id="is-your-c-method-right-for-every-input"></a>
 
@@ -81,10 +82,29 @@ tests needs no Lean.
 
 ### ➜ [Your first proof](proving/docs/first-proof.md), step by step
 
-**It works for** calculations: whole numbers, arrays, lists, loops, and objects of your own. **It does not
-work for** most methods of a large program: nothing with texts, files, dates that are made or threads, and of
-`double` only which calculations are made, not how near the result is. Diesis then says so by name, and the
-test stays a test.
+<a id="what-it-can-read"></a>
+
+### What it can read
+
+Before Diesis can prove anything about a method, it needs a *model* of it: what the compiled code does, written in Lean.
+In 99 public .NET libraries, version 2.1.0 has one for **39,682 of 202,185 methods, about one in five**. Version 2.0.0 had 30,648.
+
+| | What has a model |
+|---|---|
+| **Numbers** | Integers of every size, `BigInteger`, `decimal` digit by digit, enums and flags, counts of bits. Of `double`, which calculations are made, not how near the result is |
+| **Texts and memory** | `string` and its characters, `Span<T>`, `Memory<T>`, `stackalloc`, `BinaryPrimitives` |
+| **Collections** | Arrays, `List<T>`, LINQ over both, a dictionary that is written to by key |
+| **Your own types** | Classes, structs, records, generic types, interfaces in generic code, and null where C# writes a `?` |
+| **The way through** | Loops, recursion, `try` with `catch` and `finally`, your own exceptions |
+
+[The guide](proving/docs/compiled-code.md) says what is covered of each, and what is not.
+
+**It does not work for** most methods of a large program: nothing with files, a network, a database, the clock or threads,
+and no text that depends on the culture. Diesis then says by name what it cannot read, and the test stays a test.
+
+**Why believe a model?** The step from compiled C# to Lean is tested, not proved. So we run each kind of method in .NET and in
+its model and compare the answers, and we let AI models of other makers write methods that try to break it. That is how most of
+the wrong models of 2.0.0 were found. A method whose model is not known to be right gets none.
 
 <details>
 <summary><b>What such a proof says, and what not</b></summary>
@@ -103,6 +123,30 @@ test stays a test.
 - A short test runs faster than any proof.
 
 </details>
+
+<a id="bugs-found-with-diesis"></a>
+
+### Bugs found with Diesis
+
+We wrote down what methods of public .NET libraries should do, going by their names, and asked `diesis --propose`. For these
+eight libraries it answered NO by itself, with an input for which the method is wrong, and .NET then gave the same wrong answer:
+
+| Library | What happens |
+|---|---|
+| DNTPersianUtils.Core | [The next Tuesday, or any other day, is always a Saturday](https://github.com/VahidN/DNTPersianUtils.Core/issues/120) |
+| moment.net | [Adding five business days to a Saturday or Sunday gives a day on a weekend](https://github.com/bolorundurowb/moment.net/issues/34) |
+| DateTimeExtensions | [Rounding up moves a time that is already round](https://github.com/joaomatossilva/DateTimeExtensions/issues/296) |
+| Exceptionless.DateTimeExtensions | [The same, in another library](https://github.com/exceptionless/Exceptionless.DateTimeExtensions/issues/184) |
+| Horseshoe.NET | [An age is one year too low on the birthday itself](https://github.com/route595/Horseshoe.NET/issues/1) |
+| Orbital7.Extensions | [The closest weekday is never found, and rounding up to a quarter of an hour can go back in time](https://github.com/orbital7/orbital7.extensions/issues/3) |
+| Math.NET Numerics | [A remainder is wrong for large divisors, because a sum overflows](https://github.com/mathnet/mathnet-numerics/issues/1176) |
+| essentialMix | [The least common multiple of 1 and 6 is 1, and four more. Diesis found four of the five](https://github.com/asm2025/essentialMix/issues/9) |
+
+These eight were reported on 27 December 2026, and their maintainers have not answered yet. Two bugs in the blockchain Neo, which an AI
+agent saw in the models that Diesis writes, are repaired already: Neo merged [both](https://github.com/neo-project/neo/pull/5018)
+[repairs](https://github.com/neo-project/neo/pull/5017) within six hours.
+
+**[All 21 reports, and what became of them](proving/docs/bugs-found.md)**, also those that came out of the same search without Diesis.
 
 **Diesis uses this on itself.** Four of the kernel's own calculations, such as the keys under which it
 remembers answers, are [proved for every input](proving/kernel/README.md). Every test run compares these
@@ -139,7 +183,7 @@ A wrong proof, a `sorry` or a new axiom fails the run and is marked at its line:
 ```yaml
     steps:
       - uses: actions/checkout@v7
-      - uses: michaelreaton/Diesis@v2.0.0
+      - uses: michaelreaton/Diesis@v2.1.0
 ```
 
 <a id="give-it-to-an-ai-agent"></a>**From an AI agent** such as Claude Code, through a
@@ -211,7 +255,7 @@ have no wrong verdict either and use fewer instructions; by time on the clock, f
 | **Build on it** | [.NET library](docs/library.md) · [Build from source](docs/building.md) · [Contributing](CONTRIBUTING.md) · [Changes in each release](docs/changes.md) |
 | **Trust it** | [What it checks, and known gaps](docs/what-it-checks.md) · [The second kernel](docs/second.md) · [A proof about reuse](proofs/reuse/README.md) · [How the adversarial tests are written](docs/calibration.md) · [Defects found while scaling](docs/findings.md) |
 | **How it works** | [Design](docs/design.md) · [The type theory and the export format](docs/kernel-spec.md) · [Performance](docs/performance.md) · [Tracing the kernel](docs/kernel-tracing.md) |
-| **Results** | [Lean Kernel Arena](docs/arena.md) · [Libraries on Lean 4.36.0](docs/results.md) · [How it got faster](docs/history/README.md) |
+| **Results** | [Bugs found in other libraries](proving/docs/bugs-found.md) · [Lean Kernel Arena](docs/arena.md) · [Libraries on Lean 4.36.0](docs/results.md) · [How it got faster](docs/history/README.md) |
 | **Around it** | [Other checkers and projects](docs/related-projects.md) · [A certificate for one .NET method](docs/dotnet-gate.md), with [an example](examples/dotnet-gate) |
 
 ## AI is welcome here

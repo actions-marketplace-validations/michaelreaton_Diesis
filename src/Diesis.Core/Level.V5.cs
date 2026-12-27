@@ -190,7 +190,7 @@ public sealed partial class LevelArena
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private ref readonly LNode NodeRef(int id)
     {
-        if ((uint)id < (uint)_lowCount) return ref _low[id];
+        if ((uint)id < (uint)_lowCount) return ref Table.AtField(in _low, (nint)(uint)id);
         return ref _nodes[_useForkBit ? id & ~ForkBit : id - _forkBase];
     }
 
@@ -198,7 +198,7 @@ public sealed partial class LevelArena
     private ref readonly LNode CheckedNodeRef(LevelId l)
     {
         int v = l.Value;
-        if ((uint)v < (uint)_lowCount) return ref _low[v];
+        if ((uint)v < (uint)_lowCount) return ref Table.AtField(in _low, (nint)(uint)v);
         return ref CheckedNodeRefFork(l);
     }
 

@@ -83,9 +83,7 @@ internal sealed partial class ValueChecker
             && localCount == _lastLocalCount
             && localGeneration == _lastLocalGeneration
             && builtinsMask == _lastBuiltinsMask
-            && base.ValueCount < SessionValueBudget
-            && base.EvalOpenExactCount < SessionValueBudget
-            && base.InferCheckOpenExactCount < SessionValueBudget;
+            && !base.IsFull(SessionValueBudget);
 
         if (!canContinue)
         {
@@ -144,7 +142,9 @@ internal sealed partial class ValueChecker
     private uint BuildLooseEnv(uint looseCount)
     {
         if (looseCount == 0) return ValueStore.EmptyEnv;
-        int n = checked((int)looseCount);
+        // Each variable gets a value of its own.
+        if (looseCount > (uint)DefaultMaxValues) throw StoreFull("values", DefaultMaxValues);
+        int n = (int)looseCount;
         uint[]? rented = n <= 64 ? null : ArrayPool<uint>.Shared.Rent(n);
         Unsafe.SkipInit(out Inline64<uint> slotsFrame);
         Span<uint> slots = rented is null ? slotsFrame[..n] : rented.AsSpan(0, n);
@@ -153,7 +153,7 @@ internal sealed partial class ValueChecker
             for (int i = 0; i < n; i++)
             {
                 uint loc = base.GetOrCreateLooseBVar((uint)i);
-                _looseBVarByLocalId[base.Nodes[loc].A] = (uint)i;
+                _looseBVarByLocalId[base.ValueAt(loc).A] = (uint)i;
                 slots[i] = loc;
             }
             return base.EnvFrame(slots);
@@ -183,7 +183,7 @@ internal sealed partial class ValueChecker
             ? Eval(tyExpr, ValueStore.EmptyEnv, ValueStore.EmptySub)
             : ValueStore.DummyVal;
         uint loc = base.GetOrCreateExternalFVar(fvarId, tyVal);
-        _externalFVarByLocalId[base.Nodes[loc].A] = fvarId;
+        _externalFVarByLocalId[base.ValueAt(loc).A] = fvarId;
         return loc;
     }
 
@@ -336,9 +336,7 @@ internal sealed partial class ValueChecker
 
     private void FinalizeDirectSession(bool ok)
     {
-        bool overBudget = base.ValueCount >= SessionValueBudget
-            || base.EvalOpenExactCount >= SessionValueBudget
-            || base.InferCheckOpenExactCount >= SessionValueBudget;
+        bool overBudget = base.IsFull(SessionValueBudget);
         if (!ok || _absentMet || overBudget)
         {
             _sessionDirty = true;
@@ -362,7 +360,7 @@ internal sealed partial class ValueChecker
             throw new BudgetExceededException(
                 "The type checker ran out of stack space: the recursion is too deep for this thread.");
 
-        ValNode n = base.Nodes[valId];
+        ValNode n = base.ValueAt(valId);
         switch (n.Kind)
         {
             case ValKind.Sort:
@@ -580,7 +578,7 @@ internal sealed partial class ValueChecker
     private uint PushReadbackLocal(uint readbackDepth, uint typeVal, out uint localId, out bool hadPrev, out uint prevDepth)
     {
         uint loc = base.GetOrCreateCanonicalLocal(readbackDepth, typeVal);
-        localId = base.Nodes[loc].A;
+        localId = base.ValueAt(loc).A;
         hadPrev = _readbackLocalDepth.TryGetValue(localId, out prevDepth);
         _readbackLocalDepth[localId] = readbackDepth;
         return loc;

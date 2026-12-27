@@ -51,20 +51,21 @@ internal sealed partial class MethodTranslator
         {
             CodeParameter parameter = _parameters[i];
             // What the class of a test has in its fields was put there by code that is not read.
-            if (parameter.IsThis || IsText(parameter.Type))
+            if (parameter.IsThis || parameter.Type.Is(PrimitiveTypeCode.Object))
             {
                 arguments[i] = _opaque;
                 continue;
             }
-            ModelValue input = _values.Variable(parameter.IsPlace ? TypeOfPlace(parameter) : TypeOf(parameter.Type, null), parameter.Name);
+            ModelValue input = _values.Variable(TypeOfParameter(parameter), parameter.Name);
             _open!.Add(input, parameter.Type);
-            _there.Add(input);
+            HasObject(input);
+            WholeBecause(input, Reason.Always);
             if (parameter.IsPlace) (arguments[i], places[i]) = (_values.Address(new ModelPlace(_parameters.Count + _localTypes.Length + i, [])), input);
             else arguments[i] = input;
         }
         var locals = new ModelValue?[_localTypes.Length];
         for (int i = 0; i < locals.Length; i++)
-            if (_localsAreZero && _blocks.IsLive(0, _parameters.Count + i) && !IsText(_localTypes[i]) && !_localTypes[i].IsPlace)
+            if (_localsAreZero && _blocks.IsLive(0, _parameters.Count + i) && !_localTypes[i].Is(PrimitiveTypeCode.Object) && !_localTypes[i].IsPlace)
                 locals[i] = _localTypes[i].IsReference ? _null : CodeTypes.IsEnumerator(_localTypes[i]) ? null : Nothing(TypeOf(_localTypes[i], null));
 
         Enter(0, new CodeState(arguments, locals, places, []), _root);
@@ -73,6 +74,7 @@ internal sealed partial class MethodTranslator
             if (CollapseChoices(jumps[0].Root, target)) continue;
             FollowJumps(target, jumps);
         }
+        RequireAnswers();
         Dictionary<ModelValue, ModelValue> same = FindUnchanged();
         CilType[] made = [.. Enumerable.Range(FirstMade, _madeAt.Count).Select(n => _madeTypes.GetValueOrDefault(n) ?? _method.Signature.ReturnType)];
         var names = _localNames.ToDictionary(n => n.Key + _parameters.Count, static n => n.Value);
@@ -99,8 +101,8 @@ internal sealed partial class MethodTranslator
         {
             "True" or "IsTrue" when given.Length >= 1 => _values.AsBool(given[0]),
             "False" or "IsFalse" when given.Length >= 1 => _values.AsBool(given[0]) is { } no ? _values.Not(no) : null,
-            "Equal" or "AreEqual" when given.Length >= 2 && (given.Length == 2 || given[2] == _opaque) => AreEqual(given[0], given[1]),
-            "NotEqual" or "AreNotEqual" when given.Length >= 2 && (given.Length == 2 || given[2] == _opaque) => AreEqual(given[0], given[1]) is { } equal ? _values.Not(equal) : null,
+            "Equal" or "AreEqual" when given.Length >= 2 && (given.Length == 2 || IsPlainComparison(given)) => AreEqual(given[0], given[1]),
+            "NotEqual" or "AreNotEqual" when given.Length >= 2 && (given.Length == 2 || IsPlainComparison(given)) => AreEqual(given[0], given[1]) is { } equal ? _values.Not(equal) : null,
             "InRange" when given.Length == 3 && callee.TypeArguments is [var type] => IsIn(given[0], given[1], given[2], type),
             "Fail" => _values.False,
             _ => null,
@@ -109,9 +111,15 @@ internal sealed partial class MethodTranslator
         return Fails(_values.Not(holds), TestCode.Fails, ref place);
     }
 
+    /// <summary>Whether a question for two equal values has nothing behind them but a message, or for two texts only <c>false</c> for each kind of difference that it could overlook.</summary>
+    private bool IsPlainComparison(ModelValue[] given)
+        => given.Length == 3 && (IsAnyText(given[2]) || IsCharacters(given[2])) || IsCharacters(OrNull(given[0])) && given.Skip(2).All(g => g.IsLiteral && g.Literal == 0);
+
     private ModelValue? AreEqual(ModelValue a, ModelValue b)
     {
+        AsTexts(ref a, ref b);
         if (a.Type != b.Type) return null;
+        if (IsCharacters(a)) return _values.Equal(a, b);
         if (a.Type.IsBits || a.Type == ModelType.Bool)
             return _values.AsBool(a) is { } first && _values.AsBool(b) is { } second ? _values.Equal(first, second) : _values.Equal(a, b);
         return a.Type == ModelType.Decimal ? _values.Calculate(RealFunction.Of(ModelType.Decimal, "eq"), a, b) : null;

@@ -435,4 +435,160 @@ theorem loop_same {σ τ α : Type} {one : σ → Outcome (Step σ α)} {two : �
     rintro ⟨n, ended⟩
     exact h ⟨n, by rw [same n s t before]; exact ended⟩
 
+/-! ### Methods that call themselves -/
+
+/-- A method that calls itself, with at most so many calls inside each other. -/
+def calls {α β : Type} (most : Nat) (body : (α → Outcome β) → α → Outcome β) (a : α) : Outcome β :=
+  match most with
+  | 0 => .unfinished
+  | most + 1 => body (calls most body) a
+
+/-- The method as a program, for `#eval`. No proof rests on it. -/
+partial def runCalls {α β : Type} (body : (α → Outcome β) → α → Outcome β) (a : α) : Outcome β := body (runCalls body) a
+
+open Classical in
+/-- A method that calls itself: `body` is given what to call. `unfinished` if the calls never end. That the stack of a thread has an end is not in it. -/
+@[implemented_by runCalls]
+def recursion {α β : Type} (body : (α → Outcome β) → α → Outcome β) (a : α) : Outcome β :=
+  if h : ∃ n, (calls n body a).ended then calls (Classical.choose h) body a else .unfinished
+
+/-- Something that is calculated with a method: it does nothing with the method but call it, and only finitely often. That is so of every compiled method. -/
+structure Calls {α β γ : Type} (e : (α → Outcome β) → Outcome γ) : Prop where
+  /-- More of the method that ends changes nothing that has ended. -/
+  grows : ∀ f g, (∀ a, f a = .unfinished ∨ f a = g a) → e f = .unfinished ∨ e f = e g
+  /-- What it is given in the end, it is given after some number of steps. -/
+  ends : ∀ (f : Nat → α → Outcome β) g, (∀ a, ∃ n, ∀ m, n ≤ m → f m a = g a) → ∃ n, ∀ m, n ≤ m → e (f m) = e g
+
+namespace Calls
+variable {α β γ δ : Type}
+
+theorem of_const (x : Outcome γ) : Calls (fun _ : α → Outcome β => x) := ⟨fun _ _ _ => .inr rfl, fun _ _ _ => ⟨0, fun _ _ => rfl⟩⟩
+
+theorem of_call (a : α) : Calls (fun f : α → Outcome β => f a) := ⟨fun _ _ h => h a, fun _ _ h => h a⟩
+
+theorem of_bind {x : (α → Outcome β) → Outcome γ} {next : (α → Outcome β) → γ → Outcome δ} (hx : Calls x) (hn : ∀ r, Calls (fun f => next f r)) :
+    Calls (fun f => (x f).bind (next f)) := by
+  constructor
+  · intro f g h
+    rcases hx.grows f g h with e | e
+    · simp [e]
+    · simp only [e]
+      cases x g with
+      | value r => exact (hn r).grows f g h
+      | throws _ => exact .inr rfl
+      | unfinished => exact .inr rfl
+  · intro f g h
+    obtain ⟨n, e⟩ := hx.ends f g h
+    cases v : x g with
+    | value r =>
+      obtain ⟨k, e'⟩ := (hn r).ends f g h
+      exact ⟨max n k, fun m hm => by simp only [e m (by omega), v, Outcome.value_bind, e' m (by omega)]⟩
+    | throws _ => exact ⟨n, fun m hm => by simp [e m hm, v]⟩
+    | unfinished => exact ⟨n, fun m hm => by simp [e m hm, v]⟩
+
+theorem of_ite {c : Prop} [Decidable c] {x y : (α → Outcome β) → Outcome γ} (hx : Calls x) (hy : Calls y) : Calls (fun f => if c then x f else y f) := by
+  split <;> assumption
+
+end Calls
+
+theorem calls_more {α β : Type} {body : (α → Outcome β) → α → Outcome β} (h : ∀ a, Calls fun f => body f a) (n : Nat) :
+    ∀ a, calls n body a = .unfinished ∨ calls n body a = calls (n + 1) body a := by
+  induction n with
+  | zero => intro a; exact .inl rfl
+  | succ n ih => intro a; exact (h a).grows _ _ ih
+
+theorem calls_ended {α β : Type} {body : (α → Outcome β) → α → Outcome β} (h : ∀ a, Calls fun f => body f a) {n m : Nat} (le : n ≤ m) {a : α}
+    (e : (calls n body a).ended) : calls m body a = calls n body a := by
+  induction le with
+  | refl => rfl
+  | step _ ih =>
+    rcases calls_more h _ a with u | u
+    · rw [ih] at u; simp [u, Outcome.ended] at e
+    · rw [← u, ih]
+
+/-- After some number of calls inside each other, a method has given what it gives. -/
+theorem calls_reach {α β : Type} {body : (α → Outcome β) → α → Outcome β} (h : ∀ a, Calls fun f => body f a) (a : α) :
+    ∃ n, ∀ m, n ≤ m → calls m body a = recursion body a := by
+  unfold recursion
+  split
+  case isTrue some => exact ⟨Classical.choose some, fun m le => calls_ended h le (Classical.choose_spec some)⟩
+  case isFalse some =>
+    refine ⟨0, fun m _ => ?_⟩
+    cases e : calls m body a with
+    | unfinished => rfl
+    | value _ => exact absurd ⟨m, by simp [e, Outcome.ended]⟩ some
+    | throws _ => exact absurd ⟨m, by simp [e, Outcome.ended]⟩ some
+
+/-- What some number of calls inside each other ends with is what the method ends with. -/
+theorem recursion_of_calls {α β : Type} {body : (α → Outcome β) → α → Outcome β} (h : ∀ a, Calls fun f => body f a) {a : α} (n : Nat)
+    (e : (calls n body a).ended) : recursion body a = calls n body a := by
+  obtain ⟨k, reach⟩ := calls_reach h a
+  rw [← reach (max n k) (by omega), calls_ended h (by omega) e]
+
+/-- One call, and then the calls in it. -/
+theorem recursion_eq {α β : Type} {body : (α → Outcome β) → α → Outcome β} (h : ∀ a, Calls fun f => body f a) (a : α) :
+    recursion body a = body (recursion body) a := by
+  obtain ⟨n, e⟩ := (h a).ends (fun n => calls n body) (recursion body) (calls_reach h)
+  obtain ⟨k, reach⟩ := calls_reach h a
+  rw [← reach (max n k + 1) (by omega), ← e (max n k) (by omega)]
+  rfl
+
+/-- How to prove something about a method that calls itself: some number gets smaller with every call, and the claim holds of a call when it holds of those in it. -/
+theorem recursion_returns {α β : Type} {body : (α → Outcome β) → α → Outcome β} {claim : α → β → Prop} (h : ∀ a, Calls fun f => body f a)
+    (always : α → Prop) (left : α → Nat)
+    (each : ∀ self a, always a → (∀ b, always b → left b < left a → (self b).returns (claim b)) → (body self a).returns (claim a)) (a : α) (before : always a) :
+    (recursion body a).returns (claim a) := by
+  generalize size : left a = n
+  induction n using Nat.strongRecOn generalizing a with
+  | ind n ih =>
+    rw [recursion_eq h]
+    exact each _ a before fun b hb less => ih (left b) (size ▸ less) b hb rfl
+
+/-- What a method gives, if it returns, when every call may rely on the claim for those in it. That it ends is not asked, and not proved. -/
+theorem recursion_ifReturns {α β : Type} {body : (α → Outcome β) → α → Outcome β} {claim : α → β → Prop} (h : ∀ a, Calls fun f => body f a)
+    (always : α → Prop) (each : ∀ self a, always a → (∀ b, always b → (self b).ifReturns (claim b)) → (body self a).ifReturns (claim a)) (a : α) (before : always a) :
+    (recursion body a).ifReturns (claim a) := by
+  obtain ⟨n, reach⟩ := calls_reach h a
+  rw [← reach n (Nat.le_refl n)]
+  clear reach
+  induction n generalizing a with
+  | zero => trivial
+  | succ n ih => exact each _ a before fun b hb => ih b hb
+
+/-- Two methods that call themselves do the same when one call of each does, whatever the calls in it give. -/
+theorem recursion_same {α β : Type} {one two : (α → Outcome β) → α → Outcome β} (each : ∀ self a, one self a = two self a) (a : α) : recursion one a = recursion two a := by
+  rw [show one = two from funext fun self => funext (each self)]
+
+/-- A method that calls itself as its last step, and a loop: one call does what one round does. `to` says what the loop has in its variables where the method has these parameters. -/
+theorem recursion_as_loop {α β σ : Type} {body : (α → Outcome β) → α → Outcome β} {round : σ → Outcome (Step σ β)} (to : α → σ)
+    (each : ∀ (self : α → Outcome β) (next : σ → Outcome β), (∀ b, self b = next (to b)) → ∀ a, body self a = (round (to a)).bind fun step => match step with | .next t => next t | .done r => .value r) (a : α) :
+    recursion body a = loop round (to a) := by
+  have same : ∀ n a, calls n body a = rounds n round (to a) := by
+    intro n
+    induction n with
+    | zero => intro a; rfl
+    | succ n ih =>
+      intro a
+      refine (each _ _ ih a).trans ?_
+      simp only [rounds]
+      congr 1
+      funext step
+      cases step <;> rfl
+  unfold recursion
+  split
+  case isTrue some =>
+    have chosen := Classical.choose_spec some
+    rw [same] at chosen ⊢
+    exact (loop_of_rounds _ chosen).symm
+  case isFalse none => exact (loop_forever fun ⟨n, e⟩ => none ⟨n, by rw [same]; exact e⟩).symm
+
+/-- Shows that a method does nothing with itself but call it. -/
+macro "only_calls" : tactic => `(tactic|
+  (intros; dsimp only; repeat' first
+    | exact Calls.of_const _
+    | exact Calls.of_call _
+    | refine Calls.of_ite ?_ ?_
+    | refine Calls.of_bind ?_ (fun _ => ?_)
+    | dsimp only))
+
 end Dotnet

@@ -1,0 +1,544 @@
+// Copyright 2026 The Diesis contributors, https://github.com/michaelreaton/Diesis
+// SPDX-License-Identifier: Apache-2.0
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using System.Reflection.Metadata;
+
+namespace Diesis.Proving;
+
+/// <remarks>
+/// Exceptions of a program's own types are accepted when their constructor chain (up to <c>System.Exception</c> in the core library) is pure, non-throwing, acyclic, and touches only
+/// <c>this</c>, local variables, <c>System.SR</c> message lookups, and non-throwing string helpers. Pure helpers that construct and return an exception (or <c>null</c>) are inlined at
+/// their call sites so <c>throw Make(...)</c> and <c>if (Make(...) is { } e) throw e;</c> have exact models, while returning an exception from a modeled method itself stays refused.
+/// </remarks>
+internal sealed partial class MethodTranslator
+{
+    /// <summary>Resolved defining assembly and type handle for each exception full name seen in this method.</summary>
+    private readonly Dictionary<string, (CodeAssembly Assembly, TypeDefinitionHandle Type)> _exceptionTypes = [];
+
+    /// <summary>Maximum number of factory return leaves expanded at one call site.</summary>
+    private const int MostFactoryLeaves = 64;
+
+    /// <summary>Whether a type definition derives from <c>System.Exception</c> in <c>System.Private.CoreLib</c>.</summary>
+    internal static bool IsExceptionType(CodeAssembly assembly, TypeDefinitionHandle handle)
+    {
+        var seen = new HashSet<(CodeAssembly, TypeDefinitionHandle)>();
+        (CodeAssembly currentAsm, TypeDefinitionHandle currentHandle) = (assembly, handle);
+        while (seen.Add((currentAsm, currentHandle)))
+        {
+            if (currentAsm.Name == "System.Private.CoreLib" && currentAsm.NameOf(currentHandle) == "System.Exception")
+                return true;
+            EntityHandle baseHandle = currentAsm.Metadata.GetTypeDefinition(currentHandle).BaseType;
+            if (baseHandle.IsNil || baseHandle.Kind is not (HandleKind.TypeDefinition or HandleKind.TypeReference))
+                return false;
+            try
+            {
+                (currentAsm, currentHandle) = currentAsm.Resolve(baseHandle);
+            }
+            catch (NotModeledException)
+            {
+                return false;
+            }
+        }
+        return false;
+    }
+
+    internal static bool IsExceptionType(CilType type)
+    {
+        if (type.Kind != CilTypeKind.Named || type.Assembly is null) return false;
+        try
+        {
+            (CodeAssembly asm, TypeDefinitionHandle handle) = type.Assembly.Resolve(type.Handle);
+            return IsExceptionType(asm, handle);
+        }
+        catch (NotModeledException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>The name that .NET gives the type of an exception: with a plus before the name of a nested type.</summary>
+    private static string ReflectedName(CodeAssembly assembly, TypeDefinitionHandle type)
+    {
+        TypeDefinition definition = assembly.Metadata.GetTypeDefinition(type);
+        TypeDefinitionHandle outer = definition.GetDeclaringType();
+        return outer.IsNil ? assembly.NameOf(type) : $"{ReflectedName(assembly, outer)}+{assembly.Metadata.GetString(definition.Name)}";
+    }
+
+    /// <summary>
+    /// A model knows an exception by its name alone. So a name may stand for one type only: neither for two of different assemblies, nor for one of the program that is named like one of .NET, which
+    /// a division or an index throws.
+    /// </summary>
+    private void NameException(string fullName, (CodeAssembly Assembly, TypeDefinitionHandle Type) type)
+    {
+        if ((_exceptionTypes.TryGetValue(fullName, out (CodeAssembly Assembly, TypeDefinitionHandle Type) known) && known != type)
+            || (type.Assembly.Name != "System.Private.CoreLib" && _assembly.Library.Load("System.Private.CoreLib").TryFindType(fullName, out _)))
+            throw Refuse("an exception with the name of another", default);
+        _exceptionTypes[fullName] = type;
+    }
+
+    private ModelValue MakeExceptionValue(string fullName, (CodeAssembly Assembly, TypeDefinitionHandle Type)? type)
+    {
+        if (type is { } resolved) NameException(fullName, resolved);
+        return _values.Variable(ModelType.NewException(fullName), null);
+    }
+
+    /// <summary>Sentinel returned in a <see cref="ReturnStep"/> of an exception-returning helper when it returns <c>null</c>.</summary>
+    private ModelValue NullExceptionValue() => _values.Variable(ModelType.NewException(""), null);
+
+    private bool NewException(CilMethod constructor, CilInstruction instruction, CodeState state)
+    {
+        TypeDefinition def = constructor.Assembly.Metadata.GetTypeDefinition(constructor.DeclaringType);
+        if (def.GetGenericParameters().Count > 0 || HasSerializationParameter(constructor))
+            throw Refuse("an exception with a type of its own", instruction);
+        if (!IsPureExceptionConstructor(constructor, [], 0))
+            throw Refuse("an exception with a type of its own", instruction);
+        for (int i = 0; i < constructor.Signature.ParameterTypes.Length; i++) Pop(state, instruction);
+        Push(state, MakeExceptionValue(ReflectedName(constructor.Assembly, constructor.DeclaringType), (constructor.Assembly, constructor.DeclaringType)));
+        return true;
+    }
+
+    private static bool HasSerializationParameter(CilMethod method)
+        => method.Signature.ParameterTypes.Any(static p => p.Text == "System.Runtime.Serialization.SerializationInfo");
+
+    private enum CtorSlot { Other, This, LocalAddress }
+
+    /// <summary>
+    /// Verifies that a custom exception constructor and every base/chained constructor it invokes are acyclic, non-throwing, free of static-constructor side effects, and mutate only
+    /// fields of <c>this</c> or local variables.
+    /// </summary>
+    private bool IsPureExceptionConstructor(CilMethod ctor, HashSet<CilMethod> visited, int depth)
+    {
+        if (ctor.Assembly.Name == "System.Private.CoreLib" && ctor.TypeName == "System.Exception") return !HasSerializationParameter(ctor);
+        if (depth > 8 || !visited.Add(ctor) || ctor.IsOpen || ctor.Address == 0) return false;
+        if ((ctor.Implementation & (MethodImplAttributes.CodeTypeMask | MethodImplAttributes.InternalCall | MethodImplAttributes.Unmanaged | MethodImplAttributes.Synchronized)) != 0)
+            return false;
+        if (HasSerializationParameter(ctor) || !IsExceptionType(ctor.Assembly, ctor.DeclaringType)) return false;
+
+        TypeDefinition type = ctor.Assembly.Metadata.GetTypeDefinition(ctor.DeclaringType);
+        if (type.GetGenericParameters().Count > 0) return false;
+        if (HasStaticConstructor(ctor.Assembly, type))
+        {
+            try
+            {
+                _assembly.Library.StaticFields.RequireNoEffect(ctor.Assembly, ctor.DeclaringType, _models);
+            }
+            catch (NotModeledException)
+            {
+                return false;
+            }
+        }
+
+        MethodBodyBlock body = ctor.Assembly.BodyAt(ctor.Address);
+        if (body.ExceptionRegions.Length > 0) return false;
+        List<CilInstruction> code;
+        try
+        {
+            code = CilCode.Read(body.GetILReader(), ctor.Display);
+        }
+        catch (NotModeledException)
+        {
+            return false;
+        }
+        if (code.Count == 0) return false;
+
+        // Forward dataflow over strictly acyclic IL.
+        HashSet<int> validOffsets = [.. code.Select(static i => i.Offset)];
+        var atOffset = new Dictionary<int, CtorSlot[]> { [code[0].Offset] = [] };
+        for (int idx = 0; idx < code.Count; idx++)
+        {
+            CilInstruction ins = code[idx];
+            if (!atOffset.TryGetValue(ins.Offset, out CtorSlot[]? start)) continue;
+            var stack = new List<CtorSlot>(start);
+            bool fallsThrough = true;
+            switch (ins.Operation)
+            {
+                case ILOpCode.Nop:
+                    break;
+                case ILOpCode.Dup:
+                    if (stack.Count < 1) return false;
+                    stack.Add(stack[^1]);
+                    break;
+                case ILOpCode.Pop:
+                    if (!PopSlots(stack, 1)) return false;
+                    break;
+                case ILOpCode.Ret:
+                    if (stack.Count != 0) return false;
+                    fallsThrough = false;
+                    break;
+                case ILOpCode.Ldarg_0:
+                    stack.Add(CtorSlot.This);
+                    break;
+                case >= ILOpCode.Ldarg_1 and <= ILOpCode.Ldarg_3:
+                    stack.Add(CtorSlot.Other);
+                    break;
+                case ILOpCode.Ldarg or ILOpCode.Ldarg_s:
+                    stack.Add((int)ins.Operand == 0 ? CtorSlot.This : CtorSlot.Other);
+                    break;
+                case >= ILOpCode.Ldloc_0 and <= ILOpCode.Ldloc_3 or ILOpCode.Ldloc or ILOpCode.Ldloc_s:
+                    stack.Add(CtorSlot.Other);
+                    break;
+                case >= ILOpCode.Stloc_0 and <= ILOpCode.Stloc_3 or ILOpCode.Stloc or ILOpCode.Stloc_s:
+                    if (!PopSlots(stack, 1)) return false;
+                    break;
+                case ILOpCode.Ldloca or ILOpCode.Ldloca_s:
+                    stack.Add(CtorSlot.LocalAddress);
+                    break;
+                case (>= ILOpCode.Ldc_i4_m1 and <= ILOpCode.Ldc_r8) or ILOpCode.Ldnull or ILOpCode.Ldstr:
+                    stack.Add(CtorSlot.Other);
+                    break;
+                case ILOpCode.Ldsfld:
+                    if (!IsSafeExceptionStaticField(ctor.Assembly, CilStack.TokenOf(ins))) return false;
+                    stack.Add(CtorSlot.Other);
+                    break;
+                case ILOpCode.Box or ILOpCode.Neg or ILOpCode.Not
+                    or ILOpCode.Conv_i1 or ILOpCode.Conv_u1 or ILOpCode.Conv_i2 or ILOpCode.Conv_u2
+                    or ILOpCode.Conv_i4 or ILOpCode.Conv_u4 or ILOpCode.Conv_i8 or ILOpCode.Conv_u8
+                    or ILOpCode.Conv_r4 or ILOpCode.Conv_r8 or ILOpCode.Conv_r_un:
+                    if (!PopSlots(stack, 1)) return false;
+                    stack.Add(CtorSlot.Other);
+                    break;
+                case ILOpCode.Ceq or ILOpCode.Cgt or ILOpCode.Cgt_un or ILOpCode.Clt or ILOpCode.Clt_un
+                    or ILOpCode.Add or ILOpCode.Sub or ILOpCode.Mul or ILOpCode.And or ILOpCode.Or or ILOpCode.Xor
+                    or ILOpCode.Shl or ILOpCode.Shr or ILOpCode.Shr_un:
+                    if (!PopSlots(stack, 2)) return false;
+                    stack.Add(CtorSlot.Other);
+                    break;
+                case ILOpCode.Ldfld:
+                    if (stack.Count < 1 || stack[^1] != CtorSlot.This) return false;
+                    stack[^1] = CtorSlot.Other;
+                    break;
+                case ILOpCode.Stfld:
+                    if (stack.Count < 2 || stack[^2] != CtorSlot.This) return false;
+                    stack.RemoveRange(stack.Count - 2, 2);
+                    break;
+                case ILOpCode.Initobj:
+                    if (stack.Count < 1 || stack[^1] != CtorSlot.LocalAddress) return false;
+                    stack.RemoveAt(stack.Count - 1);
+                    break;
+                case ILOpCode.Br or ILOpCode.Br_s:
+                    if (!PushTarget((int)ins.Operand, ins.Offset, stack)) return false;
+                    fallsThrough = false;
+                    break;
+                case ILOpCode.Brtrue or ILOpCode.Brtrue_s or ILOpCode.Brfalse or ILOpCode.Brfalse_s:
+                    if (!PopSlots(stack, 1) || !PushTarget((int)ins.Operand, ins.Offset, stack)) return false;
+                    break;
+                case ILOpCode.Beq or ILOpCode.Beq_s or ILOpCode.Bne_un or ILOpCode.Bne_un_s
+                    or ILOpCode.Blt or ILOpCode.Blt_s or ILOpCode.Blt_un or ILOpCode.Blt_un_s
+                    or ILOpCode.Bgt or ILOpCode.Bgt_s or ILOpCode.Bgt_un or ILOpCode.Bgt_un_s
+                    or ILOpCode.Bge or ILOpCode.Bge_s or ILOpCode.Bge_un or ILOpCode.Bge_un_s
+                    or ILOpCode.Ble or ILOpCode.Ble_s or ILOpCode.Ble_un or ILOpCode.Ble_un_s:
+                    if (!PopSlots(stack, 2) || !PushTarget((int)ins.Operand, ins.Offset, stack)) return false;
+                    break;
+                case ILOpCode.Switch:
+                    if (!PopSlots(stack, 1)) return false;
+                    foreach (int target in ins.Targets)
+                        if (!PushTarget(target, ins.Offset, stack)) return false;
+                    break;
+                case ILOpCode.Newobj:
+                {
+                    CilMethod called;
+                    try { called = CilMethod.Resolve(ctor.Assembly, CilStack.TokenOf(ins), CilContext.None); }
+                    catch (NotModeledException) { return false; }
+                    if (called.Assembly.Name != "System.Private.CoreLib" || !called.TypeName.StartsWith("System.Nullable<", StringComparison.Ordinal))
+                        return false;
+                    if (!PopSlots(stack, called.Signature.ParameterTypes.Length)) return false;
+                    stack.Add(CtorSlot.Other);
+                    break;
+                }
+                case ILOpCode.Call or ILOpCode.Callvirt:
+                {
+                    CilMethod called;
+                    try { called = CilMethod.Resolve(ctor.Assembly, CilStack.TokenOf(ins), CilContext.None); }
+                    catch (NotModeledException) { return false; }
+                    int argCount = called.Signature.ParameterTypes.Length;
+                    CtorSlot receiver = CtorSlot.Other;
+                    if (!PopSlots(stack, argCount)) return false;
+                    if (!called.IsStatic)
+                    {
+                        if (stack.Count < 1) return false;
+                        receiver = stack[^1];
+                        stack.RemoveAt(stack.Count - 1);
+                    }
+                    if (!IsSafeExceptionCtorCall(ctor, called, receiver, ins.Operation == ILOpCode.Callvirt, visited, depth))
+                        return false;
+                    if (!called.IsConstructor && !called.Signature.ReturnType.Is(PrimitiveTypeCode.Void))
+                        stack.Add(CtorSlot.Other);
+                    break;
+                }
+                default:
+                    return false;
+            }
+            if (fallsThrough)
+            {
+                if (idx + 1 >= code.Count) return false;
+                if (!MergeState(code[idx + 1].Offset, stack)) return false;
+            }
+        }
+        return true;
+
+        bool PushTarget(int target, int fromOffset, List<CtorSlot> stack)
+            => target > fromOffset && validOffsets.Contains(target) && MergeState(target, stack);
+
+        bool MergeState(int target, List<CtorSlot> stack)
+        {
+            if (!atOffset.TryGetValue(target, out CtorSlot[]? existing))
+            {
+                atOffset.Add(target, [.. stack]);
+                return true;
+            }
+            if (existing.Length != stack.Count) return false;
+            for (int i = 0; i < existing.Length; i++)
+                if (existing[i] != stack[i]) existing[i] = CtorSlot.Other;
+            return true;
+        }
+
+        static bool PopSlots(List<CtorSlot> stack, int count)
+        {
+            if (stack.Count < count) return false;
+            stack.RemoveRange(stack.Count - count, count);
+            return true;
+        }
+    }
+
+    private bool IsSafeExceptionStaticField(CodeAssembly from, EntityHandle token)
+    {
+        try
+        {
+            (CodeAssembly home, FieldDefinitionHandle field) = CodeTypes.FieldOf(from, token);
+            FieldDefinition def = home.Metadata.GetFieldDefinition(field);
+            if (home.Name == "System.Private.CoreLib" && home.NameOf(def.GetDeclaringType()) == "System.String" && home.Metadata.GetString(def.Name) == "Empty")
+                return true;
+            if ((def.Attributes & FieldAttributes.InitOnly) == 0) return false;
+            home.Library.StaticFields.ValueOf(home, field, _method, _models);
+            return true;
+        }
+        catch (NotModeledException)
+        {
+            return false;
+        }
+    }
+
+    private bool IsSafeExceptionCtorCall(CilMethod caller, CilMethod called, CtorSlot receiver, bool isVirtual, HashSet<CilMethod> visited, int depth)
+    {
+        if (called.IsConstructor)
+        {
+            if (receiver == CtorSlot.This && IsExceptionType(called.Assembly, called.DeclaringType) && !HasSerializationParameter(called))
+                return IsPureExceptionConstructor(called, visited, depth + 1);
+            if (receiver == CtorSlot.LocalAddress && called.Assembly.Name == "System.Private.CoreLib" && called.TypeName.StartsWith("System.Nullable<", StringComparison.Ordinal))
+                return true;
+            return false;
+        }
+        if (called is { TypeName: "System.SR", IsStatic: true, Assembly.IsPartOfDotnet: true } && called.Signature.ReturnType.Is(PrimitiveTypeCode.String))
+            return true;
+        if (called.Assembly.Name == "System.Private.CoreLib" && called.TypeName == "System.Exception" && !called.IsStatic && receiver == CtorSlot.This
+            && called.Name is "set_HResult" or "set_Source" or "set_HelpLink")
+            return true;
+        if (called.Assembly.Name == "System.Private.CoreLib" && called.TypeName == "System.String" && called.IsStatic
+            && (called.Name == "IsNullOrEmpty" || (called.Name == "Concat" && called.Signature.ParameterTypes.All(IsString))))
+            return true;
+        if (!called.IsStatic && receiver == CtorSlot.This && (!isVirtual || !called.IsOverridable)
+            && called.Assembly == caller.Assembly && called.DeclaringType == caller.DeclaringType && called.Address != 0
+            && called.Signature.ReturnType.Is(PrimitiveTypeCode.Void) && called.Signature.ParameterTypes.Length == 1)
+        {
+            try
+            {
+                CilInstruction[] body = [.. CilCode.Read(called.Assembly.BodyAt(called.Address).GetILReader(), called.Display).Where(static i => i.Operation != ILOpCode.Nop)];
+                return body is [{ Operation: ILOpCode.Ldarg_0 }, { Operation: ILOpCode.Ldarg_1 }, { Operation: ILOpCode.Stfld }, { Operation: ILOpCode.Ret }];
+            }
+            catch (NotModeledException)
+            {
+                return false;
+            }
+        }
+        return false;
+    }
+
+    private static bool HasStaticConstructor(CodeAssembly assembly, TypeDefinition type)
+        => type.GetMethods().Any(m => assembly.Metadata.GetString(assembly.Metadata.GetMethodDefinition(m).Name) == ".cctor");
+
+    // ---- exception factories (throw Make(...)) --------------------------------------------
+
+    /// <summary>
+    /// Handles a call to a helper whose return type derives from <c>System.Exception</c>. If the helper is pure and acyclic, its decision tree is spliced into the caller and each
+    /// return leaf continues translating the rest of the current block.
+    /// </summary>
+    private bool TryCallExceptionFactory(CilInstruction instruction, CodeState state, int block, int index, StepPlace place)
+    {
+        CilMethod callee;
+        try
+        {
+            callee = _constrained is { } type ? CilMethod.ResolveIn(type, _assembly, Token(instruction), _method.Context)
+                : CilMethod.Resolve(_assembly, Token(instruction), _method.Context);
+        }
+        catch (NotModeledException)
+        {
+            return false;
+        }
+        if (callee.IsConstructor || !IsExceptionType(callee.Signature.ReturnType)) return false;
+
+        _constrained = null;
+        if (instruction.Operation == ILOpCode.Callvirt && callee.IsOverridable)
+            throw Refuse("a call that may be of another method", instruction);
+
+        IReadOnlyList<CodeParameter> parameters = callee.Parameters;
+        var given = new ModelValue?[parameters.Count];
+        for (int i = given.Length - 1; i >= 0; i--)
+        {
+            ModelValue argument = Pop(state, instruction);
+            if (IsFunction(argument))
+            {
+                given[i] = Narrow(state, argument, parameters[i].Type, instruction);
+                continue;
+            }
+            given[i] = IsPerhapsNull(parameters[i], argument) ? argument : Taken(i, argument);
+        }
+        for (int i = 0; i < given.Length; i++)
+            if (given[i] is { } argument && IsPerhapsNull(parameters[i], argument) && !IsOptional(parameters[i])) given[i] = Taken(i, argument);
+
+        ModelValue Taken(int number, ModelValue argument)
+        {
+            if (parameters[number].IsThis && argument.Type.CanBeNull) FollowValue(argument, instruction);
+            else if (parameters[number].IsPlace) PlaceOf(argument, instruction);
+            return parameters[number].IsPlace ? argument : Narrow(state, argument, parameters[number].Type, instruction);
+        }
+        if (given.Any(static g => g is not null && IsFunction(g)))
+        {
+            callee = WithFunctions(callee, given, instruction);
+            parameters = callee.Parameters;
+        }
+        if (IsItself(callee, instruction)) throw Refuse("a recursive method that gives back an exception", instruction);
+
+        MethodModel model = _models(callee);
+        if (model.Written.Count > 0 || model.WrittenPlaces.Count > 0) throw Refuse("an exception from a method that changes state", instruction);
+        if (_handled.Count > 0) RequireRoom(model, instruction);
+        foreach (PlacesApart asked in model.Apart) RequireApart(asked, given, state, instruction);
+
+        var arguments = new Dictionary<ModelValue, ModelValue>();
+        for (int i = 0; i < given.Length; i++)
+        {
+            if (parameters[i].IsPlace && given[i] is { } address)
+            {
+                if (parameters[i] is { IsOnlyWritten: true, IsThis: false }) continue;
+                ModelValue there = address.Place is null ? address : Read(state, address, instruction);
+                if (parameters[i].IsThis) there = AsBase(there, CodeTypes.OfThis(callee), instruction) ?? throw Refuse("a method of a base class", instruction);
+                if (model.Inputs[i] is { } place1) arguments.Add(place1, there);
+            }
+            else if (model.Inputs[i] is { } input)
+            {
+                arguments.Add(input, given[i]!);
+            }
+        }
+        RequireAnswers(model, given, [.. arguments.Values], state, instruction);
+        foreach ((ModelValue input, ModelValue argument) in arguments.ToArray())
+            arguments[input] = HandedOver(argument, input.Type, instruction);
+        if (model.FollowsFields && NullsIn([.. arguments.Values]).Count > 0) throw Refuse("the use of a field that may be null", instruction);
+        _followsFields |= model.FollowsFields;
+
+        if (HasLoop(model.Root)) throw Refuse("an exception from a method with a loop", instruction);
+
+        int budget = MostFactoryLeaves;
+        (CilInstruction Instruction, CodeState State)? callBefore = _before;
+        SpliceFactory(model.Root, model, arguments, state, block, index + 1, place, instruction, callBefore, ref budget);
+        return true;
+    }
+
+    private void SpliceFactory(
+        StepPlace node, MethodModel model, Dictionary<ModelValue, ModelValue> values, CodeState state,
+        int block, int nextIndex, StepPlace currentPlace, CilInstruction instruction,
+        (CilInstruction Instruction, CodeState State)? callBefore, ref int budget)
+    {
+        switch (node.Step)
+        {
+            case ReturnStep ret:
+            {
+                if (--budget < 0) throw Refuse("an exception from a method with too many branches", instruction);
+                CodeState branchState = state.Copy();
+                ModelValue pushed = ret.Result is { Type.Kind: ModelTypeKind.Exception, Type.Name.Length: > 0 } ex
+                    ? MakeExceptionValue(ex.Type.Name, TryGetExceptionType(model, ex.Type.Name))
+                    : _null;
+                Push(branchState, pushed);
+                Follow(block, branchState, currentPlace, nextIndex);
+                return;
+            }
+            case ThrowStep fail:
+                _before = callBefore;
+                Raise(fail.Exception, currentPlace, fail.Type ?? TryGetExceptionType(model, fail.Exception));
+                return;
+            case ChoiceStep choice:
+            {
+                ModelValue cond = Known(_values.Copy(choice.Condition, new Dictionary<ModelValue, ModelValue>(values)), currentPlace);
+                if (cond == _values.True)
+                {
+                    SpliceFactory(choice.First, model, values, state, block, nextIndex, currentPlace, instruction, callBefore, ref budget);
+                    return;
+                }
+                if (cond == _values.False)
+                {
+                    SpliceFactory(choice.Second, model, values, state, block, nextIndex, currentPlace, instruction, callBefore, ref budget);
+                    return;
+                }
+                StepPlace first = currentPlace.Below(), second = currentPlace.Below();
+                currentPlace.Step = new ChoiceStep(cond, first, second);
+                SpliceFactory(choice.First, model, new Dictionary<ModelValue, ModelValue>(values), state, block, nextIndex, first, instruction, callBefore, ref budget);
+                SpliceFactory(choice.Second, model, new Dictionary<ModelValue, ModelValue>(values), state, block, nextIndex, second, instruction, callBefore, ref budget);
+                return;
+            }
+            case CallStep call:
+            {
+                if (_handled.Count > 0)
+                {
+                    if (call.Method is not null)
+                    {
+                        MethodModel sub = _models(call.Method);
+                        RequireNothingCaught(ThrownBy(sub), instruction);
+                        RequireRoom(sub, instruction);
+                    }
+                    else if (call.Function is not null)
+                    {
+                        RequireNothingCaught(OfCalculations.Select(static name => (name, ((CodeAssembly, TypeDefinitionHandle)?)null)), instruction);
+                    }
+                }
+                var copyMap = new Dictionary<ModelValue, ModelValue>(values);
+                ModelValue[] subArgs = [.. call.Arguments.Select(a => _values.Copy(a, copyMap))];
+                ModelValue fresh = _values.Variable(call.Result.Type, null);
+                StepPlace next = currentPlace.Below();
+                currentPlace.Step = new CallStep(call.Method, subArgs, fresh, next) { Function = call.Function };
+                var nextValues = new Dictionary<ModelValue, ModelValue>(values) { [call.Result] = fresh };
+                SpliceFactory(call.Rest, model, nextValues, state, block, nextIndex, next, instruction, callBefore, ref budget);
+                return;
+            }
+            case JoinStep join:
+                SpliceFactory(join.Rest, model, values, state, block, nextIndex, currentPlace, instruction, callBefore, ref budget);
+                return;
+            case GoStep go:
+            {
+                var copyMap = new Dictionary<ModelValue, ModelValue>(values);
+                var nextValues = new Dictionary<ModelValue, ModelValue>(values);
+                for (int i = 0; i < go.Join.Parameters.Count; i++)
+                    nextValues[go.Join.Parameters[i]] = _values.Copy(go.Arguments[i], copyMap);
+                SpliceFactory(go.Join.Joined, model, nextValues, state, block, nextIndex, currentPlace, instruction, callBefore, ref budget);
+                return;
+            }
+            default:
+                throw Refuse("an exception from a method with a loop", instruction);
+        }
+    }
+
+    private static (CodeAssembly Assembly, TypeDefinitionHandle Type)? TryGetExceptionType(MethodModel model, string name)
+        => model.ExceptionTypes is not null && model.ExceptionTypes.TryGetValue(name, out var resolved) ? resolved : null;
+
+    private static bool HasLoop(StepPlace root)
+    {
+        var open = new Stack<StepPlace>([root]);
+        while (open.TryPop(out StepPlace? place))
+        {
+            if (place.Step is LoopStep) return true;
+            foreach (StepPlace next in place.Step.Places) open.Push(next);
+        }
+        return false;
+    }
+}

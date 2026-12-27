@@ -11,7 +11,7 @@ using System.Text;
 namespace Diesis.Proving;
 
 /// <summary>Which type a model has for a type of the code. What has none is refused by name.</summary>
-internal static class CodeTypes
+internal static partial class CodeTypes
 {
     /// <exception cref="NotModeledException">No model speaks about values of this type.</exception>
     public static ModelType Of(CilType type)
@@ -28,21 +28,29 @@ internal static class CodeTypes
                     PrimitiveTypeCode.Int32 or PrimitiveTypeCode.UInt32 => ModelType.Bits32,
                     PrimitiveTypeCode.Int64 or PrimitiveTypeCode.UInt64 => ModelType.Bits64,
                     PrimitiveTypeCode.Double => ModelType.Double,
+                    PrimitiveTypeCode.String => ModelType.Characters,
                     _ => throw new NotModeledException($"the type {number.Text}"),
                 };
             case CilTypeKind.Generic when ElementOfList(number) is { } listed:
                 return ModelType.ArrayOf(Of(listed));
+            case CilTypeKind.Generic when ElementOfSpan(number) is { } seen:
+                return ModelType.ArrayOf(Of(seen));
+            case CilTypeKind.Generic when ElementOfMemory(number) is { } mem:
+                return ModelType.ArrayOf(Of(mem));
             case CilTypeKind.Generic when PairOfDictionary(number) is var (key, value):
                 return ModelType.ArrayOf(ModelType.TupleOf([key.Is(PrimitiveTypeCode.String) ? ModelType.Text : Of(key), Of(value)]));
             case CilTypeKind.Named when number.Text == "System.Decimal" && IsOfNet(number):
                 return ModelType.Decimal;
+            case CilTypeKind.Named when number.Text == "System.Numerics.BigInteger" && IsOfNet(number, "System.Runtime.Numerics"):
+                return ModelType.BigInteger;
             case CilTypeKind.Named when number.Text is "System.Int128" or "System.UInt128" && IsOfNet(number):
                 return ModelType.Bits128;
             case CilTypeKind.Named or CilTypeKind.Generic:
                 CilType declared = number.Kind == CilTypeKind.Generic ? number.Element! : number;
                 (CodeAssembly assembly, TypeDefinitionHandle handle) = declared.Assembly!.Resolve(declared.Handle);
                 RequireFields(assembly, handle);
-                return ModelType.Of(RecordOf(assembly, handle, number.Arguments));
+                ModelRecord record = RecordOf(assembly, handle, number.Arguments);
+                return record is { IsInterface: true, Fields.Count: 0 } ? throw new NotModeledException("an interface") : ModelType.Of(record);
             case CilTypeKind.Array:
                 return ModelType.ArrayOf(Of(number.Element!));
             default:
@@ -58,6 +66,14 @@ internal static class CodeTypes
     public static CilType? ElementOfList(CilType type)
         => type.Kind == CilTypeKind.Generic && type.Element!.Text is Collections + "List`1" or Collections + "IReadOnlyList`1" or Collections + "IReadOnlyCollection`1" or Collections + "IEnumerable`1"
             && IsOfNet(type.Element) ? type.Arguments[0] : null;
+
+    /// <summary>The type of the elements of a <c>Span&lt;T&gt;</c> or <c>ReadOnlySpan&lt;T&gt;</c>.</summary>
+    public static CilType? ElementOfSpan(CilType type)
+        => type.Kind == CilTypeKind.Generic && type.Element!.Text is "System.Span`1" or "System.ReadOnlySpan`1" && IsOfNet(type.Element) ? type.Arguments[0] : null;
+
+    /// <summary>The type of the elements of a <c>Memory&lt;T&gt;</c> or <c>ReadOnlyMemory&lt;T&gt;</c>.</summary>
+    public static CilType? ElementOfMemory(CilType type)
+        => type.Kind == CilTypeKind.Generic && type.Element!.Text is "System.Memory`1" or "System.ReadOnlyMemory`1" && IsOfNet(type.Element) ? type.Arguments[0] : null;
 
     /// <summary>
     /// The types of the keys and of the values when a type is .NET's dictionary, or the interface by which a method is given one to write to. The keys are texts, whole numbers or
@@ -79,11 +95,11 @@ internal static class CodeTypes
     public static bool IsEnumerator(CilType type)
         => type.Kind == CilTypeKind.Generic && type.Element!.Text is Collections + "List`1.Enumerator" or Collections + "IEnumerator`1" && IsOfNet(type.Element);
 
-    private static bool IsOfNet(CilType type)
+    private static bool IsOfNet(CilType type, string assembly = "System.Private.CoreLib")
     {
         try
         {
-            return type.Assembly!.Resolve(type.Handle).Assembly.Name == "System.Private.CoreLib";
+            return type.Assembly!.Resolve(type.Handle).Assembly.Name == assembly;
         }
         catch (NotModeledException)
         {
@@ -95,7 +111,7 @@ internal static class CodeTypes
     /// Whether a variable of a type has the place of something that can change. The other types are values, and with them the classes of which all fields are <c>readonly</c> and
     /// have no array and no object that can change: whether two variables have the same object of such a class, only <c>==</c> could tell, and that is refused.
     /// </summary>
-    public static bool HasPlace(CilType type) => type.IsReference && !IsFixed(type);
+    public static bool HasPlace(CilType type) => type.IsReference && !IsFixed(type) && !MethodTranslator.IsExceptionType(type);
 
     /// <summary>Whether a type is a class of which no object changes once it is made.</summary>
     public static bool IsFixed(CilType type)
@@ -115,7 +131,7 @@ internal static class CodeTypes
     private static void RequireFields(CodeAssembly assembly, TypeDefinitionHandle handle)
     {
         TypeDefinition type = assembly.Metadata.GetTypeDefinition(handle);
-        if ((type.Attributes & TypeAttributes.Interface) != 0) throw new NotModeledException("an interface");
+        if ((type.Attributes & TypeAttributes.Interface) != 0 && assembly.Name == "System.Private.CoreLib") throw new NotModeledException("an interface");
         if (IsDelegate(assembly, handle)) throw new NotModeledException("a delegate");
         if (assembly.NameOf(handle) is "System.Object" or "System.ValueType" or "System.Enum" or "System.Delegate" or "System.Array") throw new NotModeledException("an object of an unknown type");
     }
@@ -125,6 +141,7 @@ internal static class CodeTypes
     {
         if (PrimitiveOf(method.Assembly, method.TypeName) is { } code) return Of(method.Assembly.Types.GetPrimitiveType(code));
         if (method.TypeName == "System.Decimal" && method.Assembly.Name == "System.Private.CoreLib") return ModelType.Decimal;
+        if (method.TypeName == "System.Numerics.BigInteger" && method.Assembly.Name == "System.Runtime.Numerics") return ModelType.BigInteger;
         if (method.TypeName is "System.Int128" or "System.UInt128" && method.Assembly.Name == "System.Private.CoreLib") return ModelType.Bits128;
         return ModelType.Of(RecordOf(method.Assembly, method.DeclaringType, method.Context.OfType));
     }
@@ -184,10 +201,16 @@ internal static class CodeTypes
         TypeDefinition type = metadata.GetTypeDefinition(handle);
         bool isStruct = IsStruct(assembly, handle);
         if (type.GetGenericParameters().Count != arguments.Count) throw new NotModeledException("a generic type");
+        if (IsInterface(assembly, handle) && assembly.Name != "System.Private.CoreLib")
+        {
+            ModelRecord properties = InterfaceOf(assembly, handle, arguments);
+            assembly.Records.Add(key, properties);
+            return properties;
+        }
         var context = new CilContext(arguments, []);
         // Fields that lie over each other change together.
-        if ((type.Attributes & TypeAttributes.LayoutMask) == TypeAttributes.ExplicitLayout
-            || (type.GetFields().Count > 0 && type.GetLayout() is { IsDefault: false, Size: > 0 })
+        bool hasOffsets = (type.Attributes & TypeAttributes.LayoutMask) == TypeAttributes.ExplicitLayout;
+        if ((hasOffsets ? !FieldPlaces.AreApart(assembly, handle) : type.GetFields().Count > 0 && type.GetLayout() is { IsDefault: false, Size: > 0 })
             || assembly.HasAttribute(type.GetCustomAttributes(), "System.Runtime.CompilerServices.InlineArrayAttribute"))
             throw new NotModeledException("a type with a layout of its own");
 
@@ -220,8 +243,19 @@ internal static class CodeTypes
             try
             {
                 CilType declared = definition.DecodeSignature(assembly.Types, context);
-                if (Reaches(declared, assembly, handle)) throw new NotModeledException("an object that can lead back here");
-                var made = new ModelField(LeanNames.Part(name), Of(declared), declared) { Handle = field, Home = assembly, IsReadOnly = (definition.Attributes & FieldAttributes.InitOnly) != 0 };
+                if (ElementOfSpan(declared) is not null) throw new NotModeledException("a span in a field");
+                if (HasInterface(declared)) throw new NotModeledException("an interface");
+                if (Reaches(declared, assembly, handle, ofInterface: false)) throw new NotModeledException("an object that can lead back here");
+                ModelType content = Of(declared);
+                // A Memory is never null.
+                int mark = content.CanBeNull && ElementOfMemory(declared) is null ? MarkFor(assembly.NullMarkOf(field), definition.DecodeSignature(assembly.Types, CilContext.None)) : 0;
+                var made = new ModelField(LeanNames.Own(name), mark == 2 ? ModelType.OptionalOf(content) : content, declared)
+                {
+                    Handle = field,
+                    Home = assembly,
+                    IsReadOnly = (definition.Attributes & FieldAttributes.InitOnly) != 0,
+                    IsNeverNull = mark == 1,
+                };
                 if (!names.Add(made.Name) || ReservedNames.Contains(made.Name)) throw new NotModeledException("a name that is taken");
                 fields.Add(made);
             }
@@ -279,17 +313,22 @@ internal static class CodeTypes
     }
 
     /// <summary>Whether the fields of a type, and the fields of these, lead to some type. No structure of Lean could have them all.</summary>
-    private static bool Reaches(CilType from, CodeAssembly assembly, TypeDefinitionHandle type)
+    /// <param name="from">Where to begin.</param>
+    /// <param name="assembly">Where the other type is defined.</param>
+    /// <param name="type">Which type it is there.</param>
+    /// <param name="ofInterface">Whether this is about a property of an interface. Only then a model follows the properties of the next one: a class has no field for it.</param>
+    private static bool Reaches(CilType from, CodeAssembly assembly, TypeDefinitionHandle type, bool ofInterface)
     {
         var seen = new HashSet<(CodeAssembly, TypeDefinitionHandle)>();
-        var open = new Stack<CilType>([from]);
-        while (open.TryPop(out CilType? next))
+        var open = new Stack<(CilType, bool)>([(from, ofInterface)]);
+        while (open.TryPop(out (CilType Type, bool OfInterface) last))
         {
+            CilType next = last.Type;
             while (next.Kind == CilTypeKind.Array) next = next.Element!;
             CilContext context = new(next.Arguments, []);
             if (next.Kind == CilTypeKind.Generic)
             {
-                foreach (CilType argument in next.Arguments) open.Push(argument);
+                foreach (CilType argument in next.Arguments) open.Push((argument, last.OfInterface));
                 next = next.Element!;
             }
             if (next.Kind != CilTypeKind.Named) continue;
@@ -303,15 +342,22 @@ internal static class CodeTypes
                 continue;
             }
             if (definition == (assembly, type)) return true;
+            if (IsInterface(definition.Assembly, definition.Handle))
+            {
+                if (!last.OfInterface || !seen.Add(definition)) continue;
+                foreach ((CodeAssembly home, TypeDefinitionHandle asked, IReadOnlyList<CilType> of) in WithAskedFor(definition.Assembly, definition.Handle, context.OfType))
+                    foreach ((_, _, CilType gives, _) in PropertiesOf(home, asked, of)) open.Push((gives, true));
+                continue;
+            }
             if (!seen.Add(definition)) continue;
             MetadataReader metadata = definition.Assembly.Metadata;
             // It has the fields of its base class, too.
             EntityHandle below = metadata.GetTypeDefinition(definition.Handle).BaseType;
-            if (!below.IsNil) open.Push(CilMethod.TypeAt(definition.Assembly, below, context));
+            if (!below.IsNil) open.Push((CilMethod.TypeAt(definition.Assembly, below, context), false));
             foreach (FieldDefinitionHandle field in metadata.GetTypeDefinition(definition.Handle).GetFields())
             {
                 FieldDefinition declared = metadata.GetFieldDefinition(field);
-                if ((declared.Attributes & FieldAttributes.Static) == 0) open.Push(declared.DecodeSignature(definition.Assembly.Types, context));
+                if ((declared.Attributes & FieldAttributes.Static) == 0) open.Push((declared.DecodeSignature(definition.Assembly.Types, context), false));
             }
         }
         return false;
@@ -362,13 +408,55 @@ internal static class CodeTypes
     }
 
     /// <summary>
-    /// Whether two references can be to the same thing. An array of <c>int</c> can also be taken as one of <c>uint</c>, and an object as one of the class it is derived from.
+    /// Whether what <c>ref</c>, <c>in</c> or <c>out</c> refers to can be one variable, field or element for both. It does not matter what stands there: a number, a text and an object that never changes are
+    /// values in a model, but the place where they stand is given another one. That a place can also have null is a mark of C#, and no other place.
+    /// </summary>
+    public static bool MayBeOnePlace(ModelType a, ModelType b) => WithoutNull(a) == WithoutNull(b);
+
+    /// <summary>
+    /// Whether what <c>ref</c>, <c>in</c> or <c>out</c> refers to can be a field or an element of an array, object or struct. What is in another array or object that is kept there is asked for that one.
+    /// .NET also gives references to the elements of a list and to the values of a dictionary.
+    /// </summary>
+    public static bool MayHavePlaceFor(ModelType whole, ModelType wanted)
+    {
+        whole = WithoutNull(whole);
+        if (whole.Element is { } element) return Has(element);
+        // A key and a value of a dictionary. There is no reference to a key.
+        if (whole.Kind == ModelTypeKind.Tuple) return Has(whole.Parts[^1].Type);
+        // What a property of an interface gives has no place.
+        return whole.Parts.Any(f => f.Getter is null && f.Home is not null && MayBeReferredTo(f.Home, f.Handle) && Has(f.Type));
+
+        bool Has(ModelType there) => MayBeOnePlace(there, wanted) || (WithoutNull(there) is { CanBeNull: false } inside && MayHavePlaceFor(inside, wanted));
+    }
+
+    private static ModelType WithoutNull(ModelType type) => type.IsOptional ? type.Element! : type;
+
+    /// <summary>
+    /// Whether two references can be to the same thing. An array of <c>int</c> can also be taken as one of <c>uint</c>, and an object as one of the class it is derived from, or as one behind an interface.
     /// </summary>
     public static bool MayBeOne(ModelType a, ModelType b)
     {
         if (a == b) return true;
         if (a.Element is { } inFirst && b.Element is { } inSecond) return MayBeOne(inFirst, inSecond);
-        return a.Record is { IsObject: true, Definition: { } first } && b.Record is { IsObject: true, Definition: { } second } && (Derives(first, second) || Derives(second, first));
+        return a.Record is { IsObject: true, Definition: { } first } one && b.Record is { IsObject: true, Definition: { } second } other
+            && (one.IsInterface ? other.IsInterface || MayImplement(second, first) : other.IsInterface ? MayImplement(first, second) : Derives(first, second) || Derives(second, first));
+
+        // A class that is not sealed can have one derived from it that has any interface.
+        static bool MayImplement((CodeAssembly Assembly, TypeDefinitionHandle Type) from, (CodeAssembly, TypeDefinitionHandle) wanted)
+        {
+            if ((from.Assembly.Metadata.GetTypeDefinition(from.Type).Attributes & TypeAttributes.Sealed) == 0) return true;
+            var seen = new HashSet<(CodeAssembly, TypeDefinitionHandle)>();
+            var open = new Stack<(CodeAssembly Assembly, TypeDefinitionHandle Type)>([from]);
+            while (open.TryPop(out (CodeAssembly Assembly, TypeDefinitionHandle Type) next))
+            {
+                if (next == wanted) return true;
+                if (!seen.Add(next)) continue;
+                TypeDefinition type = next.Assembly.Metadata.GetTypeDefinition(next.Type);
+                foreach (EntityHandle above in type.GetInterfaceImplementations().Select(i => next.Assembly.Metadata.GetInterfaceImplementation(i).Interface).Append(type.BaseType))
+                    if (!above.IsNil) open.Push(DefinitionOf(next.Assembly, above));
+            }
+            return false;
+        }
 
         static bool Derives((CodeAssembly Assembly, TypeDefinitionHandle Type) from, (CodeAssembly, TypeDefinitionHandle) wanted)
         {
@@ -376,11 +464,23 @@ internal static class CodeTypes
             {
                 EntityHandle of = from.Assembly.Metadata.GetTypeDefinition(from.Type).BaseType;
                 if (of.IsNil) return false;
-                // Behind a generic class there may be any other.
-                if (of.Kind == HandleKind.TypeSpecification) return true;
-                from = from.Assembly.Resolve(of);
+                from = DefinitionOf(from.Assembly, of);
                 if (from == wanted) return true;
             }
+        }
+
+        // What stands for the type parameters is not looked at: with others it is another type, but that is rare and only asks for a condition too many.
+        static (CodeAssembly Assembly, TypeDefinitionHandle Type) DefinitionOf(CodeAssembly assembly, EntityHandle type)
+        {
+            if (type.Kind == HandleKind.TypeSpecification)
+            {
+                BlobReader signature = assembly.Metadata.GetBlobReader(assembly.Metadata.GetTypeSpecification((TypeSpecificationHandle)type).Signature);
+                // A generic type, whether it is a class or a struct, and its name.
+                if (signature.ReadSignatureTypeCode() != SignatureTypeCode.GenericTypeInstance) throw new NotModeledException("a base class that is no class");
+                signature.ReadCompressedInteger();
+                type = signature.ReadTypeHandle();
+            }
+            return assembly.Resolve(type);
         }
     }
 
@@ -400,6 +500,6 @@ internal static class CodeTypes
         static bool IsList(CilType type) => type.Kind == CilTypeKind.Generic && type.Element!.Text == Collections + "List`1" && IsOfNet(type.Element);
     }
 
-    private static bool HasFriends(CodeAssembly assembly)
+    public static bool HasFriends(CodeAssembly assembly)
         => assembly.HasAttribute(assembly.Metadata.GetAssemblyDefinition().GetCustomAttributes(), "System.Runtime.CompilerServices.InternalsVisibleToAttribute");
 }

@@ -4,7 +4,7 @@ defaultTargets = ["Proofs"]
 
 [[lean_lib]]
 name = "Library"
-roots = ["Dotnet", "DotnetProofs", "DotnetPatterns", "DotnetBits"]
+roots = ["Dotnet", "DotnetProofs", "DotnetPatterns", "DotnetDecimal", "DotnetBits"]
 
 [[lean_lib]]
 name = "Proofs"

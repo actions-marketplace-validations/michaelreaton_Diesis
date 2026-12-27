@@ -8,6 +8,7 @@ using System.Numerics;
 using System.Reflection;
 using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
+using System.Runtime.CompilerServices;
 
 namespace Diesis.Proving;
 
@@ -24,7 +25,7 @@ internal sealed record StaticInitializer(FieldDefinitionHandle Field, int From, 
 /// <remarks>
 /// If any part of it could fail, every use of the type would fail, too, whatever part that is. So a type is refused unless each part is followed to its end, or consists of calls that never fail.
 /// </remarks>
-internal sealed class StaticFields
+internal sealed partial class StaticFields
 {
     private const string Unknown = "a static field whose value takes more than a calculation";
 
@@ -41,6 +42,9 @@ internal sealed class StaticFields
     private sealed class TypeFields
     {
         public Dictionary<FieldDefinitionHandle, (ModelValue Value, CilMethod? Initializer)> Values { get; } = [];
+
+        /// <summary>Why a field has no value here, although the static constructor writes it.</summary>
+        public Dictionary<FieldDefinitionHandle, string> Problems { get; } = [];
 
         public bool IsReady { get; set; }
 
@@ -71,7 +75,7 @@ internal sealed class StaticFields
             if (known.Value.Type.Kind == ModelTypeKind.Array && !IsOnlyRead(home, field)) throw new NotModeledException("a static field for an array that other code can change");
             return known;
         }
-        throw new NotModeledException(isOwn ? "a static field that is read before it is written" : Unknown);
+        throw new NotModeledException(!isOwn ? Unknown : fields.Problems.TryGetValue(field, out string? problem) ? problem : "a static field that is read before it is written");
     }
 
     /// <summary>Makes sure that the static constructor of a type ends, and does nothing of which a model would have to speak.</summary>
@@ -144,13 +148,15 @@ internal sealed class StaticFields
                 if (sharesVariables) throw new NotModeledException(Unknown);
                 var initializer = new CilMethod(home, constructor, initializer: new StaticInitializer(field, part[0].Offset, part[^1].Offset));
                 ModelValue value = part.Where(static i => i.Operation != ILOpCode.Nop).ToArray() is [{ Operation: ILOpCode.Ldstr } text, _]
-                    ? _values.Text(ModelType.Opaque, metadata.GetUserString(MetadataTokens.UserStringHandle((int)text.Operand & 0xffffff))) : ValueOf(initializer, models);
-                // A field that is written twice, or that a method is given to write to, is left out. The other writes are parts, too, and are looked at in their turn.
-                if (fixedFields.Contains(field) && written.Count(w => w == field) == 1) fields.Values.Add(field, (value, initializer));
+                    ? _values.Characters(metadata.GetUserString(MetadataTokens.UserStringHandle((int)text.Operand & 0xffffff))) : ValueOf(initializer, models);
+                // A field that is written twice is left out. The other writes are parts, too, and are looked at in their turn. A later part that is given the place of the field may only read there,
+                // or it has no model, and with it the type.
+                if (fixedFields.Contains(field) && code.Where((c, k) => c.Operation == ILOpCode.Stsfld && written[k] == field).Count() == 1) fields.Values.Add(field, (value, initializer));
             }
             catch (NotModeledException problem)
             {
-                if (!NeverFails(home, part)) throw new NotModeledException(problem.Construct == Unknown ? Unknown : $"a static constructor with {problem.Construct}");
+                if (!NeverFails(home, type, part, models)) throw new NotModeledException(problem.Construct == Unknown ? Unknown : $"a static constructor with {problem.Construct}");
+                fields.Problems.TryAdd(field, problem.Construct);
             }
         }
         if (code.Skip(first).Any(static i => i.Operation is not (ILOpCode.Nop or ILOpCode.Ret))) throw new NotModeledException("a type with a static constructor");
@@ -235,6 +241,7 @@ internal sealed class StaticFields
                         break;
                     case CallStep { Method: { } method } call:
                     {
+                        if (!RuntimeHelpers.TryEnsureSufficientExecutionStack()) throw new NotModeledException(Unknown);
                         MethodModel callee = models(method);
                         var given = new Dictionary<ModelValue, ModelValue>();
                         for (int i = 0; i < call.Arguments.Count; i++) given.Add(callee.Parameters[i], Of(call.Arguments[i], known));
@@ -242,6 +249,10 @@ internal sealed class StaticFields
                         place = call.Rest;
                         break;
                     }
+                    case CallStep { Function: { } function } call:
+                        known[call.Result] = Folded(_values, function, [.. call.Arguments.Select(a => Of(a, known))]) ?? throw new NotModeledException(Unknown);
+                        place = call.Rest;
+                        break;
                     case JoinStep join:
                         place = join.Rest;
                         break;
@@ -267,7 +278,7 @@ internal sealed class StaticFields
                         }
                     }
                     default:
-                        // An exception, or a calculation with decimal, which can fail.
+                        // An exception.
                         throw new NotModeledException(Unknown);
                 }
             }
@@ -306,10 +317,20 @@ internal sealed class StaticFields
             case ModelOperation.Literal: return values.Literal(value.Type.Width, value.Literal);
             case ModelOperation.True: return values.True;
             case ModelOperation.False: return values.False;
-            case ModelOperation.Text: return values.Text(value.Type, value.Name!);
+            case ModelOperation.Text: return values.Text(value.Type, value.Name);
+            case ModelOperation.IsNull: return a[0].Operation is ModelOperation.Text or ModelOperation.TextOf ? values.IsNull(a[0]) : null;
+            case ModelOperation.Units: return a[0] is { Operation: ModelOperation.Text } known ? values.Elements(ModelType.Bits16, [.. (known.Name ?? "").Select(c => values.Literal(16, c))]) : a[0].Operation == ModelOperation.TextOf ? a[0].Arguments[0] : null;
+            // A text has one form, whatever made it, so that two of them can be compared.
+            case ModelOperation.TextOf: return ElementsOf(a[0]) is { } letters && letters.All(static l => l.IsLiteral) ? values.Characters(new string([.. letters.Select(static l => (char)l.Literal)])) : null;
+            case ModelOperation.Real when value.Type == ModelType.BigInteger: return values.Big(ModelValues.BigOf(value));
             case ModelOperation.Real: return values.Real(value.Type, a[1].Literal << 64 | a[0].Literal);
-            // Which number it is, nobody asks. That it is always the same one is enough.
-            case ModelOperation.Calculate: return values.Calculate(RealFunction.All[(int)value.Literal], a);
+            // Which double it is, nobody asks. That it is always the same one is enough.
+            case ModelOperation.Calculate:
+                return Folded(values, RealFunction.All[(int)value.Literal], a) ?? values.Calculate(RealFunction.All[(int)value.Literal], a);
+            case ModelOperation.None: return values.None(value.Type);
+            case ModelOperation.Some: return values.Some(a[0]);
+            case ModelOperation.IsNone: return a[0].Operation is ModelOperation.None or ModelOperation.Some ? values.IsNone(a[0]) : null;
+            case ModelOperation.Content: return a[0].Operation == ModelOperation.Some ? a[0].Arguments[0] : a[0].Operation == ModelOperation.None ? a[1] : null;
             case ModelOperation.Whole: return values.Whole(value.Type, a);
             case ModelOperation.Part: return a[0].Operation == ModelOperation.Whole ? a[0].Arguments[(int)value.Literal] : null;
             case ModelOperation.BoolNot: return IsKnown(a[0]) ? values.Not(a[0]) : null;
@@ -385,110 +406,46 @@ internal sealed class StaticFields
         static IReadOnlyList<ModelValue>? ElementsOf(ModelValue array) => array.Operation is ModelOperation.Elements or ModelOperation.EmptyArray ? array.Arguments : null;
     }
 
-    // ---- parts without a value ------------------------------------------------------------
-
-    /// <summary>What the runtime's own code does without ever failing, whatever it is given: it makes something empty, or gives something that is there.</summary>
-    private static readonly HashSet<string> NeverFailing =
-    [
-        "System.Object.new()", "System.Threading.Lock.new()", "System.Text.StringBuilder.new()", "System.Text.UTF8Encoding.new()", "System.Text.UTF8Encoding.new(bool)", "System.Text.UTF8Encoding.new(bool, bool)",
-        "System.StringComparer.get_Ordinal()", "System.StringComparer.get_OrdinalIgnoreCase()", "System.StringComparer.get_InvariantCulture()", "System.StringComparer.get_InvariantCultureIgnoreCase()",
-        "System.Globalization.CultureInfo.get_InvariantCulture()", "System.Text.Encoding.get_UTF8()", "System.Text.Encoding.get_ASCII()", "System.Text.Encoding.get_Unicode()",
-    ];
-
-    private static readonly HashSet<string> Collections =
-    [
-        "System.Collections.Generic.List", "System.Collections.Generic.Dictionary", "System.Collections.Generic.HashSet", "System.Collections.Generic.Queue", "System.Collections.Generic.Stack",
-        "System.Collections.Concurrent.ConcurrentDictionary", "System.Collections.Concurrent.ConcurrentQueue", "System.Collections.Concurrent.ConcurrentBag",
-    ];
+    /// <summary>A <c>BigInteger</c> with more bits would be a longer text than anybody wants to read.</summary>
+    private const int MostBits = 8192;
 
     /// <summary>
-    /// Whether a part does nothing but make things of which a model does not speak: an empty collection, one with texts, a delegate, an object to lock. It goes straight through, and none of its
-    /// instructions can fail.
+    /// What a calculation with constants gives. Only of those that the Lean library writes out, so that a proof finds the same number there. Null when one of them is not known, when it ends with an
+    /// exception, and when the number is too long.
     /// </summary>
-    private static bool NeverFails(CodeAssembly home, CilInstruction[] part)
+    private static ModelValue? Folded(ModelValues values, RealFunction function, ModelValue[] a)
     {
-        // What is on the stack: a number that is known, an array of texts by its length, a text, null, or anything else.
-        var stack = new Stack<object?>();
-        for (int i = 0; i < part.Length; i++)
+        if (!IsWrittenOut(function) || !a.All(IsConstant)) return null;
+        object[] given = [.. a.Select(ModelRunner.OfConstant)];
+        // How long the result can be is asked before it is calculated.
+        if (function.Name is "Dotnet.BigInteger.pow" or "Dotnet.BigInteger.shl" or "Dotnet.BigInteger.shr")
         {
-            CilInstruction instruction = part[i];
-            switch (instruction.Operation)
-            {
-                case ILOpCode.Nop:
-                    break;
-                case >= ILOpCode.Ldc_i4_m1 and <= ILOpCode.Ldc_i4_8:
-                    stack.Push((int)instruction.Operation - (int)ILOpCode.Ldc_i4_0);
-                    break;
-                case ILOpCode.Ldc_i4 or ILOpCode.Ldc_i4_s:
-                    stack.Push((int)instruction.Operand);
-                    break;
-                case ILOpCode.Ldstr:
-                    stack.Push("text");
-                    break;
-                case ILOpCode.Ldnull:
-                    stack.Push(null);
-                    break;
-                case ILOpCode.Dup:
-                    stack.Push(stack.Peek());
-                    break;
-                case ILOpCode.Pop or ILOpCode.Stsfld:
-                    stack.Pop();
-                    break;
-                case ILOpCode.Newarr when stack.Peek() is int length and >= 0 && CilMethod.TypeAt(home, CilStack.TokenOf(instruction), CilContext.None) is { Text: "System.String" or "string" }:
-                    stack.Pop();
-                    stack.Push(new ArrayOfTexts(length));
-                    break;
-                case ILOpCode.Stelem_ref:
-                    if (stack.Pop() is not (null or string) || stack.Pop() is not int at || stack.Pop() is not ArrayOfTexts array || at < 0 || at >= array.Length) return false;
-                    break;
-                // The object without fields of which the lambdas are methods, and the field in which the compiler keeps a delegate.
-                case ILOpCode.Ldsfld when IsOfLambdas(instruction):
-                    stack.Push(new object());
-                    // The delegate is not there yet, since nothing has run this before.
-                    if (i + 2 < part.Length && part[i + 1].Operation == ILOpCode.Dup && part[i + 2].Operation is ILOpCode.Brtrue or ILOpCode.Brtrue_s) i += 2;
-                    break;
-                case ILOpCode.Ldftn:
-                    stack.Push(new object());
-                    break;
-                case ILOpCode.Call or ILOpCode.Callvirt or ILOpCode.Newobj:
-                {
-                    CilMethod called = CilMethod.Resolve(home, CilStack.TokenOf(instruction), CilContext.None);
-                    var given = new object?[called.Signature.ParameterTypes.Length + (called.IsStatic || called.IsConstructor ? 0 : 1)];
-                    for (int k = given.Length - 1; k >= 0; k--) given[k] = stack.Pop();
-                    if (!NeverFails(called, given)) return false;
-                    if (called.IsConstructor || !called.Signature.ReturnType.Is(PrimitiveTypeCode.Void)) stack.Push(new object());
-                    break;
-                }
-                default:
-                    return false;
-            }
+            long by = Math.Abs((long)(int)(uint)(UInt128)given[1]);
+            if (by > MostBits || (function.Name == "Dotnet.BigInteger.pow" && ((BigInteger)given[0]).GetBitLength() * by > 2 * MostBits)) return null;
         }
-        return stack.Count == 0;
-
-        bool IsOfLambdas(CilInstruction instruction)
-        {
-            (CodeAssembly owner, FieldDefinitionHandle field) = CodeTypes.FieldOf(home, CilStack.TokenOf(instruction));
-            TypeDefinitionHandle type = owner.Metadata.GetFieldDefinition(field).GetDeclaringType();
-            return owner == home && owner.Metadata.GetString(owner.Metadata.GetTypeDefinition(type).Name).StartsWith("<>c", StringComparison.Ordinal);
-        }
+        return ModelRunner.ResultOf(function, given) is { } result && (result is not BigInteger number || number.GetBitLength() <= MostBits) ? Constant(values, function.Result, result) : null;
     }
 
-    private sealed record ArrayOfTexts(int Length);
+    private static bool IsWrittenOut(RealFunction function)
+        => function.Name.StartsWith("Dotnet.BigInteger.", StringComparison.Ordinal) || (function.Name.StartsWith("Dotnet.Decimal.", StringComparison.Ordinal) && function.Name is not ("Dotnet.Decimal.div" or "Dotnet.Decimal.rem"));
 
-    private static bool NeverFails(CilMethod called, object?[] given)
+    private static bool IsConstant(ModelValue value) => value.Operation switch
     {
-        if (CodeTypes.IsDelegate(called.Assembly, called.DeclaringType)) return called.IsConstructor;
-        string type = CodeTypes.WithoutNumbers(called.Assembly.NameOf(called.DeclaringType));
-        string parameters = string.Join(", ", called.Signature.ParameterTypes.Select(static p => p.Text));
-        // What a program of its own puts in the place of a name of the runtime is not the runtime's.
-        if (called.Assembly.Name is not ("System.Private.CoreLib" or "System.Collections" or "System.Collections.Concurrent")) return false;
-        if (NeverFailing.Contains($"{type}.{(called.IsConstructor ? "new" : called.Name)}({parameters})")) return true;
-        if (type == "System.Array" && called.Name == "Empty") return true;
-        if (!Collections.Contains(type)) return false;
-        // With a comparer or without one. A capacity could be too large.
-        if (called.IsConstructor) return given.Length == 0 || (given.Length == 1 && called.Signature.ParameterTypes[0].Text.StartsWith("System.Collections.Generic.IEqualityComparer", StringComparison.Ordinal));
-        return type is "System.Collections.Generic.List" or "System.Collections.Generic.HashSet" && called.Name == "Add" && given[0] is not null && given[1] is string or int;
-    }
+        ModelOperation.Literal or ModelOperation.Real or ModelOperation.True or ModelOperation.False or ModelOperation.EmptyArray => true,
+        ModelOperation.Elements => value.Arguments.All(IsConstant),
+        ModelOperation.Calculate => IsWrittenOut(RealFunction.All[(int)value.Literal]) && value.Arguments.All(IsConstant),
+        _ => false,
+    };
+
+    private static ModelValue Constant(ModelValues values, ModelType type, object known) => known switch
+    {
+        BigInteger number => values.Big(number),
+        decimal number when decimal.GetBits(number) is [int low, int middle, int high, int flags]
+            => values.Real(type, new UInt128((ulong)(uint)flags << 32 | (uint)high, (ulong)(uint)middle << 32 | (uint)low)),
+        bool answer => values.Bool(answer),
+        object[] elements => values.Elements(type.Element!, [.. elements.Select(e => Constant(values, type.Element!, e))]),
+        _ => values.Literal(type.Width, (UInt128)known),
+    };
 
     // ---- arrays that nobody changes -------------------------------------------------------
 

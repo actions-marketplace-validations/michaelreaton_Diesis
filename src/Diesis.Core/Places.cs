@@ -141,7 +141,8 @@ internal sealed partial class ValueChecker
     private static bool AnyPlaceNow => false;
 #endif
 #else
-    private static bool Sees(int latest) => Places.Seen(latest, 0);
+    // By reference, so that a caller does not read the field for nothing: such a read is a test for null.
+    private static bool Sees(in int latest) => true;
 #endif
 
 #if DIESIS_PLACES

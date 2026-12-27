@@ -130,7 +130,7 @@ internal sealed partial class ValueChecker
         if (!hadAbsent)
         {
             if (equal) base.RememberConversion(pair, byProofs ? ValueStore.Conversion.EqualByProofs : ValueStore.Conversion.Equal);
-            else if (!_eagerReduce && base.Nodes[t].Kind != ValKind.Lam && base.Nodes[s].Kind != ValKind.Lam)
+            else if (!_eagerReduce && base.ValueAt(t).Kind != ValKind.Lam && base.ValueAt(s).Kind != ValKind.Lam)
                 base.RememberConversion(pair, speculative ? ValueStore.Conversion.Speculative : ValueStore.Conversion.Failed);
         }
 #else
@@ -139,7 +139,7 @@ internal sealed partial class ValueChecker
             if (!hadAbsent && !byProofs) base.PutDefEqPos(t, s);
         }
         else if (!hadAbsent && !_eagerReduce
-            && base.Nodes[t].Kind != ValKind.Lam && base.Nodes[s].Kind != ValKind.Lam)
+            && base.ValueAt(t).Kind != ValKind.Lam && base.ValueAt(s).Kind != ValKind.Lam)
         {
             // An interrupted comparison unwinds past this point without writing.
             base.PutDefEqNeg(t, s, speculative);
@@ -164,7 +164,7 @@ internal sealed partial class ValueChecker
     // comparison even when the exponent is too large for native reduction.
     private bool PowerExceedsLiteral(uint power, uint other)
     {
-        ValNode app = base.Nodes[power];
+        ValNode app = base.ValueAt(power);
         return app.Kind == ValKind.NeuApp && app.C == 2 && IsConstVal(app.A, _nat!.Pow)
             && TryNatValue(base.SpinePool[app.B + 1], out BigInteger exponent)
             && exponent > uint.MaxValue
@@ -185,20 +185,20 @@ internal sealed partial class ValueChecker
 #if DIESIS_V5
         // IsDefEq already handled identical ids. QuickIsDefEq only applies
         // when both values have non-neutral kinds (Sort..ForallLam <= 7).
-        ref NodeUnit nodesBase0 = ref Table.First(in base.NodeUnits);
-        ref readonly ValNode left = ref ValNodes.At(ref nodesBase0, (nuint)t);
-        ref readonly ValNode right = ref ValNodes.At(ref nodesBase0, (nuint)s);
+        ref NodeUnit nodesBase0 = ref Table.Before(in base.NodeUnits);
+        // From here on only in the width of an address: a number that is kept in both has two registers.
+        nuint one = t, two = s;
         // Three pairs in four are two applications. Nothing is kept over
         // the calls that the others need, so the common way writes nothing to the stack.
-        if (left.Kind != ValKind.NeuApp || right.Kind != ValKind.NeuApp)
+        if (ValNodes.After(ref nodesBase0, one).Kind != ValKind.NeuApp || ValNodes.After(ref nodesBase0, two).Kind != ValKind.NeuApp)
         {
             // Another conversion than above, so that no place is kept for this seldom way.
-            ValKind leftKind = ValNodes.At(ref nodesBase0, (nint)(int)t).Kind;
-            ValKind rightKind = ValNodes.At(ref nodesBase0, (nint)(int)s).Kind;
+            ValKind leftKind = ValNodes.After(ref nodesBase0, one).Kind;
+            ValKind rightKind = ValNodes.After(ref nodesBase0, two).Kind;
             // QuickIsDefEq only applies when both values have non-neutral kinds (Sort..ForallLam <= 7).
             if (((byte)leftKind | (byte)rightKind) <= (byte)ValKind.ForallLam)
             {
-                Verdict quick = QuickIsDefEq(t, s);
+                Verdict quick = QuickIsDefEq((uint)one, (uint)two);
                 if (quick != Verdict.Unknown) return quick == Verdict.Equal;
             }
             // A power is an application. A numeral is a literal or Nat.zero.
@@ -211,60 +211,58 @@ internal sealed partial class ValueChecker
                 {
                     ValKind otherKind = leftApp ? rightKind : leftKind;
                     if (otherKind is ValKind.LitNatSmall or ValKind.LitRef or ValKind.NeuConst
-                        && (leftApp ? PowerExceedsLiteral(t, s) : PowerExceedsLiteral(s, t))) return false;
+                        && (leftApp ? PowerExceedsLiteral((uint)one, (uint)two) : PowerExceedsLiteral((uint)two, (uint)one))) return false;
                 }
             }
 
             // Read again, for what ran before can have moved the values.
-            nodesBase0 = ref Table.First(in base.NodeUnits);
-            ref readonly ValNode first = ref ValNodes.At(ref nodesBase0, (nint)(int)t);
-            ref readonly ValNode second = ref ValNodes.At(ref nodesBase0, (nint)(int)s);
+            nodesBase0 = ref Table.Before(in base.NodeUnits);
+            ref readonly ValNode first = ref ValNodes.After(ref nodesBase0, one);
+            ref readonly ValNode second = ref ValNodes.After(ref nodesBase0, two);
             uint known = first.Memo.Whnf;
             if (known != 0 && known == second.Memo.Whnf)
             {
-                Verdict met = EqualBelow(t, s);
+                Verdict met = EqualBelow((uint)one, (uint)two);
                 if (Settles(met)) return met == Verdict.Equal;
             }
             if (first.Kind == ValKind.NeuProj && second.Kind == ValKind.NeuProj && first.A == second.A && first.B == second.B
-                && ArgumentsEqualWithinSteps(t, s, null)) return true;
-            return IsDefEqBodyTail(t, s, null);
+                && ArgumentsEqualWithinSteps((uint)one, (uint)two, null)) return true;
+            return IsDefEqBodyTail((uint)one, (uint)two, null);
         }
 
-        uint wt = left.Memo.Whnf;
-        if (wt != 0 && wt == right.Memo.Whnf)
+        uint wt = ValNodes.After(ref nodesBase0, one).Memo.Whnf;
+        if (wt != 0 && wt == ValNodes.After(ref nodesBase0, two).Memo.Whnf)
         {
-            Verdict met = EqualBelow(t, s);
+            Verdict met = EqualBelow((uint)one, (uint)two);
             if (Settles(met)) return met == Verdict.Equal;
             // Read again, for the question can have moved the values.
-            nodesBase0 = ref Table.First(in base.NodeUnits);
-            left = ref ValNodes.At(ref nodesBase0, (nuint)t);
-            right = ref ValNodes.At(ref nodesBase0, (nuint)s);
+            nodesBase0 = ref Table.Before(in base.NodeUnits);
         }
 #else
         Verdict quick = QuickIsDefEq(t, s);
         if (quick != Verdict.Unknown) return quick == Verdict.Equal;
         if (LeanProfile.Renovated && _nat is { Pow.IsNone: false }
             && (PowerExceedsLiteral(t, s) || PowerExceedsLiteral(s, t))) return false;
-        uint wt = base.Memos[t].Whnf;
-        if (wt != 0 && wt == base.Memos[s].Whnf) return true;
+        uint wt = base.MemoAt(t).Whnf;
+        if (wt != 0 && wt == base.MemoAt(s).Whnf) return true;
 #endif
 
 #if DIESIS_V3
 #if !DIESIS_V5
-        ref readonly ValNode left = ref base.Nodes[t];
-        ref readonly ValNode right = ref base.Nodes[s];
+        ref readonly ValNode left = ref base.ValueAt(t);
+        ref readonly ValNode right = ref base.ValueAt(s);
 #endif
 #if DIESIS_V5
-        if (left.A == right.A && left.C == right.C)
+        if (ValNodes.After(ref nodesBase0, one).A == ValNodes.After(ref nodesBase0, two).A && ValNodes.After(ref nodesBase0, one).C == ValNodes.After(ref nodesBase0, two).C)
 #else
         if (left.Kind == ValKind.NeuApp && right.Kind == ValKind.NeuApp
             && left.A == right.A && left.C == right.C)
 #endif
         {
 #if DIESIS_V5
-            int firstDiff = base.FirstDiffCongruent(in left, in right);
+            int firstDiff = base.FirstDiffCongruent(in ValNodes.After(ref nodesBase0, one), in ValNodes.After(ref nodesBase0, two));
             if (firstDiff < 0) return true;
-            ref readonly ValNode head = ref base.Nodes[left.A];
+            ref readonly ValNode head = ref base.ValueAt(ValNodes.After(ref nodesBase0, one).A);
             if (head.Kind == ValKind.NeuConst)
             {
                 NameId name = new((int)head.A);
@@ -279,22 +277,22 @@ internal sealed partial class ValueChecker
                             // Only reuse the actual result of unfolding each application.
                             // Zero and one encode missing and blocked steps. Successful
                             // conversions through a third term need not be transitive.
-                            uint delta = left.Memo.DeltaOrDomain;
-                            if (delta >= 2 && delta == base.Nodes[s].Memo.DeltaOrDomain)
+                            uint delta = ValNodes.After(ref nodesBase0, one).Memo.DeltaOrDomain;
+                            if (delta >= 2 && delta == base.ValueAt((uint)two).Memo.DeltaOrDomain)
                             {
-                                Verdict met = EqualBelow(t, s);
+                                Verdict met = EqualBelow((uint)one, (uint)two);
                                 if (Settles(met)) return met == Verdict.Equal;
                             }
-                            if (ArgumentsEqualWithinSteps(t, s, info, firstDiff)) return true;
-                            return IsDefEqBodyTail(t, s, info);
+                            if (ArgumentsEqualWithinSteps((uint)one, (uint)two, info, firstDiff)) return true;
+                            return IsDefEqBodyTail((uint)one, (uint)two, info);
                         }
                         if (info.Kind is ConstantKind.Inductive or ConstantKind.Constructor or ConstantKind.Axiom
-                            && VisibleNotProof(info, (int)left.C))
-                            return CompareRigidSpines(t, s, info, firstDiff);
+                            && VisibleNotProof(info, (int)ValNodes.After(ref nodesBase0, one).C))
+                            return CompareRigidSpines((uint)one, (uint)two, info, firstDiff);
                     }
                     if (info.Kind == ConstantKind.Recursor)
                     {
-                        if (SameDefinitionApplied(t, s) && EqualBeforeComputing(t, s, firstDiff))
+                        if (SameDefinitionApplied((uint)one, (uint)two) && EqualBeforeComputing((uint)one, (uint)two, firstDiff))
                             return true;
                     }
                 }
@@ -302,9 +300,9 @@ internal sealed partial class ValueChecker
             else if (head.Kind == ValKind.NeuLocal && head.B != ValueStore.DummyVal
                 && TypeValIsStaticallyNotProp(head.B))
             {
-                return CompareLocalSpines(t, s, firstDiff);
+                return CompareLocalSpines((uint)one, (uint)two, firstDiff);
             }
-            else if (head.Kind == ValKind.NeuProj && EqualBeforeComputing(t, s, firstDiff))
+            else if (head.Kind == ValKind.NeuProj && EqualBeforeComputing((uint)one, (uint)two, firstDiff))
             {
                 return true;
             }
@@ -315,15 +313,15 @@ internal sealed partial class ValueChecker
 #endif
         }
 #if DIESIS_V5
-        else if (left.C == right.C)
+        else if (ValNodes.After(ref nodesBase0, one).C == ValNodes.After(ref nodesBase0, two).C)
         {
             // left.A != right.A here; SameDefinitionApplied holds only for matching NeuProj heads.
-            ref NodeUnit nodesRef = ref Table.First(in base.NodeUnits);
-            ref readonly ValNode ht = ref ValNodes.At(ref nodesRef, (nuint)left.A);
-            ref readonly ValNode hs = ref ValNodes.At(ref nodesRef, (nuint)right.A);
+            ref NodeUnit nodesRef = ref Table.Before(in base.NodeUnits);
+            ref readonly ValNode ht = ref ValNodes.After(ref nodesRef, (nuint)ValNodes.After(ref nodesBase0, one).A);
+            ref readonly ValNode hs = ref ValNodes.After(ref nodesRef, (nuint)ValNodes.After(ref nodesBase0, two).A);
             if (ht.Kind == ValKind.NeuProj && hs.Kind == ValKind.NeuProj
                 && ht.A == hs.A && ht.B == hs.B
-                && EqualBeforeComputing(t, s))
+                && EqualBeforeComputing((uint)one, (uint)two))
                 return true;
         }
 #else
@@ -336,7 +334,7 @@ internal sealed partial class ValueChecker
 #endif
 
 #if DIESIS_V5
-        return IsDefEqBodyTail(t, s, null);
+        return IsDefEqBodyTail((uint)one, (uint)two, null);
     }
 
     // The rules after the congruence checks. Most comparisons end before
@@ -346,9 +344,9 @@ internal sealed partial class ValueChecker
     [MethodImpl(MethodImplOptions.NoInlining)]
     private bool IsDefEqBodyTail(uint t, uint s, ConstantInfo? knownSameDelta)
     {
-        ref NodeUnit nodesTail = ref Table.First(in base.NodeUnits);
-        ref readonly ValNode left = ref ValNodes.At(ref nodesTail, (nuint)t);
-        ref readonly ValNode right = ref ValNodes.At(ref nodesTail, (nuint)s);
+        ref NodeUnit nodesTail = ref Table.Before(in base.NodeUnits);
+        ref readonly ValNode left = ref ValNodes.After(ref nodesTail, (nuint)t);
+        ref readonly ValNode right = ref ValNodes.After(ref nodesTail, (nuint)s);
         ValKind leftKind = left.Kind;
         ValKind rightKind = right.Kind;
 #endif
@@ -488,9 +486,9 @@ internal sealed partial class ValueChecker
             ds = knownSameDelta;
             if (!_absentRead)
             {
-                ref NodeUnit nodesBase = ref Table.First(in base.NodeUnits);
-                ValNodes.At(ref nodesBase, (nuint)t).Memo.WhnfCore = t;
-                ValNodes.At(ref nodesBase, (nuint)s).Memo.WhnfCore = s;
+                ref NodeUnit nodesBase = ref Table.Before(in base.NodeUnits);
+                ValNodes.After(ref nodesBase, (nuint)t).Memo.WhnfCore = t;
+                ValNodes.After(ref nodesBase, (nuint)s).Memo.WhnfCore = s;
             }
         }
         else
@@ -501,8 +499,8 @@ internal sealed partial class ValueChecker
             if (tn != t || sn != s)
             {
                 if (tn == sn) return true;
-                ref NodeUnit nb = ref Table.First(in base.NodeUnits);
-                if (((byte)ValNodes.At(ref nb, (nuint)tn).Kind | (byte)ValNodes.At(ref nb, (nuint)sn).Kind) <= (byte)ValKind.ForallLam)
+                ref NodeUnit nb = ref Table.Before(in base.NodeUnits);
+                if (((byte)ValNodes.After(ref nb, (nuint)tn).Kind | (byte)ValNodes.After(ref nb, (nuint)sn).Kind) <= (byte)ValKind.ForallLam)
                 {
                     Verdict qn = QuickIsDefEq(tn, sn);
                     if (qn != Verdict.Unknown) return qn == Verdict.Equal;
@@ -512,9 +510,9 @@ internal sealed partial class ValueChecker
 
         if (!LeanProfile.EarlyProofIrrelevance)
         {
-            ref NodeUnit nb = ref Table.First(in base.NodeUnits);
-            ValKind ktn = ValNodes.At(ref nb, (nuint)tn).Kind;
-            ValKind ksn = ValNodes.At(ref nb, (nuint)sn).Kind;
+            ref NodeUnit nb = ref Table.Before(in base.NodeUnits);
+            ValKind ktn = ValNodes.After(ref nb, (nuint)tn).Kind;
+            ValKind ksn = ValNodes.After(ref nb, (nuint)sn).Kind;
             if (!((ktn <= ValKind.ForallLam && ktn != ValKind.Lam)
                 || (ksn <= ValKind.ForallLam && ksn != ValKind.Lam)))
             {
@@ -545,8 +543,8 @@ internal sealed partial class ValueChecker
         if (lazy != Verdict.Unknown) return lazy == Verdict.Equal;
 
         // Stuck NeuConst vs NeuConst.
-        ref readonly ValNode ntn = ref base.Nodes[tn];
-        ref readonly ValNode nsn = ref base.Nodes[sn];
+        ref readonly ValNode ntn = ref base.ValueAt(tn);
+        ref readonly ValNode nsn = ref base.ValueAt(sn);
         if (ntn.Kind == ValKind.NeuConst && nsn.Kind == ValKind.NeuConst
             && ntn.A == nsn.A && LevelsEquiv(ntn.B, nsn.B))
             return true;
@@ -594,8 +592,8 @@ internal sealed partial class ValueChecker
     {
         if (!_absentRead)
         {
-            base.Memos[t].WhnfCore = t;
-            base.Memos[s].WhnfCore = s;
+            base.MemoAt(t).WhnfCore = t;
+            base.MemoAt(s).WhnfCore = s;
         }
         return CompareStuck(t, s);
     }
@@ -608,8 +606,8 @@ internal sealed partial class ValueChecker
     [MethodImpl(NativeCode.Inline)]
     private bool CompareRigidSpines(uint t, uint s, ConstantInfo? family, int start)
     {
-        ref ValNode left = ref base.Nodes[t];
-        ref ValNode right = ref base.Nodes[s];
+        ref ValNode left = ref base.ValueAt(t);
+        ref ValNode right = ref base.ValueAt(s);
         if (!_absentRead)
         {
             left.Memo.WhnfCore = t;
@@ -641,9 +639,9 @@ internal sealed partial class ValueChecker
         // With the rules of 4.38, proofs go uncompared only where types chain. Then no question is left for
         // the end, so nothing has to be kept for one over the calls below.
         if (!LeanProfile.Renovated || !_proofArgumentsMasked) return CompareDefinitionSpinesAsking(t, s, info, start);
-        ref NodeUnit nodesBase = ref Table.First(in base.NodeUnits);
-        ref readonly ValNode left = ref ValNodes.At(ref nodesBase, (nuint)t);
-        ref readonly ValNode right = ref ValNodes.At(ref nodesBase, (nuint)s);
+        ref NodeUnit nodesBase = ref Table.Before(in base.NodeUnits);
+        ref readonly ValNode left = ref ValNodes.After(ref nodesBase, (nuint)t);
+        ref readonly ValNode right = ref ValNodes.After(ref nodesBase, (nuint)s);
         uint leftStart = left.B;
         uint rightStart = right.B;
         uint[] args = base.SpinePool;
@@ -680,8 +678,8 @@ internal sealed partial class ValueChecker
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private bool IsVariableAgainstOther(uint x, uint y)
     {
-        ref NodeUnit nodesBase = ref Table.First(in base.NodeUnits);
-        ValKind p = ValNodes.At(ref nodesBase, (nuint)x).Kind, q = ValNodes.At(ref nodesBase, (nuint)y).Kind;
+        ref NodeUnit nodesBase = ref Table.Before(in base.NodeUnits);
+        ValKind p = ValNodes.After(ref nodesBase, (nuint)x).Kind, q = ValNodes.After(ref nodesBase, (nuint)y).Kind;
         return p == ValKind.NeuLocal ? q is ValKind.NeuApp or ValKind.NeuLocal : q == ValKind.NeuLocal && p == ValKind.NeuApp;
     }
 
@@ -689,9 +687,9 @@ internal sealed partial class ValueChecker
     [MethodImpl(MethodImplOptions.NoInlining)]
     private bool CompareDefinitionSpinesAsking(uint t, uint s, ConstantInfo info, int start)
     {
-        ref NodeUnit nodesBase = ref Table.First(in base.NodeUnits);
-        ref readonly ValNode left = ref ValNodes.At(ref nodesBase, (nuint)t);
-        ref readonly ValNode right = ref ValNodes.At(ref nodesBase, (nuint)s);
+        ref NodeUnit nodesBase = ref Table.Before(in base.NodeUnits);
+        ref readonly ValNode left = ref ValNodes.After(ref nodesBase, (nuint)t);
+        ref readonly ValNode right = ref ValNodes.After(ref nodesBase, (nuint)s);
         uint leftStart = left.B;
         uint rightStart = right.B;
         uint[] args = base.SpinePool;
@@ -720,7 +718,7 @@ internal sealed partial class ValueChecker
     [MethodImpl(MethodImplOptions.NoInlining)]
     private bool ParametersDoNotMatter(uint t, uint s, ulong proofs, ulong unread)
     {
-        uint leftStart = base.Nodes[t].B, rightStart = base.Nodes[s].B;
+        uint leftStart = base.ValueAt(t).B, rightStart = base.ValueAt(s).B;
         uint[] args = base.SpinePool;
         bool differs = false;
         for (; unread != 0 && !differs; unread &= unread - 1)
@@ -729,7 +727,7 @@ internal sealed partial class ValueChecker
             differs = args[leftStart + pos] != args[rightStart + pos];
         }
         if (!differs) return true;
-        uint count = base.Nodes[t].C;
+        uint count = base.ValueAt(t).C;
         for (; proofs != 0; proofs &= proofs - 1)
         {
             uint pos = (uint)BitOperations.TrailingZeroCount(proofs);
@@ -743,7 +741,7 @@ internal sealed partial class ValueChecker
 #else
     private bool IsRigidFamily(uint head, uint arity)
     {
-        ref readonly ValNode node = ref base.Nodes[head];
+        ref readonly ValNode node = ref base.ValueAt(head);
         if (node.Kind != ValKind.NeuConst) return false;
         NameId name = new((int)node.A);
         return FindConstant(name) is { Kind: ConstantKind.Inductive } info
@@ -756,9 +754,9 @@ internal sealed partial class ValueChecker
     {
 #endif
 #if DIESIS_V5
-        ref NodeUnit nodesBase = ref Table.First(in base.NodeUnits);
-        ref readonly ValNode ntn = ref ValNodes.At(ref nodesBase, (nuint)tn);
-        ref readonly ValNode nsn = ref ValNodes.At(ref nodesBase, (nuint)sn);
+        ref NodeUnit nodesBase = ref Table.Before(in base.NodeUnits);
+        ref readonly ValNode ntn = ref ValNodes.After(ref nodesBase, (nuint)tn);
+        ref readonly ValNode nsn = ref ValNodes.After(ref nodesBase, (nuint)sn);
         if (ntn.Kind == ValKind.NeuApp && nsn.Kind == ValKind.NeuApp && ntn.C == nsn.C
             && IsDefEqApp(tn, sn))
             return true;
@@ -779,9 +777,9 @@ internal sealed partial class ValueChecker
             (call, recursor) = (recursor, call);
             (info, recursorInfo) = (recursorInfo, info);
         }
-        ref NodeUnit nodesBase = ref Table.First(in base.NodeUnits);
-        ref readonly ValNode app = ref ValNodes.At(ref nodesBase, (nuint)call);
-        ref readonly ValNode head = ref ValNodes.At(ref nodesBase, (nuint)app.A);
+        ref NodeUnit nodesBase = ref Table.Before(in base.NodeUnits);
+        ref readonly ValNode app = ref ValNodes.After(ref nodesBase, (nuint)call);
+        ref readonly ValNode head = ref ValNodes.After(ref nodesBase, (nuint)app.A);
         if (!info.IsDeltaCandidate || !TakesLevels(info, in head)) return false;
 
         int applied = System.Threading.Volatile.Read(ref info.AppliedBelowBinders), binders = info.BindersAbove;
@@ -847,13 +845,13 @@ internal sealed partial class ValueChecker
         bool left = !chainLeft && WrittenWith(t, leftInfo, rightInfo);
         uint call = left ? t : s, other = left ? s : t;
         ConstantInfo info = left ? leftInfo : rightInfo;
-        ref readonly ValNode app = ref base.Nodes[call];
+        ref readonly ValNode app = ref base.ValueAt(call);
         // Arithmetic comes before any unfolding. It has one operand or two, and
         // computes on closed values, or on all of them in eager mode.
         if (app.C <= 2 && (_eagerReduce || (!base.IsOpen(t) && !base.IsOpen(s)))) return false;
         // Two proofs are equal by their types, whatever their arguments cost.
         if (!ConstAppStaticallyNotProofWithInfo(info, in app)) return false;
-        uint levels = base.Nodes[app.A].B, delta = app.Memo.DeltaOrDomain;
+        uint levels = base.ValueAt(app.A).B, delta = app.Memo.DeltaOrDomain;
         if (delta == 1 || !TakesLevels(info, levels)) return false;
         Burn();
         uint step = delta >= 2 ? delta - 2 : UnfoldVisible(call, info, levels, (int)app.B, (int)app.C);
@@ -871,7 +869,7 @@ internal sealed partial class ValueChecker
     [MethodImpl(MethodImplOptions.NoInlining)]
     private ConstantInfo? HeadConstant(uint head)
     {
-        ref readonly ValNode n = ref base.Nodes[head];
+        ref readonly ValNode n = ref base.ValueAt(head);
         return n.Kind == ValKind.NeuConst ? FindConstant(new NameId((int)n.A)) : null;
     }
 
@@ -882,11 +880,11 @@ internal sealed partial class ValueChecker
     // function or an inhabitant of a unit-like type. This only ever says no.
     private bool NoRuleAfterArguments(uint t, uint s)
     {
-        ref NodeUnit nodesBase = ref Table.First(in base.NodeUnits);
-        ref readonly ValNode nt = ref ValNodes.At(ref nodesBase, (nuint)t);
-        ref readonly ValNode ns = ref ValNodes.At(ref nodesBase, (nuint)s);
-        ref readonly ValNode ht = ref ValNodes.At(ref nodesBase, (nuint)nt.A);
-        ref readonly ValNode hs = ref ValNodes.At(ref nodesBase, (nuint)ns.A);
+        ref NodeUnit nodesBase = ref Table.Before(in base.NodeUnits);
+        ref readonly ValNode nt = ref ValNodes.After(ref nodesBase, (nuint)t);
+        ref readonly ValNode ns = ref ValNodes.After(ref nodesBase, (nuint)s);
+        ref readonly ValNode ht = ref ValNodes.After(ref nodesBase, (nuint)nt.A);
+        ref readonly ValNode hs = ref ValNodes.After(ref nodesBase, (nuint)ns.A);
         if (ht.Kind != ValKind.NeuConst || hs.Kind != ValKind.NeuConst) return false;
         ConstantInfo? a = FindConstant(new NameId((int)ht.A));
         if (a is null) return false;
@@ -898,9 +896,9 @@ internal sealed partial class ValueChecker
 
     private bool CompareAfterApp(uint tn, uint sn)
     {
-        ref NodeUnit nodesBase = ref Table.First(in base.NodeUnits);
-        ValKind kt = ValNodes.At(ref nodesBase, (nuint)tn).Kind;
-        ValKind ks = ValNodes.At(ref nodesBase, (nuint)sn).Kind;
+        ref NodeUnit nodesBase = ref Table.Before(in base.NodeUnits);
+        ValKind kt = ValNodes.After(ref nodesBase, (nuint)tn).Kind;
+        ValKind ks = ValNodes.After(ref nodesBase, (nuint)sn).Kind;
         if (kt == ValKind.NeuApp && ks == ValKind.NeuApp && NoRuleAfterArguments(tn, sn)) return false;
         if ((kt == ValKind.Lam || ks == ValKind.Lam)
             && (TryEtaExpansion(tn, sn) || TryEtaExpansion(sn, tn)))
@@ -940,8 +938,8 @@ internal sealed partial class ValueChecker
     {
         if (t == s) return Verdict.Equal;
 
-        ref readonly ValNode nt = ref base.Nodes[t];
-        ref readonly ValNode ns = ref base.Nodes[s];
+        ref readonly ValNode nt = ref base.ValueAt(t);
+        ref readonly ValNode ns = ref base.ValueAt(s);
         ValKind kt = nt.Kind;
         ValKind ks = ns.Kind;
 
@@ -991,8 +989,8 @@ internal sealed partial class ValueChecker
             while (true)
             {
                 if (t == s) return true;
-                ref readonly ValNode nt = ref base.Nodes[t];
-                ref readonly ValNode ns = ref base.Nodes[s];
+                ref readonly ValNode nt = ref base.ValueAt(t);
+                ref readonly ValNode ns = ref base.ValueAt(s);
                 ExprId tExpr = new ExprId(nt.A);
                 uint tEnv = nt.B;
                 kept.LeftSub = nt.C;
@@ -1064,7 +1062,7 @@ internal sealed partial class ValueChecker
                 t = Eval(tExpr, tEnv, kept.LeftSub);
                 s = Eval(sExpr, sEnv, kept.RightSub);
                 if (t == s) return true;
-                if (base.Nodes[t].Kind != ValKind.Lam || base.Nodes[s].Kind != ValKind.Lam)
+                if (base.ValueAt(t).Kind != ValKind.Lam || base.ValueAt(s).Kind != ValKind.Lam)
                     return IsDefEq(t, s);
             }
         }
@@ -1082,8 +1080,8 @@ internal sealed partial class ValueChecker
             while (true)
             {
                 if (t == s) return true;
-                ref readonly ValNode nt = ref base.Nodes[t];
-                ref readonly ValNode ns = ref base.Nodes[s];
+                ref readonly ValNode nt = ref base.ValueAt(t);
+                ref readonly ValNode ns = ref base.ValueAt(s);
                 ExprId tExpr = new ExprId(nt.A);
                 uint tEnv = nt.B;
                 uint tSub = nt.C;
@@ -1152,7 +1150,7 @@ internal sealed partial class ValueChecker
                 t = Eval(tExpr, tEnv, tSub);
                 s = Eval(sExpr, sEnv, sSub);
                 if (t == s) return true;
-                if (base.Nodes[t].Kind != ValKind.Lam || base.Nodes[s].Kind != ValKind.Lam)
+                if (base.ValueAt(t).Kind != ValKind.Lam || base.ValueAt(s).Kind != ValKind.Lam)
                     return IsDefEq(t, s);
             }
         }
@@ -1181,7 +1179,7 @@ internal sealed partial class ValueChecker
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private bool PiReady(ref PiCursor c)
     {
-        if (c.Mode == PiMode.Value) return IsForallKind(base.Nodes[c.Val].Kind);
+        if (c.Mode == PiMode.Value) return IsForallKind(base.ValueAt(c.Val).Kind);
         return TermAt(c.Expr).Tag == (c.Mode == PiMode.Evaluate ? ExprKind.ForallE : ExprKind.Lam) || PiReadyAtEnd(ref c);
     }
 
@@ -1199,7 +1197,7 @@ internal sealed partial class ValueChecker
             c.Mode = PiMode.Value;
         }
 
-        return IsForallKind(base.Nodes[c.Val].Kind);
+        return IsForallKind(base.ValueAt(c.Val).Kind);
     }
 
     private uint PiMaterialize(ref PiCursor c)
@@ -1221,7 +1219,7 @@ internal sealed partial class ValueChecker
     {
         if (c.Mode == PiMode.Value)
         {
-            ref readonly ValNode n = ref base.Nodes[c.Val];
+            ref readonly ValNode n = ref base.ValueAt(c.Val);
             if (n.Kind == ValKind.ForallConst)
             {
                 c.Val = n.B;
@@ -1247,7 +1245,7 @@ internal sealed partial class ValueChecker
         uint domain = c.Mode == PiMode.Value ? ForallDomain(c.Val) : Eval(new ExprId(TermAt(c.Expr).A), c.Env, c.Sub);
         if (c.Mode == PiMode.Value)
         {
-            ValNode n = base.Nodes[c.Val];
+            ValNode n = base.ValueAt(c.Val);
             if (n.Kind == ValKind.ForallLam)
             {
                 (c.Expr, bound) = WithWrittenType(domain, bound, new ExprId(n.A), check: false);
@@ -1382,7 +1380,7 @@ internal sealed partial class ValueChecker
                     s = InstForall(s, loc);
                 }
 
-                if (!IsForallKind(base.Nodes[t].Kind) || !IsForallKind(base.Nodes[s].Kind))
+                if (!IsForallKind(base.ValueAt(t).Kind) || !IsForallKind(base.ValueAt(s).Kind))
                     return t == s || IsDefEq(t, s);
             }
         }
@@ -1434,15 +1432,15 @@ internal sealed partial class ValueChecker
     // Whether the value is a call of a definition or a bare projection. Lean too looks at what is inside these first.
     private bool Unfolds(uint t)
     {
-        ref readonly ValNode n = ref base.Nodes[t];
+        ref readonly ValNode n = ref base.ValueAt(t);
         return n.Kind == ValKind.NeuProj || DeltaTarget(t) is not null;
     }
 
 #endif
     private bool SameDefinitionApplied(uint t, uint s)
     {
-        ref readonly ValNode nt = ref base.Nodes[t];
-        ref readonly ValNode ns = ref base.Nodes[s];
+        ref readonly ValNode nt = ref base.ValueAt(t);
+        ref readonly ValNode ns = ref base.ValueAt(s);
         if (nt.Kind == ValKind.NeuProj && ns.Kind == ValKind.NeuProj)
             return nt.A == ns.A && nt.B == ns.B;
         if (nt.Kind != ValKind.NeuApp || ns.Kind != ValKind.NeuApp || nt.C != ns.C)
@@ -1450,7 +1448,7 @@ internal sealed partial class ValueChecker
 
         if (nt.A == ns.A)
         {
-            ref readonly ValNode hn = ref base.Nodes[nt.A];
+            ref readonly ValNode hn = ref base.ValueAt(nt.A);
             if (hn.Kind == ValKind.NeuProj) return true;
             if (hn.Kind != ValKind.NeuConst) return false;
             ConstantInfo? info = FindConstant(new NameId((int)hn.A));
@@ -1469,8 +1467,8 @@ internal sealed partial class ValueChecker
             return false;
         }
 
-        ref readonly ValNode ht = ref base.Nodes[nt.A];
-        ref readonly ValNode hs = ref base.Nodes[ns.A];
+        ref readonly ValNode ht = ref base.ValueAt(nt.A);
+        ref readonly ValNode hs = ref base.ValueAt(ns.A);
         return ht.Kind == ValKind.NeuProj && hs.Kind == ValKind.NeuProj
             && ht.A == hs.A && ht.B == hs.B;
     }
@@ -1481,17 +1479,17 @@ internal sealed partial class ValueChecker
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private int FirstOtherConstants(uint t, uint s, int start)
     {
-        ref NodeUnit nodes = ref Table.First(in base.NodeUnits);
+        ref NodeUnit nodes = ref Table.Before(in base.NodeUnits);
         ref uint pool = ref Table.First(in base.SpinePool);
-        ref readonly ValNode left = ref ValNodes.At(ref nodes, (nuint)t);
+        ref readonly ValNode left = ref ValNodes.After(ref nodes, (nuint)t);
         ref uint x = ref Unsafe.Add(ref pool, (nuint)left.B);
-        ref uint y = ref Unsafe.Add(ref pool, (nuint)ValNodes.At(ref nodes, (nuint)s).B);
+        ref uint y = ref Unsafe.Add(ref pool, (nuint)ValNodes.After(ref nodes, (nuint)s).B);
         for (nint i = start, last = (nint)left.C - 1; i < last; i++)
         {
             uint a = Unsafe.Add(ref x, i), b = Unsafe.Add(ref y, i);
             if (a == b) continue;
-            ref readonly ValNode na = ref ValNodes.At(ref nodes, (nuint)a);
-            ref readonly ValNode nb = ref ValNodes.At(ref nodes, (nuint)b);
+            ref readonly ValNode na = ref ValNodes.After(ref nodes, (nuint)a);
+            ref readonly ValNode nb = ref ValNodes.After(ref nodes, (nuint)b);
             if ((na.Kind is ValKind.NeuApp or ValKind.NeuConst)
                 && (nb.Kind is ValKind.NeuApp or ValKind.NeuConst)
                 && (na.Kind != nb.Kind || na.A != nb.A))
@@ -1512,24 +1510,24 @@ internal sealed partial class ValueChecker
     {
         // Nothing here allocates a value, so both references stay current. The two
         // applications have the same arity and every index below stays within it.
-        ref NodeUnit nodes = ref Table.First(in base.NodeUnits);
+        ref NodeUnit nodes = ref Table.Before(in base.NodeUnits);
         ref uint pool = ref Table.First(in base.SpinePool);
-        ref readonly ValNode left = ref ValNodes.At(ref nodes, (nuint)t);
+        ref readonly ValNode left = ref ValNodes.After(ref nodes, (nuint)t);
         ref uint x = ref Unsafe.Add(ref pool, (nuint)left.B);
-        ref uint y = ref Unsafe.Add(ref pool, (nuint)ValNodes.At(ref nodes, (nuint)s).B);
+        ref uint y = ref Unsafe.Add(ref pool, (nuint)ValNodes.After(ref nodes, (nuint)s).B);
         // The last pair has nothing after it to save.
         uint last = left.C - 1;
         for (uint i = (uint)start; i < last; i++)
         {
             uint a = Unsafe.Add(ref x, (nuint)i), b = Unsafe.Add(ref y, (nuint)i);
             if (a == b) continue;
-            ref readonly ValNode na = ref ValNodes.At(ref nodes, (nuint)a);
-            ref readonly ValNode nb = ref ValNodes.At(ref nodes, (nuint)b);
+            ref readonly ValNode na = ref ValNodes.After(ref nodes, (nuint)a);
+            ref readonly ValNode nb = ref ValNodes.After(ref nodes, (nuint)b);
             uint ca, cb;
             if (na.Kind == ValKind.NeuConst) ca = na.A;
             else if (na.Kind == ValKind.NeuApp)
             {
-                ref readonly ValNode ha = ref ValNodes.At(ref nodes, (nuint)na.A);
+                ref readonly ValNode ha = ref ValNodes.After(ref nodes, (nuint)na.A);
                 if (ha.Kind != ValKind.NeuConst) continue;
                 ca = ha.A;
             }
@@ -1537,7 +1535,7 @@ internal sealed partial class ValueChecker
             if (nb.Kind == ValKind.NeuConst) cb = nb.A;
             else if (nb.Kind == ValKind.NeuApp)
             {
-                ref readonly ValNode hb = ref ValNodes.At(ref nodes, (nuint)nb.A);
+                ref readonly ValNode hb = ref ValNodes.After(ref nodes, (nuint)nb.A);
                 if (hb.Kind != ValKind.NeuConst) continue;
                 cb = hb.A;
             }
@@ -1670,8 +1668,8 @@ internal sealed partial class ValueChecker
 
     private bool IsDefEqArgs(uint t, uint s)
     {
-        ref readonly ValNode nt = ref base.Nodes[t];
-        ref readonly ValNode ns = ref base.Nodes[s];
+        ref readonly ValNode nt = ref base.ValueAt(t);
+        ref readonly ValNode ns = ref base.ValueAt(s);
         if (nt.Kind == ValKind.NeuProj && ns.Kind == ValKind.NeuProj)
             return nt.C == ns.C || IsDefEq(nt.C, ns.C);
 
@@ -1684,8 +1682,8 @@ internal sealed partial class ValueChecker
         uint headS = ns.A;
         if (headT != headS)
         {
-            ref readonly ValNode ht = ref base.Nodes[headT];
-            ref readonly ValNode hs = ref base.Nodes[headS];
+            ref readonly ValNode ht = ref base.ValueAt(headT);
+            ref readonly ValNode hs = ref base.ValueAt(headS);
             if (ht.Kind == ValKind.NeuProj && hs.Kind == ValKind.NeuProj)
             {
                 if (ht.A != hs.A || ht.B != hs.B) return false;
@@ -1696,8 +1694,8 @@ internal sealed partial class ValueChecker
         ulong mask = 0;
         if (_proofArgumentsMasked)
         {
-            ref readonly ValNode ht = ref base.Nodes[headT];
-            ref readonly ValNode hs = ref base.Nodes[headS];
+            ref readonly ValNode ht = ref base.ValueAt(headT);
+            ref readonly ValNode hs = ref base.ValueAt(headS);
             if (ht.Kind == ValKind.NeuConst && hs.Kind == ValKind.NeuConst && ht.A == hs.A)
                 mask = ProofArgumentMaskOf(new NameId((int)ht.A));
         }
@@ -1757,9 +1755,9 @@ internal sealed partial class ValueChecker
             return Verdict.Unknown;
 #endif
 #if DIESIS_V5
-        uint tc = base.Nodes[t].Memo.Type;
+        uint tc = base.ValueAt(t).Memo.Type;
         if (tc != 0 && TypeValIsStaticallyNotProp(tc)) return Verdict.Unknown;
-        uint sc = base.Nodes[s].Memo.Type;
+        uint sc = base.ValueAt(s).Memo.Type;
         if (sc != 0 && TypeValIsStaticallyNotProp(sc)) return Verdict.Unknown;
 #endif
 
@@ -1803,10 +1801,10 @@ internal sealed partial class ValueChecker
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private bool StartsChain(uint val, ref ConstantInfo? info)
     {
-        ref NodeUnit nodesBase = ref Table.First(in base.NodeUnits);
-        ref readonly ValNode n = ref ValNodes.At(ref nodesBase, (nuint)val);
+        ref NodeUnit nodesBase = ref Table.Before(in base.NodeUnits);
+        ref readonly ValNode n = ref ValNodes.After(ref nodesBase, (nuint)val);
         if (n.Kind != ValKind.NeuApp) return n.Kind == ValKind.NeuProj;
-        ref readonly ValNode head = ref ValNodes.At(ref nodesBase, (nuint)n.A);
+        ref readonly ValNode head = ref ValNodes.After(ref nodesBase, (nuint)n.A);
         if (head.Kind != ValKind.NeuConst) return head.Kind == ValKind.NeuProj;
         if (info is null)
         {
@@ -1930,7 +1928,7 @@ internal sealed partial class ValueChecker
                 value = base.MkProj(structure, field, source);
             while (true)
             {
-                ref readonly ValNode n = ref base.Nodes[value];
+                ref readonly ValNode n = ref base.ValueAt(value);
                 if (n.Kind == ValKind.Lam)
                 {
                     if (!TryPassedOn(value, rest, out uint inner, out uint binders)) return value;
@@ -1938,7 +1936,7 @@ internal sealed partial class ValueChecker
                     value = inner;
                     continue;
                 }
-                if (n.Kind == ValKind.NeuProj || (n.Kind == ValKind.NeuApp && base.Nodes[n.A].Kind == ValKind.NeuProj))
+                if (n.Kind == ValKind.NeuProj || (n.Kind == ValKind.NeuApp && base.ValueAt(n.A).Kind == ValKind.NeuProj))
                 {
                     uint read = WhnfCore(value, cheapProj: false);
                     if (read == value) return value;
@@ -1948,9 +1946,9 @@ internal sealed partial class ValueChecker
                 break;
             }
 
-            ref readonly ValNode call = ref base.Nodes[value];
+            ref readonly ValNode call = ref base.ValueAt(value);
             if (call.Kind != ValKind.NeuApp) return value;
-            ref readonly ValNode head = ref base.Nodes[call.A];
+            ref readonly ValNode head = ref base.ValueAt(call.A);
             if (head.Kind != ValKind.NeuConst) return value;
             NameId name = new((int)head.A);
             if (!IsPlain(name, out ConstantInfo? info) && (info = FindTaking(name, head.B)) is null) return value;
@@ -1971,7 +1969,7 @@ internal sealed partial class ValueChecker
     {
         inner = 0;
         binders = 0;
-        ref readonly ValNode lam = ref base.Nodes[function];
+        ref readonly ValNode lam = ref base.ValueAt(function);
         ExprId body = new(lam.A);
         while (TermAt(body).Tag == ExprKind.Lam)
         {
@@ -2013,15 +2011,15 @@ internal sealed partial class ValueChecker
         uint first = val;
         while (true)
         {
-            ref NodeUnit nodesBase = ref Table.First(in base.NodeUnits);
-            ref readonly ValNode n = ref ValNodes.At(ref nodesBase, (nuint)val);
+            ref NodeUnit nodesBase = ref Table.Before(in base.NodeUnits);
+            ref readonly ValNode n = ref ValNodes.After(ref nodesBase, (nuint)val);
             if (val == wanted || val == other) break;
             if (n.Kind != ValKind.NeuApp)
             {
                 if (n.Kind != ValKind.NeuProj) break;
                 goto Read;
             }
-            ref readonly ValNode head = ref ValNodes.At(ref nodesBase, (nuint)n.A);
+            ref readonly ValNode head = ref ValNodes.After(ref nodesBase, (nuint)n.A);
             if (head.Kind != ValKind.NeuConst)
             {
                 if (head.Kind != ValKind.NeuProj) break;
@@ -2055,8 +2053,8 @@ internal sealed partial class ValueChecker
             {
                 val = ApplySpineFromPool(end, start, rest);
                 // The end of a chain that is stuck at a projection stays stuck under arguments.
-                ref readonly ValNode en = ref base.Nodes[end];
-                if (en.Kind == ValKind.NeuProj || (en.Kind == ValKind.NeuApp && base.Nodes[en.A].Kind == ValKind.NeuProj)) break;
+                ref readonly ValNode en = ref base.ValueAt(end);
+                if (en.Kind == ValKind.NeuProj || (en.Kind == ValKind.NeuApp && base.ValueAt(en.A).Kind == ValKind.NeuProj)) break;
                 continue;
             }
             if (!ReadField(source, structure, index, out uint field))
@@ -2072,9 +2070,9 @@ internal sealed partial class ValueChecker
         }
         // Every reader of this memo may continue from any later reduct. Only the
         // unfolding loop needs the single step, and it takes that step afresh.
-        if (val != first && !_absentRead && base.Nodes[first].Kind == ValKind.NeuApp
-            && base.Nodes[base.Nodes[first].A].Kind == ValKind.NeuConst)
-            base.Nodes[first].Memo.DeltaOrDomain = val + 2;
+        if (val != first && !_absentRead && base.ValueAt(first).Kind == ValKind.NeuApp
+            && base.ValueAt(base.Nodes[first].A).Kind == ValKind.NeuConst)
+            base.ValueAt(first).Memo.DeltaOrDomain = val + 2;
         return val;
     }
 #endif
@@ -2216,9 +2214,9 @@ internal sealed partial class ValueChecker
     private bool TryArithmeticOrMeet(uint val, uint t, uint s, ConstantInfo? dt, ConstantInfo? ds, out uint result)
     {
         result = 0;
-        ref NodeUnit nodes = ref Table.First(in base.NodeUnits);
-        ref readonly ValNode n = ref ValNodes.At(ref nodes, (nuint)val);
-        ref readonly ValNode head = ref ValNodes.At(ref nodes, (nuint)n.A);
+        ref NodeUnit nodes = ref Table.Before(in base.NodeUnits);
+        ref readonly ValNode n = ref ValNodes.After(ref nodes, (nuint)val);
+        ref readonly ValNode head = ref ValNodes.After(ref nodes, (nuint)n.A);
         if (head.Kind != ValKind.NeuConst) return false;
         NameId op = new((int)head.A);
         if (n.C == 1 ? op != _nat!.Succ : !IsAcceleratedNatOp(op)) return false;
@@ -2242,7 +2240,7 @@ internal sealed partial class ValueChecker
     {
         foreach (uint operand in base.SpinePool.AsSpan(start, count))
         {
-            ref readonly ValNode n = ref base.Nodes[operand];
+            ref readonly ValNode n = ref base.ValueAt(operand);
             if (n.Kind is ValKind.NeuApp or ValKind.NeuConst or ValKind.NeuProj && n.Memo.Whnf == 0) return true;
         }
         return false;
@@ -2255,8 +2253,8 @@ internal sealed partial class ValueChecker
     [MethodImpl(MethodImplOptions.NoInlining)]
     private bool ReturnsArgument(uint call, uint wanted)
     {
-        ref NodeUnit nodes = ref Table.First(in base.NodeUnits);
-        ref readonly ValNode n = ref ValNodes.At(ref nodes, (nuint)call);
+        ref NodeUnit nodes = ref Table.Before(in base.NodeUnits);
+        ref readonly ValNode n = ref ValNodes.After(ref nodes, (nuint)call);
         if (n.Kind != ValKind.NeuApp) return false;
         ref uint args = ref Table.AtField(in base.SpinePool, (nint)n.B);
         uint i = n.C;
@@ -2289,9 +2287,9 @@ internal sealed partial class ValueChecker
         {
             Burn();
 
-            ref NodeUnit nodesBase = ref Table.First(in base.NodeUnits);
-            ref readonly ValNode ntn0 = ref ValNodes.At(ref nodesBase, (nuint)tn);
-            ref readonly ValNode nsn0 = ref ValNodes.At(ref nodesBase, (nuint)sn);
+            ref NodeUnit nodesBase = ref Table.Before(in base.NodeUnits);
+            ref readonly ValNode ntn0 = ref ValNodes.After(ref nodesBase, (nuint)tn);
+            ref readonly ValNode nsn0 = ref ValNodes.After(ref nodesBase, (nuint)sn);
 
             if (_nat is not null)
             {
@@ -2329,9 +2327,9 @@ internal sealed partial class ValueChecker
             if (step != Verdict.Unknown) return step;
             if (tn == sn) return Verdict.Equal;
 
-            nodesBase = ref Table.First(in base.NodeUnits);
-            ref readonly ValNode ntn = ref ValNodes.At(ref nodesBase, (nuint)tn);
-            ref readonly ValNode nsn = ref ValNodes.At(ref nodesBase, (nuint)sn);
+            nodesBase = ref Table.Before(in base.NodeUnits);
+            ref readonly ValNode ntn = ref ValNodes.After(ref nodesBase, (nuint)tn);
+            ref readonly ValNode nsn = ref ValNodes.After(ref nodesBase, (nuint)sn);
             // Reuse the same pair of nodes for the quick and memo tests.
             if (((byte)ntn.Kind | (byte)nsn.Kind) <= (byte)ValKind.ForallLam)
             {
@@ -2351,7 +2349,7 @@ internal sealed partial class ValueChecker
                 // Unfolding often ends at one inductive type or constructor on
                 // both sides. Neither can take another step, so go straight to
                 // the arguments, as a fresh comparison of the pair would.
-                ref readonly ValNode head = ref ValNodes.At(ref nodesBase, (nuint)ntn.A);
+                ref readonly ValNode head = ref ValNodes.After(ref nodesBase, (nuint)ntn.A);
                 if (head.Kind == ValKind.NeuConst
                     && FindConstant(new NameId((int)head.A)) is
                         { Kind: ConstantKind.Inductive or ConstantKind.Constructor or ConstantKind.Axiom } rigid
@@ -2534,7 +2532,7 @@ internal sealed partial class ValueChecker
             else
             {
                 if (ReferenceEquals(dt, ds) && HintOf(dt!) == ReducibilityKind.Regular
-                    && base.Nodes[tn].Kind == ValKind.NeuApp && base.Nodes[sn].Kind == ValKind.NeuApp)
+                    && base.ValueAt(tn).Kind == ValKind.NeuApp && base.ValueAt(sn).Kind == ValKind.NeuApp)
                 {
                     if (!base.HasArgFail(tn, sn))
                     {
@@ -2581,7 +2579,7 @@ internal sealed partial class ValueChecker
         // DeltaTarget already established visibility, reducibility and
         // universe arity for this exact value. Keep the one-step unfold
         // separate from its weak head result in the memo table.
-        uint cached = base.Nodes[val].Memo.DeltaOrDomain;
+        uint cached = base.ValueAt(val).Memo.DeltaOrDomain;
         if (cached == 1) { nextDelta = null; return val; }
         uint next;
         if (cached == 0) next = UnfoldDeltaMiss(val, target, allowMultiAbbrev);
@@ -2591,7 +2589,7 @@ internal sealed partial class ValueChecker
             // The memo can hold the end of a chain. The values between can
             // still decide the comparison, so take the single step again.
             next = UnfoldDeltaMiss(val, target, allowMultiAbbrev);
-            if (!_absentRead) base.Nodes[val].Memo.DeltaOrDomain = cached;
+            if (!_absentRead) base.ValueAt(val).Memo.DeltaOrDomain = cached;
         }
         // An unfold can meet the opposite value directly, which ends the comparison.
         if (next == other) { nextDelta = null; return next; }
@@ -2601,12 +2599,12 @@ internal sealed partial class ValueChecker
     [MethodImpl(MethodImplOptions.NoInlining)]
     private uint UnfoldDeltaMiss(uint val, ConstantInfo target, bool allowMultiAbbrev)
     {
-        ref readonly ValNode node = ref base.Nodes[val];
+        ref readonly ValNode node = ref base.ValueAt(val);
         bool app = node.Kind == ValKind.NeuApp;
         uint head = app ? node.A : val;
         // One delta followed by core reduction (or multi-step Abbrev when the
         // opposite side is non-Abbrev) can select a branch directly.
-        uint levels = base.Nodes[head].B;
+        uint levels = base.ValueAt(head).B;
         if (!app || !MaySelectBranch(target, allowMultiAbbrev)
             || !TryReduceCasesWithInfo(val, head, target, levels, (int)node.B, (int)node.C,
                 out uint next, deltaMode: allowMultiAbbrev ? (byte)2 : (byte)1))
@@ -2621,10 +2619,10 @@ internal sealed partial class ValueChecker
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private bool TryUnfoldProjApp(uint val, out uint reduced)
     {
-        ref NodeUnit nodesBase = ref Table.First(in base.NodeUnits);
-        ref readonly ValNode n = ref ValNodes.At(ref nodesBase, (nuint)val);
+        ref NodeUnit nodesBase = ref Table.Before(in base.NodeUnits);
+        ref readonly ValNode n = ref ValNodes.After(ref nodesBase, (nuint)val);
         if (n.Kind != ValKind.NeuProj
-            && (n.Kind != ValKind.NeuApp || ValNodes.At(ref nodesBase, (nuint)n.A).Kind != ValKind.NeuProj))
+            && (n.Kind != ValKind.NeuApp || ValNodes.After(ref nodesBase, (nuint)n.A).Kind != ValKind.NeuProj))
         {
             reduced = 0;
             return false;
@@ -2642,10 +2640,10 @@ internal sealed partial class ValueChecker
 #if DIESIS_V5
     private ConstantInfo? DeltaTarget(uint val)
     {
-        ref NodeUnit nodesBase = ref Table.First(in base.NodeUnits);
-        ref readonly ValNode n = ref ValNodes.At(ref nodesBase, (nint)val);
+        ref NodeUnit nodesBase = ref Table.Before(in base.NodeUnits);
+        ref readonly ValNode n = ref ValNodes.After(ref nodesBase, (nint)val);
         ref readonly ValNode hn = ref n;
-        if (n.Kind == ValKind.NeuApp) hn = ref ValNodes.At(ref nodesBase, (nint)n.A);
+        if (n.Kind == ValKind.NeuApp) hn = ref ValNodes.After(ref nodesBase, (nint)n.A);
         if (hn.Kind != ValKind.NeuConst) return null;
 
         ConstantInfo? info = FindAtOnce(new NameId((int)hn.A));
@@ -2659,10 +2657,10 @@ internal sealed partial class ValueChecker
     [MethodImpl(MethodImplOptions.NoInlining)]
     private ConstantInfo? DeltaTargetElsewhere(uint val)
     {
-        ref NodeUnit nodesBase = ref Table.First(in base.NodeUnits);
-        ref readonly ValNode n = ref ValNodes.At(ref nodesBase, (nint)val);
+        ref NodeUnit nodesBase = ref Table.Before(in base.NodeUnits);
+        ref readonly ValNode n = ref ValNodes.After(ref nodesBase, (nint)val);
         ref readonly ValNode hn = ref n;
-        if (n.Kind == ValKind.NeuApp) hn = ref ValNodes.At(ref nodesBase, (nint)n.A);
+        if (n.Kind == ValKind.NeuApp) hn = ref ValNodes.After(ref nodesBase, (nint)n.A);
         if (hn.Kind != ValKind.NeuConst) return null;
 
         ConstantInfo? info = FindConstant(new NameId((int)hn.A));
@@ -2673,10 +2671,10 @@ internal sealed partial class ValueChecker
 #else
     private ConstantInfo? DeltaTarget(uint val)
     {
-        ref NodeUnit nodesBase = ref Table.First(in base.NodeUnits);
-        ref readonly ValNode n = ref ValNodes.At(ref nodesBase, (nint)val);
+        ref NodeUnit nodesBase = ref Table.Before(in base.NodeUnits);
+        ref readonly ValNode n = ref ValNodes.After(ref nodesBase, (nint)val);
         ref readonly ValNode hn = ref n;
-        if (n.Kind == ValKind.NeuApp) hn = ref ValNodes.At(ref nodesBase, (nint)n.A);
+        if (n.Kind == ValKind.NeuApp) hn = ref ValNodes.After(ref nodesBase, (nint)n.A);
         if (hn.Kind != ValKind.NeuConst) return null;
 
         ConstantInfo? info = FindConstant(new NameId((int)hn.A));
@@ -2706,9 +2704,9 @@ internal sealed partial class ValueChecker
 
     private bool ConstHeadLevelsEquiv(uint appA, uint appB)
     {
-        uint ha = base.Nodes[appA].A;
-        uint hb = base.Nodes[appB].A;
-        return LevelsEquiv(base.Nodes[ha].B, base.Nodes[hb].B);
+        uint ha = base.ValueAt(appA).A;
+        uint hb = base.ValueAt(appB).A;
+        return LevelsEquiv(base.ValueAt(ha).B, base.ValueAt(hb).B);
     }
 
     private bool LevelsEquiv(uint listA, uint listB)
@@ -2727,7 +2725,7 @@ internal sealed partial class ValueChecker
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private bool IsConstVal(uint val, NameId name)
     {
-        ref readonly ValNode n = ref base.Nodes[val];
+        ref readonly ValNode n = ref base.ValueAt(val);
         return n.Kind == ValKind.NeuConst && new NameId((int)n.A) == name;
     }
 
@@ -2735,7 +2733,7 @@ internal sealed partial class ValueChecker
 
     private bool IsNatZeroVal(uint val)
     {
-        ref readonly ValNode n = ref base.Nodes[val];
+        ref readonly ValNode n = ref base.ValueAt(val);
         if (n.Kind == ValKind.LitNatSmall) return n.A == 0 && n.B == 0;
         if (n.Kind == ValKind.NeuConst) return new NameId((int)n.A) == _nat!.Zero;
         if (n.Kind == ValKind.LitRef)
@@ -2749,7 +2747,7 @@ internal sealed partial class ValueChecker
     private bool TryNatPredecessorVal(uint val, out uint pred)
     {
         pred = 0;
-        ref readonly ValNode n = ref base.Nodes[val];
+        ref readonly ValNode n = ref base.ValueAt(val);
         if (n.Kind == ValKind.LitNatSmall)
         {
             ulong small = ((ulong)n.B << 32) | n.A;
@@ -2788,13 +2786,13 @@ internal sealed partial class ValueChecker
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private bool MayBeNatOffset(uint val)
     {
-        ref NodeUnit nodesBase = ref Table.First(in base.NodeUnits);
-        ref readonly ValNode n = ref ValNodes.At(ref nodesBase, (nint)val);
+        ref NodeUnit nodesBase = ref Table.Before(in base.NodeUnits);
+        ref readonly ValNode n = ref ValNodes.After(ref nodesBase, (nint)val);
         ValKind kind = n.Kind;
         if (kind is ValKind.LitNatSmall or ValKind.LitRef) return true;
         if (kind == ValKind.NeuConst) return new NameId((int)n.A) == _nat!.Zero;
         if (kind != ValKind.NeuApp || n.C != 1) return false;
-        ref readonly ValNode head = ref ValNodes.At(ref nodesBase, (nint)n.A);
+        ref readonly ValNode head = ref ValNodes.After(ref nodesBase, (nint)n.A);
         return head.Kind == ValKind.NeuConst && new NameId((int)head.A) == _nat!.Succ;
     }
 
@@ -2846,9 +2844,9 @@ internal sealed partial class ValueChecker
     private bool IsRecursionInProgress(uint val)
     {
         if (val == NoBase) return false;
-        ref readonly ValNode n = ref base.Nodes[val];
+        ref readonly ValNode n = ref base.ValueAt(val);
         if (n.Kind != ValKind.NeuApp) return n.Kind == ValKind.NeuProj;
-        ref readonly ValNode head = ref base.Nodes[n.A];
+        ref readonly ValNode head = ref base.ValueAt(n.A);
         return head.Kind == ValKind.NeuProj
             || (head.Kind == ValKind.NeuConst && FindConstant(new NameId((int)head.A)) is { Kind: ConstantKind.Recursor });
     }
@@ -2861,7 +2859,7 @@ internal sealed partial class ValueChecker
     {
         baseVal = NoBase;
         if (TryNatValue(val, out count)) return true;
-        ref readonly ValNode n = ref base.Nodes[val];
+        ref readonly ValNode n = ref base.ValueAt(val);
         if (n.Kind != ValKind.NeuApp) return false;
         int start = (int)n.B;
         if (n.C == 1 && IsConstVal(n.A, _nat!.Succ))
@@ -2907,9 +2905,9 @@ internal sealed partial class ValueChecker
 
     private bool IsDefEqApp(uint t, uint s)
     {
-        ref NodeUnit nodesBase = ref Table.First(in base.NodeUnits);
-        ref readonly ValNode nt = ref ValNodes.At(ref nodesBase, (nuint)t);
-        ref readonly ValNode ns = ref ValNodes.At(ref nodesBase, (nuint)s);
+        ref NodeUnit nodesBase = ref Table.Before(in base.NodeUnits);
+        ref readonly ValNode nt = ref ValNodes.After(ref nodesBase, (nuint)t);
+        ref readonly ValNode ns = ref ValNodes.After(ref nodesBase, (nuint)s);
         if (nt.Kind != ValKind.NeuApp || ns.Kind != ValKind.NeuApp || nt.C != ns.C)
             return false;
 
@@ -2924,11 +2922,11 @@ internal sealed partial class ValueChecker
         ulong mask = 0;
         if (_proofArgumentsMasked)
         {
-            nodesBase = ref Table.First(in base.NodeUnits);
-            ref readonly ValNode nht = ref ValNodes.At(ref nodesBase, (nuint)ht);
+            nodesBase = ref Table.Before(in base.NodeUnits);
+            ref readonly ValNode nht = ref ValNodes.After(ref nodesBase, (nuint)ht);
             if (nht.Kind == ValKind.NeuConst
-                && (ht == hs || (ValNodes.At(ref nodesBase, (nuint)hs).Kind == ValKind.NeuConst
-                    && nht.A == ValNodes.At(ref nodesBase, (nuint)hs).A)))
+                && (ht == hs || (ValNodes.After(ref nodesBase, (nuint)hs).Kind == ValKind.NeuConst
+                    && nht.A == ValNodes.After(ref nodesBase, (nuint)hs).A)))
                 mask = ProofArgumentMaskOf(new NameId((int)nht.A));
         }
 
@@ -2951,8 +2949,8 @@ internal sealed partial class ValueChecker
     // compares what they come to: (f p).1 and (f q).1 are equal, but not if only one of the two records computes.
     private bool IsDefEqBelowStuck(uint head, int position, uint ta, uint sa)
     {
-        if ((ReadsRecord(ta) || ReadsRecord(sa)) && base.Nodes[head].Kind == ValKind.NeuConst
-            && FindVisibleRecursor(new NameId((int)base.Nodes[head].A)) is { } recursor && recursor.MajorPosition == position)
+        if ((ReadsRecord(ta) || ReadsRecord(sa)) && base.ValueAt(head).Kind == ValKind.NeuConst
+            && FindVisibleRecursor(new NameId((int)base.ValueAt(head).A)) is { } recursor && recursor.MajorPosition == position)
         {
             ta = WhnfCore(ta);
             sa = WhnfCore(sa);
@@ -2962,22 +2960,22 @@ internal sealed partial class ValueChecker
 
     private bool ReadsRecord(uint value)
     {
-        ref readonly ValNode n = ref base.Nodes[value];
-        return n.Kind == ValKind.NeuProj || (n.Kind == ValKind.NeuApp && base.Nodes[n.A].Kind == ValKind.NeuProj);
+        ref readonly ValNode n = ref base.ValueAt(value);
+        return n.Kind == ValKind.NeuProj || (n.Kind == ValKind.NeuApp && base.ValueAt(n.A).Kind == ValKind.NeuProj);
     }
 
     // ---- eta, struct eta, string expansion, unit-like --------------------
 
     private bool TryEtaExpansion(uint lam, uint other)
     {
-        if (base.Nodes[lam].Kind != ValKind.Lam || base.Nodes[other].Kind == ValKind.Lam)
+        if (base.ValueAt(lam).Kind != ValKind.Lam || base.ValueAt(other).Kind == ValKind.Lam)
             return false;
 
         uint otherType;
         try { otherType = Whnf(TypeOf(other)); }
         catch (TypeCheckException) { ResumeAfterFailure(); return false; }
 
-        if (!IsForallKind(base.Nodes[otherType].Kind)) return false;
+        if (!IsForallKind(base.ValueAt(otherType).Kind)) return false;
 
         uint domLam = ForceLamDomain(lam);
         uint domOther = ForallDomain(otherType);
@@ -2996,7 +2994,7 @@ internal sealed partial class ValueChecker
 
     private bool TryEtaStruct(uint t, uint s)
     {
-        ref readonly ValNode ns = ref base.Nodes[s];
+        ref readonly ValNode ns = ref base.ValueAt(s);
         uint head;
         int spineStart = 0;
         int spineLen = 0;
@@ -3012,7 +3010,7 @@ internal sealed partial class ValueChecker
         }
         else return false;
 
-        ref readonly ValNode nh = ref base.Nodes[head];
+        ref readonly ValNode nh = ref base.ValueAt(head);
         if (nh.Kind != ValKind.NeuConst) return false;
 
         ConstructorMeta? meta = FindVisibleConstructor(new NameId((int)nh.A));
@@ -3039,13 +3037,13 @@ internal sealed partial class ValueChecker
             // Each missing parameter or field gets one shared local, as in TypeChecker.
             for (; spineLen < arity; spineLen++)
             {
-                if (!IsForallKind(base.Nodes[type].Kind)) return false;
+                if (!IsForallKind(base.ValueAt(type).Kind)) return false;
                 uint local = OpenLocal(ForallDomain(type));
                 t = Apply1(t, local);
                 s = Apply1(s, local);
                 type = InstForall(type, local);
             }
-            return FieldsEqual(t, (int)base.Nodes[s].B, meta);
+            return FieldsEqual(t, (int)base.ValueAt(s).B, meta);
         }
         finally { _depth = savedDepth; }
     }
@@ -3079,7 +3077,7 @@ internal sealed partial class ValueChecker
     private Verdict TryStringLitExpansion(uint t, uint s)
     {
         if (_str is null) return Verdict.Unknown;
-        ref readonly ValNode ns = ref base.Nodes[s];
+        ref readonly ValNode ns = ref base.ValueAt(s);
         if (ns.Kind != ValKind.NeuApp || ns.C != 1 || !IsConstVal(ns.A, _str.StringOfList))
             return Verdict.Unknown;
         if (!TryExpandStrLit(t, out uint expanded))
@@ -3124,9 +3122,9 @@ internal sealed partial class ValueChecker
             return UnitLike(xType, []) && IsDefEq(xType, TypeOf(y));
 #endif
 
-        ref readonly ValNode xt = ref base.Nodes[xType];
+        ref readonly ValNode xt = ref base.ValueAt(xType);
         uint head = xt.Kind == ValKind.NeuApp ? xt.A : xType;
-        ref readonly ValNode nh = ref base.Nodes[head];
+        ref readonly ValNode nh = ref base.ValueAt(head);
         if (nh.Kind != ValKind.NeuConst) return false;
 
         if (!TryVisibleEtaStructureConstructor(new NameId((int)nh.A), out NameId sole)) return false;
@@ -3146,13 +3144,13 @@ internal sealed partial class ValueChecker
         NameId otherConst = targetConst == _nat!.BoolTrue ? _nat.BoolFalse : _nat.BoolTrue;
         if (IsConstVal(term, otherConst)) return false;
 
-        uint cachedWhnf = base.Memos[term].Whnf;
+        uint cachedWhnf = base.MemoAt(term).Whnf;
         if (cachedWhnf != 0)
             return IsConstVal(cachedWhnf, targetConst);
 
         if (TryReduceNatOp(term, out uint natRed))
         {
-            if (!_absentRead) base.Memos[term].Whnf = natRed;
+            if (!_absentRead) base.MemoAt(term).Whnf = natRed;
             return IsConstVal(natRed, targetConst);
         }
 
@@ -3160,7 +3158,7 @@ internal sealed partial class ValueChecker
         // Decisions included: values share what a decision computes twice, where
         // the other machine writes intermediate results back into terms. That holds
         // for a comparison that may be given up as well, though it discards its work.
-        if (base.Nodes[term].Kind == ValKind.NeuApp)
+        if (base.ValueAt(term).Kind == ValKind.NeuApp)
             return IsConstVal(Whnf(term), targetConst);
 #elif DIESIS_V3
         if (_earlyDeadline == long.MaxValue && UseValueReductionForClosedBool(term))
@@ -3169,7 +3167,7 @@ internal sealed partial class ValueChecker
 
         if (TryWhnfClosedIsConst(term, targetConst, out bool matches))
         {
-            if (matches && !_absentRead) base.Memos[term].Whnf = constVal;
+            if (matches && !_absentRead) base.MemoAt(term).Whnf = constVal;
 #if DIESIS_V5
             // Only the values decide that the two differ, so that a comparison that ends
             // within its limit has the same answer as one without.
@@ -3188,12 +3186,12 @@ internal sealed partial class ValueChecker
     // This only selects an evaluator. The Boolean still has to reduce.
     private bool UseValueReductionForClosedBool(uint term)
     {
-        ref readonly ValNode call = ref base.Nodes[term];
+        ref readonly ValNode call = ref base.ValueAt(term);
         if (call.Kind != ValKind.NeuApp) return false;
         if (call.C < 2) return false;
-        ref readonly ValNode last = ref base.Nodes[base.SpinePool[call.B + call.C - 1]];
+        ref readonly ValNode last = ref base.ValueAt(base.SpinePool[call.B + call.C - 1]);
         if (last.Kind != ValKind.NeuApp) return false;
-        ref readonly ValNode head = ref base.Nodes[last.A];
+        ref readonly ValNode head = ref base.ValueAt(last.A);
         if (head.Kind != ValKind.NeuConst) return false;
         ConstructorMeta? ctor = FindVisibleConstructor(new NameId((int)head.A));
         return ctor is { NumParams: 0 } && ctor.NumFields == last.C;
@@ -3279,7 +3277,7 @@ internal sealed partial class ValueChecker
             throw new BudgetExceededException(
                 "The type checker ran out of stack space: the recursion is too deep for this thread.");
 
-        ValNode n = base.Nodes[valId];
+        ValNode n = base.ValueAt(valId);
         if (n.IsOpen)
         {
             result = default;
@@ -3378,11 +3376,11 @@ internal sealed partial class ValueChecker
     [MethodImpl(NativeCode.Inline)]
     private bool IsMetOnlyAtTheEnd(uint val)
     {
-        ref readonly ValNode n = ref base.Nodes[val];
+        ref readonly ValNode n = ref base.ValueAt(val);
         if (n.Kind is ValKind.Sort or ValKind.Lam or ValKind.Forall or ValKind.ForallConst or ValKind.ForallLam)
             return true;
         ref readonly ValNode head = ref n;
-        if (n.Kind == ValKind.NeuApp) head = ref base.Nodes[n.A];
+        if (n.Kind == ValKind.NeuApp) head = ref base.ValueAt(n.A);
         if (head.Kind != ValKind.NeuConst || FindConstant(new NameId((int)head.A)) is not { } info) return false;
         return info.Kind == ConstantKind.Inductive
             || (info.Kind == ConstantKind.Constructor && (_nat is null || (info.Name != _nat.Succ && info.Name != _nat.Zero)));
@@ -3398,7 +3396,7 @@ internal sealed partial class ValueChecker
     /// </summary>
     private bool IsIrreducibleWhnf(uint val)
     {
-        ref readonly ValNode n = ref base.Nodes[val];
+        ref readonly ValNode n = ref base.ValueAt(val);
         switch (n.Kind)
         {
             case ValKind.Sort:
@@ -3414,7 +3412,7 @@ internal sealed partial class ValueChecker
 
             case ValKind.NeuApp:
             {
-                ref readonly ValNode hn = ref base.Nodes[n.A];
+                ref readonly ValNode hn = ref base.ValueAt(n.A);
 #if DIESIS_V5
                 if (hn.Kind == ValKind.NeuLocal) return true;
                 if (hn.Kind != ValKind.NeuConst) return false;

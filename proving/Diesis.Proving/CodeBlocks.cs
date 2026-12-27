@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection.Metadata;
 
 namespace Diesis.Proving;
@@ -28,13 +29,19 @@ internal sealed class CodeBlocks
     /// goes.
     /// </summary>
     private readonly bool[] _referred;
+    private readonly bool[] _liveReferred;
+
+    /// <summary>For the first instruction of each block in a <c>try</c>, where the blocks begin that an exception can lead to.</summary>
+    private readonly Dictionary<int, int[]> _handlers = [];
 
     /// <param name="code">The instructions of the method.</param>
     /// <param name="arguments">How many arguments it has, with <c>this</c>.</param>
     /// <param name="locals">How many local variables it has.</param>
     /// <param name="places">How many further variables there are, after the locals, that are always reached through a reference.</param>
     /// <param name="method">Its name, for a refusal.</param>
-    public CodeBlocks(List<CilInstruction> code, int arguments, int locals, int places, string method)
+    /// <param name="handlers">For an instruction, where the blocks begin that catch its exceptions. Null in a method without any.</param>
+    /// <param name="directOnly">Optional locals whose address is only taken for direct calls and cannot escape.</param>
+    public CodeBlocks(List<CilInstruction> code, int arguments, int locals, int places, string method, Func<int, int[]>? handlers = null, HashSet<int>? directOnly = null)
     {
         _code = code;
         _referred = new bool[arguments + locals + places];
@@ -45,6 +52,7 @@ internal sealed class CodeBlocks
                 && VariableOf(instruction, arguments).Variable is var referred && referred < _referred.Length)
                 _referred[referred] = true;
         }
+        _liveReferred = [.. _referred];
         for (int i = 0; i < code.Count; i++) _indexAt.Add(code[i].Offset, i);
         if (code.Count == 0 || code[^1].FallsThrough) throw new NotModeledException("code that runs past its end", method);
 
@@ -56,12 +64,31 @@ internal sealed class CodeBlocks
             foreach (int target in instruction.Targets) _starts.Add(IndexOf(target));
             if (splits && instruction.FallsThrough) _starts.Add(IndexOf(instruction.Next));
         }
+        if (handlers is not null) AddHandlers(handlers);
         Order();
-        FindLoops(arguments, method);
+        HashSet<int> inLoop = FindLoops(arguments, method);
+        if (directOnly is not null)
+            foreach (int v in directOnly)
+                if (v < _liveReferred.Length && !inLoop.Contains(v)) _liveReferred[v] = false;
         FindLive(arguments);
 
         int IndexOf(int offset) => _indexAt.TryGetValue(offset, out int index) ? index
             : throw new NotModeledException("a branch into the middle of an instruction", method);
+    }
+
+    /// <summary>A block is in a <c>try</c> as a whole or not at all, and an exception can lead from anywhere in it to the blocks that catch it.</summary>
+    private void AddHandlers(Func<int, int[]> handlers)
+    {
+        int[] before = [];
+        for (int i = 0; i < _code.Count; i++)
+        {
+            int[] now = [.. handlers(_code[i].Offset).Select(h => _indexAt[h])];
+            if (!now.AsSpan().SequenceEqual(before)) _starts.Add(i);
+            _starts.UnionWith(now);
+            before = now;
+        }
+        foreach (int start in _starts)
+            if (handlers(_code[start].Offset) is { Length: > 0 } some) _handlers.Add(start, [.. some.Select(h => _indexAt[h])]);
     }
 
     public int Count => _first.Count;
@@ -104,6 +131,7 @@ internal sealed class CodeBlocks
         if (end.IsBranch) next.Add(_indexAt[(int)end.Operand]);
         foreach (int target in end.Targets) next.Add(_indexAt[target]);
         if (end.FallsThrough) next.Add(last + 1);
+        if (_handlers.TryGetValue(first, out int[]? handlers)) next.AddRange(handlers);
         return next;
     }
 
@@ -134,8 +162,9 @@ internal sealed class CodeBlocks
         foreach (int first in _first) _next.Add([.. NextOf(first).ConvertAll(n => _blockAt[n])]);
     }
 
-    private void FindLoops(int arguments, string method)
+    private HashSet<int> FindLoops(int arguments, string method)
     {
+        var touchedInLoop = new HashSet<int>();
         // The nearest block that every way to a block leads through.
         var above = new int[Count];
         Array.Fill(above, -1);
@@ -186,24 +215,27 @@ internal sealed class CodeBlocks
                     foreach (CilInstruction instruction in Instructions(block))
                     {
                         (int variable, bool writes) = VariableOf(instruction, arguments);
+                        if (variable >= 0 && variable < written.Length && (writes || instruction.Operation is ILOpCode.Ldloca or ILOpCode.Ldloca_s))
+                            touchedInLoop.Add(variable);
                         if (writes && variable < written.Length) written[variable] = true;
                     }
                 }
             }
         }
+        return touchedInLoop;
     }
 
     private void FindLive(int arguments)
     {
         _live = new bool[Count][];
-        for (int b = 0; b < Count; b++) _live[b] = [.. _referred];
+        for (int b = 0; b < Count; b++) _live[b] = [.. _liveReferred];
         bool changed = true;
         while (changed)
         {
             changed = false;
             for (int b = Count - 1; b >= 0; b--)
             {
-                bool[] live = [.. _referred];
+                bool[] live = [.. _liveReferred];
                 foreach (int next in _next[b])
                     for (int v = 0; v < live.Length; v++) live[v] |= _live[next][v];
                 var own = new List<CilInstruction>(Instructions(b));
@@ -211,8 +243,12 @@ internal sealed class CodeBlocks
                 {
                     (int variable, bool writes) = VariableOf(own[i], arguments);
                     // A number that no signature has is refused when the instruction is reached.
-                    if (variable >= 0 && variable < live.Length && !_referred[variable]) live[variable] = !writes;
+                    if (variable >= 0 && variable < live.Length && !_liveReferred[variable]) live[variable] = !writes;
                 }
+                // What is written in the block may not be written yet when an exception ends it.
+                if (_handlers.TryGetValue(_first[b], out int[]? handlers))
+                    foreach (int handler in handlers)
+                        for (int v = 0; v < live.Length; v++) live[v] |= _live[_blockAt[handler]][v];
                 if (live.AsSpan().SequenceEqual(_live[b])) continue;
                 _live[b] = live;
                 changed = true;

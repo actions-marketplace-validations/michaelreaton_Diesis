@@ -278,8 +278,9 @@ public sealed class TermNumberTests
         Load(a, TermsBefore(20));
         a.Mark();
         Assert.True(a.CompactLoadedBlocks());
-        uint[] numbers = ShapeNumbers.Number(a.LoadedNodes, ShapeNumbers.SlotsFor(a.LoadedCount), out _);
-        Assert.True(ShapeNumbers.BytesFor(a.LoadedCount) >= 4L * numbers.Length + 9L * ShapeNumbers.SlotsFor(a.LoadedCount));
+        ushort[] numbers = ShapeNumbers.Number(a.LoadedNodes, ShapeNumbers.SlotsFor(a.LoadedCount), out _);
+        Assert.Equal(6L * a.LoadedCount, Buffer.ByteLength(numbers));
+        Assert.Equal(Buffer.ByteLength(numbers) + 9L * ShapeNumbers.SlotsFor(a.LoadedCount), ShapeNumbers.BytesFor(a.LoadedCount));
     }
 #endif
 

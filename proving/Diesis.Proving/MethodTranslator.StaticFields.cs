@@ -45,7 +45,13 @@ internal sealed partial class MethodTranslator
             // The runtime writes this one itself.
             if (!isPlace && home.Name == "System.Private.CoreLib" && home.NameOf(definition.GetDeclaringType()) == "System.String" && home.Metadata.GetString(definition.Name) == "Empty")
             {
-                Push(state, _values.Text(ModelType.Opaque, ""));
+                Push(state, _values.Characters(""));
+                return;
+            }
+            // The bytes of a span that the compiler writes down.
+            if (isPlace && home == _assembly && (definition.Attributes & FieldAttributes.HasFieldRVA) != 0)
+            {
+                ReadData(instruction, state);
                 return;
             }
             (ModelValue known, CilMethod? initializer) = home.Library.StaticFields.ValueOf(home, field, _method, _models);
@@ -54,12 +60,13 @@ internal sealed partial class MethodTranslator
             {
                 if (type.IsReference || known.Type.CanBeNull) throw Refuse("a reference to a reference", instruction);
                 _readOnly.Add(MadeAt(instruction, state));
-                Make(Known(known), type, instruction, state);
+                Make(OfStatic(), type, instruction, state);
                 return;
             }
             if (!known.Type.CanBeNull)
             {
-                Push(state, IsAnyText(Known(known)) ? Known(known) : Widen(Known(known), type, instruction));
+                ModelValue made = OfStatic();
+                Push(state, IsAnyText(made) ? made : Widen(made, type, instruction));
                 return;
             }
             if (known.Type.HasReferences || initializer is null || (known.Type.Kind != ModelTypeKind.Array && known.Type.Record is not { IsFixed: true })) throw Refuse("a static field for an object that can change", instruction);
@@ -69,8 +76,17 @@ internal sealed partial class MethodTranslator
                 _madeTypes[variable] = type;
                 _givenAway.Add(variable);
             }
-            state.Variable(variable) = known.Type.Kind == ModelTypeKind.Array ? _values.Constant(initializer, known) : Known(known);
+            state.Variable(variable) = known.Type.Kind == ModelTypeKind.Array ? _values.Constant(initializer, known) : OfStatic();
             Push(state, _values.Address(new ModelPlace(variable, [])));
+
+            // The object is there: a field that may be null has no value.
+            ModelValue OfStatic()
+            {
+                HashSet<ModelValue> objects = [];
+                ModelValue value = _values.Explained(() => Known(known), objects);
+                if (objects.Count > 0) NoteMadeAgain(value, objects, Reason.Always, initializer is not null && _models(initializer).ResultWhole is { IsAlways: true } ? Reason.Always : null);
+                return value;
+            }
         }
         catch (NotModeledException problem)
         {
@@ -99,18 +115,31 @@ internal sealed partial class MethodTranslator
         ModelValue content = Read(state, array, instruction);
         if (!_data.TryGetValue(data, out FieldDefinitionHandle field) || content is not { Operation: ModelOperation.NewArray, Arguments: [{ IsLiteral: true } length, _] } || length.Literal > StaticFields.MostElements)
             throw Refuse("an array with a long text of numbers", instruction);
-        CilType type = CodeTypes.Underlying(TypeAt(array, instruction).Element!);
-        int size = content.Type.Element! == ModelType.Bool ? 1 : content.Type.Element == ModelType.Double ? 8 : type.Kind == CilTypeKind.Primitive && content.Type.Element!.IsBits ? content.Type.Element.Width / 8 : throw Refuse("an array with bytes of the file", instruction);
-        ImmutableArray<byte> bytes = _assembly.DataAt(_assembly.Metadata.GetFieldDefinition(field).GetRelativeVirtualAddress(), (int)length.Literal * size);
-        if (bytes.Length < (int)length.Literal * size) throw Refuse("code that cannot be read", instruction);
-        var elements = new ModelValue[(int)length.Literal];
+        ModelValue[] elements = ElementsAt(field, TypeAt(array, instruction).Element!, content.Type.Element!, (int)length.Literal, instruction);
+        Write(state, array, _values.Elements(content.Type.Element!, elements), instruction);
+    }
+
+    /// <summary>How many bytes of the file an element of an array has.</summary>
+    private int SizeOf(ModelType element, CilType listed, CilInstruction instruction)
+    {
+        CilType type = CodeTypes.Underlying(listed);
+        return element == ModelType.Bool ? 1 : element == ModelType.Double ? 8 : type.Kind == CilTypeKind.Primitive && element.IsBits ? element.Width / 8 : throw Refuse("an array with bytes of the file", instruction);
+    }
+
+    /// <summary>The numbers that begin at a field with bytes of the file.</summary>
+    private ModelValue[] ElementsAt(FieldDefinitionHandle field, CilType listed, ModelType element, int length, CilInstruction instruction)
+    {
+        int size = SizeOf(element, listed, instruction);
+        ImmutableArray<byte> bytes = _assembly.DataAt(_assembly.Metadata.GetFieldDefinition(field).GetRelativeVirtualAddress(), length * size);
+        if (bytes.Length < length * size || length > StaticFields.MostElements) throw Refuse("code that cannot be read", instruction);
+        var elements = new ModelValue[length];
         for (int i = 0; i < elements.Length; i++)
         {
             ulong number = 0;
             for (int k = size - 1; k >= 0; k--) number = number << 8 | bytes[i * size + k];
-            elements[i] = content.Type.Element == ModelType.Double ? _values.Real(ModelType.Double, number)
-                : content.Type.Element == ModelType.Bool ? number <= 1 ? _values.Bool(number == 1) : throw Refuse("code that cannot be read", instruction) : _values.Literal(size * 8, number);
+            elements[i] = element == ModelType.Double ? _values.Real(ModelType.Double, number)
+                : element == ModelType.Bool ? number <= 1 ? _values.Bool(number == 1) : throw Refuse("code that cannot be read", instruction) : _values.Literal(size * 8, number);
         }
-        Write(state, array, _values.Elements(content.Type.Element!, elements), instruction);
+        return elements;
     }
 }

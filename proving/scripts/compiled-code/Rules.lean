@@ -30,6 +30,14 @@ theorem swap_if {α : Type} (p : Bool) (x y : α) : (if !p then x else y) = if p
 
 theorem turn_equation {α : Type} [DecidableEq α] (x y : α) : decide (x = y) = decide (y = x) := decide_eq_decide.mpr eq_comm
 
+theorem equals_null (t : Dotnet.Text) : decide (t = .null) = t.isNull := by cases t <;> rfl
+
+theorem null_equals (t : Dotnet.Text) : decide (.null = t) = t.isNull := by cases t <;> rfl
+
+theorem null_or_content {α : Type} (o : Option α) (d : α) : (if o.isNone then Option.none else Option.some (o.getD d)) = o := by cases o <;> rfl
+
+theorem in_place_of_null {α : Type} (o : Option α) (a d : α) : (if o.isNone then Option.some a else o) = Option.some (if o.isNone then a else o.getD d) := by cases o <;> rfl
+
 structure Compiled.Rules.Both where
   A : BitVec 32
   B : Bool
@@ -49,6 +57,10 @@ macro "rule" : tactic => `(tactic| first
   | rfl
   | exact above_zero _
   | exact turn_equation ..
+  | exact equals_null _
+  | exact null_equals _
+  | exact null_or_content ..
+  | exact in_place_of_null ..
   | exact narrow_if ..
   | exact swap_if ..
   | exact both_if ..
@@ -58,6 +70,7 @@ macro "rule" : tactic => `(tactic| first
   | exact widen_sign_narrow _ (by decide) (by decide)
   | exact (widen_zeros_narrow _ (by decide)).trans (BitVec.setWidth_eq _)
   | exact (widen_sign_narrow _ (by decide) (by decide)).trans (BitVec.setWidth_eq _)
+  | (cases ‹Bool› <;> simp; done)
   | decide +revert)
 
 theorem rule0 (u : BitVec 32) (v : BitVec 32) : (Array.replicate (Array.replicate u.toNat 0#32).size v) = (Array.replicate u.toNat v) := by rule
@@ -724,3 +737,43 @@ theorem rule579 (a : Array Compiled.Rules.Both) (i : BitVec 32) (e : Compiled.Ru
 theorem rule580 (a : Array Compiled.Rules.Both) (i : BitVec 32) (e : Compiled.Rules.Both) (j : BitVec 32) : (BitVec.ofNat 32 ((a.setIfInBounds i.toNat e).setIfInBounds j.toNat e).size) = (BitVec.ofNat 32 a.size) := by rule
 theorem rule581 (j : BitVec 32) (a : Array Compiled.Rules.Both) (i : BitVec 32) (e : Compiled.Rules.Both) : (decide (j.toNat < (a.setIfInBounds i.toNat e).size)) = (decide (j.toNat < a.size)) := by rule
 theorem rule582 (i : BitVec 32) (a : Array Compiled.Rules.Both) (e : Compiled.Rules.Both) (j : BitVec 32) : (decide (i.toNat < ((a.setIfInBounds i.toNat e).setIfInBounds j.toNat e).size)) = (decide (i.toNat < a.size)) := by rule
+theorem rule583 : (Dotnet.Text.null.isNull) = (true) := by rule
+theorem rule584 : ((Dotnet.Text.of #[] /- "" -/).isNull) = (false) := by rule
+theorem rule585 : ((Dotnet.Text.of #[101#16, 117#16, 114#16] /- "eur" -/).isNull) = (false) := by rule
+theorem rule586 (u : Array (BitVec 16)) : ((Dotnet.Text.of u).isNull) = (false) := by rule
+theorem rule587 (u : Array (BitVec 16)) : ((Dotnet.Text.of u).units) = (u) := by rule
+theorem rule588 (t : Dotnet.Text) : (decide (t = t)) = (true) := by rule
+theorem rule589 (t : Dotnet.Text) : (decide (Dotnet.Text.null = t)) = (t.isNull) := by rule
+theorem rule590 (t : Dotnet.Text) : (decide (Dotnet.Text.of #[] /- "" -/ = t)) = (decide (t = Dotnet.Text.of #[] /- "" -/)) := by rule
+theorem rule591 (t : Dotnet.Text) : (decide (Dotnet.Text.of #[101#16, 117#16, 114#16] /- "eur" -/ = t)) = (decide (t = Dotnet.Text.of #[101#16, 117#16, 114#16] /- "eur" -/)) := by rule
+theorem rule592 (t : Dotnet.Text) : (decide (t = Dotnet.Text.null)) = (t.isNull) := by rule
+theorem rule593 : (decide (Dotnet.Text.null = Dotnet.Text.of #[] /- "" -/)) = (false) := by rule
+theorem rule594 : (decide (Dotnet.Text.of #[] /- "" -/ = Dotnet.Text.null)) = (false) := by rule
+theorem rule595 : (decide (Dotnet.Text.of #[101#16, 117#16, 114#16] /- "eur" -/ = Dotnet.Text.of #[101#16, 117#16, 55357#16] /- "eu\ud83d" -/)) = (false) := by rule
+theorem rule596 : (decide (Dotnet.Text.of #[101#16, 117#16, 114#16] /- "eur" -/ = Dotnet.Text.of #[] /- "" -/)) = (false) := by rule
+theorem rule597 : (decide (Dotnet.Text.of #[101#16, 117#16, 114#16] /- "eur" -/ = Dotnet.Text.of #[101#16, 117#16, 114#16] /- "eur" -/)) = (true) := by rule
+theorem rule598 : (Dotnet.Text.null.units) = (#[]) := by rule
+theorem rule599 : ((Dotnet.Text.of #[] /- "" -/).units) = (#[]) := by rule
+theorem rule600 : ((Dotnet.Text.of #[101#16, 117#16, 55357#16] /- "eu\ud83d" -/).units) = (#[101#16, 117#16, 55357#16]) := by rule
+theorem rule601 : (Dotnet.Text.of #[]) = (Dotnet.Text.of #[] /- "" -/) := by rule
+theorem rule602 : (Dotnet.Text.of #[101#16, 117#16, 55357#16]) = (Dotnet.Text.of #[101#16, 117#16, 55357#16] /- "eu\ud83d" -/) := by rule
+theorem rule603 : ((Option.none : Option (Array (BitVec 32))).isNone) = (true) := by rule
+theorem rule604 (a : Array (BitVec 32)) : ((Option.some a).isNone) = (false) := by rule
+theorem rule605 (a : Array (BitVec 32)) : ((Option.some a).getD #[]) = (a) := by rule
+theorem rule606 : ((Option.none : Option (Array (BitVec 32))).getD #[]) = (#[]) := by rule
+theorem rule607 (p : Bool) (o : Option (Array (BitVec 32))) : ((if p then Option.none
+ else o).isNone) = (p || o.isNone) := by rule
+theorem rule608 (p : Bool) (a : Array (BitVec 32)) (o : Option (Array (BitVec 32))) : ((if p then Option.some a
+ else o).isNone) = (!(p || (!o.isNone))) := by rule
+theorem rule609 (p : Bool) (o : Option (Array (BitVec 32))) : ((if p then o
+ else Option.none).isNone) = (!(p && (!o.isNone))) := by rule
+theorem rule610 (p : Bool) (o : Option (Array (BitVec 32))) (a : Array (BitVec 32)) : ((if p then o
+ else Option.some a).isNone) = (p && o.isNone) := by rule
+theorem rule611 (p : Bool) (a : Array (BitVec 32)) : ((if p then Option.none
+ else Option.some a).isNone) = (p) := by rule
+theorem rule612 (o : Option (Array (BitVec 32))) : (if o.isNone then Option.none
+else Option.some (o.getD #[])) = (o) := by rule
+theorem rule613 (o : Option (Array (BitVec 32))) (a : Array (BitVec 32)) : (if o.isNone then Option.some a
+else o) = (Option.some (if o.isNone then a
+             else o.getD #[])) := by rule
+theorem rule614 : (BitVec.ofNat 32 (#[] : Array (BitVec 32)).size) = (0#32) := by rule

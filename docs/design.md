@@ -1835,8 +1835,8 @@ short by one.
    later than all before it in the session (or the last round may go back, next item), the validated built-in
    bitmask is identical (`BuiltinsMaskAsOf` checks `_validatedAt[b] != int.MaxValue && _validatedAt[b] <= order`),
    `_env.Withdrawals` is unchanged, the main arena's rollback epoch `_a.Epoch` is unchanged, the
-   prior declaration succeeded with no absent-constant lookup (`!_absentMet`), and `ValueCount`,
-   `EvalOpenExactCount`, and `InferCheckOpenExactCount` are all below `SessionValueBudget`. Any
+   prior declaration succeeded with no absent-constant lookup (`!_absentMet`), and the values
+   and the closures of the session are both fewer than `SessionValueBudget` (`IsFull`). Any
    failure, budget stop, withdrawal, inductive admission, built-in validation, arena rollback, or
    non-monotonic order resets the session via `ResetSession`,
    invalidating every interned value and memo table.

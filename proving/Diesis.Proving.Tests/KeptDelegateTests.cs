@@ -3,6 +3,7 @@
 
 using System;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Reflection.Emit;
 using System.Runtime.CompilerServices;
@@ -17,6 +18,8 @@ namespace Diesis.Proving.Tests;
 public class KeptDelegateTests
 {
     private const MethodAttributes Shared = MethodAttributes.Public | MethodAttributes.Static;
+    private static readonly string[] TwoMethods = ["Halve", "Double"];
+    private static readonly string[] TwoUses = ["Use", "UseAgain"];
 
     [Theory]
     [InlineData(true, false, null)]
@@ -61,6 +64,54 @@ public class KeptDelegateTests
                 code = user.DefineMethod("Replace", Shared, typeof(void), [typeof(Func<int, int>)]).GetILGenerator();
                 code.Emit(OpCodes.Ldarg_0);
                 code.Emit(OpCodes.Stsfld, kept);
+                code.Emit(OpCodes.Ret);
+            }
+            return [holder, user];
+        });
+
+    /// <summary>The compiler has one hidden field for a method that is named as a delegate in several places.</summary>
+    [Theory]
+    [InlineData("same", null)]
+    [InlineData("another", "a static field that can change")]
+    [InlineData("jumps", "a static field that can change")]
+    public void A_hidden_field_that_is_always_given_the_same_method_is_left_out(string second, string? construct)
+        => Check(construct, "Halve", module =>
+        {
+            TypeBuilder holder = Class(module, "Holder", true), user = Class(module, "User", false);
+            FieldBuilder kept = holder.DefineField("Kept", typeof(Func<int, int>), FieldAttributes.Assembly | FieldAttributes.Static);
+            MethodBuilder[] methods = [.. TwoMethods.Select(name =>
+            {
+                ILGenerator code = Method(user, name, out MethodBuilder method);
+                code.Emit(OpCodes.Ldarg_0);
+                code.Emit(OpCodes.Ldc_I4_2);
+                code.Emit(name == "Halve" ? OpCodes.Div : OpCodes.Mul);
+                code.Emit(OpCodes.Ret);
+                return method;
+            })];
+            foreach (string name in TwoUses)
+            {
+                ILGenerator code = Method(user, name, out _);
+                Label isThere = code.DefineLabel(), isMade = code.DefineLabel();
+                code.Emit(OpCodes.Ldsfld, kept);
+                code.Emit(OpCodes.Dup);
+                code.Emit(OpCodes.Brtrue_S, isThere);
+                code.Emit(OpCodes.Pop);
+                if (name == "UseAgain" && second == "jumps")
+                {
+                    code.Emit(OpCodes.Ldnull);
+                    code.Emit(OpCodes.Ldarg_0);
+                    code.Emit(OpCodes.Brtrue_S, isMade);
+                    code.Emit(OpCodes.Pop);
+                }
+                code.Emit(OpCodes.Ldnull);
+                code.Emit(OpCodes.Ldftn, methods[name == "UseAgain" && second == "another" ? 1 : 0]);
+                code.Emit(OpCodes.Newobj, typeof(Func<int, int>).GetConstructors()[0]);
+                code.MarkLabel(isMade);
+                code.Emit(OpCodes.Dup);
+                code.Emit(OpCodes.Stsfld, kept);
+                code.MarkLabel(isThere);
+                code.Emit(OpCodes.Ldarg_0);
+                code.Emit(OpCodes.Callvirt, typeof(Func<int, int>).GetMethod("Invoke")!);
                 code.Emit(OpCodes.Ret);
             }
             return [holder, user];

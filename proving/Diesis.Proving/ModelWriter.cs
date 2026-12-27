@@ -98,9 +98,21 @@ internal sealed class ModelWriter
             + string.Join(", ", method.Signature.ParameterTypes.Zip(method.ParameterNames(), static (t, n) => n is null ? t.Text : $"{t.Text} {n}")) + ")`";
         if (method.Functions.Count > 0)
             text += " where " + string.Join(" and ", method.Functions.Select(f => $"{method.ParameterNames()[f.Parameter] ?? $"argument {f.Parameter + 1}"} is {(f.Method.Assembly.CompilerNames.AboutOf(f.Method.Handle) ?? $"`{f.Method.Display}`")}"));
+        if (method.KnownTypes.Count > 0)
+            text += " where " + string.Join(" and ", method.KnownTypes.Select(t => $"{method.ParameterNames()[t.Parameter] ?? $"argument {t.Parameter + 1}"} is `typeof({t.Type.Display})`"));
         var written = new List<LeanDefinition>();
-        new ModelWriter(model.Root, LeanNames.Of(method), "", text, LeanSyntax.TypeOf(model.Result), written).Run(model.Parameters);
+        new ModelWriter(model.Root, LeanNames.Of(method), "", text, LeanSyntax.TypeOf(model.Result), written) { _itself = CodeModels.CalledBy(model.Root).Contains(method) ? method : null }.Run(model.Parameters);
         return written;
+    }
+
+    /// <summary>The definition with a second name that asks for what the model rests on. Without that the first one is wrong.</summary>
+    public static LeanDefinition WithCondition(MethodModel model, LeanDefinition plain)
+    {
+        var names = new HashSet<string>(plain.Parameters.Select(static p => p.Name));
+        ModelCondition[] asked = [.. model.Conditions()];
+        LeanBinder[] conditions = [.. asked.Select(c => new LeanBinder(LeanNames.Fresh("_" + c.Name, asked.Count(o => o.Name == c.Name) > 1, names), c.InLean))];
+        return new LeanDefinition(plain.Name + LeanNames.When, $"{plain.About} for calls in which {string.Join(", and ", asked.Select(static c => c.InWords("`")))}",
+            [.. plain.Parameters, .. conditions], plain.Result, LeanTerm.Apply(LeanTerm.Const(plain.Name), [.. plain.Parameters.Select(LeanTerm.Variable)]));
     }
 
     /// <summary>A value as a function of some variables. It is no model of a method, and stands in a proof.</summary>
@@ -121,14 +133,30 @@ internal sealed class ModelWriter
         return parameters.Length == 0 ? body : LeanTerm.Lambda(parameters, body);
     }
 
+    /// <summary>The method, when it calls itself.</summary>
+    private CilMethod? _itself;
+
+    /// <summary>What one call of such a method has in place of the method.</summary>
+    private LeanBinder? _self;
+
     /// <summary>Whether the result is written as it is, and not as the end of a method.</summary>
     private bool _isPlain;
 
     private void Run(IReadOnlyList<ModelValue> variables)
     {
         PlaceNames();
+        LeanTerm[] types = [.. variables.Select(static v => LeanSyntax.TypeOf(v.Type))];
+        if (_itself is not null) _self = new LeanBinder(LeanNames.Fresh("self", false, _names), LeanSyntax.TypeOfItself(types, _methodResult));
         LeanBinder[] parameters = [.. variables.Select(p => Bind(p, "x"))];
         LeanTerm body = Write(_root);
+        if (_self is not null)
+        {
+            string one = _name + LeanNames.OneCall;
+            _written.Add(new LeanDefinition(one, $"One call of {_method}, with `{_self.Name}` for the calls in it", [_self, .. parameters], LeanSyntax.Outcome(_result), body));
+            var names = new HashSet<string>();
+            parameters = [.. variables.Select(v => new LeanBinder(LeanNames.Fresh(v.Name ?? "x", v.Name is null, names), LeanSyntax.TypeOf(v.Type)))];
+            body = LeanSyntax.Recursion(types, _result, LeanTerm.Const(one), LeanSyntax.All(types, [.. parameters.Select(LeanTerm.Variable)]));
+        }
         _written.Add(new LeanDefinition(_name, _place.Length == 0 ? _method : $"One round of loop {_place[..^1]} in {_method}", parameters, LeanSyntax.Outcome(_result), body));
     }
 
@@ -162,7 +190,9 @@ internal sealed class ModelWriter
             .Run([.. loop.Kept.Concat(loop.State).Select(static v => v.Variable)]);
         LeanTerm round = LeanTerm.Apply(LeanTerm.Const(name), [.. loop.Kept.Select(v => Write(v.Value))]);
         LeanTerm[] types = TypesOf(loop);
-        return LeanSyntax.Loop(types, _result, round, LeanSyntax.All(types, [.. loop.State.Select(v => Write(v.Value))]));
+        // A round can need a parameter of the method that is called s, too.
+        string state = _names.Contains("s") ? LeanNames.Fresh("s", true, _names) : "s";
+        return LeanSyntax.Loop(types, _result, round, LeanSyntax.All(types, [.. loop.State.Select(v => Write(v.Value))]), state);
     }
 
     private LeanBinder Bind(ModelValue variable, string wish)
@@ -263,7 +293,9 @@ internal sealed class ModelWriter
 
             case CallStep call:
             {
-                LeanTerm called = LeanTerm.Apply(LeanTerm.Const(call.Function?.Name ?? LeanNames.Of(call.Method!)), [.. call.Arguments.Select(Write)]);
+                LeanTerm called = _self is not null && MethodTranslator.IsOfItself(call, _itself!)
+                    ? LeanTerm.Apply(LeanTerm.Variable(_self), LeanSyntax.All([.. call.Arguments.Select(static a => LeanSyntax.TypeOf(a.Type))], [.. call.Arguments.Select(Write)]))
+                    : LeanTerm.Apply(LeanTerm.Const(call.Function?.Name ?? LeanNames.Of(call.Method!)), [.. call.Arguments.Select(Write)]);
                 // The last call of a method is its result.
                 if (_root.Loop is null && call.Rest.Step is ReturnStep last && LeanSyntax.TypeOf(call.Result.Type) is var type
                     && type.Write() == _methodResult.Write() && (last.Result is null || last.Result == call.Result))

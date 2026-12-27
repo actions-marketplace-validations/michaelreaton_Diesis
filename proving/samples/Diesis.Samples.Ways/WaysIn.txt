@@ -1,0 +1,352 @@
+// How the objects of a given container come into another one, and a few ways that make new objects. Each line has a name, the statements, and the list or array where the objects are then.
+// "src" and "other" are lists of things, "deep" is a list of such lists, "held" is a list of objects with such a list, and "recs" is one of records with it.
+// A line with two parts more has the type of "src" and "other" there, and the object in such a one.
+NewList # var c = new List<Thing>(src); # c # list
+ToArray # var c = src.ToArray(); # c # array
+LinqToArray # var c = Enumerable.ToArray(src); # c # array
+LinqToList # var c = src.ToList(); # c # list
+SpreadList # List<Thing> c = [.. src]; # c # list
+SpreadArray # Thing[] c = [.. src]; # c # array
+SpreadReadOnly # IReadOnlyList<Thing> c = [.. src]; # c # list
+AddRange # var c = new List<Thing>(); c.AddRange(src); # c # list
+AddRangeAfter # var c = new List<Thing> { new Thing() }; c.AddRange(src); c.RemoveAt(0); # c # list
+InsertRange # var c = new List<Thing>(); c.InsertRange(0, src); # c # list
+GetRange # var c = src.GetRange(0, 1); # c # list
+Reverse # var c = new List<Thing>(src); c.Reverse(); # c # list
+AddOne # var c = new List<Thing>(); c.Add(src[0]); # c # list
+AddEach # var c = new List<Thing>(); foreach (var x in src) c.Add(x); # c # list
+InsertOne # var c = new List<Thing>(); c.Insert(0, src[0]); # c # list
+Initializer # var c = new List<Thing> { src[0] }; # c # list
+CollectionOfOne # List<Thing> c = [src[0]]; # c # list
+ArrayOfOne # var c = new[] { src[0] }; # c # array
+SetElement # var c = new Thing[1]; c[0] = src[0]; # c # array
+SetItem # var c = new List<Thing> { new Thing() }; c[0] = src[0]; # c # list
+SetItemOfCopy # var c = new List<Thing>(src); c[0] = src[0]; # c # list
+ArrayCopyTo # var c = new Thing[src.Count]; src.CopyTo(c); # c # array
+ArrayCopy # var c = new Thing[src.Count]; Array.Copy(src.ToArray(), c, c.Length); # c # array
+ArrayClone # var c = (Thing[])src.ToArray().Clone(); # c # array
+ArrayResize # var c = src.ToArray(); Array.Resize(ref c, 1); # c # array
+ArrayFill # var c = new Thing[1]; Array.Fill(c, src[0]); # c # array
+SpanToArray # var c = src.ToArray().AsSpan().ToArray(); # c # array
+SpanCopyTo # var c = new Thing[src.Count]; src.ToArray().AsSpan().CopyTo(c); # c # array
+SpanFill # var c = new Thing[1]; c.AsSpan().Fill(src[0]); # c # array
+RangeOfArray # var c = src.ToArray()[..1]; # c # array
+Where # var c = src.Where(x => x.X >= 0 || x.X < 0).ToList(); # c # list
+SelectSame # var c = src.Select(x => x).ToArray(); # c # array
+Concat # var c = src.Concat(src).ToList(); # c # list
+Take # var c = src.Take(1).ToArray(); # c # array
+CopyOfACopy # var c = new List<Thing>(new List<Thing>(src)); # c # list
+CopyByCall # var c = Methods.Copy(src); # c # list
+CopyByArrayCall # var c = Methods.CopyToArray(src); # c # array
+CopyByOut # Methods.CopyOut(src, out var c); # c # list
+CopyByRef # var c = new List<Thing>(); Methods.CopyRef(src, ref c); # c # list
+CopyByFilling # var c = new List<Thing>(); Methods.Fill(c, src); # c # list
+NestedByCall # var c = Methods.Nested(src); # c[0] # list
+NestedListOne # var c = new List<List<Thing>> { new List<Thing>(src) }; # c[0] # list
+NestedAdd # var c = new List<List<Thing>>(); c.Add(new List<Thing>(src)); # c[0] # list
+NestedAddByCall # var c = new List<List<Thing>>(); c.Add(Methods.Copy(src)); # c[0] # list
+NestedAddLater # var c = new List<List<Thing>>(); var d = new List<Thing>(src); c.Add(d); # c[0] # list
+NestedSecond # var c = new List<List<Thing>> { new List<Thing> { new Thing() }, new List<Thing>(src) }; # c[1] # list
+NestedThree # var c = new List<List<List<Thing>>> { new List<List<Thing>> { new List<Thing>(src) } }; # c[0][0] # list
+NestedThreeLater # var e = new List<List<Thing>>(); e.Add(new List<Thing>(src)); var c = new List<List<List<Thing>>>(); c.Add(e); # c[0][0] # list
+NestedArray # var c = new List<Thing[]> { src.ToArray() }; # c[0] # array
+NestedInCollection # List<List<Thing>> c = [new List<Thing>(src)]; # c[0] # list
+NestedSpread # List<List<Thing>> c = [[.. src]]; # c[0] # list
+NestedCopied # var c = new List<List<Thing>>(new List<List<Thing>> { new List<Thing>(src) }); # c[0] # list
+ArrayOfLists # var c = new List<Thing>[1]; c[0] = new List<Thing>(src); # c[0] # list
+ArrayOfListsMade # var c = new[] { new List<Thing>(src) }; # c[0] # list
+ArrayOfArrays # var c = new Thing[1][]; c[0] = src.ToArray(); # c[0] # array
+ArrayOfArraysMade # var c = new[] { src.ToArray() }; # c[0] # array
+MapSet # var c = new Dictionary<string, List<Thing>>(); c["a"] = new List<Thing>(src); # c["a"] # list
+MapOfOne # var c = new Dictionary<string, Thing>(); c["a"] = src[0]; # c["a"] # one
+MapAdd # var c = new Dictionary<string, List<Thing>>(); c.Add("a", new List<Thing>(src)); # c["a"] # list
+MapInitializer # var c = new Dictionary<string, List<Thing>> { ["a"] = new List<Thing>(src) }; # c["a"] # list
+MapInAList # var m = new Dictionary<string, List<Thing>>(); m["a"] = new List<Thing>(src); var c = new List<Dictionary<string, List<Thing>>> { m }; # c[0]["a"] # list
+HolderBySet # var c = new Holder(); c.All = new List<Thing>(src); # c.All # list
+HolderByConstructor # var c = new Holder(src); # c.All # list
+HolderGivenACopy # var c = new Keeper(new List<Thing>(src)); # c.All # list
+HolderByInitializer # var c = new Holder { All = new List<Thing>(src) }; # c.All # list
+HolderByMethod # var c = new Holder(); c.Take(src); # c.All # list
+HolderByAdd # var c = new Holder(); c.All.AddRange(src); # c.All # list
+HolderInAList # var h = new Holder(); h.All = new List<Thing>(src); var c = new List<Holder> { h }; # c[0].All # list
+HolderByConstructorInAList # var c = new List<Holder> { new Holder(src) }; # c[0].All # list
+HolderInAHolder # var h = new Holder(); h.All = new List<Thing>(src); var c = new Outer(); c.In = h; # c.In.All # list
+HolderInAHolderLater # var c = new Outer(); c.In.All = new List<Thing>(src); # c.In.All # list
+HolderOfOne # var c = new One(); c.It = src[0]; # c.It # one
+HolderOfOneInAList # var c = new List<One> { new One { It = src[0] } }; # c[0].It # one
+HolderTwice # var c = new Two { A = new List<Thing>(src), B = new List<Thing>() }; # c.A # list
+HolderMovesOn # var h = new Holder(); h.All = new List<Thing>(src); var k = h.All; h.All = new List<Thing>(); var c = k; # c # list
+HolderMovesInto # var h = new Holder(); h.All = new List<Thing>(src); var k = h.All; h.All = new List<Thing>(); var c = new List<List<Thing>> { k }; # c[0] # list
+RecordHasIt # var c = new Rec(new List<Thing>(src), 1); # c.All # list
+RecordWith # var c = new Rec(new List<Thing>(), 1) with { All = new List<Thing>(src) }; # c.All # list
+RecordWithNumber # var c = new Rec(new List<Thing>(src), 1) with { N = 2 }; # c.All # list
+RecordInAList # var c = new List<Rec> { new Rec(new List<Thing>(src), 1) }; # c[0].All # list
+RecordOfOne # var c = new RecOne(src[0], 1); # c.It # one
+RecordOfOneInAList # var c = new List<RecOne> { new RecOne(src[0], 1) }; # c[0].It # one
+TupleHasIt # var c = (new List<Thing>(src), 1); # c.Item1 # list
+TupleOfOne # var c = (src[0], 1); # c.Item1 # one
+TupleInAList # var c = new List<(List<Thing> All, int N)> { (new List<Thing>(src), 1) }; # c[0].All # list
+TupleOfOneInAList # var c = new List<(Thing It, int N)> { (src[0], 1) }; # c[0].It # one
+TupleClass # var c = Tuple.Create(new List<Thing>(src), 1); # c.Item1 # list
+StructHasIt # var c = new Cell(); c.All = new List<Thing>(src); # c.All # list
+StructMade # var c = new Cell(src); # c.All # list
+StructInAList # var s = new Cell(); s.All = new List<Thing>(src); var c = new List<Cell> { s }; # c[0].All # list
+StructInAnArray # var c = new Cell[1]; c[0].All = new List<Thing>(src); # c[0].All # list
+StructOfOne # var c = new CellOne(); c.It = src[0]; # c.It # one
+StructOfOneInAList # var s = new CellOne(); s.It = src[0]; var c = new List<CellOne> { s }; # c[0].It # one
+StructOfANewOneInAList # var n = new Thing { X = src[0].X }; var s = new CellOne(); s.It = n; var c = new List<CellOne> { s }; # c[0].It # one
+Branch # List<Thing> c; if (src.Count > 1) c = new List<Thing>(src); else c = new List<Thing>(); # c # list
+BranchAdds # var c = new List<List<Thing>>(); if (src.Count > 1) c.Add(new List<Thing>(src)); else c.Add(new List<Thing> { new Thing() }); # c[0] # list
+Conditional # var c = src.Count > 1 ? src.ToArray() : new Thing[1] { new Thing() }; # c # array
+Loop # var c = new List<List<Thing>>(); for (int i = 0; i < 2; i++) c.Add(new List<Thing>(src)); # c[1] # list
+LoopBefore # var c = new List<List<Thing>> { new List<Thing>(src) }; for (int i = 0; i < 2; i++) c.Add(new List<Thing> { new Thing() }); # c[0] # list
+LoopByCall # var c = new List<List<Thing>>(); for (int i = 0; i < 2; i++) c.Add(Methods.Copy(src)); # c[1] # list
+LoopOnce # var c = new List<List<Thing>>(); for (int i = 0; i < 3; i++) { if (i == 1) c.Add(new List<Thing>(src)); else c.Add(new List<Thing> { new Thing() }); } # c[1] # list
+CopyTwice # var c = new List<List<Thing>> { new List<Thing>(src), new List<Thing>(src) }; # c[1] # list
+SameTwice # var d = new List<Thing>(src); var c = new List<List<Thing>> { d, d }; # c[1] # list
+Captured # var d = new List<Thing>(src); Func<List<Thing>> f = () => d; var c = f(); # c # list
+CapturedOne # var d = src[0]; Func<Thing> f = () => d; # f() # one
+ByDelegate # Func<List<Thing>, List<Thing>> f = static s => new List<Thing>(s); var c = f(src); # c # list
+Queue # var c = new Queue<Thing>(src); # c.ToArray() # array
+Clear # var c = new List<Thing>(src); c.Clear(); c.AddRange(src); # c # list
+TheListItself # var c = src; # c # list
+NestedItself # var c = new List<List<Thing>> { src }; # c[0] # list
+AsReadOnly # IReadOnlyList<Thing> c = src; # c # list
+ANewOne # var c = new List<Thing> { new Thing { X = src[0].X } }; # c # list
+ANewOneEach # var c = new List<Thing>(); foreach (var x in src) c.Add(new Thing { X = x.X }); # c # list
+ANewOneByCall # var c = Methods.Clones(src); # c # list
+ANestedNewOne # var c = new List<List<Thing>> { new List<Thing> { new Thing { X = src[0].X } } }; # c[0] # list
+ANewList # var c = new List<Thing> { new Thing() }; # c # list
+ANestedNewList # var c = new List<List<Thing>> { new List<Thing> { new Thing() } }; # c[0] # list
+NewByCall # var c = Methods.Fresh(2); # c # list
+NestedNewByCall # var c = new List<List<Thing>> { Methods.Fresh(2) }; # c[0] # list
+BesideACopy # var d = new List<Thing>(src); var c = new List<Thing> { new Thing { X = d.Count } }; # c # list
+DeepCopied # var c = new List<List<Thing>>(deep); # c[0] # list
+DeepInside # var c = new List<List<Thing>> { new List<Thing>(deep[0]) }; # c[0] # list
+DeepOneLevel # var c = new List<Thing>(deep[0]); # c # list
+DeepItself # var c = deep; # c[0] # list
+DeepThree # var c = new List<List<List<Thing>>> { new List<List<Thing>>(deep) }; # c[0][0] # list
+DeepArray # var c = deep.ToArray(); # c[0] # list
+DeepAdd # var c = new List<List<Thing>>(); c.Add(deep[0]); # c[0] # list
+DeepEach # var c = new List<List<Thing>>(); foreach (var l in deep) c.Add(new List<Thing>(l)); # c[0] # list
+DeepLoop # var c = new List<List<Thing>>(); for (int i = 0; i < deep.Count; i++) c.Add(new List<Thing>(deep[i])); # c[0] # list
+HeldCopied # var c = new List<Holder>(held); # c[0].All # list
+HeldInside # var c = new List<Thing>(held[0].All); # c # list
+HeldInsideNested # var c = new List<List<Thing>> { new List<Thing>(held[0].All) }; # c[0] # list
+HeldIntoAnother # var h = new Holder(held[0].All); var c = new List<Holder> { h }; # c[0].All # list
+HeldItself # var c = held; # c[0].All # list
+HeldNew # var c = new List<Holder>(); foreach (var h in held) c.Add(new Holder()); # c[0].All # list
+OneOfHeld # var c = held[0]; # c.All # list
+Added # var c = new List<Thing>(); c.Add(new Thing { X = b.X }); # c # list
+LoopAdds # var c = new List<Thing>(); for (int i = 0; i < 2; i++) c.Add(new Thing { X = i }); # c # list
+LoopAddsNested # var c = new List<List<Thing>>(); for (int i = 0; i < 2; i++) { var d = new List<Thing>(); for (int j = 0; j < 2; j++) d.Add(new Thing { X = j }); c.Add(d); } # c[0] # list
+LoopAddsNestedOnceACopy # var c = new List<List<Thing>>(); for (int i = 0; i < 2; i++) { if (i > 0) c.Add(new List<Thing>(deep[0])); var d = new List<Thing>(); for (int j = 0; j < 2; j++) d.Add(new Thing { X = j }); c.Add(d); } # c[1] # list
+BranchThenCopy # var c = new List<List<Thing>>(); c.Add(new List<Thing> { new Thing() }); if (b.X > 0) c.Add(new List<Thing>(deep[0])); c.Add(new List<Thing> { new Thing() }); # c[1] # list
+MaybeAdd # var c = new List<Thing?>(); c.Add(src[0]); # c # list
+MaybeAddB # var c = new List<Thing?>(); c.Add(src.Count > 5 ? null : b); # c # list
+MaybeCopied # var c = new List<Thing?>(src); # c # list
+MaybeNested # var c = new List<List<Thing?>> { new List<Thing?>(src) }; # c[0] # list
+MaybeAList # var c = new List<List<Thing>?>(); c.Add(new List<Thing>(src)); # c[0] # list
+MaybeAHolder # var c = new List<Holder?>(); c.Add(new Holder(src)); # c[0].All # list
+MaybeNew # var c = new List<Thing?>(); c.Add(new Thing { X = src[0].X }); # c # list
+MaybeInAField # var c = new Maybe(); c.All = new List<Thing>(src); # c.All # list
+MaybeInAFieldInAList # var h = new Maybe(); h.All = new List<Thing>(src); var c = new List<Maybe> { h }; # c[0].All # list
+MaybeOneInAField # var c = new List<Maybe> { new Maybe() }; c[0].It = src[0]; # c[0].It # one
+RecordsItself # var c = recs; # c[0].All # list
+RecordsCopied # var c = new List<Rec>(recs); # c[0].All # list
+RecordsAdd # var c = new List<Rec>(); c.Add(recs[0]); # c[0].All # list
+RecordsInside # var c = new List<Thing>(recs[0].All); # c # list
+RecordsInsideNested # var c = new List<List<Thing>> { new List<Thing>(recs[0].All) }; # c[0] # list
+RecordsOne # var c = recs[0]; # c.All # list
+RecordsWith # var c = new List<Rec> { recs[0] with { N = 3 } }; # c[0].All # list
+WrapOneToArray # var c = src.ToArray(); # c[0].It # one # List<WrapOne> # {S}[0].It
+WrapOneArrayItself # var c = src; # c[0].It # one # WrapOne[] # {S}[0].It
+WrapOneArrayToList # var c = new List<WrapOne>(src).ToArray(); # c[0].It # one # WrapOne[] # {S}[0].It
+WrapOneListItself # var c = src; # c[0].It # one # List<WrapOne> # {S}[0].It
+WrapOneArrayNested # var c = new List<WrapOne[]> { src.ToArray() }; # c[0][0].It # one # List<WrapOne> # {S}[0].It
+WrapOneItself # var c = src; # c.It # one # WrapOne # {S}.It
+WrapOneInAMap # var c = src; # c["a"].It # one # Dictionary<string, WrapOne> # {S}["a"].It
+WrapOneInANewMap # var c = new Dictionary<string, WrapOne>(); c["a"] = src[0]; # c["a"].It # one # WrapOne[] # {S}[0].It
+WrapOneByAPropertyToArray # var c = src.ToArray(); # c[0].Got # one # List<WrapOne> # {S}[0].Got
+WrapOneByAPropertyArrayItself # var c = src; # c[0].Got # one # WrapOne[] # {S}[0].Got
+WrapOneByAPropertyArrayToList # var c = new List<WrapOne>(src).ToArray(); # c[0].Got # one # WrapOne[] # {S}[0].Got
+WrapOneByAPropertyListItself # var c = src; # c[0].Got # one # List<WrapOne> # {S}[0].Got
+WrapOneByAPropertyArrayNested # var c = new List<WrapOne[]> { src.ToArray() }; # c[0][0].Got # one # List<WrapOne> # {S}[0].Got
+WrapOneByAPropertyItself # var c = src; # c.Got # one # WrapOne # {S}.Got
+WrapOneByAPropertyInAMap # var c = src; # c["a"].Got # one # Dictionary<string, WrapOne> # {S}["a"].Got
+WrapOneByAPropertyInANewMap # var c = new Dictionary<string, WrapOne>(); c["a"] = src[0]; # c["a"].Got # one # WrapOne[] # {S}[0].Got
+WrapAllToArray # var c = src.ToArray(); # c[0].All[0] # one # List<WrapAll> # {S}[0].All[0]
+WrapAllArrayItself # var c = src; # c[0].All[0] # one # WrapAll[] # {S}[0].All[0]
+WrapAllArrayToList # var c = new List<WrapAll>(src).ToArray(); # c[0].All[0] # one # WrapAll[] # {S}[0].All[0]
+WrapAllListItself # var c = src; # c[0].All[0] # one # List<WrapAll> # {S}[0].All[0]
+WrapAllArrayNested # var c = new List<WrapAll[]> { src.ToArray() }; # c[0][0].All[0] # one # List<WrapAll> # {S}[0].All[0]
+WrapAllItself # var c = src; # c.All[0] # one # WrapAll # {S}.All[0]
+WrapAllInAMap # var c = src; # c["a"].All[0] # one # Dictionary<string, WrapAll> # {S}["a"].All[0]
+WrapAllInANewMap # var c = new Dictionary<string, WrapAll>(); c["a"] = src[0]; # c["a"].All[0] # one # WrapAll[] # {S}[0].All[0]
+WrapArrayToArray # var c = src.ToArray(); # c[0].All[0] # one # List<WrapArray> # {S}[0].All[0]
+WrapArrayArrayItself # var c = src; # c[0].All[0] # one # WrapArray[] # {S}[0].All[0]
+WrapArrayArrayToList # var c = new List<WrapArray>(src).ToArray(); # c[0].All[0] # one # WrapArray[] # {S}[0].All[0]
+WrapArrayListItself # var c = src; # c[0].All[0] # one # List<WrapArray> # {S}[0].All[0]
+WrapArrayArrayNested # var c = new List<WrapArray[]> { src.ToArray() }; # c[0][0].All[0] # one # List<WrapArray> # {S}[0].All[0]
+WrapArrayItself # var c = src; # c.All[0] # one # WrapArray # {S}.All[0]
+WrapArrayInAMap # var c = src; # c["a"].All[0] # one # Dictionary<string, WrapArray> # {S}["a"].All[0]
+WrapArrayInANewMap # var c = new Dictionary<string, WrapArray>(); c["a"] = src[0]; # c["a"].All[0] # one # WrapArray[] # {S}[0].All[0]
+WrapTwoToArray # var c = src.ToArray(); # c[0].In.It # one # List<WrapTwo> # {S}[0].In.It
+WrapTwoArrayItself # var c = src; # c[0].In.It # one # WrapTwo[] # {S}[0].In.It
+WrapTwoArrayToList # var c = new List<WrapTwo>(src).ToArray(); # c[0].In.It # one # WrapTwo[] # {S}[0].In.It
+WrapTwoListItself # var c = src; # c[0].In.It # one # List<WrapTwo> # {S}[0].In.It
+WrapTwoArrayNested # var c = new List<WrapTwo[]> { src.ToArray() }; # c[0][0].In.It # one # List<WrapTwo> # {S}[0].In.It
+WrapTwoItself # var c = src; # c.In.It # one # WrapTwo # {S}.In.It
+WrapTwoInAMap # var c = src; # c["a"].In.It # one # Dictionary<string, WrapTwo> # {S}["a"].In.It
+WrapTwoInANewMap # var c = new Dictionary<string, WrapTwo>(); c["a"] = src[0]; # c["a"].In.It # one # WrapTwo[] # {S}[0].In.It
+WrapTwoAllToArray # var c = src.ToArray(); # c[0].In.All[0] # one # List<WrapTwoAll> # {S}[0].In.All[0]
+WrapTwoAllArrayItself # var c = src; # c[0].In.All[0] # one # WrapTwoAll[] # {S}[0].In.All[0]
+WrapTwoAllArrayToList # var c = new List<WrapTwoAll>(src).ToArray(); # c[0].In.All[0] # one # WrapTwoAll[] # {S}[0].In.All[0]
+WrapTwoAllListItself # var c = src; # c[0].In.All[0] # one # List<WrapTwoAll> # {S}[0].In.All[0]
+WrapTwoAllArrayNested # var c = new List<WrapTwoAll[]> { src.ToArray() }; # c[0][0].In.All[0] # one # List<WrapTwoAll> # {S}[0].In.All[0]
+WrapTwoAllItself # var c = src; # c.In.All[0] # one # WrapTwoAll # {S}.In.All[0]
+WrapTwoAllInAMap # var c = src; # c["a"].In.All[0] # one # Dictionary<string, WrapTwoAll> # {S}["a"].In.All[0]
+WrapTwoAllInANewMap # var c = new Dictionary<string, WrapTwoAll>(); c["a"] = src[0]; # c["a"].In.All[0] # one # WrapTwoAll[] # {S}[0].In.All[0]
+WrapBesideToArray # var c = src.ToArray(); # c[0].B # one # List<WrapPair> # {S}[0].B
+WrapBesideArrayItself # var c = src; # c[0].B # one # WrapPair[] # {S}[0].B
+WrapBesideArrayToList # var c = new List<WrapPair>(src).ToArray(); # c[0].B # one # WrapPair[] # {S}[0].B
+WrapBesideListItself # var c = src; # c[0].B # one # List<WrapPair> # {S}[0].B
+WrapBesideArrayNested # var c = new List<WrapPair[]> { src.ToArray() }; # c[0][0].B # one # List<WrapPair> # {S}[0].B
+WrapBesideItself # var c = src; # c.B # one # WrapPair # {S}.B
+WrapBesideInAMap # var c = src; # c["a"].B # one # Dictionary<string, WrapPair> # {S}["a"].B
+WrapBesideInANewMap # var c = new Dictionary<string, WrapPair>(); c["a"] = src[0]; # c["a"].B # one # WrapPair[] # {S}[0].B
+WrapTupleToArray # var c = src.ToArray(); # c[0].It # one # List<(int N, Thing It)> # {S}[0].It
+WrapTupleArrayItself # var c = src; # c[0].It # one # (int N, Thing It)[] # {S}[0].It
+WrapTupleArrayToList # var c = new List<(int N, Thing It)>(src).ToArray(); # c[0].It # one # (int N, Thing It)[] # {S}[0].It
+WrapTupleListItself # var c = src; # c[0].It # one # List<(int N, Thing It)> # {S}[0].It
+WrapTupleArrayNested # var c = new List<(int N, Thing It)[]> { src.ToArray() }; # c[0][0].It # one # List<(int N, Thing It)> # {S}[0].It
+WrapTupleItself # var c = src; # c.It # one # (int N, Thing It) # {S}.It
+WrapTupleInAMap # var c = src; # c["a"].It # one # Dictionary<string, (int N, Thing It)> # {S}["a"].It
+WrapTupleInANewMap # var c = new Dictionary<string, (int N, Thing It)>(); c["a"] = src[0]; # c["a"].It # one # (int N, Thing It)[] # {S}[0].It
+WrapTupleAllToArray # var c = src.ToArray(); # c[0].All[0] # one # List<(int N, List<Thing> All)> # {S}[0].All[0]
+WrapTupleAllArrayItself # var c = src; # c[0].All[0] # one # (int N, List<Thing> All)[] # {S}[0].All[0]
+WrapTupleAllArrayToList # var c = new List<(int N, List<Thing> All)>(src).ToArray(); # c[0].All[0] # one # (int N, List<Thing> All)[] # {S}[0].All[0]
+WrapTupleAllListItself # var c = src; # c[0].All[0] # one # List<(int N, List<Thing> All)> # {S}[0].All[0]
+WrapTupleAllArrayNested # var c = new List<(int N, List<Thing> All)[]> { src.ToArray() }; # c[0][0].All[0] # one # List<(int N, List<Thing> All)> # {S}[0].All[0]
+WrapTupleAllItself # var c = src; # c.All[0] # one # (int N, List<Thing> All) # {S}.All[0]
+WrapTupleAllInAMap # var c = src; # c["a"].All[0] # one # Dictionary<string, (int N, List<Thing> All)> # {S}["a"].All[0]
+WrapTupleAllInANewMap # var c = new Dictionary<string, (int N, List<Thing> All)>(); c["a"] = src[0]; # c["a"].All[0] # one # (int N, List<Thing> All)[] # {S}[0].All[0]
+WrapTupleInsideToArray # var c = src.ToArray(); # c[0].In.It # one # List<(int N, WrapOne In)> # {S}[0].In.It
+WrapTupleInsideArrayItself # var c = src; # c[0].In.It # one # (int N, WrapOne In)[] # {S}[0].In.It
+WrapTupleInsideArrayToList # var c = new List<(int N, WrapOne In)>(src).ToArray(); # c[0].In.It # one # (int N, WrapOne In)[] # {S}[0].In.It
+WrapTupleInsideListItself # var c = src; # c[0].In.It # one # List<(int N, WrapOne In)> # {S}[0].In.It
+WrapTupleInsideArrayNested # var c = new List<(int N, WrapOne In)[]> { src.ToArray() }; # c[0][0].In.It # one # List<(int N, WrapOne In)> # {S}[0].In.It
+WrapTupleInsideItself # var c = src; # c.In.It # one # (int N, WrapOne In) # {S}.In.It
+WrapTupleInsideInAMap # var c = src; # c["a"].In.It # one # Dictionary<string, (int N, WrapOne In)> # {S}["a"].In.It
+WrapTupleInsideInANewMap # var c = new Dictionary<string, (int N, WrapOne In)>(); c["a"] = src[0]; # c["a"].In.It # one # (int N, WrapOne In)[] # {S}[0].In.It
+WrapTupleOfTuplesToArray # var c = src.ToArray(); # c[0].In.It # one # List<(int N, (int M, Thing It) In)> # {S}[0].In.It
+WrapTupleOfTuplesArrayItself # var c = src; # c[0].In.It # one # (int N, (int M, Thing It) In)[] # {S}[0].In.It
+WrapTupleOfTuplesArrayToList # var c = new List<(int N, (int M, Thing It) In)>(src).ToArray(); # c[0].In.It # one # (int N, (int M, Thing It) In)[] # {S}[0].In.It
+WrapTupleOfTuplesListItself # var c = src; # c[0].In.It # one # List<(int N, (int M, Thing It) In)> # {S}[0].In.It
+WrapTupleOfTuplesArrayNested # var c = new List<(int N, (int M, Thing It) In)[]> { src.ToArray() }; # c[0][0].In.It # one # List<(int N, (int M, Thing It) In)> # {S}[0].In.It
+WrapTupleOfTuplesItself # var c = src; # c.In.It # one # (int N, (int M, Thing It) In) # {S}.In.It
+WrapTupleOfTuplesInAMap # var c = src; # c["a"].In.It # one # Dictionary<string, (int N, (int M, Thing It) In)> # {S}["a"].In.It
+WrapTupleOfTuplesInANewMap # var c = new Dictionary<string, (int N, (int M, Thing It) In)>(); c["a"] = src[0]; # c["a"].In.It # one # (int N, (int M, Thing It) In)[] # {S}[0].In.It
+WrapPairToArray # var c = src.ToArray(); # c[0].Value # one # List<KeyValuePair<int, Thing>> # {S}[0].Value
+WrapPairArrayItself # var c = src; # c[0].Value # one # KeyValuePair<int, Thing>[] # {S}[0].Value
+WrapPairArrayToList # var c = new List<KeyValuePair<int, Thing>>(src).ToArray(); # c[0].Value # one # KeyValuePair<int, Thing>[] # {S}[0].Value
+WrapPairListItself # var c = src; # c[0].Value # one # List<KeyValuePair<int, Thing>> # {S}[0].Value
+WrapPairArrayNested # var c = new List<KeyValuePair<int, Thing>[]> { src.ToArray() }; # c[0][0].Value # one # List<KeyValuePair<int, Thing>> # {S}[0].Value
+WrapPairItself # var c = src; # c.Value # one # KeyValuePair<int, Thing> # {S}.Value
+WrapPairInAMap # var c = src; # c["a"].Value # one # Dictionary<string, KeyValuePair<int, Thing>> # {S}["a"].Value
+WrapPairInANewMap # var c = new Dictionary<string, KeyValuePair<int, Thing>>(); c["a"] = src[0]; # c["a"].Value # one # KeyValuePair<int, Thing>[] # {S}[0].Value
+WrapPairOfAllToArray # var c = src.ToArray(); # c[0].Value[0] # one # List<KeyValuePair<int, List<Thing>>> # {S}[0].Value[0]
+WrapPairOfAllArrayItself # var c = src; # c[0].Value[0] # one # KeyValuePair<int, List<Thing>>[] # {S}[0].Value[0]
+WrapPairOfAllArrayToList # var c = new List<KeyValuePair<int, List<Thing>>>(src).ToArray(); # c[0].Value[0] # one # KeyValuePair<int, List<Thing>>[] # {S}[0].Value[0]
+WrapPairOfAllListItself # var c = src; # c[0].Value[0] # one # List<KeyValuePair<int, List<Thing>>> # {S}[0].Value[0]
+WrapPairOfAllArrayNested # var c = new List<KeyValuePair<int, List<Thing>>[]> { src.ToArray() }; # c[0][0].Value[0] # one # List<KeyValuePair<int, List<Thing>>> # {S}[0].Value[0]
+WrapPairOfAllItself # var c = src; # c.Value[0] # one # KeyValuePair<int, List<Thing>> # {S}.Value[0]
+WrapPairOfAllInAMap # var c = src; # c["a"].Value[0] # one # Dictionary<string, KeyValuePair<int, List<Thing>>> # {S}["a"].Value[0]
+WrapPairOfAllInANewMap # var c = new Dictionary<string, KeyValuePair<int, List<Thing>>>(); c["a"] = src[0]; # c["a"].Value[0] # one # KeyValuePair<int, List<Thing>>[] # {S}[0].Value[0]
+WrapNullableToArray # var c = src.ToArray(); # c[0]!.Value.It # one # List<WrapOne?> # {S}[0]!.Value.It
+WrapNullableArrayItself # var c = src; # c[0]!.Value.It # one # WrapOne?[] # {S}[0]!.Value.It
+WrapNullableArrayToList # var c = new List<WrapOne?>(src).ToArray(); # c[0]!.Value.It # one # WrapOne?[] # {S}[0]!.Value.It
+WrapNullableListItself # var c = src; # c[0]!.Value.It # one # List<WrapOne?> # {S}[0]!.Value.It
+WrapNullableArrayNested # var c = new List<WrapOne?[]> { src.ToArray() }; # c[0][0]!.Value.It # one # List<WrapOne?> # {S}[0]!.Value.It
+WrapNullableItself # var c = src; # c.Value.It # one # WrapOne? # {S}.Value.It
+WrapNullableInAMap # var c = src; # c["a"]!.Value.It # one # Dictionary<string, WrapOne?> # {S}["a"]!.Value.It
+WrapNullableInANewMap # var c = new Dictionary<string, WrapOne?>(); c["a"] = src[0]; # c["a"]!.Value.It # one # WrapOne?[] # {S}[0]!.Value.It
+WrapNullableTupleToArray # var c = src.ToArray(); # c[0]!.Value.It # one # List<(int N, Thing It)?> # {S}[0]!.Value.It
+WrapNullableTupleArrayItself # var c = src; # c[0]!.Value.It # one # (int N, Thing It)?[] # {S}[0]!.Value.It
+WrapNullableTupleArrayToList # var c = new List<(int N, Thing It)?>(src).ToArray(); # c[0]!.Value.It # one # (int N, Thing It)?[] # {S}[0]!.Value.It
+WrapNullableTupleListItself # var c = src; # c[0]!.Value.It # one # List<(int N, Thing It)?> # {S}[0]!.Value.It
+WrapNullableTupleArrayNested # var c = new List<(int N, Thing It)?[]> { src.ToArray() }; # c[0][0]!.Value.It # one # List<(int N, Thing It)?> # {S}[0]!.Value.It
+WrapNullableTupleItself # var c = src; # c.Value.It # one # (int N, Thing It)? # {S}.Value.It
+WrapNullableTupleInAMap # var c = src; # c["a"]!.Value.It # one # Dictionary<string, (int N, Thing It)?> # {S}["a"]!.Value.It
+WrapNullableTupleInANewMap # var c = new Dictionary<string, (int N, Thing It)?>(); c["a"] = src[0]; # c["a"]!.Value.It # one # (int N, Thing It)?[] # {S}[0]!.Value.It
+WrapMaybeInsideToArray # var c = src.ToArray(); # c[0].It! # one # List<WrapMaybe> # {S}[0].It!
+WrapMaybeInsideArrayItself # var c = src; # c[0].It! # one # WrapMaybe[] # {S}[0].It!
+WrapMaybeInsideArrayToList # var c = new List<WrapMaybe>(src).ToArray(); # c[0].It! # one # WrapMaybe[] # {S}[0].It!
+WrapMaybeInsideListItself # var c = src; # c[0].It! # one # List<WrapMaybe> # {S}[0].It!
+WrapMaybeInsideArrayNested # var c = new List<WrapMaybe[]> { src.ToArray() }; # c[0][0].It! # one # List<WrapMaybe> # {S}[0].It!
+WrapMaybeInsideItself # var c = src; # c.It! # one # WrapMaybe # {S}.It!
+WrapMaybeInsideInAMap # var c = src; # c["a"].It! # one # Dictionary<string, WrapMaybe> # {S}["a"].It!
+WrapMaybeInsideInANewMap # var c = new Dictionary<string, WrapMaybe>(); c["a"] = src[0]; # c["a"].It! # one # WrapMaybe[] # {S}[0].It!
+WrapNullableInsideToArray # var c = src.ToArray(); # c[0].In!.Value.It # one # List<WrapNullable> # {S}[0].In!.Value.It
+WrapNullableInsideArrayItself # var c = src; # c[0].In!.Value.It # one # WrapNullable[] # {S}[0].In!.Value.It
+WrapNullableInsideArrayToList # var c = new List<WrapNullable>(src).ToArray(); # c[0].In!.Value.It # one # WrapNullable[] # {S}[0].In!.Value.It
+WrapNullableInsideListItself # var c = src; # c[0].In!.Value.It # one # List<WrapNullable> # {S}[0].In!.Value.It
+WrapNullableInsideArrayNested # var c = new List<WrapNullable[]> { src.ToArray() }; # c[0][0].In!.Value.It # one # List<WrapNullable> # {S}[0].In!.Value.It
+WrapNullableInsideItself # var c = src; # c.In!.Value.It # one # WrapNullable # {S}.In!.Value.It
+WrapNullableInsideInAMap # var c = src; # c["a"].In!.Value.It # one # Dictionary<string, WrapNullable> # {S}["a"].In!.Value.It
+WrapNullableInsideInANewMap # var c = new Dictionary<string, WrapNullable>(); c["a"] = src[0]; # c["a"].In!.Value.It # one # WrapNullable[] # {S}[0].In!.Value.It
+WrapGenericToArray # var c = src.ToArray(); # c[0].It # one # List<Wrap<Thing>> # {S}[0].It
+WrapGenericArrayItself # var c = src; # c[0].It # one # Wrap<Thing>[] # {S}[0].It
+WrapGenericArrayToList # var c = new List<Wrap<Thing>>(src).ToArray(); # c[0].It # one # Wrap<Thing>[] # {S}[0].It
+WrapGenericListItself # var c = src; # c[0].It # one # List<Wrap<Thing>> # {S}[0].It
+WrapGenericArrayNested # var c = new List<Wrap<Thing>[]> { src.ToArray() }; # c[0][0].It # one # List<Wrap<Thing>> # {S}[0].It
+WrapGenericItself # var c = src; # c.It # one # Wrap<Thing> # {S}.It
+WrapGenericInAMap # var c = src; # c["a"].It # one # Dictionary<string, Wrap<Thing>> # {S}["a"].It
+WrapGenericInANewMap # var c = new Dictionary<string, Wrap<Thing>>(); c["a"] = src[0]; # c["a"].It # one # Wrap<Thing>[] # {S}[0].It
+WrapGenericAllToArray # var c = src.ToArray(); # c[0].It[0] # one # List<Wrap<List<Thing>>> # {S}[0].It[0]
+WrapGenericAllArrayItself # var c = src; # c[0].It[0] # one # Wrap<List<Thing>>[] # {S}[0].It[0]
+WrapGenericAllArrayToList # var c = new List<Wrap<List<Thing>>>(src).ToArray(); # c[0].It[0] # one # Wrap<List<Thing>>[] # {S}[0].It[0]
+WrapGenericAllListItself # var c = src; # c[0].It[0] # one # List<Wrap<List<Thing>>> # {S}[0].It[0]
+WrapGenericAllArrayNested # var c = new List<Wrap<List<Thing>>[]> { src.ToArray() }; # c[0][0].It[0] # one # List<Wrap<List<Thing>>> # {S}[0].It[0]
+WrapGenericAllItself # var c = src; # c.It[0] # one # Wrap<List<Thing>> # {S}.It[0]
+WrapGenericAllInAMap # var c = src; # c["a"].It[0] # one # Dictionary<string, Wrap<List<Thing>>> # {S}["a"].It[0]
+WrapGenericAllInANewMap # var c = new Dictionary<string, Wrap<List<Thing>>>(); c["a"] = src[0]; # c["a"].It[0] # one # Wrap<List<Thing>>[] # {S}[0].It[0]
+WrapGenericOfWrapsToArray # var c = src.ToArray(); # c[0].It.It # one # List<Wrap<WrapOne>> # {S}[0].It.It
+WrapGenericOfWrapsArrayItself # var c = src; # c[0].It.It # one # Wrap<WrapOne>[] # {S}[0].It.It
+WrapGenericOfWrapsArrayToList # var c = new List<Wrap<WrapOne>>(src).ToArray(); # c[0].It.It # one # Wrap<WrapOne>[] # {S}[0].It.It
+WrapGenericOfWrapsListItself # var c = src; # c[0].It.It # one # List<Wrap<WrapOne>> # {S}[0].It.It
+WrapGenericOfWrapsArrayNested # var c = new List<Wrap<WrapOne>[]> { src.ToArray() }; # c[0][0].It.It # one # List<Wrap<WrapOne>> # {S}[0].It.It
+WrapGenericOfWrapsItself # var c = src; # c.It.It # one # Wrap<WrapOne> # {S}.It.It
+WrapGenericOfWrapsInAMap # var c = src; # c["a"].It.It # one # Dictionary<string, Wrap<WrapOne>> # {S}["a"].It.It
+WrapGenericOfWrapsInANewMap # var c = new Dictionary<string, Wrap<WrapOne>>(); c["a"] = src[0]; # c["a"].It.It # one # Wrap<WrapOne>[] # {S}[0].It.It
+WrapSpread # WrapOne[] c = [.. src]; # c[0].It # one # List<WrapOne> # {S}[0].It
+WrapClone # var c = (WrapOne[])src.Clone(); # c[0].It # one # WrapOne[] # {S}[0].It
+WrapLinq # var c = Enumerable.ToArray(src); # c[0].It # one # WrapOne[] # {S}[0].It
+WrapByRef # var a = src.ToArray(); ref WrapOne c = ref a[0]; # c.It # one # List<WrapOne> # {S}[0].It
+WrapByRefReadOnly # var a = src.ToArray(); ref readonly WrapOne c = ref a[0]; # c.It # one # List<WrapOne> # {S}[0].It
+WrapByCall # var c = Methods.CopyWraps(src); # c[0].It # one # List<WrapOne> # {S}[0].It
+WrapNestedByCall # var c = new List<WrapOne[]> { Methods.CopyWraps(src) }; # c[0][0].It # one # List<WrapOne> # {S}[0].It
+WrapGivenByCall # var c = Methods.TakeWrapped(src); # c # one # List<WrapOne> # {S}[0].It
+WrapGivenByCallByRef # var c = Methods.TakeWrappedByRef(src); # c # one # List<WrapOne> # {S}[0].It
+WrapGivenByCallOfAPair # var c = Methods.TakePaired(src); # c # one # List<(int, Thing)> # {S}[0].Item2
+WrapGivenByCallInAList # var c = new List<Thing> { Methods.TakeWrapped(src) }; # c[0] # one # List<WrapOne> # {S}[0].It
+WrapInAField # var c = new WrapHolder(); c.All = src.ToArray(); # c.All[0].It # one # List<WrapOne> # {S}[0].It
+WrapInAFieldInAList # var h = new WrapHolder(); h.All = src.ToArray(); var c = new List<WrapHolder> { h }; # c[0].All[0].It # one # List<WrapOne> # {S}[0].It
+WrapFieldOfAnObject # var c = src; # c.W.It # one # HasWrap # {S}.W.It
+WrapFieldOfObjects # var c = src.ToArray(); # c[0].W.It # one # List<HasWrap> # {S}[0].W.It
+WrapFieldOfObjectsCopied # var c = new List<HasWrap>(src); # c[0].W.It # one # List<HasWrap> # {S}[0].W.It
+WrapArraysInAnObject # var c = src.All.ToArray(); # c[0].It # one # WrapHolder # {S}.All[0].It
+WrapAddOne # var w = new WrapOne { It = src[0].It }; var c = new List<WrapOne> { w }; # c.ToArray()[0].It # one # List<WrapOne> # {S}[0].It
+WrapAddNew # var w = new WrapOne { It = new Thing() }; var c = new List<WrapOne> { w }; # c.ToArray()[0].It # one # List<WrapOne> # {S}[0].It
+WrapAddSame # var c = new List<WrapOne>(); c.Add(src[0]); # c.ToArray()[0].It # one # List<WrapOne> # {S}[0].It
+WrapAddDefault # var c = new List<WrapOne>(src); c.Add(default);  # c.ToArray()[0].It # one # List<WrapOne> # {S}[0].It
+WrapMapOfNew # var c = new Dictionary<string, WrapOne>(); c["a"] = new WrapOne { It = src[0].It }; # c["a"].It # one # List<WrapOne> # {S}[0].It
+WrapMapInAList # var c = new List<Dictionary<string, WrapOne>> { new Dictionary<string, WrapOne>(src) }; # c[0]["a"].It # one # Dictionary<string, WrapOne> # {S}["a"].It
+WrapMapValues # var c = src.Values.ToArray(); # c[0].It # one # Dictionary<string, WrapOne> # {S}["a"].It
+MapPairs # var c = src.ToArray(); # c[0].Value # one # Dictionary<string, Thing> # {S}["a"]
+MapPairsOfAll # var c = src.ToArray(); # c[0].Value[0] # one # Dictionary<string, List<Thing>> # {S}["a"][0]
+WrapBranch # WrapOne[] c; if (src.Count > 1) c = src.ToArray(); else c = new List<WrapOne>(src).ToArray(); # c[0].It # one # List<WrapOne> # {S}[0].It
+WrapLoop # var c = new List<WrapOne[]>(); for (int i = 0; i < 2; i++) c.Add(src.ToArray()); # c[1][0].It # one # List<WrapOne> # {S}[0].It
+ArraysCopied # var c = src.ToArray(); # c[0][0] # one # List<Thing[]> # {S}[0][0]
+ArraysItself # var c = src; # c[0][0] # one # Thing[][] # {S}[0][0]
+ArrayCopied # var c = new List<Thing>(src); # c[0] # one # Thing[] # {S}[0]

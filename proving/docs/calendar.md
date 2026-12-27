@@ -43,7 +43,7 @@ The changes are ours, made after the proof. They are examples, and no sample of 
 
 - **It does not know right from wrong**, only proved from not proved. A right change needs a new proof.
 - **It is slow for what it is.** Every midnight can be tried in a fraction of a second, the proof takes [6 s, and about 25 s on a build server](compiled-code.md#what-it-costs). It answers for all other moments too.
-- **It is about these three properties**, and not about how `new DateTime(2026, 12, 26)` or `DateTime.UtcNow` get their moment. `AddMonths`, `IsLeapYear` and others have no model today.
+- **It is about these three properties**, and not about how `new DateTime(2026, 12, 26)` or `DateTime.UtcNow` get their moment. The first of them has a model, as `AddMonths`, `DaysInMonth` and `IsLeapYear` have, but nobody has proved anything about it here.
 - **It holds for the runtime that it finds.** If an update of .NET brings other code for these methods, the test fails until somebody has proved that code. No old test stands in here.
 - **You trust our translation** of compiled code to Lean, which is tested and not proved, and [the rest of the list](compiled-code.md#what-you-trust).
 

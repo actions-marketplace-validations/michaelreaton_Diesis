@@ -282,7 +282,7 @@ public sealed class Round33Slot249Tests
         foreach (int id in new[] { t.Var(63), far, under, above, let, field }) Assert.True((numbers[id] & ShapeNumbers.Named) != 0, $"{id}");
     }
 
-    private static uint[] Kept(ExprArena a) => a.LoadedShapes;
+    private static ushort[] Kept(ExprArena a) => a.LoadedShapes;
 
     [Fact]
     public void Only_a_large_file_is_numbered_and_a_fork_shares_the_words()
@@ -291,7 +291,7 @@ public sealed class Round33Slot249Tests
         Assert.Empty(Kept(Random(1, 100, 6).Load(1).Exprs));
         ExprArena a = Random(1, 100, 6).Load().Exprs;
         Assert.Equal(a.LoadedNodes.Length, Kept(a).Length);
-        Assert.True(a.RetainedBytes.LevelSideTableBytes >= 4L * a.LoadedNodes.Length);
+        Assert.True(a.RetainedBytes.LevelSideTableBytes >= 6L * a.LoadedCount);
         a.Mark();
         a.Freeze();
         Assert.Same(Kept(a), Kept(a.Fork(a.Levels.Fork())));
@@ -314,9 +314,9 @@ public sealed class Round33Slot249Tests
         Assert.Equal(before, a.RetainedBytes);
         Assert.Empty(Kept(a));
         Assert.True(a.NumberLoadedTerms());
-        uint[] words = Kept(a);
+        ushort[] words = Kept(a);
         Assert.Equal(Terms * TermNodes.Step, words.Length);
-        ArenaRetention after = before with { LevelSideTableBytes = before.LevelSideTableBytes + 4L * Terms * TermNodes.Step };
+        ArenaRetention after = before with { LevelSideTableBytes = before.LevelSideTableBytes + 6L * Terms };
         Assert.Equal(after, a.RetainedBytes);
         Assert.False(a.NumberLoadedTerms());
         Assert.Same(words, Kept(a));
@@ -379,7 +379,7 @@ public sealed class Round33Slot249Tests
             Assert.True(words.AsSpan(0, expected.Length).SequenceEqual(expected));
             Assert.All(words.Skip(expected.Length), word => Assert.Equal(ShapeNumbers.Named, word));
             Assert.InRange(words.Length, expected.Length, expected.Length / 8 * 9);
-            Assert.Equal(4L * (Kept(a).Length - Kept(alone).Length), a.RetainedBytes.LevelSideTableBytes - alone.RetainedBytes.LevelSideTableBytes);
+            Assert.Equal((long)Buffer.ByteLength(Kept(a)) - Buffer.ByteLength(Kept(alone)), a.RetainedBytes.LevelSideTableBytes - alone.RetainedBytes.LevelSideTableBytes);
         }
     }
 
@@ -454,7 +454,7 @@ public sealed class Round33Slot249Tests
     public void Words_go_with_the_first_loaded_term_taken_back()
     {
         ExprArena a = Random(1, 100, 6).Load().Exprs;
-        uint[] words = Kept(a);
+        ushort[] words = Kept(a);
         ExprArena.ArenaMark all = a.Mark();
         a.App(Nth(0), Nth(1));
         a.RollbackTo(all);
@@ -472,8 +472,8 @@ public sealed class Round33Slot249Tests
         return checker;
     }
 
-    private static uint[] Used(ValueChecker checker)
-        => (uint[])typeof(ValueChecker).GetField("_shapeNumbers", Hidden)!.GetValue(checker)!;
+    private static ushort[] Used(ValueChecker checker)
+        => (ushort[])typeof(ValueChecker).GetField("_shapeNumbers", Hidden)!.GetValue(checker)!;
 
     // The words speak of one array. A checker given another must read that one's, or none.
     [Fact]

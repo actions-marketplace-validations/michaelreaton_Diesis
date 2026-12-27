@@ -187,5 +187,5 @@ Other loops have [their own theorems](https://github.com/michaelreaton/Diesis/bl
   **tested, not proved**. [What else you trust](https://github.com/michaelreaton/Diesis/blob/main/proving/docs/compiled-code.md#what-you-trust).
 - **Read the statement in the test.** A true theorem can say less than you believe.
 - **It is about this method and what it calls, not about its callers.** Keep [a cheap test of what stands around it](https://github.com/michaelreaton/Diesis/blob/main/proving/docs/compiled-code.md#how-it-works).
-- **It is for calculations**, not for files, databases, texts, dates or threads. A short test runs faster than any proof.
+- **It is for calculations**, not for files, databases, dates or threads. A short test runs faster than any proof.
 - For Lean 4.37.0, 4.37.1 and 4.38.0-rc1 the package is `Diesis.Proving.Lean.4.37.0` and so on, and `diesis --lean 4.37.0 --model …` makes such a folder.

@@ -52,5 +52,14 @@ internal readonly struct Closures(ClosureUnit[] units)
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static ref ValueStore.Closure At(ref ClosureUnit first, nint number)
         => ref Unsafe.As<ClosureUnit, ValueStore.Closure>(ref Unsafe.Add(ref first, number));
+
+    /// <summary>The same for the array that <see cref="Table.Before"/> has given.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static ref ValueStore.Closure After(ref ClosureUnit before, nuint number)
+        => ref Unsafe.As<ClosureUnit, ValueStore.Closure>(ref Unsafe.Add(ref Table.After(ref before, 0), number));
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static ref ValueStore.Closure After(ref ClosureUnit before, nint number)
+        => ref Unsafe.As<ClosureUnit, ValueStore.Closure>(ref Unsafe.Add(ref Table.After(ref before, 0), number));
 }
 #endif

@@ -41,6 +41,16 @@ group() ( # NAME
             try PROVED .Share --given '0 <= part <= whole && 1 <= whole'
             theorems=(HasRoom_holds Share_holds)
             ;;
+        money)
+            for name in TwiceIsOnce TwiceIsOnceAwayFromZero HalfACentAtMost HalfACentAtMostAwayFromZero LessThanACent; do try PROVED "ProposedMoney.$name"; theorems+=("${name}_holds"); done
+            for name in LessThanHalfACent HalfACentAtMostToZero InTwoSteps PartsAddUp; do try NO "ProposedMoney.$name"; done
+            ;;
+        spans)
+            try PROVED ProposedSpans.RunningTotal --claim first-part
+            try NO ProposedSpans.TotalOfAll --claim first-part
+            try NO ProposedSpans.ASpanKeepsWhatWasThere
+            theorems=(RunningTotal_of_first_part)
+            ;;
         questions)
             try PROVED .OldEveryNumber
             try PROVED .OldDraws
@@ -57,15 +67,73 @@ group() ( # NAME
             try PROVED ProposedLoops.Windows --claim first-part
             try PROVED ProposedLoops.MeansOfMeans --claim first-part
             try PROVED ProposedLoops.Gains --claim first-part
-            theorems=(Windows_of_first_part MeansOfMeans_of_first_part Gains_of_first_part)
+            try PROVED ProposedLoops.ShareOfHighValues --claim first-part
+            theorems=(ShareOfHighValues_of_first_part Windows_of_first_part MeansOfMeans_of_first_part Gains_of_first_part)
+            ;;
+        twice)
+            try PROVED ProposedLoops.Windows ProposedLoopsAgain.Windows --claim same
+            try PROVED ProposedLoops.MovingSum ProposedLoopsAgain.MovingSum --claim same
+            try PROVED ProposedLoopsAgain.HalvingSteps ProposedLoopsAgain.HalvingStepsWithBits --claim same
+            theorems=(Windows_same_as_Windows MovingSum_same_as_MovingSum HalvingSteps_same_as_HalvingStepsWithBits)
+            ;;
+        itself)
+            try PROVED .Gcd .GcdByLoop --claim same
+            try PROVED .GcdByLoop .Gcd --claim same
+            try PROVED .Gcd .GcdTurned --claim same
+            try PROVED .QuotientOrZero .QuotientOrZeroAsked --claim same
+            try PROVED .SamePair .SamePairAsked --claim same
+            # True, but the call is not the last thing that the method does.
+            try OPEN .SumTo .SumToAtOnce --claim same
+            theorems=(Gcd_same_as_GcdByLoop GcdByLoop_same_as_Gcd Gcd_same_as_GcdTurned QuotientOrZero_same_as_QuotientOrZeroAsked SamePair_same_as_SamePairAsked)
+            ;;
+        queries)
+            for name in Added AddedPositive HasNegative AllBelow CountAbove Largest Mean; do
+                try PROVED "ProposedQueries.$name" "ProposedQueriesAgain.$name" --claim same
+                theorems+=("${name}_same_as_$name")
+            done
+            ;;
+        texts)
+            try PROVED ProposedTexts.Sum ProposedTexts.SumTurned
+            try PROVED ProposedTexts.Parts ProposedTexts.PartsByIf
+            for name in HasParts EqualBothWays EqualHaveOneLength EmptyIsNullOrEmpty CapitalOnce; do try PROVED "ProposedTexts.$name"; done
+            theorems=(Sum_same_as_SumTurned Parts_same_as_PartsByIf HasParts_holds EqualBothWays_holds EqualHaveOneLength_holds EmptyIsNullOrEmpty_holds CapitalOnce_holds)
+            ;;
+        bits)
+            for name in ALongHasAtMost64Ones OnlyZeroHasNoOne OnlyZeroHasAllZerosAbove TheLowestOneIsWhereTheZerosEnd TheLogarithmIsThatOfAPowerNotAbove TurnedAndTurnedBack ANumberNeedsOneToTenBytes ThePowerIsNotBelow; do
+                try PROVED "ProposedBits.$name"
+                theorems+=("${name}_holds")
+            done
+            ;;
+        places)
+            # Only for different places: with one for both, the two methods of the first claim do something else.
+            try PROVED ProposedPlaces.Exchange ProposedPlaces.ExchangeByACopy --claim same
+            try PROVED ProposedPlaces.Raise ProposedPlaces.RaiseTurned --claim same
+            theorems=(Exchange_same_as_ExchangeByACopy Raise_same_as_RaiseTurned)
+            ;;
+        interfaces)
+            # Only for objects whose properties give the same each time: a class can count how often it is asked.
+            try PROVED ProposedPrices.Spread ProposedPrices.SpreadTurned --claim same
+            theorems=(Spread_same_as_SpreadTurned)
             ;;
         wrong)
+            try NO .Gcd .GcdWrong --claim same
+            try NO .SamePair .SamePairWrong --claim same
+            try NO .QuotientOrZero .QuotientOrZeroAlways --claim same
+            try '\(NO\|OPEN\)' .Gcd .GcdButOne --claim same
+            for name in HasPartsWrong OneLengthIsEqualWrong NoTextHasASpaceWrong NothingIsQuotedWrong SameBeginningIsEqualWrong; do try NO "ProposedTexts.$name"; done
+            for name in ALongHasLessThan64Ones ThereIsAlwaysAnEnd ThePowerIsNeverBelow; do try NO "ProposedBits.$name"; done
+            try NO ProposedPlaces.Exchange ProposedPlaces.ExchangeAlmost --claim same
+            try NO ProposedPrices.Spread ProposedPrices.SpreadAlways --claim same
+            try NO ProposedTexts.Sum ProposedTexts.SumWrong
+            try NO ProposedTexts.Parts ProposedTexts.PartsWrong
             try NO .OldWrongRoundtrip
             try NO .Up8 .Up8ButOne
             try NO .HasRoom
             try NO .OldWrongDraws
             try NO .OldLeakyTank
             for name in Shares WithTheNext LaidFromTheEnd OtherForOneLength OneMore LastCorrected; do try NO "ProposedLoopsThatLookAhead.$name" --claim first-part; done
+            for name in Windows MovingSum Records; do try NO "ProposedLoops.$name" "ProposedLoopsAlmost.$name" --claim same; done
+            for name in Added AddedPositive HasNegative AllBelow CountAbove Largest Mean; do try NO "ProposedQueries.$name" "ProposedQueriesAlmost.$name" --claim same; done
             # The search can miss the one input for which this is false. Then the proof must fail.
             try '\(NO\|OPEN\)' .Up8Simple .Up8Hidden
             ;;
@@ -86,4 +154,4 @@ mkdir "$work/library"
 cp -r "$work/lambdas/Proofs/." "$work/library"
 # Without the claims, which are those of the first group alone.
 rm -rf -- "$work/library/Compiled.lean" "$work/library/.lake/diesis" "$work/library"/*_*.lean "$work/library/.lake/build/lib/lean"/Compiled.*
-printf '%s\n' limits questions running windows wrong | xargs -P 4 -I{} bash -c 'group "$1" > "$work/$1.txt" 2>&1; status=$?; cat "$work/$1.txt"; exit "$status"' _ {}
+printf '%s\n' limits questions running windows twice itself queries money spans texts bits places interfaces wrong | xargs -P 4 -I{} bash -c 'group "$1" > "$work/$1.txt" 2>&1; status=$?; cat "$work/$1.txt"; exit "$status"' _ {}

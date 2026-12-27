@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Numerics;
 using System.Reflection;
 using System.Threading;
 using Diesis.Cli;
@@ -27,6 +28,8 @@ internal static class Proposed
     /// <summary>Wrong for one number.</summary>
     public static int Up8ButOne(int x) => x == 1_234_567_891 ? 0 : (x + 7) & ~7;
 
+    public static bool HasNoBitsOfItsOwn(BigInteger a) => (a ^ a).IsZero;
+
     public static int Up8Simple(int x)
     {
         int up = x + 7, rest = up % 8;
@@ -45,6 +48,68 @@ internal static class Proposed
     public static int Middle(int a, int b) => (a + b) / 2;
 
     public static int MiddleByLong(int a, int b) => (int)(((long)a + b) / 2);
+
+    public static uint Gcd(uint a, uint b) => b == 0 ? a : Gcd(b, a % b);
+
+    public static uint GcdByLoop(uint a, uint b)
+    {
+        while (b != 0) (a, b) = (b, a % b);
+        return a;
+    }
+
+    /// <summary>With the same question asked the other way round.</summary>
+    public static uint GcdTurned(uint a, uint b)
+    {
+        if (b != 0) return GcdTurned(b, a % b);
+        return a;
+    }
+
+    /// <summary>Wrong when the last remainder before zero is one.</summary>
+    public static uint GcdWrong(uint a, uint b) => b == 0 ? a : b == 1 ? 0 : GcdWrong(b, a % b);
+
+    /// <summary>Wrong only where one number comes out.</summary>
+    public static uint GcdButOne(uint a, uint b) => b == 0 ? (a == 1_234_567_891 ? 0 : a) : GcdButOne(b, a % b);
+
+    public static int SumTo(byte n) => n == 0 ? 0 : n + SumTo((byte)(n - 1));
+
+    public static int SumToAtOnce(byte n) => n * (n + 1) / 2;
+
+    public static int QuotientOrZero(int a, int b)
+    {
+        try
+        {
+            return a / b;
+        }
+        catch (DivideByZeroException)
+        {
+            return 0;
+        }
+    }
+
+    public static int QuotientOrZeroAsked(int a, int b) => b == 0 ? 0 : a / b;
+
+    /// <summary>Wrong for the one quotient that is too large, since it catches that too.</summary>
+    public static int QuotientOrZeroAlways(int a, int b)
+    {
+        try
+        {
+            return a / b;
+        }
+        catch (ArithmeticException)
+        {
+            return 0;
+        }
+    }
+
+    /// <summary>A record of two numbers.</summary>
+    internal sealed record Pair(int First, int Second);
+
+    public static bool SamePair(int a, int b, int c, int d) => new Pair(a, b) == new Pair(c, d);
+
+    public static bool SamePairAsked(int a, int b, int c, int d) => a == c && b == d;
+
+    /// <summary>Does not look at the second numbers.</summary>
+    public static bool SamePairWrong(int a, int b, int c, int d) => a == c;
 
     public static bool HasRoom(int used, int capacity) => capacity - used >= 0;
 
@@ -268,7 +333,7 @@ public sealed class ProposeTests
 
     private static string Assembly => typeof(Proposed).Assembly.Location;
 
-    private static (int Exit, string Text) Propose(params string[] args)
+    internal static (int Exit, string Text) Propose(params string[] args)
     {
         var text = new StringWriter();
         int exit = ConsoleOfTest.Run(() => ProposeCommand.Run([Assembly, .. args.Select(static a => a.StartsWith('.') ? Here + a[1..] : a)], static (_, run) => run()), text, both: true);
@@ -329,11 +394,49 @@ public sealed class ProposeTests
         Assert.DoesNotContain("theorem", text, StringComparison.Ordinal);
     }
 
+    /// <summary>What is wrong is shown with the texts as C# has them, and the simplest that do it.</summary>
+    [Theory]
+    [InlineData("NothingIsQuotedWrong", null, "NO: ProposedTexts.NothingIsQuotedWrong(\"a \\\"b\\\"\") returns false")]
+    [InlineData("HasPartsWrong", null, "NO: ProposedTexts.HasPartsWrong(null) throws System.ArgumentNullException")]
+    [InlineData("NoTextHasASpaceWrong", null, "NO: ProposedTexts.NoTextHasASpaceWrong(\"a \") returns false")]
+    [InlineData("OneLengthIsEqualWrong", null, "\") returns false")]
+    [InlineData("SameBeginningIsEqualWrong", null, "\") returns false")]
+    [InlineData("Parts", "PartsWrong", "NO: ProposedTexts.Parts(\"JPY\") gives 1, but PartsWrong gives 100")]
+    [InlineData("Sum", "SumWrong", ") throws System.InvalidOperationException, but SumWrong gives new Diesis.Proving.Tests.Priced { Cents = 0, Currency = \"")]
+    public void A_wrong_claim_about_texts_gets_an_example_with_texts(string first, string? second, string says)
+    {
+        string[] names = [.. new[] { first, second }.OfType<string>().Select(static n => "Diesis.Proving.Tests.ProposedTexts." + n)];
+        (int exit, string text) = Propose(names);
+        Assert.Equal(CheckExport.ExitRejected, exit);
+        Assert.Contains(says, text, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("Sum", "SumTurned")]
+    [InlineData("Parts", "PartsByIf")]
+    [InlineData("HasParts", null)]
+    [InlineData("EqualBothWays", null)]
+    [InlineData("EqualHaveOneLength", null)]
+    [InlineData("EmptyIsNullOrEmpty", null)]
+    [InlineData("CapitalOnce", null)]
+    public void There_is_no_example_against_what_is_true_of_texts(string first, string? second)
+    {
+        MethodClaim claim = Claim(second is null ? ClaimKind.Holds : ClaimKind.Same, "ProposedTexts." + first, second is null ? null : "ProposedTexts." + second, null);
+        var search = new ClaimSearch(claim);
+        Assert.Null(search.Run(20_000));
+        Assert.True(search.Tried > 1000);
+        // Only where a method asks for the length does it matter that no text is longer than an int can say.
+        Assert.Equal(first is "EqualHaveOneLength" or "EmptyIsNullOrEmpty", claim.InLean().Before.Contains(".units.size < 2147483648", StringComparison.Ordinal));
+    }
+
     public static TheoryData<string, string, string> WrongPairs => new()
     {
         { "Up8", "Up8ButOne", "same" },
         { "Middle", "MiddleByLong", "same" },
         { "Sum", "SumOf200", "same" },
+        { "Gcd", "GcdWrong", "same" },
+        { "SamePair", "SamePairWrong", "same" },
+        { "QuotientOrZero", "QuotientOrZeroAlways", "same" },
         { "Zigzag", "UnzigzagWrong", "back" },
     };
 
@@ -353,11 +456,27 @@ public sealed class ProposeTests
     [InlineData("Up8", "Up8", "same")]
     [InlineData("Zigzag", "Unzigzag", "back")]
     [InlineData("Sum", "Sum", "same")]
+    [InlineData("Gcd", "GcdByLoop", "same")]
+    [InlineData("SamePair", "SamePairAsked", "same")]
+    [InlineData("SumTo", "SumToAtOnce", "same")]
+    [InlineData("QuotientOrZero", "QuotientOrZeroAsked", "same")]
     public void There_is_no_example_against_what_is_true(string first, string second, string kind)
     {
         var search = new ClaimSearch(Claim(kind == "same" ? ClaimKind.Same : ClaimKind.Back, first, second, null));
         Assert.Null(search.Run(2_000));
         Assert.True(search.Tried > 100, $"only {search.Tried} inputs");
+    }
+
+    /// <summary>More time is only advised where the time was used up, and for the bits of a <c>BigInteger</c> the theorems are named.</summary>
+    [Fact]
+    public void What_is_left_does_not_ask_for_time_that_would_not_help()
+    {
+        var folder = new ProofFolder(Path.GetTempPath());
+        string numbers = new ClaimProof(Claim(ClaimKind.Same, "Up8", "Up8Simple", null), folder).Left(), bits = new ClaimProof(Claim(ClaimKind.Holds, "HasNoBitsOfItsOwn", null, null), folder).Left();
+        Assert.Contains("gave up before the time was over", numbers, StringComparison.Ordinal);
+        Assert.DoesNotContain("--seconds", numbers, StringComparison.Ordinal);
+        Assert.Contains("BigInteger.xor_returns", bits, StringComparison.Ordinal);
+        Assert.DoesNotContain("--seconds", bits, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -396,6 +515,7 @@ public sealed class ProposeTests
     [InlineData("SumsBefore")]
     [InlineData("Records")]
     [InlineData("MeansOfMeans")]
+    [InlineData("ShareOfHighValues")]
     [InlineData("Gains")]
     [InlineData("Weighted")]
     public void A_calculation_that_does_not_look_ahead_gets_a_statement_that_says_so(string name)
@@ -404,6 +524,41 @@ public sealed class ProposeTests
         Assert.Equal(CheckExport.ExitAccepted, exit);
         Assert.Contains($"theorem {name}_of_first_part", text, StringComparison.Ordinal);
         Assert.Contains("r.toList <+: q.toList", text, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("Windows")]
+    [InlineData("MovingSum")]
+    [InlineData("Records")]
+    public void Two_ways_to_write_a_loop_are_told_apart_only_when_they_differ(string name)
+    {
+        string first = $"{typeof(ProposedLoops).FullName}.{name}";
+        (int right, string says) = Propose(first, $"{typeof(ProposedLoopsAgain).FullName}.{name}", "--claim", "same");
+        Assert.Equal(CheckExport.ExitAccepted, right);
+        Assert.Contains($"theorem {name}_same_as_{name}", says, StringComparison.Ordinal);
+        (int wrong, string example) = Propose(first, $"{typeof(ProposedLoopsAlmost).FullName}.{name}", "--claim", "same");
+        Assert.Equal(CheckExport.ExitRejected, wrong);
+        Assert.Contains($"NO: {nameof(ProposedLoops)}.{name}(", example, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("Added")]
+    [InlineData("AddedPositive")]
+    [InlineData("HasNegative")]
+    [InlineData("AllBelow")]
+    [InlineData("CountAbove")]
+    [InlineData("Largest")]
+    [InlineData("Mean")]
+    public void A_query_and_a_loop_are_told_apart_only_when_they_differ(string name)
+    {
+        string first = $"{typeof(ProposedQueries).FullName}.{name}";
+        (int right, string says) = Propose(first, $"{typeof(ProposedQueriesAgain).FullName}.{name}", "--claim", "same");
+        Assert.Equal(CheckExport.ExitAccepted, right);
+        Assert.Contains($"theorem {name}_same_as_{name}", says, StringComparison.Ordinal);
+        (int wrong, string example) = Propose(first, $"{typeof(ProposedQueriesAlmost).FullName}.{name}", "--claim", "same");
+        Assert.Equal(CheckExport.ExitRejected, wrong);
+        Assert.Contains($"NO: {nameof(ProposedQueries)}.{name}(", example, StringComparison.Ordinal);
+        Assert.DoesNotContain("theorem", example, StringComparison.Ordinal);
     }
 
     /// <summary>A limit that a person has given stands in the sentence and in the statement, and no example lies outside of it.</summary>
@@ -540,11 +695,24 @@ public sealed class ProposeTests
     {
         CodeLibrary library = CodeLibrary.Beside(Assembly, null);
         CodeAssembly assembly = library.Open(Assembly);
-        CilMethod Of(string name) => Assert.Single(CodeModels.Find(assembly, Here + name));
+        CilMethod Of(string name) => Assert.Single(CodeModels.Find(assembly, name.Contains('.', StringComparison.Ordinal) ? "Diesis.Proving.Tests." + name : Here + name));
         return MethodClaim.Of(kind, Of(first), second is null ? null : Of(second), given);
     }
 
-    private static object? Call(string name, object?[] values) => typeof(Proposed).GetMethod(name, BindingFlags.Public | BindingFlags.Static)!.Invoke(null, values);
+    /// <summary>What a method gives, or the type of the exception that it throws.</summary>
+    private static object? Call(string name, object?[] values)
+    {
+        MethodInfo method = typeof(Proposed).GetMethod(name, BindingFlags.Public | BindingFlags.Static)!;
+        ParameterInfo[] parameters = method.GetParameters();
+        try
+        {
+            return method.Invoke(null, [.. values.Select((v, i) => v is int number && parameters[i].ParameterType == typeof(uint) ? (uint)number : v)]);
+        }
+        catch (TargetInvocationException thrown)
+        {
+            return thrown.InnerException!.GetType();
+        }
+    }
 
     private static object? Value(object value) => value is object[] elements ? elements.Select(static e => (int)(uint)(UInt128)e).ToArray() : (int)(uint)(UInt128)value;
 }

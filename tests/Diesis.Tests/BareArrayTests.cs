@@ -58,7 +58,8 @@ public sealed class BareArrayTests
     [Fact]
     public void Every_type_of_element_is_compared_at_the_start()
     {
-        HashSet<Type> used = CalledWith(Method(typeof(Table), "First"), Method(typeof(Table), "AtField"), Method(typeof(Table), "AtDoubledField"));
+        HashSet<Type> used = CalledWith(Method(typeof(Table), "First"), Method(typeof(Table), "Before"),
+            Method(typeof(Table), "AtField"), Method(typeof(Table), "AtDoubledField"));
         HashSet<Type> compared = CalledWith(Method(typeof(ArrayStarts), "Is"));
         Assert.True(used.Count > 20, $"only {used.Count} types were found");
         Assert.Empty(used.Except(compared).Select(type => type.ToString()));

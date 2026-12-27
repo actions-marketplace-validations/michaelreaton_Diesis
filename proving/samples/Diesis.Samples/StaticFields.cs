@@ -4,6 +4,8 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Globalization;
+using System.Numerics;
 
 namespace Diesis.Samples;
 
@@ -124,6 +126,34 @@ internal static class StaticReals
     public static double Table(int i) { double[] table = [1.5, 2.5, 3.5]; return table[i & 3]; }
 }
 
+/// <summary>Limits and tables that take a calculation with <c>BigInteger</c> or <c>decimal</c>, as programs write them down.</summary>
+internal static class StaticNumbers
+{
+    private static readonly BigInteger Most = BigInteger.Pow(2, 256) - 1;
+    private static readonly BigInteger Least = -(BigInteger.One << 255);
+    private static readonly BigInteger Prime = BigInteger.Parse("00FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2F", NumberStyles.HexNumber);
+    private static readonly BigInteger BelowZero = BigInteger.Parse("80", NumberStyles.AllowHexSpecifier);
+    private static readonly BigInteger[] Units = [1, BigInteger.Pow(10, 8), BigInteger.Pow(10, 18)];
+    private static readonly BigInteger OfBytes = new(new byte[] { 1, 2, 3 });
+    private static readonly byte[] Written = Prime.ToByteArray(isUnsigned: true, isBigEndian: true);
+    private static readonly int Size = Most.GetByteCount(isUnsigned: true);
+    private static readonly long Rest = (long)(Prime % 1_000_007);
+    private static readonly BigInteger Smaller = Most < Prime ? Most : Prime;
+    private static readonly decimal Rate = 1m + 0.19m;
+    private static readonly decimal Rounded = Math.Round(2.345m * 3m, 2);
+    private static readonly int Whole = (int)Math.Floor(Rounded * 100m);
+
+    public static bool IsInField(BigInteger a) => a.Sign >= 0 && a < Prime;
+    public static BigInteger Opposite(BigInteger a) => a.IsZero ? a : Prime - a;
+    public static BigInteger Limited(BigInteger a) => BigInteger.Max(Least, BigInteger.Min(a, Most));
+    public static BigInteger InUnits(BigInteger a, int unit) => a * Units[unit];
+    public static BigInteger Together(BigInteger a) => a + Smaller + OfBytes + BelowZero;
+    public static int ByteOfThePrime(int i) => Written[i] + Size;
+    public static long Numbers(int x) => x + Rest + Whole;
+    public static decimal WithTax(int x) => x * Rate + Rounded;
+    public static BigInteger Mask(BigInteger a) => a & BigInteger.Parse("0ffff0000", NumberStyles.HexNumber);
+}
+
 /// <summary>A struct that a call can change.</summary>
 internal struct Tally
 {
@@ -182,6 +212,14 @@ internal static class RefusedConstructors
 {
     internal static class Parses { private static readonly int Limit = 3; private static readonly int Parsed = int.Parse("7", null); public static int Of(int x) => x + Limit; public static int OfParsed() => Parsed; }
     internal static class Divides { private static readonly int Zero = Math.Abs(0); private static readonly int Quotient = 7 / Zero; public static int Of(int x) => x + Zero + Quotient; }
+    internal static class HandedOut { private static readonly int First = 1; private static readonly int Second = Raise(ref First); private static int Raise(ref int a) => ++a; public static int Of(int x) => x + First + Second; }
+    internal static class HandedOutBig { private static readonly BigInteger First = 5; private static readonly bool IsDone = Clear(out First); private static bool Clear(out BigInteger a) { a = 7; return true; } public static BigInteger Of(int x) => IsDone ? First : x; }
+    internal static class DividesBig { private static readonly BigInteger Quotient = BigInteger.One / BigInteger.Zero; public static BigInteger Of(int x) => x + Quotient; }
+    internal static class LongNumber { private static readonly BigInteger Long = BigInteger.Pow(10, 100_000); public static BigInteger Of(int x) => x + Long; }
+    internal static class FarShift { private static readonly BigInteger Long = BigInteger.One << 2_000_000_000; public static BigInteger Of(int x) => x + Long; }
+    internal static class ThirdOf { private static readonly decimal Third = Math.Round(1m) / 3m; public static decimal Of(int x) => x + Third; }
+    internal static class Overflows { private static readonly decimal Most = Math.Round(decimal.MaxValue) + decimal.MaxValue; public static decimal Of(int x) => x + Most; }
+    internal static class Digits { private static readonly BigInteger Number = BigInteger.Parse("123", NumberStyles.Integer); public static BigInteger Of(int x) => x + Number; }
     internal static class Early { private static readonly int First = Second + 1; private static readonly int Second = 4; public static int Of(int x) => x + First + Second; }
     internal static class Here { internal static readonly int Number = There.Number + 1; public static int Of(int x) => x + Number; }
     internal static class There { internal static readonly int Number = Here.Of(1); }

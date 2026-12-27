@@ -130,6 +130,12 @@ public readonly struct Node
     public uint LooseBVars => _loose != Most ? _loose : (uint)(Reads >> 31);
 
     /// <summary>
+    /// The words of 64 variables in the set of a term that is not closed. <see cref="LooseBVars"/> can be
+    /// the largest number there is, so nothing is added to it.
+    /// </summary>
+    internal static int WordsFor(uint loose) => (int)((loose - 1) >> 6) + 1;
+
+    /// <summary>
     /// <see cref="LooseBVars"/>, or <see cref="Most"/> for more. Exact in a term without
     /// <see cref="Far"/>, and cheaper wherever the number is compared with a small one. No plan
     /// is made for a term with so many variables, so whatever runs one may use it, too.

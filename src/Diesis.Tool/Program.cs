@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 
 namespace Diesis.Tool;
 
@@ -33,6 +34,12 @@ public static class Program
         }
         List<string> versions = [.. Directory.EnumerateDirectories(kernels).Select(folder => Path.GetFileName(folder)).Order(StringComparer.Ordinal)];
 
+        if (args is ["--version"])
+        {
+            Console.WriteLine(About(versions));
+            return 0;
+        }
+
         string? version;
         int at = Array.IndexOf(args, "--lean");
         if (at >= 0)
@@ -51,6 +58,15 @@ public static class Program
             if (!versions.Contains(version)) version = Usual;
         }
         return KernelContext.Run(Path.Combine(kernels, version), args);
+    }
+
+    /// <summary>The version of the program, and the versions of Lean whose kernel it has.</summary>
+    internal static string About(IReadOnlyList<string> kernels)
+    {
+        string version = typeof(Program).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "of an unknown version";
+        // The commit follows a plus sign.
+        int commit = version.IndexOf('+', StringComparison.Ordinal);
+        return $"diesis {(commit < 0 ? version : version[..commit])}, for Lean 4.35.0, {string.Join(", ", kernels)}";
     }
 
     // Lean 4.35.0 and 4.36.0 have the same rules, and one kernel.

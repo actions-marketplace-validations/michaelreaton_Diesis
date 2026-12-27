@@ -12,7 +12,7 @@ namespace Diesis.Proving;
 /// Looks for values that break a claim: the edges of each type, the numbers that stand in the code and their neighbours, and chance. It follows the model, so no code of the
 /// user runs. That nothing is found says nothing.
 /// </summary>
-internal sealed class ClaimSearch
+internal sealed partial class ClaimSearch
 {
     /// <summary>No array of a search is longer, so that a loop in a loop still ends in time.</summary>
     private const int LongestArray = 600;
@@ -32,6 +32,7 @@ internal sealed class ClaimSearch
         {
             if (value.IsLiteral) numbers.Add(value.Literal);
             else if (value.Operation == ModelOperation.Real && value.Type == ModelType.Double) _reals.Add(BitConverter.UInt64BitsToDouble((ulong)value.Arguments[0].Literal));
+            else if (value is { Operation: ModelOperation.Text, Name: { } text } && value.Type == ModelType.Characters) _texts.Add(text);
         }
         foreach (ClaimLimit limit in claim.Limits)
             if (limit.Edge is var (_, number)) numbers.Add((UInt128)(number & ((BigInteger.One << 128) - 1)));
@@ -41,7 +42,8 @@ internal sealed class ClaimSearch
     /// <summary>How many inputs were tried.</summary>
     public long Tried { get; private set; }
 
-    private static IEnumerable<ModelValue> ValuesIn(StepPlace root)
+    /// <summary>Every value in the steps of a method, each once.</summary>
+    public static IEnumerable<ModelValue> ValuesIn(StepPlace root)
     {
         var seen = new HashSet<ModelValue>();
         var places = new Stack<StepPlace>([root]);
@@ -69,6 +71,7 @@ internal sealed class ClaimSearch
         {
             int size = i < 200 ? 3 : (i % 50) switch { 0 => _claim.Kind == ClaimKind.FirstPart ? LongestArray / 4 : LongestArray, < 6 => 40, _ => 6 };
             object[] values = new object[_claim.Inputs.Count];
+            _made.Clear();
             for (int k = 0; k < values.Length; k++) values[k] = Any(_claim.Inputs[k].Type, size, k, values);
             if (!_claim.IsMeant(values)) continue;
             Tried++;
@@ -94,8 +97,17 @@ internal sealed class ClaimSearch
                 return _random.Next(2) == 0;
             case ModelTypeKind.Real when type == ModelType.Double:
                 return _random.Next(4) switch { 0 => _reals[_random.Next(_reals.Count)], 1 => _random.NextDouble() * 200 - 100, _ => (double)_random.Next(-10, 100) };
+            case ModelTypeKind.Real when type == ModelType.BigInteger:
+                // Small ones, and the neighbours of a power of two, where another type or a limit ends.
+                return _random.Next(2) == 0 ? (BigInteger)_random.Next(-10, 100) : (BigInteger.One << _random.Next(300)) * (_random.Next(2) == 0 ? 1 : -1) + _random.Next(-2, 3);
             case ModelTypeKind.Real:
-                return _random.Next(3) == 0 ? new decimal(_random.Next(-100_000, 100_000)) / 100 : (decimal)_random.Next(-10, 100);
+                // Also with more digits behind the point than a price has, and exact halves: that is where rounding begins.
+                return _random.Next(5) switch
+                {
+                    0 or 1 => new decimal(_random.Next(-100_000, 100_000)) / 100,
+                    2 => new decimal(_random.Next(10_000) * 10 + _random.Next(4, 7), 0, 0, _random.Next(2) == 0, (byte)_random.Next(1, 7)),
+                    _ => (decimal)_random.Next(-10, 100),
+                };
             case ModelTypeKind.Array:
             {
                 int length = _random.Next(5) == 0 ? LengthLikeANumber(size) : _random.Next(size + 1);
@@ -105,10 +117,14 @@ internal sealed class ClaimSearch
                 for (int i = 0; i < length; i++) elements[i] = i > 0 && _random.Next(6) == 0 ? elements[_random.Next(i)] : Any(type.Element!, Math.Min(size, 4), -1, null);
                 return elements;
             }
+            case ModelTypeKind.Optional:
+                return new ModelRunner.Perhaps(_random.Next(4) == 0 ? null : Any(type.Element!, Math.Min(size, 4), -1, null));
             case ModelTypeKind.Record or ModelTypeKind.Tuple:
                 return type.Parts.Select(p => Any(p.Type, Math.Min(size, 4), -1, null)).ToArray();
             case ModelTypeKind.Bits:
                 return Bits(type.Width, number, before);
+            case ModelTypeKind.Characters:
+                return AnyText(size);
             case ModelTypeKind.Unit:
                 return Array.Empty<object>();
             default:
@@ -192,11 +208,23 @@ internal sealed class ClaimSearch
             case true:
                 yield return false;
                 break;
+            case string text:
+                foreach (string simpler in SimplerTexts(text)) yield return simpler;
+                break;
+            case var nothing when nothing == ModelRunner.NoText:
+                yield return "";
+                break;
             case double real when real != 0:
                 yield return 0.0;
                 if (real != 1) yield return 1.0;
                 if (double.IsFinite(real) && real != Math.Truncate(real)) yield return Math.Truncate(real);
                 if (Math.Abs(real) > 2 && double.IsFinite(real)) yield return Math.Truncate(real / 2);
+                break;
+            case BigInteger whole when !whole.IsZero:
+                yield return BigInteger.Zero;
+                if (whole != 1) yield return BigInteger.One;
+                if (BigInteger.Abs(whole) > 2) yield return whole / 2;
+                if (BigInteger.Abs(whole) > 1) yield return whole - whole.Sign;
                 break;
             case decimal real when real != 0:
                 yield return 0m;
@@ -212,6 +240,10 @@ internal sealed class ClaimSearch
                 for (Int128 part = number; part != 0; part /= 2) yield return (UInt128)(number - part) & all;
                 break;
             }
+            case ModelRunner.Perhaps { Content: { } content }:
+                yield return new ModelRunner.Perhaps(null);
+                foreach (object simpler in Simpler(content, type.Element!)) yield return new ModelRunner.Perhaps(simpler);
+                break;
             case object[] elements when type.Kind == ModelTypeKind.Array:
                 for (int count = elements.Length; count > 0; count /= 2)
                     for (int from = 0; from + count <= elements.Length; from += count)

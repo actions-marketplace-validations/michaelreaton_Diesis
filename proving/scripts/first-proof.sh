@@ -90,4 +90,10 @@ grep -qF 'IsNearest_holds' output.txt
 { printf 'import Compiled\nimport DotnetPatterns\nopen Dotnet\n'; block lean 1; } > Cash.Tests/Proofs/TillProofs.lean
 diesis --prove Cash.Tests/Proofs > claims.txt
 [[ "$(grep -c '^\[Fact\]' claims.txt)" == 2 ]]
+
+# A theorem that names the model only by way of a definition gets no test, and that is said.
+{ printf 'import Compiled\nimport IsNearest_holds\n'; echo 'def nearest := @Compiled.Cash.Rounding.ToNickel'; echo 'theorem nearest_is_itself : nearest = nearest := rfl'; } > Cash.Tests/Proofs/MoreProofs.lean
+diesis --prove Cash.Tests/Proofs 2> said.txt > claims.txt
+grep -qF 'nearest_is_itself is not counted: its statement names no model itself, only nearest, which leads to one' said.txt
+[[ "$(grep -c '^\[Fact\]' claims.txt)" == 2 ]]
 echo "The page does what it says."

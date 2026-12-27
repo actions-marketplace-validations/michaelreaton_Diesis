@@ -7,7 +7,8 @@ import DotnetProofs
 /-!
 Theorems for the tests of the call that a test project makes. Each model that a test names is
 that of a method in proving/samples, but these: `Midpoint` is not what the compiled method does,
-`Counter` has a field of another size, the names of the fields of `Range` read the wrong ones, and
+`IsDollar` asks for another text, `Counter` has a field of another size, the names of the fields of
+`Range` read the wrong ones, `Errand.Needed` and `Address` leave null out, and
 `Overloads.OfOne` calls the method for `uint`, where the code calls the one for `int`.
 -/
 
@@ -20,6 +21,19 @@ def Midpoint (a b : BitVec 32) : Dotnet.Outcome (BitVec 32) :=
   .value ((a + b).sshiftRight' 1#32)
 
 end Compiled.Diesis.Samples.Integers
+
+/-- The last letter is a small one here. -/
+def Compiled.Diesis.Samples.Texts.IsDollar (a : Dotnet.Text) : Dotnet.Outcome Bool :=
+  .value (decide (a = Dotnet.Text.of #[85#16, 83#16, 100#16]))
+
+/-- The parameter is an `Option` in the right model. -/
+def Compiled.Diesis.Samples.Errand.Needed (values : Array (BitVec 32)) : Dotnet.Outcome (BitVec 32) :=
+  .value (BitVec.ofNat 32 values.size)
+
+/-- And so is the stamp here. -/
+structure Compiled.Diesis.Samples.Address where
+  _rooms : BitVec 32
+  Stamp : Compiled.Diesis.Samples.Stamp
 
 structure Compiled.Diesis.Samples.Counter where
   Count : BitVec 64
@@ -81,6 +95,27 @@ theorem afresh_of_nothing (b : Basket) (h : b._used = 0#32) : b.Afresh = .value 
 theorem named_refuses_less_than_nothing (x : BitVec 32) (h : x.slt 0#32) : Integers.Named x = .throws .argumentOutOfRange := by
   simp_all [Integers.Named, Compiled.System.ArgumentOutOfRangeException.ThrowIfNegative_of_int, Compiled.System.ArgumentOutOfRangeException.ThrowNegative_of_int, Compiled.System.Int32.IsNegative]
 
+/-- Of two payments in different currencies there is no sum, whichever is the first. -/
+theorem payments_add_in_any_order (a b : Payment) : a.Plus b = b.Plus a := by
+  unfold Payment.Plus
+  by_cases h : a.Currency = b.Currency
+  · simp [h, Payment.«<Clone>$», Payment.new_Diesis_Samples_Payment, BitVec.add_comm]
+  · simp [h, Ne.symm h]
+
+theorem in_dollars_has_that_currency (p : Payment) : (Texts.InDollars p).returns fun r => r.Currency = .of #[85#16, 83#16, 68#16] := by
+  simp [Texts.InDollars, Payment.«<Clone>$», Payment.new_Diesis_Samples_Payment]
+
+theorem few_refuses_null : Texts.Few .null = .throws .argument := by
+  simp [Texts.Few]
+
+theorem a_dollar_is_a_dollar (a : Dotnet.Text) : Texts.IsDollar a = .value true ↔ a = .of #[85#16, 83#16, 100#16] := by
+  simp [Texts.IsDollar]
+
+/-- What a version before 2.1.0 could prove: for it no array was null. -/
+theorem needed_gives_the_length (values : Array (BitVec 32)) : Errand.Needed values = .value (BitVec.ofNat 32 values.size) := rfl
+
+theorem address_has_a_stamp (a : Address) : a = ⟨a._rooms, a.Stamp⟩ := rfl
+
 theorem counters_count (s : Counter) : s = ⟨s.Count⟩ := rfl
 
 theorem length_of_one : (Range.mk 1#16 3#16).get_Length = .value (-2#32) := rfl
@@ -99,6 +134,19 @@ theorem both_are_new : Apart.BothAreNew = .value 1#32 := rfl
 
 /-- True of the model of the helper, but not of every call: with one array for both, there would be a two in it. -/
 theorem helper_sets_both : Helpers.SetBoth #[0#32] #[0#32] = .value (#[1#32], #[2#32]) ∧ Apart.BothAreNew = .value 1#32 := ⟨rfl, rfl⟩
+
+/-- What holds of the helper when it is given two arrays. The statement has the condition, since there is no other way to say something about the helper. -/
+theorem helper_sets_each (a b : Array (BitVec 32)) (apart : DifferentPlaces "a" "b") : (Helpers.SetBoth.when a b apart).ifReturns fun r => r.1[0]? = some 1#32 ∧ r.2[0]? = some 2#32 := by
+  simp only [Helpers.SetBoth.when, Helpers.SetBoth]
+  by_cases first : (0#32).toNat < a.size <;> by_cases second : (0#32).toNat < b.size <;> simp_all [Outcome.ifReturns]
+
+/-- True of the model, but not of every class behind the interface: a property may give something else the second time. -/
+theorem a_sale_has_a_limit_always (rules : IRules) (amount : BitVec 64) (sale : rules.IsSale = true) : (Interfaces.Capped rules amount).returns fun r => r.toInt ≤ rules.Limit.toInt := by
+  simp only [Interfaces.Capped, Compiled.System.Math.Min_long_long, sale, Outcome.returns, ↓reduceIte]; split <;> numbers
+
+/-- The same with the condition that every property gives the same each time. -/
+theorem a_sale_has_a_limit (rules : IRules) (amount : BitVec 64) (steady : SteadyProperties "Diesis.Samples.IRules") (sale : rules.IsSale = true) :
+    (Interfaces.Capped.when rules amount steady).returns fun r => r.toInt ≤ rules.Limit.toInt := a_sale_has_a_limit_always rules amount sale
 
 /-- The table is a part of the code. -/
 theorem no_month_is_longer (month : BitVec 32) : (StaticFields.DaysIn month).returns fun r => r.toNat ≤ 31 := by
@@ -129,6 +177,30 @@ theorem a_step (a b : Bool) : Integers.XorBool a b = Integers.XorBool b a := by
 
 theorem after_a_step (a b : Bool) : Integers.XorBool a b = .value true ↔ Integers.XorBool b a = .value true := by
   rw [a_step]
+
+/-- For an amount of at most 200 bits: the product has room, and the quotient is rounded towards zero. -/
+theorem share_of_an_amount (amount : BigInteger) (percent : BitVec 32) (small : amount.value.natAbs < 2 ^ 200) :
+    (BigIntegers.Share amount percent).returns fun share => share.value = (amount.value * percent.toInt).tdiv 100 := by
+  have size : (amount.value * percent.toInt).natAbs < 2 ^ 232 := by
+    have : percent.toInt.natAbs ≤ 2 ^ 32 := by have := percent.isLt; rw [BitVec.toInt]; split <;> omega
+    rw [Int.natAbs_mul]
+    calc amount.value.natAbs * percent.toInt.natAbs ≤ amount.value.natAbs * 2 ^ 32 := Nat.mul_le_mul_left _ this
+      _ < 2 ^ 200 * 2 ^ 32 := Nat.mul_lt_mul_of_pos_right small (by decide)
+      _ = 2 ^ 232 := (Nat.pow_add 2 200 32).symm
+  have same : (percent.signExtend 64).toInt = percent.toInt := BitVec.toInt_signExtend_of_le (by decide)
+  have room := BigInteger.fits_of_lt 232 size (by decide)
+  have hundred : (BigInteger.of 100).value = 100 := by decide
+  rw [BigIntegers.Share, Outcome.bind_returns, BigInteger.mul, BigInteger.value_ofInt64, same, BigInteger.checked_returns room, BigInteger.div, hundred]
+  have whole := BigInteger.value_div (BigInteger.ofInt (amount.value * percent.toInt)) (BigInteger.of 100)
+  rw [hundred, BigInteger.value_ofInt room] at whole
+  simp only [BigInteger.value_ofInt room]
+  exact whole
+
+/-- What one method writes the other one reads. -/
+theorem written_and_read (a : BigInteger) (small : a.value.natAbs < 2 ^ 256) (fit : BigIntegersFit) :
+    (BigIntegers.ToBytes a).bind (fun bytes => BigIntegers.OfBytes.when bytes fit) = .value a := by
+  have bits : BigInteger.bitLength a.value ≤ 256 := BigInteger.bitLength_le.2 (by omega)
+  exact BigInteger.ofBytes_toBytes (Nat.le_trans bits (by decide)) false
 
 theorem nothing_about_code (n : Nat) : n = n := rfl
 

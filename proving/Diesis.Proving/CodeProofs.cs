@@ -221,7 +221,7 @@ public sealed class CodeProofs
         {
             foreach (CilMethod method in claim.About.Select(m => code.MethodOf(m.Method)).Concat(found.Named))
             {
-                string name = models.Add(method);
+                string name = models.AddWithCondition(method);
                 if (!statement.Models.Contains(name))
                     return new ClaimResult(ClaimStatus.NotProved, $"{claim.Theorem} says nothing about {name}.");
             }
@@ -236,7 +236,7 @@ public sealed class CodeProofs
             {
                 string[] others = [.. statement.Models.Except(Names(models))];
                 // A loop belongs to its method. When the code no longer has it, what differs is said below.
-                rounds = [.. others.Where(name => models.Methods.Any(m => name.StartsWith(m.Name + ".loop", StringComparison.Ordinal)))];
+                rounds = [.. others.Where(name => models.Methods.Any(m => LeanNames.IsPartOf(name, m.Name)))];
                 string[] open = [.. others.Except(rounds)];
                 if (open.Length == 0) break;
                 if (!open.Any(name => AddOther(name, models, code, assemblies)))
@@ -252,19 +252,26 @@ public sealed class CodeProofs
             return new ClaimResult(ClaimStatus.CodeChanged, problem.Message);
         }
 
-        // A method that others call may have a model that is right for their calls only. No statement may speak of it.
-        if (models.Methods.FirstOrDefault(m => m.Model.Apart.Count > 0 && statement.Named.Any(n => n == m.Name || n.StartsWith(m.Name + ".loop", StringComparison.Ordinal))) is { Model: { } some })
-            return new ClaimResult(ClaimStatus.CodeChanged, new NotModeledException(MethodTranslator.OnePlace, some.Method.Display).Message);
+        // A method that others call may have a model that is right for their calls only. No statement may speak of it without the condition for that.
+        if (models.Methods.FirstOrDefault(m => m.Model.HasConditions && statement.Named.Any(n => n == m.Name || LeanNames.IsPartOf(n, m.Name))) is { Model: { } some })
+            return new ClaimResult(ClaimStatus.CodeChanged, new NotModeledException(MethodTranslator.WhyNotForAll(some), some.Method.Display).Message
+                + $" For calls where that is not so there is {LeanNames.Of(some.Method)}{LeanNames.When}, which asks for it in the statement.");
         if (proof.Differs(models.Structures, models.Definitions) is { } difference) return new ClaimResult(ClaimStatus.CodeChanged, difference);
         if (rounds.Except(Names(models)).FirstOrDefault() is { } missing)
-            return new ClaimResult(ClaimStatus.CodeChanged, $"{claim.Theorem} speaks about {missing}, and there is no such loop.");
-        foreach ((MethodModel model, string name) in models.Methods) found.Modeled.Add(name, ReplacedTest.UseOf(model.Method));
-        found.Stated = [.. models.Methods.Where(m => statement.Named.Contains(m.Name)).Select(static m => m.Model.Method)];
+            return new ClaimResult(ClaimStatus.CodeChanged, $"{claim.Theorem} speaks about {missing}, and {(missing.EndsWith(LeanNames.OneCall, StringComparison.Ordinal) ? "that method does not call itself" : "there is no such loop")}.");
+        foreach ((MethodModel model, string name) in models.Methods)
+        {
+            found.Modeled.Add(name, ReplacedTest.UseOf(model.Method));
+            if (model.HasConditions) found.Modeled.TryAdd(name + LeanNames.When, ReplacedTest.UseOf(model.Method));
+        }
+        found.Stated = [.. models.Methods.Where(IsNamed).Select(static m => m.Model.Method)];
         found.Methods = [.. models.Methods.Select(m => new ProvedMethod(m.Model.Method.Assembly.ModuleId, MetadataTokens.GetToken(m.Model.Method.Handle), m.Model.Method.Display,
-            statement.Named.Contains(m.Name), m.Model.Method.Context.OfType.Count + m.Model.Method.TypeArguments.Count > 0))];
+            IsNamed(m), m.Model.Method.Context.OfType.Count + m.Model.Method.TypeArguments.Count > 0))];
         return LeftOut(claim, statement, found, code) is { } left
             ? new ClaimResult(ClaimStatus.DoesNotReplace, left)
             : new ClaimResult(ClaimStatus.Proved, $"{claim.Theorem} is proved for the code that is loaded. {proof.CheckedBy}");
+
+        bool IsNamed((MethodModel Model, string Name) method) => statement.Named.Contains(method.Name) || (method.Model.HasConditions && statement.Named.Contains(method.Name + LeanNames.When));
     }
 
     [RequiresAssemblyFiles("The code of a method is read from the file of its assembly.")]
@@ -283,6 +290,8 @@ public sealed class CodeProofs
     private static bool AddOther(string name, CodeModels models, LoadedCode code, Assembly[] assemblies)
     {
         if (code.Find(name, assemblies) is { } method) models.AddWithCallees(method);
+        // When it needs no condition any more, there is no such name, and the statement is about other code.
+        else if (name.EndsWith(LeanNames.When, StringComparison.Ordinal) && code.Find(LeanNames.WithoutCondition(name), assemblies) is { } asking) return models.AddWithCondition(asking) == name;
         else if (code.FindRecord(name, assemblies) is { } fields) models.Add(fields);
         else return false;
         return true;

@@ -56,6 +56,10 @@ internal static class TermNodes
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static uint Before(uint number) => Step == 1 ? number : unchecked(number * 0xAAAAAAABu);
 
+    /// <summary>Whether a term can begin at a number. Three times <see cref="Before"/> is the number again just for multiples of three.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool Begins(uint number) => Step == 1 || Before(number) <= uint.MaxValue / 3;
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static ref Node At(TermUnit[] terms, uint number) => ref Unsafe.As<TermUnit, Node>(ref terms[number]);
 

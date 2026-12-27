@@ -55,6 +55,42 @@ All 505 tests of the current Arena run give the expected outcome with the native
 the .NET build with every round handed out from its start. The default test suite has 4,141 tests and the V5
 suite for Lean 4.38.0-rc1 has 5,557. All pass.
 
+## Changes for 2.1.0
+
+Counts of whole runs of the native programs over Mathlib (Lean 4.38.0-rc1) in user mode, as they are published, with the compiler
+profile of each version.
+
+| Run | 2.0.0 | 2.1.0 | Reduction |
+| --- | ---: | ---: | ---: |
+| Mathlib, one worker | 90.84 billion | 88.14 billion | 3.0% |
+| Mathlib, eight workers, mean of three | 86.54 billion | 83.35 billion | 3.7% |
+| First 100,000 declarations, one worker | 9.58 billion | 9.21 billion | 3.9% |
+| Init, one worker | 5.38 billion | 5.17 billion | 3.9% |
+
+Times were taken on eight cores of a machine with two Xeon Gold 6130 (2.10 GHz). The other cores were busy with other work, and the versions took turns.
+
+| Run, eight workers | Pairs | 2.0.0, median | 2.1.0, median | 2.1.0 was faster in |
+| --- | ---: | ---: | ---: | ---: |
+| Mathlib | 8 | 31.3 s | 26.8 s | 6 of 8 |
+| Init | 6 | 1.33 s | 1.32 s | 4 of 6 |
+| First 100,000 declarations | 6 | 2.21 s | 2.21 s | 3 of 6 |
+
+So 2.1.0 is not slower. How much faster it is on Mathlib these runs cannot tell: single runs took between 24.6 and 38.4 seconds, while the
+rest of the machine was busy. Processor time outside the operating system fell by about 1%.
+
+The kernel does the same steps in the same order as before. No rule for reusing a result was added, and no comparison is left out.
+
+**Tables are read with fewer instructions.** Values, closures, environments and most other records stand in long arrays and are named by their
+place. .NET compares each place with the length of the array before it reads. The kernel gives out these places itself, no file contains one, and
+a table is made longer before the next place is given out, so the comparison never fails. It is left out in the parts that run most, by a few small functions in one file. Checks of numbers that do come from
+a file are all still there. For the release, a build that compares every such address with the length of its array checked Mathlib, `Init`, the
+first 100,000 declarations and the small files of the Arena, and passed the whole test suite. It found no wrong place. The other savings
+of this kind are smaller: a record is addressed anew for each word in place of a kept reference, places are kept in one width, and the kind of a value has a byte of its own.
+
+**Numbers of loaded terms take half the room.** While a file is read, each term gets a number that its copies share. A term takes three words in the table
+of terms, and the table of numbers had three as well, of which two were never used. It now has three half words, and the number stands in the
+first two. The peak memory on Mathlib with eight workers falls from 9.55 to 8.91 GiB, and with one worker from 5.36 to 4.73 GiB.
+
 ## Changes for 2.0.0
 
 Counts of whole runs of the native programs over Mathlib (Lean 4.38.0-rc1) in user mode, as they are published, with the compiler

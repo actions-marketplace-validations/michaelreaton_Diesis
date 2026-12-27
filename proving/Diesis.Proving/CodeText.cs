@@ -5,7 +5,9 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Numerics;
 using System.Reflection.Metadata;
+using System.Text;
 
 namespace Diesis.Proving;
 
@@ -19,20 +21,39 @@ internal static class CodeText
         switch (value)
         {
             case null: return "nothing";
+            case ModelRunner.Perhaps perhaps: return perhaps.Content is { } content ? Of(content, type) : "null";
             case bool yes: return yes ? "true" : "false";
             case double real:
                 return double.IsNaN(real) ? "double.NaN" : double.IsPositiveInfinity(real) ? "double.PositiveInfinity" : double.IsNegativeInfinity(real) ? "double.NegativeInfinity"
                     : real.ToString("R", CultureInfo.InvariantCulture) is var digits && digits.All(static c => char.IsAsciiDigit(c) || c == '-') ? digits + ".0" : digits;
             case decimal real: return real.ToString(CultureInfo.InvariantCulture) + "m";
+            case BigInteger whole: return whole >= long.MinValue && whole <= long.MaxValue ? whole.ToString(CultureInfo.InvariantCulture) : $"BigInteger.Parse(\"{whole.ToString(CultureInfo.InvariantCulture)}\")";
             case UInt128 number: return Number(number, type);
+            case string text: return Of(text);
             case object[] parts when type?.Kind == CilTypeKind.Array || IsList(type):
                 CilType? element = ElementOf(type!);
                 return $"[{string.Join(", ", Elements([.. parts.Select(p => Of(p, element))]))}]";
             case object[] parts when type is not null && CodeTypes.Of(type).Record is { } record:
-                return $"new {type.Text} {{ {string.Join(", ", record.Fields.Zip(parts, static (f, p) => $"{f.Name} = {Of(p, f.Code)}"))} }}";
+                return $"{(record.IsInterface ? "" : "new ")}{type.Text} {{ {string.Join(", ", record.Fields.Zip(parts, static (f, p) => $"{f.Name} = {Of(p, f.Code)}"))} }}";
             case object[] parts: return $"({string.Join(", ", parts.Select(static p => Of(p, null)))})";
             default: return value.ToString()!;
         }
+    }
+
+    /// <summary>A text as it stands in C#. What a person cannot see on a screen is written by its number, and so is half of a letter.</summary>
+    public static string Of(string text)
+    {
+        var written = new StringBuilder("\"");
+        for (int i = 0; i < text.Length; i++)
+        {
+            char c = text[i];
+            if (c is '"' or '\\') written.Append('\\').Append(c);
+            else if (c is >= ' ' and <= '~') written.Append(c);
+            else if (char.IsLetterOrDigit(c)) written.Append(c);
+            else if (i + 1 < text.Length && char.IsSurrogatePair(c, text[i + 1])) written.Append(c).Append(text[++i]);
+            else written.Append(CultureInfo.InvariantCulture, $"\\u{(int)c:x4}");
+        }
+        return written.Append('"').ToString();
     }
 
     /// <summary>The type of the elements of an array or a list, or null for another type.</summary>

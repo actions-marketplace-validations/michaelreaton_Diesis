@@ -180,6 +180,57 @@ public class CompiledCodeRuleTests
             Rule(Raw(ModelOperation.InRange, ModelType.Bool, j, changed), _values.InRange(j, _values.SetElement(array, i, e)));
             Rule(Raw(ModelOperation.InRange, ModelType.Bool, i, twice), _values.InRange(i, _values.SetElement(_values.SetElement(array, i, e), j, e)));
         }
+
+        ListTexts();
+    }
+
+    private void ListTexts()
+    {
+        ModelValue text = _values.Variable(ModelType.Characters, "t"), units = _values.Variable(ModelType.ArrayOf(ModelType.Bits16), "u");
+        ModelValue nothing = _values.Characters(null), empty = _values.Characters(""), euro = _values.Characters("eur"), half = _values.Characters("eu\ud83d");
+        ModelValue made = Raw(ModelOperation.TextOf, ModelType.Characters, units);
+        foreach (ModelValue known in new[] { nothing, empty, euro }) Rule(Raw(ModelOperation.IsNull, ModelType.Bool, known), _values.IsNull(known));
+        Rule(Raw(ModelOperation.IsNull, ModelType.Bool, made), _values.IsNull(_values.TextOf(units)));
+        Rule(Raw(ModelOperation.Units, units.Type, made), _values.Units(_values.TextOf(units)));
+        Rule(Raw(ModelOperation.Equal, ModelType.Bool, text, text), _values.Equal(text, text));
+        foreach (ModelValue known in new[] { nothing, empty, euro }) Rule(Raw(ModelOperation.Equal, ModelType.Bool, known, text), _values.Equal(known, text));
+        Rule(Raw(ModelOperation.Equal, ModelType.Bool, text, nothing), _values.Equal(text, nothing));
+        foreach ((ModelValue one, ModelValue other) in new[] { (nothing, empty), (empty, nothing), (euro, half), (euro, empty), (euro, euro) })
+            Rule(Raw(ModelOperation.Equal, ModelType.Bool, one, other), _values.Equal(one, other));
+
+        // What the value of a static field is calculated with.
+        foreach (ModelValue known in new[] { nothing, empty, half })
+        {
+            ModelValue characters = Raw(ModelOperation.Units, units.Type, known);
+            Rule(characters, StaticFields.Calculated(_values, characters, [known])!);
+        }
+        foreach (string known in new[] { "", "eu\ud83d" })
+        {
+            ModelValue letters = _values.Elements(ModelType.Bits16, [.. known.Select(c => _values.Literal(16, c))]), whole = Raw(ModelOperation.TextOf, ModelType.Characters, letters);
+            Rule(whole, StaticFields.Calculated(_values, whole, [letters])!);
+        }
+        ListNulls();
+    }
+
+    /// <summary>What may be null: an array, whose content is a value like any other, and an object, whose content is chosen for each part.</summary>
+    private void ListNulls()
+    {
+        ModelValue p = _values.Variable(ModelType.Bool, "p"), a = _values.Variable(ModelType.ArrayOf(ModelType.Bits32), "a"), instead = _values.EmptyArray(ModelType.Bits32);
+        ModelType type = ModelType.OptionalOf(a.Type);
+        ModelValue o = _values.Variable(type, "o"), none = _values.None(type), some = _values.Some(a), isNone = _values.IsNone(o);
+        Rule(Raw(ModelOperation.IsNone, ModelType.Bool, none), _values.IsNone(none));
+        Rule(Raw(ModelOperation.IsNone, ModelType.Bool, some), _values.IsNone(some));
+        Rule(Raw(ModelOperation.Content, a.Type, some, instead), _values.Content(some));
+        Rule(Raw(ModelOperation.Content, a.Type, none, instead), StaticFields.Calculated(_values, Raw(ModelOperation.Content, a.Type, none, instead), [none, instead])!);
+        foreach ((ModelValue one, ModelValue other) in new[] { (none, o), (some, o), (o, none), (o, some), (none, some) })
+        {
+            ModelValue either = Raw(ModelOperation.Select, type, p, one, other);
+            Rule(Raw(ModelOperation.IsNone, ModelType.Bool, either), _values.IsNone(either));
+        }
+        Rule(Raw(ModelOperation.Select, type, isNone, none, _values.Some(_values.Content(o))), _values.Select(isNone, none, _values.Some(_values.Content(o))));
+        Rule(Raw(ModelOperation.Select, type, isNone, some, o), _values.Select(isNone, some, o));
+        // .NET makes a span without elements of null.
+        Rule(Raw(ModelOperation.Length, ModelType.Bits32, instead), _values.Length(instead));
     }
 
     /// <summary>What the value of a static field is calculated with.</summary>
@@ -268,6 +319,9 @@ public class CompiledCodeRuleTests
         // Fields by themselves do not say of which structure they are.
         if (value.Operation == ModelOperation.Part && value.Arguments[0] is { Operation: ModelOperation.Whole } whole)
             arguments[0] = LeanTerm.Written(arguments[0], "({0} : {1})", LeanTightness.Name, (arguments[0], LeanTightness.Open), (LeanSyntax.TypeOf(whole.Type), LeanTightness.Open));
+        // Null does not say of which type it is. In a model it always stands where that is known.
+        if (value.Operation is ModelOperation.IsNone or ModelOperation.Content && value.Arguments[0] is { Operation: ModelOperation.None } none)
+            arguments[0] = LeanTerm.Written(arguments[0], "({0} : {1})", LeanTightness.Name, (arguments[0], LeanTightness.Open), (LeanSyntax.TypeOf(none.Type), LeanTightness.Open));
         return LeanSyntax.Of(value, arguments, x => Term(x, binders));
     }
 

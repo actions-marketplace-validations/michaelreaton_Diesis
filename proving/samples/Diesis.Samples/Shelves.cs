@@ -57,45 +57,45 @@ internal sealed class Drawer<T>
 /// <summary>Reads through a field that is still null and throws away what it finds. The call fails, and nothing in its result says so.</summary>
 internal sealed class ReadsTooEarly
 {
-    private readonly int[]? _items;
+    private readonly int[] _items;
 
     public ReadsTooEarly(int count) { _ = _items!.Length; Count = count; _items = new int[2]; }
 
     public int Count { get; }
-    public int Length => _items!.Length;
+    public int Length => _items.Length;
 }
 
 /// <summary>Does so on one of two ways, where they have met again.</summary>
 internal sealed class MayReadTooEarly
 {
-    private readonly int[]? _items;
+    private readonly int[] _items;
 
     public MayReadTooEarly(int count, bool first) { if (first) _items = new int[count & 7]; if (_items!.Length == 3) Count = 0; Count = count; _items = new int[2]; }
 
     public int Count { get; }
-    public int Length => _items!.Length;
+    public int Length => _items.Length;
 }
 
 /// <summary>Does so through a property.</summary>
 internal sealed class ReadsPropertyTooEarly
 {
-    private readonly int[]? _items;
+    private readonly int[] _items;
 
     public ReadsPropertyTooEarly(int count) { _ = Length; Count = count; _items = new int[2]; }
 
     public int Count { get; }
-    public int Length => _items!.Length;
+    public int Length => _items.Length;
 }
 
 /// <summary>Does so in the second round of a loop.</summary>
 internal sealed class ReadsInNextRound
 {
-    private int[]? _items = new int[1];
+    private int[] _items = new int[1];
 
-    public ReadsInNextRound(int count) { for (int i = 0; i < 3; i++) { _ = _items!.Length; _items = null; } Count = count; _items = new int[2]; }
+    public ReadsInNextRound(int count) { for (int i = 0; i < 3; i++) { _ = _items!.Length; _items = null!; } Count = count; _items = new int[2]; }
 
     public int Count { get; }
-    public int Length => _items!.Length;
+    public int Length => _items.Length;
 }
 
 /// <summary>Has a field that is null for a while, and does not read through it.</summary>

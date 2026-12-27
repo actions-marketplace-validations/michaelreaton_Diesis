@@ -1,0 +1,25 @@
+// How an object comes out of the container {E}, which has {N} objects. Each line has a name, the statements, and the object, or nothing when the statements give a result themselves.
+// After a line with "objects" the same for ways that have one object {E}, and no container.
+// {W} is the other object, and {H}x{/H} calls the method that writes to one of the two.
+Index #  # {E}[0]
+Each # Thing taken = new Thing(); foreach (var x in {E}) { taken = x; break; } # taken
+EachCall # int sum = 0; foreach (var x in {E}) sum = sum * 7 + {H}x{/H}; return sum; #
+First #  # {E}.First()
+Last #  # {E}[^1]
+LastIndex #  # {E}[{E}.{N} - 1]
+Again # var again = new List<Thing>({E}); # again[0]
+AgainArray # var again = {E}.ToArray(); # again[0]
+AgainNested # var again = new List<List<Thing>> { new List<Thing>({E}) }; # again[0][0]
+IntoAField # var again = new Holder(); again.All = new List<Thing>({E}); # again.All[0]
+InALoop # int sum = 0; for (int i = 0; i < {E}.{N}; i++) sum = sum * 7 + {H}{E}[i]{/H}; return sum; #
+ReadLater # {W}.X = 99; return {E}[0].X; #
+ReadLaterByCall # Methods.Set({W}); return {E}[0].X; #
+TryGet # var tried = new Dictionary<string, Thing>(); if (tried.TryGetValue("a", out var taken)) return 1; taken = {E}[0]; # taken
+InACallWithAll # return Methods.PutBackBesideAll({E}, {W}); #
+objects
+Itself # # {E}
+Kept # var taken = {E}; # taken
+InRounds # int sum = 0; for (int i = 0; i < 2; i++) sum = sum * 7 + {H}{E}{/H}; return sum; #
+ReadAfterwards # {W}.X = 99; return {E}.X; #
+Through # return Methods.Through({E}, {W}); #
+ThroughTurned # return Methods.Through({W}, {E}); #

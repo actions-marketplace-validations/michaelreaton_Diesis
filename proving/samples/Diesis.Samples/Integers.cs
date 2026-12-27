@@ -104,12 +104,12 @@ internal static class Refused
 {
     private static int s_calls;
 
-    public static int Itself(int n) => n <= 1 ? 1 : n * Itself(n - 1);
+    public static int Itself(int n) => n <= 1 ? 1 : n * RefusedRecursions.Turn(n - 1);
     public static float Short(float x) => x + 1;
     public static int Static(int x) => x + s_calls++;
     public static int OfText(string x) => x.Length;
     public static string Text(int x) => x > 0 ? "yes" : "no";
-    public static int Try(int x) { try { return 10 / x; } catch (DivideByZeroException) { return 0; } }
+    public static int Try(int x) { try { return 10 / x; } catch (DivideByZeroException) when (x == 0) { return 0; } }
     public static T Generic<T>(T x) => x;
     public static ref int Reference(ref int x) => ref x;
     public static void MayBeOne(ref int a, ref int b) { a++; b++; }
@@ -127,11 +127,9 @@ internal static class Refused
     public static void Written(out int[] a, int x) => a = [x];
     public static void KeepsAnother(Holder holder, Counter counter) => holder.Inner = counter;
     public static void IsShared(Holder a, Holder b) { a.Inner = new Counter(); b.Inner = a.Inner; }
-    public static bool IsFieldThere(Holder holder) => holder.Inner is null;
     public static int TwoDimensions(int[,] a) => a[0, 0];
     public static int Either(bool first, int[] a, int[] b) => (first ? a : b)[0];
     public static int Alternating(int[] a, int[] b, int n) { for (int i = 0; i < n; i++) (a, b) = (b, a); return a[0]; }
-    public static int[] Nothing(int x) { if (x > 0) return null!; return [x]; }
     public static Overlaid Overlaid(Overlaid x) => x;
     public static void Owner(Register register, object owner) => register.Owner = owner;
     public static int ChoiceOfPlaces(bool first, int a, int b) { ref int x = ref first ? ref a : ref b; return x; }

@@ -229,7 +229,7 @@ public static class Subst
         {
             if (node.Tag != ExprKind.BVar) { result = default; return false; }
             uint index = node.A;
-            result = index < (uint)depth ? e : a.BVar(index + (uint)amount);
+            result = index < (uint)depth ? e : a.BVar(checked(index + (uint)amount));
             return true;
         }
     }

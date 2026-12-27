@@ -775,6 +775,7 @@ public sealed partial class TypeChecker
     /// <summary>Reduces to weak head normal form under beta, zeta and delta.</summary>
     public ExprId Whnf(ExprId e)
     {
+        _a.RequireTerm(e);
         if (_runIdle) EndRun();
         if (UseValueChecker && _classicDepth == 0)
         {
@@ -1480,6 +1481,7 @@ public sealed partial class TypeChecker
     /// <summary>Infers the type of a term, checking that the term is well typed.</summary>
     public ExprId Infer(ExprId e)
     {
+        _a.RequireTerm(e);
         if (_runIdle) EndRun();
         if (UseValueChecker && _classicDepth == 0)
         {
@@ -1868,6 +1870,8 @@ public sealed partial class TypeChecker
     /// </remarks>
     public bool IsDefEq(ExprId x, ExprId y)
     {
+        _a.RequireTerm(x);
+        _a.RequireTerm(y);
         if (_runIdle) EndRun();
         if (UseValueChecker && _classicDepth == 0)
         {
@@ -3368,6 +3372,9 @@ public sealed partial class TypeChecker
     /// </remarks>
     private void RefuseFreeVariables(ExprId type, ExprId? value)
     {
+        // Whether the numbers are below the count is asked where the flags are read.
+        if (!TermNodes.Begins(type.Value)) _a.RequireTerm(type);
+        if (value is { } given && !TermNodes.Begins(given.Value)) _a.RequireTerm(given);
         if (_a.HasFVar(type) || (value is { } v && _a.HasFVar(v)))
             throw new TypeCheckException("A free variable reached the kernel in a declaration.");
     }

@@ -173,6 +173,7 @@ internal static class RefusedLists
     public static void SetOne(IReadOnlyList<Account> accounts) { foreach (Account account in accounts) account.Balance = 0; }
     public static long OneOfThem(IReadOnlyList<Account> accounts, Account into) { long total = 0; foreach (Account account in accounts) total += into.Balance = account.Balance + 1; return total; }
     public static void Keep(List<Account> accounts, Account account) => accounts.Add(account);
+    public static List<int>.Enumerator GivesEnumerator(List<int> values) => values.GetEnumerator();
     public static void ReplacesARow(List<int[]> rows) => rows[0] = new int[1];
     public static bool IsFirstThere(Account[] accounts) => accounts[0] != null;
     public static int WhileGoing(List<int> values) { int sum = 0; foreach (int value in values) { sum += value; if (sum > 3) values.Add(1); } return sum; }
@@ -182,8 +183,8 @@ internal static class RefusedLists
     public static void Sorted(List<int> values) => values.Sort();
     public static bool SameSpot(Spot a, Spot b) => ReferenceEquals(a, b);
     public static Spot[] Room(int count) => new Spot[count];
-    public static int Caught(int[] values) { try { return values[0]; } finally { values[0] = 1; } }
-    public static Spot? NoSpot(bool any) => any ? new Spot(1, 2) : null;
+    public static int Caught(int[] values) { try { return Last(values); } finally { values[0] = 1; } }
+    private static int Last(int[] values) => values[^1];
     public static long PayFirst(Account account) { Shared(account).Pay(3); return account.Balance; }
     private static Account Shared(Account account) => account;
 }

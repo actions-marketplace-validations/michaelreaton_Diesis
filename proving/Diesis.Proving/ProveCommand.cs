@@ -62,11 +62,8 @@ internal static class ProveCommand
         }
         (string Name, string[] Open)[] all = [.. lines.Where(static l => l.StartsWith("theorem ", StringComparison.Ordinal)).Select(static l => l.Split(' ', StringSplitOptions.RemoveEmptyEntries)).Select(static w => (w[1], w[2..]))];
         int refused = 0;
-        foreach (string name in wanted.Except(all.Select(static t => t.Name)))
-        {
-            Console.Error.WriteLine(SafeText.Of($"There is no theorem {name} whose statement names a model."));
-            refused++;
-        }
+        foreach (string line in NotCounted(lines, wanted)) Console.Error.WriteLine(SafeText.Of(line));
+        refused += wanted.Except(all.Select(static t => t.Name)).Count();
         var finished = new List<string>();
         foreach ((string name, string[] open) in all.Where(t => wanted.Length == 0 || wanted.Contains(t.Name)))
         {
@@ -97,6 +94,22 @@ internal static class ProveCommand
         return refused == 0 ? CheckExport.ExitAccepted : CheckExport.ExitRefused;
     }
 
+    /// <summary>Names the theorems that are finished or not, and get no test in any case. Nobody should believe that one of them was checked.</summary>
+    /// <param name="lines">What Lean has said about the files, see <see cref="TheoremList"/>.</param>
+    /// <param name="wanted">The theorems that were asked for. With none it is all of them.</param>
+    internal static IEnumerable<string> NotCounted(IReadOnlyList<string> lines, string[] wanted)
+    {
+        string[][] all = [.. lines.Select(static l => l.Split(' ', StringSplitOptions.RemoveEmptyEntries)).Where(static w => w.Length > 1)];
+        foreach (string name in wanted.Except(all.Select(static w => w[1]))) yield return $"There is no theorem {name} whose statement names a model.";
+        string[][] asked = [.. all.Where(w => wanted.Length == 0 || wanted.Contains(w[1]))];
+        foreach (string[] words in asked.Where(static w => w is ["through", _, _, ..]))
+            yield return $"{words[1]} is not counted: its statement names no model itself, only {string.Join(", ", words[2..])}, which {(words.Length == 3 ? "leads" : "lead")} to one in the proof files. "
+                + "Who reads the test would not see that, so write the name of the model in the statement.";
+        foreach (string[] words in asked.Where(static w => w is ["private", _])) yield return $"{words[1]} is not counted: it is private.";
+        string[] others = [.. asked.Where(static w => w is ["other", _]).Select(static w => w[1])];
+        if (others.Length > 0) yield return $"Not counted, because {(others.Length == 1 ? "its statement names" : "their statements name")} no model: {string.Join(", ", others)}.";
+    }
+
     /// <summary>What is left to do, by what the folder above looks like.</summary>
     private static string Next(ProofFolder folder)
     {
@@ -116,17 +129,36 @@ internal static class ProveCommand
         return CheckExport.ExitRefused;
     }
 
-    /// <summary>A Lean file that names each theorem of some modules whose statement names a model, and the axioms beneath it that are not Lean's own three.</summary>
+    /// <summary>
+    /// A Lean file that names each theorem that somebody has written in some modules. Behind <c>theorem</c> is one whose statement names a model, and the axioms beneath it that are not Lean's own three;
+    /// behind <c>through</c> one whose statement names a model only by way of definitions in these modules, and these; behind <c>private</c> and <c>other</c> one that is private or that names no model.
+    /// </summary>
     private static string TheoremList(IReadOnlyList<string> modules) => $$"""
+        import Lean.Elab.Command
         {{string.Concat(modules.Select(static m => $"import {m}\n"))}}open Lean
+        partial def leadsToModel (env : Environment) (isHere : Name → Bool) (c : Name) : StateM NameSet Bool := do
+          if c.getRoot == `{{LeanNames.Models}} then return true
+          if !isHere c || (← get).contains c then return false
+          modify (·.insert c)
+          let some i := env.find? c | return false
+          i.getUsedConstantsAsSet.toList.anyM (leadsToModel env isHere)
         run_cmd do
           let env ← getEnv
+          let here := [{{string.Join(", ", modules.Select(static m => "`" + m))}}].filterMap env.getModuleIdx?
+          let isHere := fun c => (env.getModuleIdxFor? c).any here.contains
           for m in [{{string.Join(", ", modules.Select(static m => "`" + m))}}] do
             let some i := env.getModuleIdx? m | continue
             for c in env.header.moduleData[i.toNat]!.constants do
               let .thmInfo t := c | continue
-              if isPrivateName t.name || t.name.isInternalDetail then continue
-              unless t.type.getUsedConstants.any (·.getRoot == `{{LeanNames.Models}}) do continue
+              let name := (privateToUserName? t.name).getD t.name
+              -- What Lean adds to a definition by itself has no place in the file, and what a structure says of its fields is no theorem of its own.
+              if name.isInternalDetail || (← findDeclarationRanges? t.name).isNone || (env.getProjectionFnInfo? t.name).isSome then continue
+              if isPrivateName t.name then IO.println s!"private {name}"; continue
+              let used := t.type.getUsedConstants
+              unless used.any (·.getRoot == `{{LeanNames.Models}}) do
+                let through := used.filter fun c => (leadsToModel env isHere c |>.run {}).1
+                IO.println (if through.isEmpty then s!"other {name}" else s!"through {name} {" ".intercalate (through.toList.map toString)}")
+                continue
               let open_ := (← Elab.Command.liftCoreM (collectAxioms t.name)).filter (· ∉ [``propext, ``Quot.sound, ``Classical.choice])
               IO.println s!"theorem {t.name} {" ".intercalate (open_.toList.map toString)}"
 

@@ -1,0 +1,111 @@
+// Copyright 2026 The Diesis contributors, https://github.com/michaelreaton/Diesis
+// SPDX-License-Identifier: Apache-2.0
+
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using System.Reflection.Metadata;
+
+namespace Diesis.Proving;
+
+/// <summary>
+/// Where the fields of a type lie that says so itself (<c>LayoutKind.Explicit</c>). A model gives each field a value of its own. That is right only when no field lies over another.
+/// Room between the fields, and behind them, is no part of a value: only pointers and memory read as another type reach it, and those are refused.
+/// </summary>
+internal static class FieldPlaces
+{
+    /// <summary>More than any type has that is written by hand. The runtime has a limit, too.</summary>
+    private const int Most = 1 << 16;
+
+    /// <summary>Whether each field of a type with offsets has a place for itself. A field of which the size is not known here makes the answer no.</summary>
+    public static bool AreApart(CodeAssembly assembly, TypeDefinitionHandle type)
+    {
+        TypeDefinition definition = assembly.Metadata.GetTypeDefinition(type);
+        // The runtime loads no generic type with offsets. And the fields of a base class would lie before these.
+        if (definition.GetGenericParameters().Count > 0 || definition.BaseType.IsNil || assembly.NameOf(definition.BaseType) is not ("System.ValueType" or "System.Object")) return false;
+        return Explicit(assembly, definition, mayRefer: true, Deep) is not null;
+    }
+
+    /// <summary>So many structs may lie in each other. A damaged file could have one that contains itself.</summary>
+    private const int Deep = 16;
+
+    /// <summary>The size of a type with offsets, and what its place has to be a multiple of. Null when two fields may share a byte or something is not known.</summary>
+    private static (int Bytes, int Multiple)? Explicit(CodeAssembly assembly, TypeDefinition type, bool mayRefer, int deep)
+    {
+        var places = new List<(int Start, int End)>();
+        int end = 0, most = 1;
+        foreach (FieldDefinition field in InstanceFields(assembly, type))
+        {
+            if (SizeOf(field.DecodeSignature(assembly.Types, CilContext.None), mayRefer, deep - 1) is not var (bytes, multiple)) return null;
+            int start = field.GetOffset();
+            // A reference that is not at a multiple of its size, and a type of this size: the runtime loads neither.
+            if (start < 0 || start > Most || start % multiple != 0) return null;
+            places.Add((start, start + bytes));
+            end = Math.Max(end, start + bytes);
+            most = Math.Max(most, multiple);
+        }
+        if (places.Count == 0) return null;
+        places.Sort();
+        for (int i = 1; i < places.Count; i++)
+            if (places[i].Start < places[i - 1].End) return null;
+        int size = Up(Math.Max(end, type.GetLayout().Size), most);
+        return size <= Most ? (size, most) : null;
+    }
+
+    /// <summary>The size of a field, or more than that: a type that needs less room is still apart from the others.</summary>
+    private static (int Bytes, int Multiple)? SizeOf(CilType declared, bool mayRefer, int deep)
+    {
+        CilType type = CodeTypes.Underlying(declared);
+        // A span is a reference and a length.
+        if (CodeTypes.ElementOfSpan(type) is not null) return null;
+        if (type.IsReference || type.Is(PrimitiveTypeCode.String) || type.Is(PrimitiveTypeCode.Object)) return mayRefer ? (8, 8) : null;
+        if (type.Kind == CilTypeKind.Primitive)
+        {
+            int bytes = type.Primitive switch
+            {
+                PrimitiveTypeCode.Boolean or PrimitiveTypeCode.SByte or PrimitiveTypeCode.Byte => 1,
+                PrimitiveTypeCode.Int16 or PrimitiveTypeCode.UInt16 or PrimitiveTypeCode.Char => 2,
+                PrimitiveTypeCode.Int32 or PrimitiveTypeCode.UInt32 or PrimitiveTypeCode.Single => 4,
+                PrimitiveTypeCode.Int64 or PrimitiveTypeCode.UInt64 or PrimitiveTypeCode.Double or PrimitiveTypeCode.IntPtr or PrimitiveTypeCode.UIntPtr => 8,
+                _ => 0,
+            };
+            return bytes > 0 ? (bytes, bytes) : null;
+        }
+        if (type.Kind != CilTypeKind.Named || deep <= 0) return null;
+        (CodeAssembly assembly, TypeDefinitionHandle handle) = type.Assembly!.Resolve(type.Handle);
+        TypeDefinition definition = assembly.Metadata.GetTypeDefinition(handle);
+        if (!CodeTypes.IsStruct(assembly, handle)) return null;
+        // The runtime gives some of its own types another place than their fields say, and one with elements in a row has more room than its field.
+        if (assembly.NameOf(handle) is "System.Int128" or "System.UInt128" || assembly.HasAttribute(definition.GetCustomAttributes(), "System.Runtime.CompilerServices.InlineArrayAttribute")) return null;
+        switch (definition.Attributes & TypeAttributes.LayoutMask)
+        {
+            case TypeAttributes.ExplicitLayout:
+                return definition.GetGenericParameters().Count > 0 ? null : Explicit(assembly, definition, mayRefer: false, deep);
+            case TypeAttributes.SequentialLayout:
+                int end = 0, most = 1;
+                foreach (FieldDefinition field in InstanceFields(assembly, definition))
+                {
+                    if (SizeOf(field.DecodeSignature(assembly.Types, CilContext.None), mayRefer: false, deep - 1) is not var (bytes, multiple)) return null;
+                    end = Up(end, multiple) + bytes;
+                    most = Math.Max(most, multiple);
+                    if (end > Most) return null;
+                }
+                TypeLayout layout = definition.GetLayout();
+                // A type that asks to be packed can begin anywhere, and one without fields has one byte.
+                return end == 0 || layout is { IsDefault: false, PackingSize: > 0 } || layout.Size > Most ? null : (Up(Math.Max(end, layout.Size), most), most);
+            default:
+                return null;
+        }
+    }
+
+    private static IEnumerable<FieldDefinition> InstanceFields(CodeAssembly assembly, TypeDefinition type)
+    {
+        foreach (FieldDefinitionHandle handle in type.GetFields())
+        {
+            FieldDefinition field = assembly.Metadata.GetFieldDefinition(handle);
+            if ((field.Attributes & FieldAttributes.Static) == 0) yield return field;
+        }
+    }
+
+    private static int Up(int size, int multiple) => (size + multiple - 1) / multiple * multiple;
+}

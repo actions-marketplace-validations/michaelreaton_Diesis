@@ -64,6 +64,9 @@ The build files of the package bring `Proofs/proofs.ndjson.gz` to the test progr
 `States` and `Fingerprint`, too. The definitions behind the statement may stand in any order. When somebody changes `Clamp`, the old test in `Otherwise` runs in place of the proof and is told which method changed and how. The test fails if there is none. A whole
 example is in [example](../example/README.md), and [the calendar of .NET](calendar.md) is a larger one.
 
+**If the claim itself is a C# method, its meaning is in that method.** The theorem then says only that the method always gives `true`, so `States` and `Fingerprint` stay the same when somebody
+changes it. The test notices the change, as with any other method. But after new proofs, whoever reviews them has to read the claim again: a weaker claim is proved more easily, and the test looks the same.
+
 **An old test that ran is no proof.** It may pass although the change is wrong: that is why there was a proof. So `dotnet test` ends with a warning for each such claim, also when all tests are green:
 
 ```text
@@ -132,7 +135,7 @@ Without help it proves claims about:
 - arithmetic, comparisons, bits and masks without loops;
 - the first part of the input and the output of a calculation with loops over arrays and lists: running values, windows, a growing list, a result that is one shorter or longer, several loops one after the
   other, in one method or in methods that it calls. It follows both runs at once and finds out what holds of the variables of both before each round;
-- two loops over the same array that build up one value, when a round of both does the same;
+- two methods that do the same in loops of the same number of rounds, also when one of them has another kind of loop, other names, another order of the lines, or a method of its own for a part;
 - steps on an object, when the questions of the test, or simple limits of its numbers, stay true from one step to the next.
 
 For everything else it still looks for values that break the claim, and otherwise says `OPEN`. It never says `PROVED` for something that Lean has not accepted. For the bits it asks Lean's SAT solver, and the answer
@@ -150,7 +153,7 @@ For a person, and for an AI agent that is given a method and a claim in words. E
    before the call becomes a hypothesis, and a reader of the test sees it.
 3. Prove it. An editor with the Lean extension shows what is left if you open the folder `Proofs`, and so does `lake build` in it. `numbers` proves most claims about code without loops.
    For a loop, take the theorem from the [table below](#proofs-that-come-back-again-and-again) whose line says what your test says.
-4. `diesis --prove Shop.Tests/Proofs` builds the folder and checks all finished theorems about models, from all files in it. A theorem with a `sorry` is named and left out. It prints each test in C#, ready to paste.
+4. `diesis --prove Shop.Tests/Proofs` builds the folder and checks all finished theorems about models, from all files in it. A theorem with a `sorry` is named and left out, and so is one whose statement names no model itself. It prints each test in C#, ready to paste.
 5. Put the old test into `Otherwise`.
 6. Run it with `DIESIS_PROOFS_REQUIRED=1`. If the old test uses more than the theorem speaks about, the message lists what is missing.
 
@@ -195,24 +198,38 @@ status is 0 when each claim is proved and each assembly is the build that the te
 | C# | Lean |
 |---|---|
 | `int`, `uint`, and other integers; enums | `BitVec 32` and so on. The sign is in the operation, as in the machine |
+| `Enum.HasFlag` | `(value & flag) == flag` in the enum's underlying type, when both sides come from the same concrete enum type (also in a generic method closed to one 32- or 64-bit enum); 8- and 16-bit generic `HasFlag` (where .NET 10 and 11 can read upper register bits, dotnet/runtime#138344), another enum type, null and other boxed values stay refused |
 | `bool` | `Bool` |
 | `char` | `BitVec 16` |
 | `Int128`, `UInt128` | `BitVec 128`, as exact as the shorter ones |
+| `System.Numerics.BigInteger` | `Dotnet.BigInteger`, a whole number (`Int`) of at most 2147483584 bits: see below |
+| `BitOperations.PopCount`, `LeadingZeroCount`, `TrailingZeroCount`, `Log2`, `RoundUpToPowerOf2`, `IsPow2`, `RotateLeft` and `RotateRight`, and the methods of the number types with these names | `Dotnet.BitOperations.popCount32` and its like, which say what is counted. `by_its_bits` proves such claims as "a `ulong` has at most 64 ones". The other methods are shifts and sums. Not for `nint` and `nuint`, and not `int.Log2` and `long.Log2`: .NET 10 and 11 do not always throw for a negative number as their code says (dotnet/runtime#133711, #135816). Use `uint.Log2` or `BitOperations.Log2` after a check of your own |
 | a call | `Dotnet.Outcome α`: `.value r`, `.throws e`, or `.unfinished` for a call that never ends |
-| `checked`, division, `throw` | an `if` that ends in `.throws` with the type of the exception |
+| `checked`, division, `throw` | an `if` that ends in `.throws` with the type of the exception. Exception classes of your own program and pure helpers that make and return an exception for `throw Make(...)` (or `null`, throwing `NullReferenceException`) have a model when the constructors cannot fail, have no loop and change only fields of the new exception. The same goes for .NET's own exceptions: `new AggregateException(...)` can throw another one and is refused. An exception class with the full name of one of .NET is refused, too |
+| `try` with `catch` or `finally` | the way goes on in the first block that catches the exception, with the variables, fields and arrays as they were before the line that failed. Which types a `catch` covers comes from the class tree of .NET and your own exception types. A `finally` is there on every way out |
+| `==`, `!=` and `Equals` of a sealed record or a record struct with numbers, `bool`s and `decimal`s | the comparison of every field. A record from which another may be derived has none: mark it `sealed`. The same goes for `with`, and for `r == null` when `r` can be there: an object of a derived record answers with its own `Equals`. Write `r is null`, or mark the record `sealed` |
+| a method of an interface or a base class in generic code, `static int Of<T>(T shape) where T : IShape => shape.Area();`, for a struct or a `sealed` class | the method that .NET runs: the one that the class names for it (`int IShape.Area()`), else the public one of the class that lists the interface, or of its base class, and the last `override` of it. A method that only has the same name, as one with `new`, does not count. Refused by name where this is not certain: a body in the interface itself, an interface with `in` or `out` that a derived class has for another type, a base class that has filled the place in another way than a derived one that lists the interface again, a generic method, and what every object has from .NET |
+| `if (ReferenceEquals(this, other)) return true;` at the beginning of an `Equals` or `==` that you wrote | nothing: the model compares the fields. That is only done when the comparison also gives `true` for one object handed in twice, which is looked at each time. Every other question whether two references are to one object is refused |
+| a method that calls itself, with numbers, `bool`s and structs of them | `Dotnet.recursion` of a definition for one call, `NAME.itself`, which is given what to call. The call may not be in a loop, after one, or in a `try` |
 | a call of another method | its model. Methods of .NET itself are read in the same way, from their own IL, apart from [a few](#what-you-trust) |
+| `string` | `Dotnet.Text`: `.null`, or `.of` with the characters as .NET has them, 16 bits each. A text of the code stands beside its numbers in a comment. `==`, `!=`, `Equals` with a `string`, null tests, `string.IsNullOrEmpty`, `switch`, `Length`, `s[i]`, `foreach`, `+` of two or more texts, `Substring`, `s[1..3]`, `StartsWith` and `EndsWith` with one character, `ToCharArray`, `AsSpan`, `AsMemory`, `CopyTo`, `TryCopyTo`, `new string(char[])`, `new string(ReadOnlySpan<char>)` and the `char.IsAscii…` methods have a model |
 | `T[]` | `Array α`. An index outside is `.throws .indexOutOfRange`. The length is `BitVec.ofNat 32 a.size` |
+| `Span<T>`, `ReadOnlySpan<T>`, `Memory<T>`, `ReadOnlyMemory<T>` over an array or text, and a table such as `ReadOnlySpan<int> t = [3, 5, 7]`, also one of two tables that properties give, as in `isLeap ? Days366 : Days365` | the same `Array α`. Index, `Length`, `IsEmpty`, `Empty`, `foreach`, `Slice` and `[1..3]`, `AsSpan`, `AsMemory`, `Span`, `ToArray`, `ToString` (for `char`), `Clear`, `Fill`, `CopyTo`, `TryCopyTo`, and the search and comparison methods of `MemoryExtensions` (`IndexOf`, `LastIndexOf`, `Contains`, `StartsWith`, `EndsWith`, `SequenceEqual`, `IndexOfAny`, `LastIndexOfAny`, `ContainsAny`, `IndexOfAnyExcept`, `LastIndexOfAnyExcept`, `ContainsAnyExcept`, plus the `StringComparison.Ordinal` text-span overloads) have a model. What is written through a span or memory over a whole array is written to the array. See [below](#spans) |
+| `BinaryPrimitives` | `ReverseEndianness` (8 to 128 bits), `Read…`, `TryRead…`, `Write…` and `TryWrite…` in little-endian and big-endian order for 16- to 128-bit whole numbers over `byte` spans, with `ArgumentOutOfRangeException` on short spans |
 | `List<T>`; `IReadOnlyList<T>`, `IReadOnlyCollection<T>`, `IEnumerable<T>` | the same `Array α`, with the elements in their order. Index, `Count`, `Add`, `Clear`, `ToArray`, and `foreach` have a model. An index outside is `.throws .argumentOutOfRange` |
 | `Dictionary<K, V>`, `IDictionary<K, V>`, written to by `d[key] = value` only | `Array (K × V)`: the pairs that were written, in their order. The last pair with a key is the one that counts. The order in which .NET lists them is not in it |
 | a lambda, a local function or a method handed to another method of your code | the called method has a model for each function that it is given |
+| LINQ over an array or a list: `Where`, `Select`, and at the end `Sum`, `Average`, `Max`, `Min`, `Count`, `Any`, `All`, `First`, `FirstOrDefault`, `ToArray` or `ToList` | one loop from the first element to the last, read when the end is called and not before. Each element goes through all steps before the next one is read, and an exception of a lambda comes where .NET throws it |
 | a `static readonly` number, struct or text | its value. An array becomes a definition with its elements, up to 1,024: `Compiled.Shop.Prices.Rates`. When a number in the table changes, the proof no longer fits |
-| `Array.Fill`, `Clear`, `Copy`, `CopyTo`, `List.AddRange` | what they do, with the exceptions of .NET in their order |
+| `Array.Fill`, `Clear`, `Copy`, `CopyTo`, `List.AddRange` | what they do, with the exceptions of .NET in their order. Into an array of a class that is not `sealed`, or of an interface, nothing is written, by these or in generic code, unless `ToArray` of the same method made it: it can really be an array of a derived class, and .NET throws for an object that is none of these. Clearing an array of objects, or of structs with an object in them, leaves null there and has no model |
 | `foreach` | a loop with the number of the next element. A change of the list during it is refused |
 | `double` | `Dotnet.Double`, `decimal` is `Dotnet.Decimal`: see below |
 | an object that nothing can change after its constructor, such as most records | its fields, as for a struct. Two variables may have the same one |
-| `int?`, `(int, long)`, generic types and methods | a structure or a definition for each choice of type arguments: `Stack_of_int.Pop` |
-| a struct or class with fields | a `structure` with a field for each of them, those of a base class first. Fields without a model are left out, and the comment above the structure names them |
+| `int?`, `(int, long)`, generic types and methods | a structure or a definition for each choice of type arguments: `Stack_of_int.Pop`. `GetValueOrDefault()` of a `T?` whose struct has an object in it has a model only after a question whether there is one, as in `a ?? b`, `a?.Field` and `a is { } b`: behind a null, .NET has a struct with null in it |
+| `typeof(T)` where `T` is known | evaluated at translation time: `==`, `!=`, `Equals`, `ReferenceEquals`, `TypeHandle`, `IsValueType`, `IsEnum`, `IsPrimitive`, `IsArray`, `IsSZArray`, `IsClass`, `IsInterface`, `IsAbstract`, `IsSealed`, `IsByRefLike`, `IsNested`, `IsGenericType`, `IsGenericTypeDefinition`, `IsConstructedGenericType`, `ContainsGenericParameters`, `IsPointer`, `IsByRef`, `IsGenericParameter`, `Name`, `Namespace`, `BaseType`, `GetElementType`, `GetEnumUnderlyingType`, `GetGenericTypeDefinition`, `Type.GetTypeCode`, `Nullable.GetUnderlyingType`, passing a known `Type` to a helper, and round-trip `box`/`unbox.any` on the exact same non-nullable value type |
+| a struct or class with fields | a `structure` with a field for each of them, those of a base class first. Fields without a model are left out, and the comment above the structure names them. A type, method or field with the name of a word that the models use themselves (`Array`, `BitVec`, `Bool`, `Compiled`, `Dotnet`, `Nat`, `Unit`, `decide`, `max`, `min`) has a prime behind it: `Array'`. With `LayoutKind.Explicit` this is so only when no field lies over another, which the translator checks |
 | a method of an object, an array or object as an argument, `ref`, `out`, `in` | the model is given what is in the place, and gives back what is there afterwards, behind the result: `Outcome (Bool × Stock)` |
+| a parameter or field that C# writes with a `?`: `int[]? values`, `Stamp? Stamp`; a parameter, field or property with `[AllowNull]` or `[MaybeNull]`; such a property of an interface; a method that returns null on some way | `Option`: `none` for null. `== null`, `is null`, `is { Length: > 0 }`, `?.`, `??`, `??=` and the way without a test have a model. A use of null is `.throws .nullReference` |
 | a constructor | `Stock.new`, which gives the new value |
 | a loop | `Dotnet.loop`, with one definition for a round. No limit is built in: a loop that does not end is `.unfinished`, and a theorem that says it returns something has to prove that it ends |
 
@@ -226,27 +243,105 @@ Debug and Release builds of the same source give the same model for the shapes i
 Where they do not, the test reports changed code. It never compares less.
 
 **Everything else is refused, by name.** `diesis --model` prints the method, the instruction and the reason. Among the things
-without a model today: `float`, `BigInteger`, texts, spans, reading from a dictionary, a static field that can change, `try`, recursion, a call of a delegate from a field or from the caller of the method that you name, and calls through an interface other than those above.
+without a model today: `float`, the bits of a `double` (`BitConverter.DoubleToInt64Bits`: "not a number" has many patterns, and a model one), texts and hash codes of a `BigInteger`, reading from a dictionary, a static field that can change, `when` behind a `catch`, `throw;`, a call that can fail in a `try` that catches it, two methods that call each other, a method that calls itself with an array, an object or a `ref`, a call of a delegate from a field or from the caller of the method that you name, and calls through an interface other than those above, except of [its properties](#an-object-behind-an-interface).
+Of LINQ, these are refused:
+
+- `values.Sum()` over whole numbers in an array or a list, without a step before it, unless the array is made in the same method with fewer than 16 elements. From 16 elements on, .NET adds such numbers in several sums side by side, as many as the processor has room for. One of them can overflow where a sum from the first to the last does not, so what the method does depends on the machine. The same goes for `Average()` of `long`. `values.Sum(x => x)` goes from the first to the last, throws on every machine for the same inputs, and has a model.
+- `Max` and `Min` of `double`, `Any()` after a `Select` without a `Where`, and every other method of LINQ, such as `OrderBy`, `GroupBy`, `Take` or `Last`.
+- a query that is given back, handed to another method, walked with `foreach`, or used in a loop outside of which it was made. End it with `ToArray()` or `ToList()` first.
+- a lambda that uses another array or list of its method, or that changes the object with the list that is walked.
+
 Objects that can change may stand in an array or a list, and a method may read them there. One that changes such an object is refused, for two places could have the same one. A new array or object may be put into a list or a dictionary if nothing changes it afterwards.
-A method with two references that could be to one place is refused too if it writes to one of them: two arrays of one type, or an array and an object with such an array in a field. If the method that calls it gives it two
-different ones, the caller has a model.
-So is one that gives away an array or object that it goes on using. Copy it, or write the loop yourself, and there is a model. Where a method calls such a method, it has no model either. A text may be handed on into the message of an exception; any other use is refused.
+A method with two references that could be to one place does something else when they are, if it writes to one of them, also if it writes back what was there or ends with an exception: two arrays of one type, two `ref int`, or an array and an object with such an array in a field. An object can also be in a field of its own, when the field is for a class or an interface that its own class has above it. And a `ref`
+can be to an element, a field or a value of a dictionary, whatever stands there: a number, a text, or a record that never changes. If the
+method that calls it gives it two different ones, the caller has a model. The method itself has one [for calls with different places](#two-places-and-not-one).
+So is one that gives away an array or object that it goes on using. Copy it, or write the loop yourself, and there is a model. Where a method calls such a method, it has no model either.
+Two objects out of lists, arrays or dictionaries can be one, and so can one of them and what was put in. So a method that hands both to another one, which needs them to be two, has no model. A copy of a list has the objects of the list, also when the copy stands in another list or in an object, and also when the objects are in the fields of a struct or tuple in the list. Only where all of them were made in the method itself, or by one that was given no array or object, are they known to be others than those of the caller. Refused too is `ref`, `in` or `out` to an array or an object that can change: a model has what is in the object, and not which
+one stands in the caller's variable.
+
+Of a text, everything is refused that depends on a language or on more than its characters: `Compare`, `CompareTo`, `ToUpper`, `ToLower`, `Trim`, `StartsWith` with a text, `Equals` with another `StringComparison` than `Ordinal`, a text made from a number,
+`GetHashCode`, which differs from run to run, and whether two texts are the same object: `(object)a == b`, `ReferenceEquals` and `string.Intern`. So are `Equals` of a record with itself, and the `char` methods that ask a table of .NET, such as `char.IsLetter`.
+
+### Spans
+
+A span or `Memory<T>` over all of an array is the array itself in a model, so a write through one is seen through the other. A span or memory over a part of a mutable array is a copy of that part. That is right as long as nothing is written to either
+of them. So a method that takes a part of a mutable array, with `Slice`, `[1..3]`, `AsSpan(start, length)` or `AsMemory(start, length)`, is refused if it also changes an array with elements of that type, itself or in a method that it calls, and also if it
+gives the part back, also inside of something: in a list, an object, a struct or a tuple that is its result or that it was given. It may change an array that it made itself, of which it takes no part and which is in no object, and a part of a `string` or of a constant table never changes. Refused too are a span or memory of objects, `ref Span<T>`, `ref Memory<T>`, a span in a field, a span that is `default`, a parameter that gets another span, as in `rest = rest.Slice(1)`,
+`Memory<T>.Pin`, and searches over floating-point, `decimal`, reference, or custom `IEquatable<T>` element types (or with `SearchValues<T>`, `IEqualityComparer<T>`, or any `StringComparison` other than `Ordinal`). For two spans or memories, or one and an array, the rule for two references holds: a method that writes to one of them has a model for a caller that gives it two different arrays, and one [for calls with different places](#two-places-and-not-one).
+
+`Span<int> few = stackalloc int[4]` is a span over a new array of zeros, for whole numbers, `char`, `bool` and `double`, when the size is a number in the code. Refused are a size that is calculated, a list of values
+behind `stackalloc`, a `stackalloc` in a loop, a pointer to the memory, and a method with `SkipLocalsInit`, in which the memory begins with anything.
+
+### Two places and not one
+
+`static void Swap(ref int a, ref int b) { a ^= b; b ^= a; a ^= b; }` exchanges two numbers, and `Swap(ref x, ref x)` makes a zero. A model has the content of each place, and does not know whether they are one. So the model of
+such a method has a second name with a condition, and no claim can speak of the method without it:
+
+```lean
+theorem swap_is_right (a b : BitVec 32) (apart : DifferentPlaces "a" "b") : Compiled.Shop.Tools.Swap.when a b apart = .value (b, a) := by
+  simp only [Compiled.Shop.Tools.Swap.when, Compiled.Shop.Tools.Swap]; by_its_bits
+```
+
+Nothing can prove `DifferentPlaces`, so it stands in the statement, and in `States` of the test, where a reader sees it. It says that what the two parameters have when the call begins shares nothing: not one array, list, object or
+variable, neither in the other, and no two spans that overlap. A field goes by its name, as in `"rows.Upper"`. A method that only gives a field another array, as in `rows.Upper = []`, writes into no array and needs no condition about the arrays. One that takes the old array out and hands it on, as in `int[] taken = rows.Upper; rows.Upper = []; return taken;`,
+does need it: whoever gets the array can write to it, and `rows.Lower` may be the same one. `diesis --model`, `--start` and `--propose` write the condition by themselves. **A theorem with it says nothing about a call
+in which the two are one**, and Diesis does not look for such calls: a method that makes one has no model. Some methods are refused as before, since no condition helps: one that changes an object which may also stand in an array that it is given.
+
+### An object behind an interface
+
+`static long Fee(IRules rules, long amount) => rules.IsSale ? 0 : Math.Min(amount, rules.Limit);` can do anything, because the class behind `IRules` can. What its model has for `rules` is a structure with
+what the properties give, and that is right as long as a property gives the same each time. So the model has a second name with a condition, as above:
+
+```lean
+theorem fee_has_a_limit (rules : Compiled.Shop.IRules) (amount : BitVec 64) (steady : SteadyProperties "Shop.IRules") (positive : 0 ≤ rules.Limit.toInt) :
+    (Compiled.Shop.Fees.Fee.when rules amount steady).returns fun r => r.toInt ≤ rules.Limit.toInt := by
+  simp only [Compiled.Shop.Fees.Fee.when, Compiled.Shop.Fees.Fee, Compiled.System.Math.Min_long_long]
+  split
+  · exact positive
+  · simp only [Outcome.returns]; split <;> numbers
+```
+
+Nothing can prove `SteadyProperties`. It says of every object that the method is given behind this interface, and of those that its properties give: **each property gives the same whenever it is asked, throws nothing and
+changes nothing.** A class with fields that are `readonly` is like that. One that reads a clock, counts its calls or can be changed by the same method is not, and a theorem says nothing about it.
+
+The structure has the properties with a getter, also those of the interfaces that the interface asks for, and those with a body. The class can fill them in its own way, so they can give anything: a theorem holds for every class.
+Left out are a property that gives an array or an object that can change, and one that leads back to its own interface. Refused by name are the methods, setters and indexers of an interface, `is`, casts and `==`
+on such an object, an object of a known class that is handed on as one behind an interface, and the interfaces of .NET other than those above. A class with such an object in a field has a model that is silent about the field.
 
 ### Numbers with a rounding of their own
 
-Of a `double` or a `decimal` a model says **which calculations are made, and in which order**. The same goes for `Math.Sin`, `Math.Log2` and other functions of `double`, and for sorting an array or list of `double`. What a calculation gives is an unknown function: the same operands give the same
-result, and nothing else is known, not even that `a + b` is `b + a`. So you can prove:
+Of a `double` or a `decimal` a model says **which calculations are made, and in which order**. The same goes for `Math.Sin`, `Math.Log2` and other functions of `double`, and for sorting an array or list of
+`double`. What a calculation with a `double` gives is an unknown function: the same operands give the same result, and nothing else is known, not even that `a + b` is `b + a`. So you can prove:
 
 - A total that is kept up to date is the one that is calculated afresh, since both add the same numbers in the same order.
 - A new way to write a loop makes the same calculations as the old one, for every input.
 - Which branch is taken follows from the comparisons that the code makes, a value that is not a number included.
 
-**It does not show that a result is right, or near to anything.** That needs a statement about rounding, and there is none here. A sum in another order is another sum, for a model as for
-the machine. That a price has two digits, or that a mean lies between the smallest and the largest value, stays a test. A `decimal` operation can throw, and the model does not know when:
-`Outcome` says that both ways throw alike.
+**It does not show that a result is right, or near to anything.** That needs a statement about the rounding of `double`, and there is none here. A sum in another order is another sum, for a model as for
+the machine. That a mean lies between the smallest and the largest value stays a test.
+
+**With `decimal` the result is known**, digit by digit, for `+`, `-`, `*`, comparisons, `Math.Abs`, `Floor`, `Ceiling`, `Truncate`, the conversions from and to whole numbers, and `Math.Round` and `decimal.Round` with every
+`MidpointRounding`. `Dotnet.lean` says what each gives: how many digits stay behind the point, the sign of a zero, and when it throws. `/` and `%` are unknown functions like those of `double`. So these can be
+proved, and `diesis --propose` does it by itself:
+
+- An amount that is rounded twice is the one that is rounded once: `Math.Round(Math.Round(a, 2), 2) == Math.Round(a, 2)`.
+- A rounded amount is at most half a cent away: `Math.Abs(Math.Round(a, 2) - a) <= 0.005m`. That holds for `ToEven` and `AwayFromZero`. With `ToZero` it is less than a cent.
+
+For a false claim it finds an example, such as an invoice whose rounded lines do not add up to the rounded total. The rules are in `DotnetDecimal.lean`: `by_rounding` uses them, and `Decimal.cut` is what rounding does.
 
 A constant is written `Dotnet.Decimal.of 125 2` for `1.25m`: the digits, and how many of them stand behind the point. For a `double` it is `Dotnet.Double.mk` with the 64 bits, and the
 number beside it in a comment. In the text of a statement in a C# test both stand as in C#: `1.25m` and `1.25d`.
+
+**With `BigInteger` the result is known** for `+`, `-`, `*`, `/`, `%`, `++`, `--`, comparisons, `Abs`, `Negate`, `Max`, `Min`, `Compare`, `Sign`, `IsZero`, `IsOne`, `IsEven`, `GetBitLength`, `GetByteCount`, `DivRem`, `GreatestCommonDivisor`, `TrailingZeroCount`, and the conversions from and to whole
+numbers of 8 to 128 bits. A quotient is rounded towards zero, and a conversion without room throws, as .NET does it. **A number has a largest size**: a sum or product that needs more than 2147483584 bits ends
+with an `OverflowException`, so a claim that a method returns needs a limit for what it is given, such as `a.value.natAbs < 2 ^ 256`. `BigInteger.checked_returns` with `fits_of_lt` uses it. The limit is the same in
+.NET 10 and 11 for these operations. **For `<<`, `>>`, `&`, `|`, `^`, `Pow` and `ModPow` the result is known away from the largest size**, and near it a model says nothing (`BigInteger.beyond`): there `<<` throws in
+.NET 10 and gives a larger number in .NET 11, `&` can throw though its result has room, and `Pow` needs memory for more than its result. `and_returns`, `or_returns`, `xor_returns`, `shiftUp_returns`, `pow_returns` and
+`modPow_returns` say how far that is, and numbers of some thousand bits are never near it. **Bytes** are known too: `new BigInteger(bytes, isUnsigned, isBigEndian)` with an array or a span, `ToByteArray` and `TryWriteBytes`,
+where the code itself says whether the bytes that are written have a sign. `ofBytes_signed` and `ofBytes_unsigned` say which number bytes stand for, `size_bytesOf` and `getD_bytesOf` how many are written and which, and
+`ofBytes_toBytes` that a number is the same after it was written and read. Of more than 268435448 bytes nothing is known. Because .NET 10 and 11 can build a `BigInteger` of more than 2147483584 bits from a long byte array, and .NET 11 can also build one with `<<` or `>>`, a method (or one that calls it) whose bytes or upward shift are not known from the code to stay within 2147483584 bits gets a second name ending in `.when` that asks for `Dotnet.BigIntegersFit` (nothing can prove it, so it stands in every theorem about the method, as with `DifferentPlaces` and `SteadyProperties`). The condition goes away when the size is known: constants, downward shifts, shifts of a small number by a small count, short arrays or slices, `ToByteArray` read back with the same sign and byte order, or a guard such as `bytes.Length <= 268435448`. A constant shift or fixed-length byte array past 2147483584 bits (and a method without parameters that would need `BigIntegersFit`) is refused by name. A `try` that catches what such a calculation can throw is refused.
+**Constants** such as `static readonly BigInteger Prime = BigInteger.Parse("0ffffffff00000001", NumberStyles.HexNumber)` or `BigInteger.Pow(2, 256) - 1` stand in the model as the number. Of `Parse`, only hexadecimal digits that
+stand in the code themselves have a model: how decimal digits are read depends on the culture.
 
 ## What you trust
 
@@ -256,7 +351,7 @@ A green test means: *for all arguments, the statement holds of this compiled met
 something else than the code. Four tests stand against this:
 
 - Every sample method runs in .NET, and the kernel evaluates its model on the same inputs, edge values first. Both have to end in the same way,
-  exceptions included. The kernel cannot calculate with `double` and `decimal`. There .NET follows the steps of the model.
+  exceptions included. The kernel cannot calculate with `double`, nor divide a `decimal`. There .NET follows the steps of the model.
 - Every simplification that the translator makes is a theorem that the kernel has checked.
 - Damaged code has to be refused, and never ends in another error.
 - Faults that we planted in the translator, one at a time, are found by these tests wherever a sample uses the place.
@@ -264,14 +359,36 @@ something else than the code. Four tests stand against this:
 These are tests. They do not show that there is no mistake.
 
 A few methods of .NET are not read from their code. Their meaning is written into the translator, and the same tests compare it with the runtime: those of `List<T>`
-and of the interfaces to read from one, `Fill`, `Clear`, `Copy` and `Sort` of `Array`, the comparer that records use, the operators and conversions of `Int128`, `UInt128` and `decimal`, the methods of `Math` for `double` and `decimal`, `Math.BigMul`
+and of the interfaces to read from one, those of spans, `Memory<T>`, `ReadOnlyMemory<T>` and the search and comparison methods of `MemoryExtensions`, `Fill`, `Clear`, `Copy` and `Sort` of `Array`, the comparer that records use, the operators, conversions and rounding of `Int128`, `UInt128`, `decimal` and `BigInteger`, `BinaryPrimitives` for whole numbers, of `string` the comparison, `Length`, `s[i]`, `Substring`, `StartsWith` and `EndsWith` with one character, `ToCharArray`, `CopyTo`, `TryCopyTo`, `Concat`, `new string(char[])` and `new string(ReadOnlySpan<char>)`, the methods of `Math` for `double` and `decimal`, the methods of LINQ in the table above, `PopCount`, `LeadingZeroCount`, `TrailingZeroCount`, `Log2` and `RoundUpToPowerOf2` of `BitOperations`, `BitConverter.Int64BitsToDouble` and `UInt64BitsToDouble`, `Math.BigMul`
 for numbers of 64 bits, and `Bmi2.X64.MultiplyNoFlags`. For these you trust us and not the IL.
 
 **2. The runtime.** The model says what ECMA-335 says about the instructions. That the just-in-time compiler and the processor do this
-is an assumption. So are:
+is an assumption, and it is not always true. The [list of known faults](https://github.com/dotnet/runtime/issues/134482) of the compiler in .NET is long. Most of them need rare forms of code, and most are only repaired in .NET 12.
+These are in both .NET 10.0.16 and 11.0.1, except where one version is named:
 
-- `Math.Max`, `Math.Min`, `Math.Abs` and their like on integers do what their IL says, although the runtime may replace them. Every other
+- `b + checked(i * 2) * 4` gives a wrong number where it has to end with an `OverflowException`, from the first call on ([133782](https://github.com/dotnet/runtime/issues/133782)).
+- An exception from a later line of a loop comes before that of an earlier one ([133585](https://github.com/dotnet/runtime/issues/133585)).
+- `Math.Min` and `Math.Max` with a "not a number" that the compiler knows leave out the other argument, with all that it does ([133718](https://github.com/dotnet/runtime/issues/133718)).
+- A rotation written with `^` is wrong for a count of zero ([133864](https://github.com/dotnet/runtime/issues/133864)).
+- A comparison with a rotation of two constants can go the wrong way when its result is negative ([135814](https://github.com/dotnet/runtime/issues/135814)).
+- `(uint)i < (uint)n` can make the compiler believe that `i` is not negative ([134453](https://github.com/dotnet/runtime/issues/134453)).
+- A loop reads past the end of its array without an exception, in 11.0.1 ([133762](https://github.com/dotnet/runtime/issues/133762)).
+- `TrailingZeroCount(x) == 0` can give the wrong answer on an x64 processor without BMI1 or LZCNT ([133783](https://github.com/dotnet/runtime/issues/133783)).
+
+No proof about the compiled code finds such a fault. So keep .NET up to date, and keep a cheap test that runs the Release build. Most of these faults appear only after a method has run many times. When the environment variable
+`DOTNET_TieredCompilation` is `0`, .NET compiles each method with all its optimizations before the first call, so run that test this way too.
+
+Also assumed:
+
+- `Math.Max`, `Math.Min`, `Math.Abs` and their like on integers, and rotations such as `BitOperations.RotateLeft`, do what their IL says, although the runtime may replace them. Every other
   method that it replaces is refused.
+- `new DateTime(year, month, day)` runs in two ways: .NET leaves out the question for a leap year when the compiler knows that the month is January. The model asks always, and both ways give the same, which the tests
+  compare. Every other method in which .NET asks what the compiler knows is refused, and so is this one as soon as a version of .NET has other instructions for it.
+  With a time of day, as in `new DateTime(2026, 12, 27, 9, 30, 0)`, it has a model on Linux and macOS only, and so has `new DateTimeOffset`. On Windows .NET first asks the system whether it counts leap
+  seconds, and that is refused. `new DateTime(new DateOnly(2026, 12, 27), new TimeOnly(9, 30))` has the same model everywhere.
+- A few more methods have no model on Windows, because .NET asks the system there or has other code: `DateTime.FromFileTimeUtc`, `Stopwatch.Frequency`, `Stopwatch.GetElapsedTime` with two times, `Path.GetPathRoot`,
+  and some calendars. What is not the same on each system, such as `Environment.NewLine` and `Path.DirectorySeparatorChar`, has a model of its own on each. A proof with one of these that was made on Linux does not
+  count on Windows: the old test runs there, and on a build server the test fails.
 - A calculation with `double` gives the same for the same operands, wherever in the program it is made. .NET on x64 and Arm64 does so. Which bits stand for "not a number" is left open.
 - The processor always gives the same answer to `Bmi2.X64.IsSupported`. A model does not say which: it is `Dotnet.Processor.bmi2X64`, and nothing is known about that. So a theorem
   holds on a processor that has these instructions and on one that has not. Begin its proof with `cases Dotnet.Processor.bmi2X64`. Every other question of this kind is refused.
@@ -282,11 +399,26 @@ is an assumption. So are:
 
 **3. What a caller does.** A model speaks about calls like these, and about no others:
 
-- An array, a list or an object that is handed in is not null, and no field and no element of it that has an array or an object is null.
-- What is handed in as an interface such as `IReadOnlyList<T>` is an array or a `List<T>`, and an `IDictionary<K, V>` is a `Dictionary<K, V>`. A class of your own behind the interface can do anything.
+- An array, a list or an object that is handed in is not null, except for a parameter that C# writes with a `?` or with `[AllowNull]`: `int[]? values`. A model has both cases for that one, and a theorem has to deal with null. In code without `#nullable` the
+  compiled method does not say which parameters may be null. Then a model speaks about calls without null only, and so it does for a function (`Func<int, int>?`), for `ref` and `out`, and for a parameter without a `?` that a caller gives `null!`.
+  A call inside of the code that hands over null there is refused.
+- No element of an array that is an array or an object is null, and no field is, except a field that C# writes with a `?`, one for which `[AllowNull]` or `[MaybeNull]` stands at the field, its property or an accessor,
+  and the field of a property whose getter does more with the word `field` than give it, `Rates => field ??= Load()`, or whose setter does not put something new there on each way, `set { if (value.Length > 0) field = value; }` or `set => field = value ?? field`.
+  A model has both cases for such a field. In code that has `#nullable` switched on, a field without the `?` counts as never null, and a test of it has the answer that it is there. That is what C# says, but a
+  caller can break it with `null!`, and so can code in which `#nullable` is switched off. One case leaves no trace in the compiled file: `[AllowNull]` at a property without a setter, which a constructor may give null. And C# does not warn when a constructor
+  calls a method or property that reads a field before the constructor has filled it: `Item = Get(); _other = new();` with `Item Get() => _other`. No model speaks about an object that has null in such a field. In code without `#nullable`, a test whether a field is null is refused. The same goes for what a property of an interface gives.
+- Of some objects C# does not say whether they can be missing: a field in code without `#nullable`, a field whose type is a type parameter (`Pair<Item?>` and `Pair<Item>` are the same type in a compiled file),
+  an element of an array or a list. A question whether such an object is there is refused, also when a property, a method, a local function, a `ref`, `in` or `out` or another object hands it on before somebody asks: `x is null`, `x?.Name`, `x ?? y`, `ArgumentNullException.ThrowIfNull(x)`.
+  It is refused as well to put one where null has a case of its own: into a field or parameter with a `?`, or beside a `return null`. Without such a question, a model speaks about calls in which the object is there.
+- Before version 2.1.0 a model left null out for each parameter and field. A proof from that time about one with a `?` is not accepted any more: the message names the parameter, and shows the call that says the same as before,
+  `Shop.Total (some prices)`. `diesis --model` says it too when it writes the models of a folder again.
+- A text can be null, wherever it stands. A model has that case, and a theorem about every text has to deal with it.
+- What is handed in as an interface such as `IReadOnlyList<T>` is an array or a `List<T>`, an `IDictionary<K, V>` is a `Dictionary<K, V>`, and a `Memory<T>` or `ReadOnlyMemory<T>` is backed by an array or a `string`. A class or `MemoryManager<T>` of your own can do anything.
 - An array has less than 2^31 elements, as all arrays of .NET have. A theorem about an array often needs that as an assumption: `a.size < 2147483648`.
+- Every `BigInteger` parameter (and any `BigInteger` in a field, array, list or span handed in) has at most 2147483584 bits. This is a limit of what a proof says about parameters: in .NET 10 and 11 a caller can construct a larger one from more than 268435448 bytes, and in .NET 11.0.0 by shifting, and a theorem speaks about no such call.
 - No other thread changes them during the call.
 - Nobody writes to a `static readonly` field, or into an array in one, by reflection or `unsafe` code. Diesis looks for every ordinary write in the assembly, and refuses the field if there is one.
+- Nobody makes a `ref` to a private field of your program by reflection or `[UnsafeAccessor]`. Diesis looks for every ordinary `ref` to it in the assembly.
 
 **4. The checker.** It is the kernel of Diesis with its known limits, as for every other proof: see [the design](https://github.com/michaelreaton/Diesis/blob/main/docs/design.md). The proof may rest on
 Lean's three axioms `propext`, `Quot.sound` and `Classical.choice`, and on nothing else. A proof with `sorry` or another axiom is not
@@ -313,6 +445,7 @@ with all definitions that it uses, apart from Lean's own and those of the librar
 | a rule holds after every call, whatever the calls are | `rule_after_calls` |
 | what is kept up to date is what one would calculate afresh | `kept_equals_afresh` |
 | the fast way gives the same as the simple one, step after step | `same_outputs` |
+| something about a method that calls itself | `recursion_returns`: some number gets smaller with every call, and the claim holds of a call when it holds of those in it. `recursion_as_loop` when the call is the last thing that the method does |
 | something about a loop with an index that is not the first element, or with several variables | `loop_returns` and `loop_ifReturns`, with what holds before every round |
 
 `afterCalls call s xs` is an object after a sequence of calls, and `outputs call s xs` is what these calls return. In a statement, write `r.1` and `r.2` for the result
@@ -340,10 +473,17 @@ did what [your first proof](first-proof.md) says on both, word for word. The cal
 
 ## What a model leaves out
 
-- **Text.** The message of an exception is not in the model, only its type. An argument that is a text is not there either.
-- **Time and memory.** That a method ends says nothing about how long it takes.
+- **Messages.** The message of an exception is not in the model, only its type. A parameter that is a text and is not read, such as the name of an argument, is not there either.
+  .NET looks up its own error texts in resource files. A model leaves this search out, for every assembly of .NET: without the files the same exception comes with another message. A method that gives back such a
+  text has no model. The resource files of your own program are followed like other code, and refused today.
+- **The end of the stack.** A method that calls itself has as many calls inside each other in its model as it needs. .NET ends the whole program when the stack of the thread is full, often after some ten thousand calls
+  (one megabyte is a common size), and no `catch` stops that. So a proof about `SumTo(int n)` can hold for every `n`, and `SumTo(1_000_000)` still ends the program. If callers can give large numbers, write a loop,
+  or put a limit for the number into the method and prove what it does with that.
+- **Time and memory.** That a method ends says nothing about how long it takes. An end of the memory that the method itself catches is not in the model either. A new array of any length is refused there, since .NET has a limit for that.
 - **Other threads.** What has a model today reads no shared state that can change.
-- **Static constructors.** One that only calculates is followed to its end. Every other is refused.
+- **Static constructors.** One that only calculates is followed to its end, also with `BigInteger` and `decimal`. Beside that it may do what cannot fail for what it is given: make an empty collection or one with texts, an object to lock, or a
+  delegate of a lambda, of a static method or of an object that is there. Every other is refused, since .NET ends every use of the type with a `TypeInitializationException` when one of its static fields fails, and so is a constant of more than 8,192 bits.
+- **Module initializers.** Code that a `[ModuleInitializer]` runs when the assembly is loaded is not looked at. When it throws, .NET ends every use of the assembly.
 - **An object after an exception.** The model of a call that throws says which exception, and nothing about what the call had changed before.
 - **Fields without a model.** A theorem about an object says nothing about the fields that the comment of its structure names, and nothing about those of a class derived from it.
 

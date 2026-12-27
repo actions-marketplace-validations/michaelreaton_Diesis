@@ -108,6 +108,12 @@ public sealed class Round34Slot256ReaderTests
                 ParseLine(Reader, Encoding.UTF8.GetBytes(line));
             }
             Assert.Equal(Seeds, Terms.Count);
+            // The terms between the seeds and the chosen index are not there, and the array holds what lay in its memory
+            // before. A changed byte can cut a number short, and the reader enters a term with it before it
+            // refuses the line. Those that such a number can name are the same in every reader.
+            for (int ie = from; ie < from + 64; ie++)
+                for (int cut = ie / 10; cut >= Seeds; cut /= 10)
+                    Contiguous(Terms).AsSpan(cut * TermNodes.Step, TermNodes.Step).Clear();
             Back();
         }
 

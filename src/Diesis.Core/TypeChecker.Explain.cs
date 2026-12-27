@@ -83,6 +83,7 @@ public sealed partial class TypeChecker
     /// </remarks>
     public List<(ReductionRule Rule, ExprId Term)> ExplainWhnf(ExprId e, int maxSteps = 2000)
     {
+        _a.RequireTerm(e);
         if (_runIdle) EndRun();
         var steps = new List<(ReductionRule, ExprId)>();
         ExprId current = e;

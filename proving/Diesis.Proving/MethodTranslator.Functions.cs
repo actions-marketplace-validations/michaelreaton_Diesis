@@ -30,7 +30,7 @@ internal sealed partial class MethodTranslator
             if (code[i + 2].Operand != code[i + 8].Next && !(i + 9 < code.Count && code[i + 9].Operation is ILOpCode.Br or ILOpCode.Br_s && code[i + 9].Operand == code[i + 2].Operand)) continue;
             if (FieldOf(code[i]) is not { } kept || FieldOf(code[i + 8]) != kept || !kept.Assembly.IsMadeByCompiler(kept.Assembly.Metadata.GetFieldDefinition(kept.Field).GetDeclaringType())
                 || kept.Assembly != _assembly
-                || !_assembly.FieldsWrittenOnce.Contains(kept.Field) || CodeTypes.MayBeReferredTo(_assembly, kept.Field)) continue;
+                || !(_assembly.FieldsWrittenOnce.Contains(kept.Field) || _assembly.FieldsOfOneMethod.Contains(kept.Field)) || CodeTypes.MayBeReferredTo(_assembly, kept.Field)) continue;
             // The object of a lambda that captures nothing has no fields.
             if (code[i + 4].Operation == ILOpCode.Ldsfld && !Resolve(code[i + 5]).HasNoObject) continue;
             targets ??= [.. code.Where(static c => c.IsBranch).Select(static c => (int)c.Operand).Concat(code.SelectMany(static c => c.Targets))];
@@ -66,7 +66,7 @@ internal sealed partial class MethodTranslator
         if (!constructor.Assembly.IsMadeByCompiler(constructor.DeclaringType) || CodeTypes.IsStruct(constructor.Assembly, constructor.DeclaringType) || constructor.Signature.ParameterTypes.Length > 0 || constructor.Address == 0) return false;
         CilInstruction[] code = [.. CilCode.Read(constructor.Assembly.BodyAt(constructor.Address).GetILReader(), constructor.Display).Where(static i => i.Operation != ILOpCode.Nop)];
         return code is [{ Operation: ILOpCode.Ldarg_0 }, { Operation: ILOpCode.Call }, { Operation: ILOpCode.Ret }]
-            && CilMethod.Resolve(constructor.Assembly, MetadataTokens.EntityHandle((int)code[1].Operand), constructor.Context) is { TypeName: "System.Object", IsConstructor: true };
+            && CilMethod.Resolve(constructor.Assembly, CilStack.TokenOf(code[1]), constructor.Context) is { TypeName: "System.Object", IsConstructor: true };
     }
 
     /// <summary>The method that a call runs when some of its arguments are delegates: for each choice of them it is another one. In place of a delegate, it is given the object of it.</summary>
@@ -103,7 +103,7 @@ internal sealed partial class MethodTranslator
         return new CilMethod(callee.Assembly, callee.Handle, callee.Context, functions);
     }
 
-    private bool NewDelegate(CilMethod constructor, CilInstruction instruction, CodeState state)
+    private bool NewDelegate(CilMethod constructor, CilInstruction instruction, CodeState state, ref StepPlace? place)
     {
         ModelValue pointer = Pop(state, instruction);
         ModelValue target = Pop(state, instruction);
@@ -120,9 +120,11 @@ internal sealed partial class MethodTranslator
             return true;
         }
         if (target == _null || CodeTypes.IsStruct(method.Assembly, method.DeclaringType)) throw Refuse("a delegate for a method of a struct or of no object", instruction);
-        if (target.Place is { } place)
+        // A text may be null, and .NET refuses to make a delegate that would call a method of it.
+        if (IsCharacters(target) && !Fails(_values.IsNull(target), "System.ArgumentException", ref place)) return false;
+        if (target.Place is { } from)
         {
-            if (place.Path.Any(static s => s.Index is not null)) throw Refuse("a delegate for an object in an array", instruction);
+            if (from.Path.Any(static s => s.Index is not null)) throw Refuse("a delegate for an object in an array", instruction);
             if (Read(state, target, instruction).Type.Record is { IsFixed: true }) target = Settle(state, target, instruction);
         }
         else
@@ -143,8 +145,17 @@ internal sealed partial class MethodTranslator
         if (state.Stack[at] is not { Function: { } method } function || !IsFunction(function)) throw Refuse("a delegate that is not known", instruction);
         if (place is null) return false;
         // That it is the one of the delegate's type was looked at when the delegate was made.
-        if (method.IsStatic) state.Stack.RemoveAt(at);
-        else state.Stack[at] = ObjectOf(function) ?? _opaque;
+        if (method.IsStatic)
+        {
+            _instructionHasEffect |= state.StackHasEffect[at];
+            state.Stack.RemoveAt(at);
+            state.StackHasEffect.RemoveAt(at);
+            if (at < _stackLow) _stackLow = at;
+        }
+        else
+        {
+            state.Stack[at] = ObjectOf(function) ?? _opaque;
+        }
         return Call(method, false, instruction, state, ref place);
     }
 }

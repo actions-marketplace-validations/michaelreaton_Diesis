@@ -4070,6 +4070,7 @@ public sealed partial class TypeChecker
     public bool RuleMatches(RecursorMeta derived, int rule, ExprId stated)
     {
         ArgumentNullException.ThrowIfNull(derived);
+        _a.RequireTerm(stated);
         if (_runIdle) EndRun();
         ExprId mine = derived.RuleRightHandSides[rule];
         // The derived rule has no variable without a binder. A stated one that has is another

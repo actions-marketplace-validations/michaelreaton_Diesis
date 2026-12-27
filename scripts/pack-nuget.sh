@@ -116,6 +116,9 @@ if (( joint )); then
         "$tmp/bin/diesis" --check-export "$tmp/$v.ndjson" --target t_none --json "$tmp/all.json" > "$tmp/output.txt"
         cmp <(grep -o " lean $v build sha256:[0-9a-f]*" "$tmp/one.json") <(grep -o " lean $v build sha256:[0-9a-f]*" "$tmp/all.json")
     done
+    said="$("$tmp/bin/diesis" --version)"
+    wanted="diesis $(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' src/Diesis.Tool/Diesis.Tool.csproj), for Lean 4.35.0$(printf ', %s' "${kernels[@]}")"
+    [[ "$said" == "$wanted" ]] || { echo "diesis --version said: $said" >&2; exit 1; }
     expect 64 "$tmp/bin/diesis" --check-export "$tmp/4.36.0.ndjson" --lean 4.12.0
     expect 64 "$tmp/bin/diesis" --check-export "$tmp/4.36.0.ndjson" --lean
     (cd "$tmp" && expect 64 "$tmp/bin/diesis")

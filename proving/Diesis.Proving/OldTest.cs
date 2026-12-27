@@ -39,18 +39,20 @@ internal sealed class OldTest
     private readonly CilMethod _test;
     private readonly TestCode _code;
     private readonly ModelValues _values;
+    private readonly Func<CilMethod, MethodModel> _models;
 
-    private OldTest(CilMethod test, TestCode code)
+    private OldTest(CilMethod test, TestCode code, Func<CilMethod, MethodModel> models)
     {
         _test = test;
         _code = code;
         _values = code.Values;
+        _models = models;
     }
 
     /// <exception cref="NotModeledException">The test does something that cannot be read as a claim, and what.</exception>
     public static IReadOnlyList<OldTestClaim> Read(CilMethod test, Func<CilMethod, MethodModel> models)
     {
-        var old = new OldTest(test, MethodTranslator.ReadTest(test, models));
+        var old = new OldTest(test, MethodTranslator.ReadTest(test, models), models);
         var claims = new List<OldTestClaim>();
         foreach (LoopStep[] path in old.Paths([]))
         {
@@ -135,7 +137,10 @@ internal sealed class OldTest
             foreach ((ModelValue condition, _) in limits) used.UnionWith(VariablesOf(condition));
             int[] kept = [.. Enumerable.Range(0, _inputs.Count).Where(i => used.Contains(_inputs[i]))];
             ModelValue[] inputs = [.. kept.Select(i => _inputs[i])];
-            var model = new MethodModel(old._test, inputs, ModelType.Bool, root, inputs, [], false, false, []);
+            var model = new MethodModel(old._test, inputs, ModelType.Bool, root, inputs, [], false, false, [], MethodTranslator.InterfacesIn(inputs))
+            {
+                NeedsBigIntegerLimit = MethodTranslator.NeedsBigIntegerLimitIn(root, old._models),
+            };
             LeanDefinition definition = ModelWriter.Write(model)[0];
             // An input that only a limit has is one that the condition does not use, and its name has a mark that a statement does not need.
             Dictionary<ModelValue, string> names = inputs.Select((v, i) => (v, Name: definition.Parameters[i].Name)).ToDictionary();
@@ -210,11 +215,17 @@ internal sealed class OldTest
             foreach ((ModelValue condition, _) in limits) used.UnionWith(VariablesOf(condition));
             int[] given = [.. Enumerable.Range(0, _inputs.Count).Where(i => used.Contains(_inputs[i]))];
             ModelValue[] inputs = [.. given.Select(i => _inputs[i])];
-            var first = new MethodModel(old._test, inputs, type, start, inputs, [], false, false, []);
+            var first = new MethodModel(old._test, inputs, type, start, inputs, [], false, false, [], MethodTranslator.InterfacesIn(inputs))
+            {
+                NeedsBigIntegerLimit = MethodTranslator.NeedsBigIntegerLimitIn(start, old._models),
+            };
             LeanDefinition text = ModelWriter.Write(first)[0];
             Dictionary<ModelValue, string> names = inputs.Select((v, i) => (v, Name: text.Parameters[i].Name)).ToDictionary();
             Dictionary<ModelValue, CilType> types = given.ToDictionary(i => _inputs[i], i => _types[i]);
-            var step = new MethodModel(old._test, [_state, draw], type, round, [_state, draw], [], false, false, []);
+            var step = new MethodModel(old._test, [_state, draw], type, round, [_state, draw], [], false, false, [], MethodTranslator.InterfacesIn([_state, draw]))
+            {
+                NeedsBigIntegerLimit = MethodTranslator.NeedsBigIntegerLimitIn(round, old._models),
+            };
             return new OldTestClaim(first, text, [.. given.Select(i => _types[i])], string.Join(" && ", limits.Select(l => TextOf(l.Condition, l.Holds, names, types))), [.. _beyond], true,
                 new OldTestSteps(step, ModelWriter.Write(step)[0], [.. drawn.Select(i => _types[i])], RulesIn(round), _values));
         }
@@ -333,7 +344,10 @@ internal sealed class OldTest
                     last = rest;
                 }
                 last.Step = new ReturnStep(condition);
-                return new MethodModel(old._test, [_state!], ModelType.Bool, root, [_state!], [], false, false, []);
+                return new MethodModel(old._test, [_state!], ModelType.Bool, root, [_state!], [], false, false, [], MethodTranslator.InterfacesIn([_state!]))
+                {
+                    NeedsBigIntegerLimit = MethodTranslator.NeedsBigIntegerLimitIn(root, old._models),
+                };
             }
 
             void Leaves(ModelValue value, ModelValue at, Dictionary<ModelValue, ModelValue> there)

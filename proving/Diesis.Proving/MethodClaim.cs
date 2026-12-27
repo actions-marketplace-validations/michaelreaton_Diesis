@@ -68,7 +68,9 @@ internal sealed class MethodClaim
     public OldTestClaim? Test { get; }
 
     /// <summary>Whether the claim is a condition of a test, and <see cref="First"/> no method that has a model of its own.</summary>
-    private bool IsCondition => Test is not null || First.Method.Name.StartsWith('<');
+    private bool IsCondition => Test is not null || IsLambda(First.Method);
+
+    private static bool IsLambda(CilMethod method) => method.Name.StartsWith('<');
 
     public ClaimKind Kind { get; }
 
@@ -126,6 +128,12 @@ internal sealed class MethodClaim
         var claims = new List<MethodClaim>();
         foreach (OldTestClaim one in OldTest.Read(test, CodeModels.ModelOf))
         {
+            // The statement is that of the test, where nothing says that a property gives the same each time or that a BigInteger stays within the limit.
+            if (one.Model.HasConditions || one.Steps?.Round.HasConditions == true)
+            {
+                MethodModel conditioned = one.Model.HasConditions ? one.Model : one.Steps!.Round;
+                throw new NotModeledException(conditioned.SteadyInterfaces.Count > 0 ? "a test that is given an object behind an interface" : MethodTranslator.WhyNotForAll(conditioned), test.Display);
+            }
             var models = new CodeModels();
             foreach (CilMethod called in CodeModels.CalledBy(one.Model.Root).Concat(one.Steps is { } round ? CodeModels.CalledBy(round.Round.Root) : [])) models.Add(called);
             List<ClaimInput> inputs = [.. one.Model.Parameters.Select((p, i) => new ClaimInput(one.Definition.Parameters[i].Name, p.Type, one.Types[i]))];
@@ -137,7 +145,9 @@ internal sealed class MethodClaim
 
     private static MethodModel ModelOf(CodeModels models, CilMethod method)
     {
-        models.Add(method);
+        // A condition is written out in the statement, where nothing would ask for different places.
+        if (IsLambda(method)) models.Add(method);
+        else models.AddWithCondition(method);
         return models.Methods.First(m => m.Model.Method.Equals(method)).Model;
     }
 
@@ -251,7 +261,7 @@ internal sealed class MethodClaim
     /// Whether the claim is written out in the statement. A lambda has a name that the compiler gives it, and which another lambda has after the next change of the
     /// file, so the statement has its content instead and names only what it calls.
     /// </summary>
-    public bool IsWrittenOut => Test is not null || Kind == ClaimKind.Holds && First.Method.Name.StartsWith('<') && !Models.Definitions.Any(d => d.Name.StartsWith(LeanNames.Of(First.Method) + ".loop", StringComparison.Ordinal));
+    public bool IsWrittenOut => Test is not null || Kind == ClaimKind.Holds && IsLambda(First.Method) && !Models.Definitions.Any(d => LeanNames.IsPartOf(d.Name, LeanNames.Of(First.Method)));
 
     /// <summary>What the theorem says, without its name: the variables, what is presupposed, and the claim.</summary>
     public (string Before, string Says) InLean()
@@ -262,25 +272,44 @@ internal sealed class MethodClaim
         [
             // No array of .NET is longer.
             .. Inputs.Where(i => i.Type.Kind == ModelTypeKind.Array && !IsRounds(i)).Select(static i => $"{i.Name}.size < 2147483648"),
+            // And no text either. That matters only where a method asks how long it is.
+            .. AsksForLength ? Inputs.Where(static i => i.Type == ModelType.Characters).Select(static i => $"{i.Name}.units.size < 2147483648") : [],
             // And no list, so there are not more rounds than that when one grows.
             .. Kind == ClaimKind.Rounds && HasArray(First.Result) ? [$"{Inputs[^1].Name}.length < 2147483648"] : (string[])[],
             .. Limits.Select(static l => l.InLean()),
         ];
-        string before = inputs + string.Concat(presupposed.Select(static (p, i) => $" (given{i + 1} : {p})"));
-        string one = Call(First), all = string.Concat(Inputs.Select(static i => " " + i.Name));
+        string before = inputs + string.Concat(presupposed.Select(static (p, i) => $" (given{i + 1} : {p})").Concat(AllConditions.Select(c => $" ({NameOf(c)} : {c.InLean.Write()["Dotnet.".Length..]})")));
+        string one = Call(First), other = Second is null ? "" : Call(Second), all = string.Concat(Inputs.Select(static i => " " + i.Name));
         string says = Kind switch
         {
             ClaimKind.Rounds => $"(({Test!.Definition.Body.Write(5)} : Outcome {Bracketed(LeanSyntax.TypeOf(First.Result).Write())}).bind fun start =>\n      afterCalls (fun{Test.Steps!.Definition.WriteParameters()} =>\n       ({Test.Steps.Definition.Body.Write(8)} : Outcome {Bracketed(LeanSyntax.TypeOf(First.Result).Write())})) start {Inputs[^1].Name}).returns fun _ => True",
             ClaimKind.Holds when IsWrittenOut => $"({(Test?.Definition ?? DefinitionOf(Models, First)).Body.Write(5)} : Outcome Bool) = .value true",
-            ClaimKind.Holds => $"{one}{all} = .value true",
-            ClaimKind.Same => $"{one}{all} = {Call(Second!)}{all}",
-            ClaimKind.Back => $"({one}{all}).bind {Call(Second!)} = .value{all}",
-            _ => $"({one}{string.Concat(Inputs.Select(static i => i.Type.Kind == ModelTypeKind.Array ? $" ({i.Name}.extract 0 n)" : " " + i.Name))}).ifReturns fun r => ({one}{all}).ifReturns fun q => r.toList <+: q.toList",
+            ClaimKind.Holds => $"{one}{all}{Conditions(First)} = .value true",
+            ClaimKind.Same => $"{one}{all}{Conditions(First)} = {other}{all}{Conditions(Second!)}",
+            // Each of the two is given one thing only.
+            ClaimKind.Back => $"({one}{all}{Conditions(First)}).bind {(!Second!.HasConditions ? other : $"(fun r => {other} r{Conditions(Second)})")} = .value{all}",
+            _ => $"({one}{string.Concat(Inputs.Select(static i => i.Type.Kind == ModelTypeKind.Array ? $" ({i.Name}.extract 0 n)" : " " + i.Name))}{Conditions(First)}).ifReturns fun r => ({one}{all}{Conditions(First)}).ifReturns fun q => r.toList <+: q.toList",
         };
         return (before, says);
     }
 
-    private static string Call(MethodModel model) => LeanNames.Of(model.Method);
+    /// <summary>Whether a text is among the inputs, alone or as a part of one.</summary>
+    public bool HasTexts => Inputs.Any(static i => HasText(i.Type));
+
+    private static bool HasText(ModelType type) => type == ModelType.Characters || type.Parts.Any(static p => HasText(p.Type));
+
+    private bool AsksForLength => Models.Methods.Select(static m => m.Model).Append(First).Concat(Test?.Steps is { } steps ? [steps.Round] : []).Distinct()
+        .Any(static m => ClaimSearch.ValuesIn(m.Root).Any(static v => v.Operation == ModelOperation.Units));
+
+    private static string Call(MethodModel model) => LeanNames.Of(model.Method) + (model.HasConditions ? LeanNames.When : "");
+
+    /// <summary>What has to be true of a call of these methods, each once.</summary>
+    private ModelCondition[] AllConditions => [.. new[] { First, Second }.OfType<MethodModel>().SelectMany(static m => m.Conditions()).Distinct()];
+
+    private string NameOf(ModelCondition condition) => condition.Name + (Array.IndexOf([.. AllConditions.Where(c => c.Name == condition.Name)], condition) + 1);
+
+    /// <summary>The names of the conditions that a call of this method asks for.</summary>
+    private string Conditions(MethodModel model) => string.Concat(model.Conditions().Select(c => " " + NameOf(c)));
 
     private static bool HasArray(ModelType type) => type.Kind == ModelTypeKind.Array || type.Parts.Any(static p => HasArray(p.Type));
 
@@ -304,7 +333,7 @@ internal sealed class MethodClaim
             _ => $"what {one} gives for the first n elements is how its result for the whole input begins, unless one of the two calls throws",
         };
         string every = string.Join(", ", Shown.Where(x => !IsRounds(x.Input)).Select(static x => $"{x.Input.Code.Text} {x.Input.Name}"));
-        return $"{(every.Length == 0 ? "" : $"For every {every}{(Limits.Count == 0 ? "" : " with " + string.Join(" and ", Limits.Select(static l => l.Text)))}: ")}{says}.";
+        return $"{(every.Length == 0 ? "" : $"For every {every}{(Limits.Count == 0 ? "" : " with " + string.Join(" and ", Limits.Select(static l => l.Text)))}{(AllConditions.Length == 0 ? "" : ", where " + string.Join(", and ", AllConditions.Select(static c => c.InWords())))}: ")}{says}.";
     }
 
     /// <summary>What a round asks about what it leaves, as C#.</summary>

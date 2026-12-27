@@ -1,0 +1,62 @@
+# Bugs found in other libraries
+
+What the search for bugs in public .NET libraries with Diesis has found so far. Each line links to the public report, which has a small
+example. We repeated each bug in the running library, in its newest version of that day, before reporting it.
+
+So far there are 21 reports. Two are repaired, and the other 19, all from 27 December 2026, have no answer yet.
+
+**State** says what the maintainers have answered: *open* means that nobody has confirmed the report yet, *confirmed* that a maintainer
+agrees, *repaired* that the repair is in their source, *released* that a version with it is out, and *declined* that they see it as intended.
+
+## Found in a model that Diesis wrote
+
+An AI agent read what `diesis --model` had written in Lean about the compiled methods of the blockchain [Neo](https://github.com/neo-project/neo) and
+saw what they do wrong. For the first one Diesis then found an example by itself, in the shipped library.
+
+| Library | What happens | Reported | State |
+|---|---|---|---|
+| Neo | [An amount loses digits without an error when it is negative](https://github.com/neo-project/neo/issues/5014) | 27 Dec 2026 | [repaired](https://github.com/neo-project/neo/pull/5018) the same day. Somebody else had [proposed the same repair](https://github.com/neo-project/neo/pull/4746) before |
+| Neo | [Asking for a Murmur hash twice gives two different ones](https://github.com/neo-project/neo/issues/5016) | 27 Dec 2026 | [repaired](https://github.com/neo-project/neo/pull/5017) the same day |
+
+## Found by Diesis itself
+
+We wrote down what a method should do, going by its name and parameters and before reading its code, and asked
+[`diesis --propose`](first-proof.md). It answered NO with an input for which the method is wrong. .NET then gave
+the same wrong answer.
+
+| Library | What happens | Reported | State |
+|---|---|---|---|
+| DNTPersianUtils.Core | [The next Tuesday, or any other day, is always a Saturday](https://github.com/VahidN/DNTPersianUtils.Core/issues/120) | 27 Dec 2026 | open |
+| moment.net | [Adding five business days to a Saturday or Sunday gives a day on a weekend](https://github.com/bolorundurowb/moment.net/issues/34) | 27 Dec 2026 | open |
+| DateTimeExtensions | [Rounding up moves a time that is already round](https://github.com/joaomatossilva/DateTimeExtensions/issues/296) | 27 Dec 2026 | open |
+| Exceptionless.DateTimeExtensions | [Rounding up moves a time that is already round](https://github.com/exceptionless/Exceptionless.DateTimeExtensions/issues/184) | 27 Dec 2026 | open |
+| Horseshoe.NET | [An age is one year too low on the birthday itself](https://github.com/route595/Horseshoe.NET/issues/1) | 27 Dec 2026 | open |
+| Orbital7.Extensions | [The closest weekday is never found, and rounding up to a quarter of an hour can go back in time](https://github.com/orbital7/orbital7.extensions/issues/3) | 27 Dec 2026 | open |
+| Math.NET Numerics | [A remainder is wrong for large divisors, because a sum overflows](https://github.com/mathnet/mathnet-numerics/issues/1176) | 27 Dec 2026 | open |
+| essentialMix | [The least common multiple of 1 and 6 is 1, and four more. Diesis found four of the five](https://github.com/asm2025/essentialMix/issues/9) | 27 Dec 2026 | open |
+
+## Found on the way
+
+These came out of the same search, by running the methods in .NET with many inputs, or by comparing two libraries with each other.
+Diesis did not find them: for several of these methods it has no model.
+
+| Library | What happens | Reported | State |
+|---|---|---|---|
+| NPOI | [`DAYS` is one day short across the end of daylight saving time](https://github.com/nissl-lab/npoi/issues/2076) | 27 Dec 2026 | open |
+| ClosedXML | [`MID` returns nothing when it starts at the last character](https://github.com/ClosedXML/ClosedXML/issues/2925) | 27 Dec 2026 | open |
+| NodaMoney | [Splitting an amount gives very unequal shares, and the last one can be negative](https://github.com/RemyDuijkeren/NodaMoney/issues/126) | 27 Dec 2026 | open |
+| NodaMoney | [A currency that is not registered ends the program with a stack overflow](https://github.com/RemyDuijkeren/NodaMoney/issues/127) | 27 Dec 2026 | open |
+| Math.NET Numerics | [The variance of an `int[]` overflows for ordinary values](https://github.com/mathnet/mathnet-numerics/issues/1177) | 27 Dec 2026 | open |
+| Qowaiv | [An age is wrong by a year around some birthdays when a leap year is involved](https://github.com/Qowaiv/Qowaiv/issues/832) | 27 Dec 2026 | open |
+| EWSoftware.PDI | [Days in January before week 1 are counted as week 1](https://github.com/EWSoftware/PDI/issues/28) | 27 Dec 2026 | open |
+| DateTimeExtensions | [Some public holidays of Ireland, Turkey and Britain count as working days](https://github.com/joaomatossilva/DateTimeExtensions/issues/297) | 27 Dec 2026 | open |
+| DNTPersianUtils.Core | [The question for the last day of a month is always answered with no](https://github.com/VahidN/DNTPersianUtils.Core/issues/121) | 27 Dec 2026 | open |
+| BigDecimal | [Equal values have different hash codes](https://github.com/AdamWhiteHat/BigDecimal/issues/98) | 27 Dec 2026 | open |
+| Atc | [The last days of December are in week 53 in years that have 52](https://github.com/atc-net/atc/issues/386) | 27 Dec 2026 | open |
+
+## What this list does not say
+
+- A NO of Diesis is about the claim that we wrote, and a claim can be wrong as well. So nothing is listed that a person or an AI agent has
+  not looked at again in the running library and in its documentation.
+- A library that is not listed was not shown to be free of bugs, and one that is listed is not worse than others. We looked at some
+  methods of some libraries, mostly about dates, numbers and money.

@@ -14,30 +14,13 @@ namespace Diesis.Proving;
 /// </remarks>
 internal sealed partial class MethodTranslator
 {
-    /// <summary>The values that are known to be an object and not null: the parameters, by what a model speaks about, and what is made here.</summary>
-    private readonly HashSet<ModelValue> _there = [];
-
     /// <summary>The variables with a part of an object that does not change. They are there so that a method can be called on it.</summary>
     private readonly HashSet<int> _readOnly = [];
 
     /// <summary>The parts of the code that a <c>finally</c> belongs to, and the variables with the enumerator that is given back there.</summary>
     private readonly List<(int First, int End, int Local)> _regions = [];
 
-    // ---- try and finally ------------------------------------------------------------------
-
-    /// <summary>
-    /// Only a <c>finally</c> that gives an enumerator of a list back is accepted. That does nothing, so an exception goes on as if it were not there, and so does the
-    /// way that leaves the block.
-    /// </summary>
-    private void ReadRegions(MethodBodyBlock body, List<CilInstruction> code)
-    {
-        foreach (ExceptionRegion region in body.ExceptionRegions)
-        {
-            int local = region.Kind == ExceptionRegionKind.Finally ? EnumeratorIn(code.Where(i => i.Offset >= region.HandlerOffset && i.Offset < region.HandlerOffset + region.HandlerLength)) : -1;
-            if (local < 0) throw Refuse("a try block", code.Find(i => i.Offset == region.HandlerOffset));
-            _regions.Add((region.TryOffset, region.TryOffset + region.TryLength, local));
-        }
-    }
+    // ---- the finally of a foreach ---------------------------------------------------------
 
     /// <summary>The variable whose enumerator a <c>finally</c> gives back, or -1 when it does anything else.</summary>
     private int EnumeratorIn(IEnumerable<CilInstruction> handler)
@@ -77,7 +60,8 @@ internal sealed partial class MethodTranslator
     {
         foreach ((int first, int end, int local) in _regions)
         {
-            if (leave.Offset < first || leave.Offset >= end || (leave.Operand >= first && leave.Operand < end)) continue;
+            int from = OriginOf(leave.Offset), to = OriginOf((int)leave.Operand);
+            if (from < first || from >= end || (to >= first && to < end)) continue;
             if (state.Locals[local]?.Place is { } place && place.Variable >= FirstMade) state.Variable(place.Variable) = null;
             state.Locals[local] = null;
         }
@@ -219,6 +203,7 @@ internal sealed partial class MethodTranslator
             case "ToArray":
                 Pop(state, instruction);
                 Make(content, callee.Signature.ReturnType, instruction, state);
+                NoteExactType(state);
                 return true;
             case "GetEnumerator":
             {
@@ -254,6 +239,7 @@ internal sealed partial class MethodTranslator
                 ModelValue content = Elements(first);
                 value = Narrow(state, value, element, instruction);
                 if (value.Type != content.Type.Element) throw Refuse("a value of another type than its place", instruction);
+                RequireExactArray(first, content, instruction);
                 Pop(state, instruction);
                 if (start is null || many is null)
                 {
@@ -269,7 +255,7 @@ internal sealed partial class MethodTranslator
             }
             case ("Clear", 1):
                 Pop(state, instruction);
-                Write(state, first, _values.Fill(Elements(first), _values.Zero(Elements(first).Type.Element!)), instruction);
+                Write(state, first, _values.Fill(Elements(first), Cleared(Elements(first).Type.Element!, instruction)), instruction);
                 return true;
             case ("Copy", 3) when types[2].Is(PrimitiveTypeCode.Int32):
             {
@@ -323,6 +309,8 @@ internal sealed partial class MethodTranslator
             ModelValue source = Elements(from), content = Elements(into);
             // An int[] can be copied into a long[], and .NET makes longer numbers of them then.
             if (source.Type != content.Type || !TypeAt(from, instruction).Element!.SameAs(TypeAt(into, instruction).Element!)) throw Refuse("a copy into an array of another type", instruction);
+            // What one array has fits into itself.
+            if (from != into) RequireExactArray(into, content, instruction);
             // .NET is done with the first array before it looks at the place in the second one. Two numbers that are not negative have a sum below 2 to the 32nd.
             if (!Fails(_values.Or(IsNegative(many), IsNegative(start)), outside, ref place)) return false;
             ModelValue tooLong = IsShorter(source, start), negative = IsNegative(at);
