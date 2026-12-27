@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.IO;
@@ -9,6 +10,7 @@ using System.Linq;
 using System.Reflection;
 using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
+using System.Resources;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 
@@ -43,6 +45,83 @@ internal sealed partial class CodeAssembly : IDisposable
         && Convert.ToHexStringLower(token) is "7cec85d7bea7798e" or "b03f5f7f11d50a3a" or "b77a5c561934e089" or "cc7b13ffcd2ddd51" or "adb9793829ddae60" or "31bf3856ad364e35";
 
     private bool? _isPartOfDotnet;
+    private bool? _hasSatelliteResourceFallback;
+    private readonly Dictionary<string, HashSet<string>?> _embeddedResourceNonStringKeys = [];
+
+    /// <summary>Whether the assembly marks its neutral resources as living in a satellite assembly, where <see cref="ResourceManager"/> can throw <c>MissingSatelliteAssemblyException</c>.</summary>
+    public bool HasSatelliteResourceFallback => _hasSatelliteResourceFallback ??= FindSatelliteResourceFallback();
+
+    /// <summary>
+    /// Reads the embedded <c>&lt;baseName&gt;.resources</c> manifest resource of this assembly without deserializing any objects.
+    /// Returns <c>null</c> when missing, linked externally, or unreadable; otherwise the set of keys whose stored type is not <c>ResourceTypeCode.String</c>.
+    /// </summary>
+    public HashSet<string>? EmbeddedResourceNonStringKeys(string baseName)
+    {
+        if (_embeddedResourceNonStringKeys.TryGetValue(baseName, out HashSet<string>? cached)) return cached;
+        HashSet<string>? found = ReadEmbeddedResourceNonStringKeys(baseName + ".resources");
+        _embeddedResourceNonStringKeys.Add(baseName, found);
+        return found;
+    }
+
+    private bool FindSatelliteResourceFallback()
+    {
+        try
+        {
+            foreach (CustomAttributeHandle handle in Metadata.GetAssemblyDefinition().GetCustomAttributes())
+            {
+                CustomAttribute attribute = Metadata.GetCustomAttribute(handle);
+                if (AttributeName(attribute.Constructor) != "System.Resources.NeutralResourcesLanguageAttribute") continue;
+                BlobReader reader = Metadata.GetBlobReader(attribute.Value);
+                if (reader.Length < 4 || reader.ReadUInt16() != 1) return true;
+                _ = reader.ReadSerializedString();
+                if (reader.RemainingBytes >= 6 && reader.ReadInt32() != 0) return true;
+            }
+            return false;
+        }
+        catch (BadImageFormatException)
+        {
+            return true;
+        }
+    }
+
+    private HashSet<string>? ReadEmbeddedResourceNonStringKeys(string resourceName)
+    {
+        try
+        {
+            foreach (ManifestResourceHandle handle in Metadata.ManifestResources)
+            {
+                ManifestResource resource = Metadata.GetManifestResource(handle);
+                if (Metadata.GetString(resource.Name) != resourceName) continue;
+                if (!resource.Implementation.IsNil) return null;
+                DirectoryEntry dir = _file.PEHeaders.CorHeader!.ResourcesDirectory;
+                if (dir.Size <= 0) return null;
+                PEMemoryBlock section = _file.GetSectionData(dir.RelativeVirtualAddress);
+                int available = Math.Min(section.Length, dir.Size);
+                int offset = checked((int)resource.Offset);
+                if (offset < 0 || offset + 4 > available) return null;
+                BlobReader reader = section.GetReader(offset, available - offset);
+                int length = reader.ReadInt32();
+                if (length <= 0 || length > reader.RemainingBytes) return null;
+                byte[] bytes = reader.ReadBytes(length);
+                var nonStrings = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                using var stream = new MemoryStream(bytes, writable: false);
+                using var resources = new ResourceReader(stream);
+                IDictionaryEnumerator entry = resources.GetEnumerator();
+                while (entry.MoveNext())
+                {
+                    if (entry.Key is not string key) return null;
+                    resources.GetResourceData(key, out string typeName, out _);
+                    if (typeName != "ResourceTypeCode.String") nonStrings.Add(key);
+                }
+                return nonStrings;
+            }
+            return null;
+        }
+        catch (Exception problem) when (problem is BadImageFormatException or FormatException or IOException or InvalidOperationException or ArgumentException or OverflowException)
+        {
+            return null;
+        }
+    }
 
     /// <summary>The types that were read so far as fields of a model.</summary>
     public Dictionary<(TypeDefinitionHandle Type, string Arguments), ModelRecord> Records { get; } = [];

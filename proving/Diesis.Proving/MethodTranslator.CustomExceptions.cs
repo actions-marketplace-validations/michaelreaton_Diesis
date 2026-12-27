@@ -19,6 +19,9 @@ internal sealed partial class MethodTranslator
     /// <summary>Resolved defining assembly and type handle for each exception full name seen in this method.</summary>
     private readonly Dictionary<string, (CodeAssembly Assembly, TypeDefinitionHandle Type)> _exceptionTypes = [];
 
+    /// <summary>One value per exception type name, since a model never distinguishes two instances of the same exception type.</summary>
+    private readonly Dictionary<string, ModelValue> _madeExceptions = [];
+
     /// <summary>Maximum number of factory return leaves expanded at one call site.</summary>
     private const int MostFactoryLeaves = 64;
 
@@ -83,7 +86,9 @@ internal sealed partial class MethodTranslator
     private ModelValue MakeExceptionValue(string fullName, (CodeAssembly Assembly, TypeDefinitionHandle Type)? type)
     {
         if (type is { } resolved) NameException(fullName, resolved);
-        return _values.Variable(ModelType.NewException(fullName), null);
+        if (!_madeExceptions.TryGetValue(fullName, out ModelValue? value))
+            _madeExceptions.Add(fullName, value = _values.Variable(ModelType.NewException(fullName), null));
+        return value;
     }
 
     /// <summary>Sentinel returned in a <see cref="ReturnStep"/> of an exception-returning helper when it returns <c>null</c>.</summary>
@@ -413,6 +418,7 @@ internal sealed partial class MethodTranslator
         if (IsItself(callee, instruction)) throw Refuse("a recursive method that gives back an exception", instruction);
 
         MethodModel model = _models(callee);
+        if (model.UsesThrowOnlyMessages && !_inThrowOnly) throw Refuse("a message of an exception that is not thrown", instruction);
         if (model.Written.Count > 0 || model.WrittenPlaces.Count > 0) throw Refuse("an exception from a method that changes state", instruction);
         if (_handled.Count > 0) RequireRoom(model, instruction);
         foreach (PlacesApart asked in model.Apart) RequireApart(asked, given, state, instruction);

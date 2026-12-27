@@ -270,6 +270,7 @@ internal sealed partial class MethodTranslator
     private readonly Dictionary<ModelValue, KnownType> _knownTypes = [];
     private readonly Dictionary<KnownType, ModelValue> _typeValues = [];
     private readonly Dictionary<ModelValue, (ModelValue Value, KnownType Type)> _boxed = [];
+    private readonly Dictionary<ModelValue, KnownType> _boxedNullables = [];
 
     private bool IsKnownType(ModelValue value) => _knownTypes.ContainsKey(value);
 
@@ -369,14 +370,21 @@ internal sealed partial class MethodTranslator
         try
         {
             CilType cilType = CodeTypes.AsInSignature(CilMethod.TypeAt(_assembly, Token(instruction), _method.Context));
-            if (KnownType.TryFrom(_assembly, cilType) is { IsValueType: true, IsNullable: false } known
+            if (KnownType.TryFrom(_assembly, cilType) is { IsValueType: true } known
                 && boxed.Type.Kind is ModelTypeKind.Bits or ModelTypeKind.Bool or ModelTypeKind.Real or ModelTypeKind.Record
                 && !boxed.Type.HasReferences && !boxed.Type.CanBeNull)
             {
+                if (known.IsNullable)
+                {
+                    ModelValue carrier = _values.Variable(ModelType.Opaque, null);
+                    _boxedNullables.Add(carrier, known);
+                    Push(state, carrier);
+                    return;
+                }
                 ModelValue narrowed = Narrow(state, boxed, cilType, instruction);
-                ModelValue carrier = _values.Variable(ModelType.Opaque, null);
-                _boxed.Add(carrier, (narrowed, known));
-                Push(state, carrier);
+                ModelValue valueCarrier = _values.Variable(ModelType.Opaque, null);
+                _boxed.Add(valueCarrier, (narrowed, known));
+                Push(state, valueCarrier);
                 return;
             }
         }

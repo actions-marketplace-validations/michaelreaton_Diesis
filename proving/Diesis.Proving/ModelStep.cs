@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Collections.Immutable;
 
 namespace Diesis.Proving;
@@ -220,7 +221,8 @@ internal sealed class JumpStep(int target, CodeState state) : ModelStep
 /// <summary>What the variables and the evaluation stack hold at one point of the code.</summary>
 internal sealed class CodeState(
     ModelValue?[] arguments, ModelValue?[] locals, ModelValue?[] places, List<ModelValue> stack,
-    List<bool>? stackHasEffect = null, bool[]? localHasEffect = null)
+    List<bool>? stackHasEffect = null, bool[]? localHasEffect = null,
+    Dictionary<ModelValue, ModelValue?[]>? formatArrays = null, Dictionary<int, bool>? messageHandlers = null)
 {
     /// <summary>Null where a value is not used any more.</summary>
     public ModelValue?[] Arguments { get; } = arguments;
@@ -237,6 +239,12 @@ internal sealed class CodeState(
 
     /// <summary>Whether the value in each local came from an effect since the last branch.</summary>
     public bool[] LocalHasEffect { get; } = localHasEffect ?? new bool[locals.Length];
+
+    /// <summary>Non-escaping <c>object[]</c> arrays created on throw-only paths for <c>string.Format</c> or <c>FormattableString</c>.</summary>
+    public Dictionary<ModelValue, ModelValue?[]>? FormatArrays { get; set; } = formatArrays;
+
+    /// <summary>Live <c>DefaultInterpolatedStringHandler</c> locals on throw-only paths, mapped to whether the provider is <c>CultureInfo.InvariantCulture</c>.</summary>
+    public Dictionary<int, bool>? MessageHandlers { get; set; } = messageHandlers;
 
     public void ClearStack()
     {
@@ -257,5 +265,8 @@ internal sealed class CodeState(
 
     public int VariableCount => Arguments.Length + Locals.Length + Places.Length;
 
-    public CodeState Copy() => new([.. Arguments], [.. Locals], [.. Places], [.. Stack], [.. StackHasEffect], [.. LocalHasEffect]);
+    public CodeState Copy() => new(
+        [.. Arguments], [.. Locals], [.. Places], [.. Stack], [.. StackHasEffect], [.. LocalHasEffect],
+        FormatArrays is null ? null : FormatArrays.ToDictionary(static kv => kv.Key, static kv => (ModelValue?[])[.. kv.Value]),
+        MessageHandlers is null ? null : new Dictionary<int, bool>(MessageHandlers));
 }

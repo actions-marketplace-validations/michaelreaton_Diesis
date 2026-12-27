@@ -51,6 +51,9 @@ internal sealed record MethodModel(
     /// <summary>Whether it is what a test asks, with the unknown values in the test as its inputs, and not the parameters of the method.</summary>
     public bool IsOfTest { get; init; }
 
+    /// <summary>Whether an exception-returning helper used throw-only message building, so its callers may invoke it only on throw-only paths.</summary>
+    public bool UsesThrowOnlyMessages { get; init; }
+
     /// <summary>Whether the model is right for some calls only.</summary>
     public bool HasConditions => Apart.Count > 0 || SteadyInterfaces.Count > 0 || NeedsBigIntegerLimit;
 
@@ -251,10 +254,11 @@ internal sealed partial class MethodTranslator
         if (!_localTypes.Any(static t => t.IsPlace))
         {
             for (int i = 0; i < _localTypes.Length; i++)
-                if (CodeTypes.ElementOfSpan(_localTypes[i]) is not null || CodeTypes.ElementOfMemory(_localTypes[i]) is not null)
+                if (CodeTypes.ElementOfSpan(_localTypes[i]) is not null || CodeTypes.ElementOfMemory(_localTypes[i]) is not null || IsInterpolatedStringHandler(_localTypes[i]))
                     (directOnly ??= []).Add(_parameters.Count + i);
         }
         _blocks = new CodeBlocks(code, _parameters.Count, _localTypes.Length, _parameters.Count + _madeAt.Count, method.Display, _handled.Count == 0 ? null : HandlersOf, directOnly);
+        ComputeMustThrow();
     }
 
     private static bool IsIntegerMath(CilMethod method)
@@ -328,7 +332,7 @@ internal sealed partial class MethodTranslator
         var locals = new ModelValue?[_localTypes.Length];
         for (int i = 0; i < locals.Length; i++)
             if (_localsAreZero && _blocks.IsLive(0, count + i) && !_localTypes[i].Is(PrimitiveTypeCode.Object) && !_localTypes[i].IsPlace)
-                locals[i] = _localTypes[i].IsReference ? _null : CodeTypes.IsEnumerator(_localTypes[i]) ? null : Nothing(TypeOf(_localTypes[i], null));
+                locals[i] = _localTypes[i].IsReference ? _null : CodeTypes.IsEnumerator(_localTypes[i]) || IsInterpolatedStringHandler(_localTypes[i]) ? null : Nothing(TypeOf(_localTypes[i], null));
 
         // The state changes as the code is followed. What was there before is asked for at the end.
         Enter(0, new CodeState(arguments, locals, [.. places], []), _root);
@@ -367,6 +371,7 @@ internal sealed partial class MethodTranslator
             ResultWhole = resultWhole,
             NeedsBigIntegerLimit = needsBigIntegerLimit,
             GivesBack = GivesBack(),
+            UsesThrowOnlyMessages = _usedThrowOnlyMessages,
         };
     }
 
@@ -1030,7 +1035,9 @@ internal sealed partial class MethodTranslator
             Choose(a.State.Arguments, b.State.Arguments), Choose(a.State.Locals, b.State.Locals), Choose(a.State.Places, b.State.Places),
             [.. Choose([.. a.State.Stack], [.. b.State.Stack]).OfType<ModelValue>()],
             [.. a.State.StackHasEffect.Zip(b.State.StackHasEffect, static (x, y) => x || y)],
-            [.. a.State.LocalHasEffect.Zip(b.State.LocalHasEffect, static (x, y) => x || y)]);
+            [.. a.State.LocalHasEffect.Zip(b.State.LocalHasEffect, static (x, y) => x || y)],
+            MeetFormatArrays([a.State, b.State]),
+            MeetMessageHandlers([a.State, b.State]));
         place.Step = new JumpStep(target, state);
         return true;
 
@@ -1113,7 +1120,8 @@ internal sealed partial class MethodTranslator
         for (int i = 0; i < places.Count; i++) places[i].Step = new GoStep(join, arguments[i]);
         Enter(target, new CodeState(joinedArguments, joinedLocals, joinedPlaces, [.. joinedStack.OfType<ModelValue>()],
             [.. Enumerable.Range(0, joinedStack.Length).Select(k => states.Any(s => s.StackHasEffect[k]))],
-            [.. Enumerable.Range(0, joinedLocals.Length).Select(k => states.Any(s => s.LocalHasEffect[k]))]), join.Joined);
+            [.. Enumerable.Range(0, joinedLocals.Length).Select(k => states.Any(s => s.LocalHasEffect[k]))],
+            MeetFormatArrays(states), MeetMessageHandlers(states)), join.Joined);
 
         ModelValue?[] Meet(Func<CodeState, ModelValue?[]> part, Func<int, string?> name)
         {
@@ -1409,6 +1417,7 @@ internal sealed partial class MethodTranslator
     /// <summary>Follows a block without writing anything down. Null when it does more than compute.</summary>
     private Ending? Try(int block, CodeState state)
     {
+        _inThrowOnly = false;
         StepPlace? nowhere = null;
         foreach (CilInstruction instruction in _blocks.Instructions(block))
         {
@@ -1438,6 +1447,7 @@ internal sealed partial class MethodTranslator
         for (int i = isOpen ? done - 1 : done; i < instructions.Length; i++)
         {
             CilInstruction instruction = instructions[i];
+            _inThrowOnly = IsThrowOnly(block, i);
             if (isOpen)
             {
                 isOpen = false;
@@ -2023,13 +2033,15 @@ internal sealed partial class MethodTranslator
 
             case ILOpCode.Newarr:
             {
-                ModelType element = TypeOf(NamedType(), instruction);
+                CilType named = NamedType();
+                if (_inThrowOnly && TryNewFormatArray(named, instruction, state)) return true;
+                ModelType element = TypeOf(named, instruction);
                 if (element.HasReferences || element.BeginsWithNull) throw Refuse("a new array of objects", instruction);
                 ModelValue length = PopNumber(state, instruction);
                 if (length.Type != ModelType.Bits32) throw Refuse("an array with a length of another size", instruction);
                 if (!(length.IsLiteral && length.Literal <= int.MaxValue)
                     && !Fails(_values.Compare(ModelOperation.SignedLess, length, _values.Literal(32, 0)), "System.OverflowException", ref place)) return false;
-                Make(_values.NewArray(element, length), new CilType(CilTypeKind.Array, NamedType().Text + "[]") { Element = NamedType() }, instruction, state);
+                Make(_values.NewArray(element, length), new CilType(CilTypeKind.Array, named.Text + "[]") { Element = named }, instruction, state);
                 return true;
             }
             case ILOpCode.Ldlen:
@@ -2073,6 +2085,7 @@ internal sealed partial class MethodTranslator
             }
             case ILOpCode.Stelem or ILOpCode.Stelem_ref or ILOpCode.Stelem_i1 or ILOpCode.Stelem_i2 or ILOpCode.Stelem_i4 or ILOpCode.Stelem_i8:
             {
+                if (operation == ILOpCode.Stelem_ref && _inThrowOnly && TryStoreFormatArray(instruction, state)) return true;
                 ModelValue value = Pop(state, instruction);
                 if (operation == ILOpCode.Stelem) RequireExactArrayBelow(state, 1);
                 if (ElementPlace(state, instruction, ref place) is not { } element) return false;
@@ -2253,6 +2266,7 @@ internal sealed partial class MethodTranslator
             Variable(number, state.Locals);
             ModelValue value = Pop(state, instruction);
             state.LocalHasEffect[number] = _instructionHasEffect;
+            if (TryStoreMessageHandler(number, value, state, instruction)) return true;
             // A query that has no end yet, and an exception (or null in an exception local), stay what they are.
             bool isQuery = value.Pipeline is not null && CodeTypes.ElementOfList(_localTypes[number]) is not null;
             bool isException = (value.Type.Kind == ModelTypeKind.Exception && _localTypes[number].IsReference)
@@ -2432,6 +2446,7 @@ internal sealed partial class MethodTranslator
         if (CodeTypes.ElementOfMemory(constructor.Parameters[0].Type) is not null) return NewMemoryValue(constructor, instruction, state, ref place);
         if (CodeTypes.ElementOfList(constructor.Parameters[0].Type) is { } listed) return NewList(constructor, listed, instruction, state, ref place);
         if (IsDictionary(constructor, instruction)) return NewList(constructor, null, instruction, state, ref place);
+        if (NewThrowMessageHandler(constructor, instruction, state)) return true;
         if (!CodeTypes.IsStruct(constructor.Assembly, constructor.DeclaringType)
             && IsExceptionType(constructor.Assembly, constructor.DeclaringType))
             return NewException(constructor, instruction, state);
@@ -2457,7 +2472,7 @@ internal sealed partial class MethodTranslator
         if (instruction.Operation == ILOpCode.Callvirt && !isOfValue && !callee.IsStatic && IsNullAt(callee.Signature.ParameterTypes.Length, state)) return Fails(_values.True, "System.NullReferenceException", ref place);
         if (CallOfTest(callee, instruction, state, ref place) is { } asked) return asked;
         if ((CallOfTypeObject(callee, instruction, state) ?? CallOfNullQuestion(callee, instruction, state) ?? CallOfEnumHasFlag(callee, instruction, state) ?? CallOfKnownType(callee, instruction, state, ref place)) is { } answered) return answered;
-        if (CallOfMessage(callee, instruction, state) || CallOfReferenceQuestion(callee, state)) return true;
+        if (CallOfMessage(callee, instruction, state) || CallOfThrowMessage(callee, instruction, state, place) || CallOfReferenceQuestion(callee, state)) return true;
         // Every object begins with this call, and it does nothing.
         if (callee.TypeName == "System.Object" && callee.IsConstructor)
         {
@@ -2823,6 +2838,7 @@ internal sealed partial class MethodTranslator
         if (IsFunction(value)) return CodeTypes.IsDelegate(type) ? value : throw Refuse("a delegate in a variable of another type", instruction);
         if (IsKnownType(value) && IsTypeSlot(type)) return value;
         if (IsTypeHandle(value) && IsTypeHandleSlot(type)) return value;
+        if (IsMessageCarrier(state, value, type)) return value;
         if (CodeTypes.IsEnumerator(type) && (value.Type == ModelType.Enumerator || value.Type == ModelType.Address)) return value;
         if (value.Place is not null && CodeTypes.IsFixed(type)) value = Settle(state, value, instruction);
         if (NarrowText(value, type) is { } text) return text;

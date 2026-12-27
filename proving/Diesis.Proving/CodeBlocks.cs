@@ -96,6 +96,19 @@ internal sealed class CodeBlocks
     /// <summary>The block that begins at an offset.</summary>
     public int BlockAt(int offset) => _blockAt[_indexAt[offset]];
 
+    /// <summary>The blocks to which normal execution (excluding exception handlers) can go from <paramref name="block"/>.</summary>
+    public int[] NormalNext(int block)
+    {
+        int last = _first[block];
+        while (!IsLast(last)) last++;
+        CilInstruction end = _code[last];
+        var next = new List<int>();
+        if (end.IsBranch) next.Add(_blockAt[_indexAt[(int)end.Operand]]);
+        foreach (int target in end.Targets) next.Add(_blockAt[_indexAt[target]]);
+        if (end.FallsThrough) next.Add(_blockAt[last + 1]);
+        return [.. next];
+    }
+
     public IEnumerable<CilInstruction> Instructions(int block) => From(_first[block]);
 
     /// <summary>What comes after an instruction in its block.</summary>
