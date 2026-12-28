@@ -53,7 +53,7 @@ internal sealed partial class MethodTranslator
     {
         // Two objects of which none can be of the type of the other one are two.
         if (TypeIn(a, state) is { LeadsToReference: true } one && TypeIn(b, state) is { LeadsToReference: true } other
-            && !CodeTypes.MayBeOne(one.IsOptional ? one.Element! : one, other.IsOptional ? other.Element! : other)) return;
+            && !MayBeOneOrIn(one.IsOptional ? one.Element! : one, other.IsOptional ? other.Element! : other)) return;
         if ((isOutA && isOutB) || _aside.Contains(a.Variable) || _aside.Contains(b.Variable)) throw Refuse(OnePlace, instruction);
         (ModelPlace inside, ModelPlace outside) = isOutA ? (a, b) : (b, a);
         // What is still in a variable of its own was never given to a container.
@@ -62,6 +62,10 @@ internal sealed partial class MethodTranslator
         if (inside.Variable < FirstMade) throw Refuse(OnePlace, instruction);
         _askedForNew.Add(state.Variable(inside.Variable) ?? throw Refuse("a variable that is read before it is written", instruction));
     }
+
+    /// <summary>Whether two references can be to one thing, or one of them is a span that shows something in the other. Here an array is taken for a span: the types do not tell them apart.</summary>
+    private static bool MayBeOneOrIn(ModelType one, ModelType other)
+        => CodeTypes.MayBeOne(one, other) || (one.Element is { } inOne && CodeTypes.MayLeadInto(other, inOne)) || (other.Element is { } inOther && CodeTypes.MayLeadInto(one, inOther));
 
     private void RequireNewObjects()
     {
