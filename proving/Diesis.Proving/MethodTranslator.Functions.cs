@@ -63,7 +63,7 @@ internal sealed partial class MethodTranslator
     /// <summary>Whether a constructor makes the object for the variables that a lambda shares with the method around it, and does nothing more.</summary>
     private static bool IsForVariables(CilMethod constructor)
     {
-        if (!constructor.Assembly.IsMadeByCompiler(constructor.DeclaringType) || CodeTypes.IsStruct(constructor.Assembly, constructor.DeclaringType) || constructor.Signature.ParameterTypes.Length > 0 || constructor.Address == 0) return false;
+        if (!constructor.Assembly.IsMadeByCompiler(constructor.DeclaringType) || CodeTypes.IsStruct(constructor.Assembly, constructor.DeclaringType) || constructor.Signature.ParameterTypes.Length > 0 || constructor.Address == 0 || MayRunStaticConstructor(constructor)) return false;
         CilInstruction[] code = [.. CilCode.Read(constructor.Assembly.BodyAt(constructor.Address).GetILReader(), constructor.Display).Where(static i => i.Operation != ILOpCode.Nop)];
         return code is [{ Operation: ILOpCode.Ldarg_0 }, { Operation: ILOpCode.Call }, { Operation: ILOpCode.Ret }]
             && CilMethod.Resolve(constructor.Assembly, CilStack.TokenOf(code[1]), constructor.Context) is { TypeName: "System.Object", IsConstructor: true };

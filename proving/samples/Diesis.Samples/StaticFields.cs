@@ -252,6 +252,17 @@ internal static class RefusedConstructors
         public static void Sets(ref Late late) => late.Items = new int[3];
         public static bool IsNull(LateRecord? late) => late == null;
         public static bool IsThere(LateRecord? late) => null != late;
+        public static int MadeByCompiler() { var made = new LateObject(); made.Number = 1; return made.Number; }
+    }
+
+    /// <summary>With this mark it looks like the object that the compiler makes for the variables of a lambda. That one has no static constructor.</summary>
+    [System.Runtime.CompilerServices.CompilerGenerated]
+    internal sealed class LateObject
+    {
+        internal int Number;
+        private static readonly int s_quotient;
+        static LateObject() => s_quotient = 7 / int.Parse("0", null);
+        internal static int Quotient => s_quotient;
     }
 
     /// <summary>The operator of a record is a static method, so it runs the static constructor also when both sides are null.</summary>
