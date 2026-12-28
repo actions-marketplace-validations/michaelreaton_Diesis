@@ -442,13 +442,16 @@ stand in the code themselves have a model: how decimal digits are read depends o
 A green test means: *for all arguments, the statement holds of this compiled method, if the following five things are right.*
 
 **1. The translator.** It is the part of Diesis with no proof of its own. If it misreads an instruction, the theorem is about
-something else than the code. Four tests stand against this:
+something else than the code. Five tests stand against this:
 
 - Every sample method runs in .NET, and the kernel evaluates its model on the same inputs, edge values first. Both have to end in the same way,
   exceptions included. The kernel cannot calculate with `double`, nor divide a `decimal`. There .NET follows the steps of the model.
 - Every simplification that the translator makes is a theorem that the kernel has checked.
 - Damaged code has to be refused, and never ends in another error.
 - Faults that we planted in the translator, one at a time, are found by these tests wherever a sample uses the place.
+- A program runs the methods of any library beside their models, without a test written for them:
+  `dotnet run --project proving/Diesis.Proving.Agreement -c Release -- check My.dll report.tsv 0 1`. It makes the inputs itself, also one object in two places, and compares the result, the exception and
+  everything that the method can write to. For each method that it cannot run it says why. The methods really run, so use it only on code that you would run yourself.
 
 These are tests. They do not show that there is no mistake.
 
