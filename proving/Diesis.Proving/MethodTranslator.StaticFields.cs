@@ -56,6 +56,7 @@ internal sealed partial class MethodTranslator
             }
             (ModelValue known, CilMethod? initializer) = home.Library.StaticFields.ValueOf(home, field, _method, _models);
             CilType type = definition.DecodeSignature(home.Types, CilContext.None);
+            MixAll(known.Type);
             if (isPlace)
             {
                 if (type.IsReference || known.Type.CanBeNull) throw Refuse("a reference to a reference", instruction);

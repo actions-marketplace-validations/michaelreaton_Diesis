@@ -189,6 +189,7 @@ test meant, only a person can say.
 Without help it proves claims about:
 
 - arithmetic, comparisons, bits and masks without loops;
+- two methods that write the same to the same places of an array or a list, one after the other, with values that are calculated in two ways, as `all[0] += x` and `all[0] = x + all[0]`;
 - the first part of the input and the output of a calculation with loops over arrays and lists: running values, windows, a growing list, a result that is one shorter or longer, several loops one after the
   other, in one method or in methods that it calls. It follows both runs at once and finds out what holds of the variables of both before each round;
 - two methods that do the same in loops of the same number of rounds, also when one of them has another kind of loop, other names, another order of the lines, or a method of its own for a part;
@@ -263,11 +264,11 @@ status is 0 when each claim is proved and each assembly is the build that the te
 | a call | `Dotnet.Outcome α`: `.value r`, `.throws e`, or `.unfinished` for a call that never ends |
 | `checked`, division, `throw` | an `if` that ends in `.throws` with the type of the exception. Exception classes of your own program and pure helpers that make and return an exception for `throw Make(...)` (or `null`, throwing `NullReferenceException`) have a model when the constructors cannot fail, have no loop and change only fields of the new exception (including harmless `string.Format` with a validated constant format and built-in arguments). The same goes for .NET's own exceptions: `new AggregateException(...)` can throw another one and is refused. An exception class with the full name of one of .NET is refused, too. On ways where every path ends in a `throw`, harmless message building (`string.Format` with a validated constant format and built-in arguments, `FormattableString.Invariant`, and strongly typed `.resx` string getters backed by an embedded resource with main-assembly fallback) gives an unknown text for the exception only; a resource text used as a `string.Format` format, a user type's `ToString`, `DateTime`/`DateOnly`/`TimeOnly`/`DateTimeOffset` without `CultureInfo.InvariantCulture`, another `IFormatProvider`, or reading `Message` in a `catch` stays refused |
 | `try` with `catch` or `finally` | the way goes on in the first block that catches the exception, with the variables, fields and arrays as they were before the line that failed. Which types a `catch` covers comes from the class tree of .NET and your own exception types. A `finally` is there on every way out |
-| `==`, `!=` and `Equals` of a sealed record or a record struct with numbers, `bool`s and `decimal`s | the comparison of every field. A record from which another may be derived has none: mark it `sealed`. The same goes for `with`, and for `r == null` when `r` can be there: an object of a derived record answers with its own `Equals`. Write `r is null`, or mark the record `sealed` |
+| `==`, `!=` and `Equals` of a sealed record or a record struct with numbers, `bool`s and `decimal`s | the comparison of every field. For a record from which another may be derived the model has [a condition](#an-object-of-a-derived-class), unless it is `sealed`. The same goes for `with`. `r == null` has the condition, too, when `r` can be there: an object of a derived record answers with its own `Equals`. `r is null` has none |
 | a method of an interface or a base class in generic code, `static int Of<T>(T shape) where T : IShape => shape.Area();`, for a struct or a `sealed` class | the method that .NET runs: the one that the class names for it (`int IShape.Area()`), else the public one of the class that lists the interface, or of its base class, and the last `override` of it. A method that only has the same name, as one with `new`, does not count. Refused by name where this is not certain: a body in the interface itself, an interface with `in` or `out` that a derived class has for another type, a base class that has filled the place in another way than a derived one that lists the interface again, a generic method, and what every object has from .NET |
 | `if (ReferenceEquals(this, other)) return true;` at the beginning of an `Equals` or `==` that you wrote | nothing: the model compares the fields. That is only done when the comparison also gives `true` for one object handed in twice, which is looked at each time. Every other question whether two references are to one object is refused |
 | a method that calls itself, with numbers, `bool`s and structs of them | `Dotnet.recursion` of a definition for one call, `NAME.itself`, which is given what to call. The call may not be in a loop, after one, or in a `try` |
-| a call of another method | its model. Methods of .NET itself are read in the same way, from their own IL, apart from [a few](#what-you-trust) |
+| a call of another method | its model. For a `virtual` one see [below](#an-object-of-a-derived-class). Methods of .NET itself are read in the same way, from their own IL, apart from [a few](#what-you-trust) |
 | `string` | `Dotnet.Text`: `.null`, or `.of` with the characters as .NET has them, 16 bits each. A text of the code stands beside its numbers in a comment. `==`, `!=`, `Equals` with a `string`, null tests, `string.IsNullOrEmpty`, `switch`, `Length`, `s[i]`, `foreach`, `+` of two or more texts, `Substring`, `s[1..3]`, `StartsWith` and `EndsWith` with one character, `ToCharArray`, `AsSpan`, `AsMemory`, `CopyTo`, `TryCopyTo`, `new string(char[])`, `new string(ReadOnlySpan<char>)` and the `char.IsAscii…` methods have a model |
 | a text with values in it, such as `$"{count} of {limit:N0}"`, `"no row " + row`, `row.ToString("X8")` or `string.Create(CultureInfo.InvariantCulture, $"...")` | nothing: what it says depends on the culture. It can become the message of an exception, also of a class of your own, or not be used. A method that gives it back, compares it, stores it in a field or asks for its length is refused. The values can be numbers, `bool`, `char`, enums, texts, and those with a `?`, with a format that .NET has for the type and a width of at most 1024. What stands between the braces is calculated, and can fail. A value of another type, such as an object, a tuple or a `DateTime`, is refused, since writing it runs other code |
 | `T[]` | `Array α`. An index outside is `.throws .indexOutOfRange`. The length is `BitVec.ofNat 32 a.size` |
@@ -277,7 +278,7 @@ status is 0 when each claim is proved and each assembly is the build that the te
 | `Dictionary<K, V>`, `IDictionary<K, V>`, written to by `d[key] = value` only | `Array (K × V)`: the pairs that were written, in their order. The last pair with a key is the one that counts. The order in which .NET lists them is not in it |
 | a lambda, a local function or a method handed to another method of your code | the called method has a model for each function that it is given |
 | LINQ over an array or a list: `Where`, `Select`, and at the end `Sum`, `Average`, `Max`, `Min`, `Count`, `Any`, `All`, `First`, `FirstOrDefault`, `ToArray` or `ToList` | one loop from the first element to the last, read when the end is called and not before. Each element goes through all steps before the next one is read, and an exception of a lambda comes where .NET throws it |
-| a `static readonly` number, struct or text | its value. An array becomes a definition with its elements, up to 1,024: `Compiled.Shop.Prices.Rates`. When a number in the table changes, the proof no longer fits |
+| a `static readonly` number, struct or text | its value. An array becomes a definition with its elements, up to 1,024: `Compiled.Shop.Prices.Rates`. When a number in the table changes, the proof no longer fits. A table can be chosen first, as in `(isLeap ? Leap : Usual)[month]` |
 | `Array.Fill`, `Clear`, `Copy`, `CopyTo`, `List.AddRange` | what they do, with the exceptions of .NET in their order. Into an array of a class that is not `sealed`, or of an interface, nothing is written, by these or in generic code, unless `ToArray` of the same method made it: it can really be an array of a derived class, and .NET throws for an object that is none of these. Clearing an array of objects, or of structs with an object in them, leaves null there and has no model |
 | `foreach` | a loop with the number of the next element. A change of the list during it is refused |
 | `double` | `Dotnet.Double`, `decimal` is `Dotnet.Decimal`: see below |
@@ -292,7 +293,9 @@ status is 0 when each claim is proved and each assembly is the build that the te
 | a method that gives back an object it was given, as `Order Add(int item) { …; return this; }` does for calls in a row, or an array or list that is in a field of it, or null in place of it | the caller goes on with that same place: what it writes through the result is in the object, and the other way round. It has to be the same place on every way. One of two parameters, the element of an array, a new array on one way and the old one on another, and an object that comes back as its base class are refused |
 | a constructor | `Stock.new`, which gives the new value |
 | a constructor, a method or a property that keeps an array, a list or an object it is given: `_items = items;` | the field has it, and the caller goes on with that same place: after `var keepsake = new Keepsake(items);` a write to `items[0]` is seen in `keepsake`. For an array that the caller got itself, both may be read and neither may be written, and the object that has it may not be given back. The field has to have it on every way that returns, and the method itself may not write into it. Two fields for one array, and an array that is kept only sometimes, are refused |
-| a loop | `Dotnet.loop`, with one definition for a round. No limit is built in: a loop that does not end is `.unfinished`, and a theorem that says it returns something has to prove that it ends |
+| `(isBack ? a : b)[0]`, `ref first ? ref x : ref y`, `up ? Raise : Lower`: a choice between arrays, objects, places or delegates | an `if`, and what comes then stands in both branches, each with its own array. With more than 16 ways at once the method is refused |
+| a loop | `Dotnet.loop`, with one definition for a round. No limit is built in: a loop that does not end is `.unfinished`, and a theorem that says it returns something has to prove that it ends. Where a `goto` leads into the middle of a loop, what runs from there to the next round stands once more in front of the loop. Only when a `try` block of the loop is in the way of each such jump is the method refused |
+| several loops in loops, one after the other, that are left from the inside with `goto` | What comes after a loop is part of the round that leaves it. Where that would give a method more than about five copies of each part, it is a definition of its own, `NAME.rest1`, which each way out calls. A method with more than 5,000 parts on all its ways has no model |
 
 `(M x).returns fun r => …` says that the call returns a value, and that the value has a property. It is false for a call
 that throws or never ends. `(M x).ifReturns fun r => …` says it only for calls that return: use it where an exception is right, too.
@@ -374,6 +377,30 @@ changes nothing.** A class with fields that are `readonly` is like that. One tha
 The structure has the properties with a getter, also those of the interfaces that the interface asks for, and those with a body. The class can fill them in its own way, so they can give anything: a theorem holds for every class.
 Left out are a property that gives an array or an object that can change, and one that leads back to its own interface. Refused by name are the methods, setters and indexers of an interface, `is`, casts and `==`
 on such an object, an object of a known class that is handed on as one behind an interface, and the interfaces of .NET other than those above. A class with such an object in a field has a model that is silent about the field.
+
+### An object of a derived class
+
+`static long Open(Invoice invoice) => invoice.Net + invoice.Tax();` calls a `virtual` method, and that is the one of the class that the object has. The code says only that it is derived from `Invoice`. So the model speaks about
+objects of `Invoice` itself, and has a second name with a condition, as above:
+
+```lean
+theorem open_is_a_sixth_more (invoice : Compiled.Shop.Invoice) (exact : ExactClass "Shop.Invoice") :
+    Compiled.Shop.Invoices.Open.when invoice exact = .value (invoice.Net + invoice.Net.sdiv 5#64) := by
+  simp [Compiled.Shop.Invoices.Open.when, Compiled.Shop.Invoices.Open, Compiled.Shop.Invoice.Tax]
+```
+
+Nothing can prove `ExactClass`. It says of every object of this class that the method is given, `this` and the objects in fields, arrays and lists included: **it is of exactly this class, and not of one derived from it.** A theorem
+says nothing about the others. Where the code itself says which method runs, there is no condition:
+
+- an object that the method has made, as in `Invoice invoice = new ForeignInvoice(); invoice.Tax()`, also when a method that it calls gets it;
+- an object of a `sealed` class, or of one that only your assembly can see and that no other is derived from, and a method that is `sealed`;
+- `base.Tax()`.
+
+A method that a class inherits, and that calls what the class has overridden, gets a model for that class: `Total_on_Shop_ForeignInvoice`. Which method runs is found as .NET finds it, with `new` methods that hide another, overrides in
+between, generic classes and methods, and overrides that give a more exact type back. `==` and `with` of a record that is not `sealed` have a model with this condition, too.
+
+Refused as before are a virtual call on an object of an `abstract` class, on one that another method gives back or a static field has when it may be of a derived class, and on an object that was given another name, as when a `ForeignInvoice` is
+handed to a method that asks for an `Invoice` and has this condition. **Marking a class `sealed` is the shortest way to a theorem without a condition.**
 
 ### Numbers with a rounding of their own
 

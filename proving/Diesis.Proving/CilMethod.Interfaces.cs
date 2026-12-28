@@ -15,8 +15,6 @@ namespace Diesis.Proving;
 /// </remarks>
 internal sealed partial class CilMethod
 {
-    private bool IsNewSlot => (_definition.Attributes & MethodAttributes.NewSlot) != 0;
-
     private bool IsPublic => (_definition.Attributes & MethodAttributes.MemberAccessMask) == MethodAttributes.Public;
 
     /// <summary>A class or struct, or a class below it, with what stands for its type parameters.</summary>
@@ -50,8 +48,8 @@ internal sealed partial class CilMethod
 
         (int At, CilMethod Method) found = CodeTypes.IsInterface(wanted.Assembly, wanted.DeclaringType)
             ? FillerOf(wanted, levels, 0, doubt) ?? throw doubt : (levels.FindIndex(l => l.Assembly == wanted.Assembly && l.Type == wanted.DeclaringType), wanted);
-        // For a struct, the class that has the method is not among the levels.
-        CilMethod last = LastOf(found, levels, isOfStruct: isStruct && found.At < 0, doubt);
+        if (!found.Method.IsVirtual && found.At < 0) throw doubt;
+        CilMethod last = found.Method.IsVirtual && !found.Method.IsStatic ? VirtualMethods.On(assembly, definition, type.Arguments, found.Method) ?? throw doubt : found.Method;
         // What every object has from .NET is about the object itself.
         return last is { Assembly.Name: "System.Private.CoreLib", TypeName: "System.Object" or "System.ValueType" or "System.Enum" } ? throw doubt : last;
     }
@@ -155,25 +153,4 @@ internal sealed partial class CilMethod
             }
         }
     }
-
-    /// <summary>The last override of a method, on the way from the class that has it to the type itself. A method that hides it with <c>new</c> is no override, and neither is an override of that one.</summary>
-    private static CilMethod LastOf((int At, CilMethod Method) found, List<Level> levels, bool isOfStruct, NotModeledException doubt)
-    {
-        CilMethod last = found.Method;
-        if (found.At < 0 && !isOfStruct) throw doubt;
-        if (!last.IsVirtual) return last;
-        for (int i = (isOfStruct ? levels.Count : found.At) - 1; i >= 0 && !last.IsFinal; i--)
-        {
-            // An override with another result names the method of the base class.
-            if (NamedFor(last, levels[i], doubt).Any()) throw doubt;
-            CilMethod[] alike = [.. levels[i].Methods.Where(m => m.IsVirtual && m.Name == found.Method.Name && SameSignature(m.Signature, found.Method.Signature))];
-            if (alike.Length > 1) throw doubt;
-            if (alike.Length == 0) continue;
-            if (alike[0].IsNewSlot) return last;
-            last = alike[0];
-        }
-        return last;
-    }
-
-    private bool IsFinal => (_definition.Attributes & MethodAttributes.Final) != 0;
 }

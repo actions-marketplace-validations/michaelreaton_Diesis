@@ -5,6 +5,9 @@ Given # int[] a, int n # if (a.Length < 2) return MISSING; # a
 OfAField # Bag from, int n # if (from.Items.Length < 2) return MISSING; # from.Items
 Maybe # int[]? a, int n # if (a is null || a.Length < 2) return MISSING; # a
 OfMade # int n # var from = new Bag(new int[] { n, 2 }); # from.Items
+OneOfTwoMade # int n # int[] b = new int[] { n, 2 }; int[] c = new int[] { 3, n }; int[] a = n > 1 ? b : c; # a
+OneOfTwoGiven # int[] b, int[] c, int n # if (b.Length < 2 || c.Length < 2) return MISSING; int[] a = n > 1 ? b : c; # a
+OneOfTwoVariables # int n # int[] b = new int[] { n, 2 }; int[] c = new int[] { 3, n }; # (n > 1 ? ref b : ref c)
 // Who keeps it # how # its array # a write by a method of its own
 keepers
 Constructor # var k = new Bag({A}); # k.Items # k.SetFirst(9);
@@ -57,6 +60,12 @@ HandedToOne # var k = new Bag(); Bag.HandToBoth(k, k, {A}); # k.Items # k.SetFir
 HandedOver # var m = new Bag({A}); var k = new Bag(); Bag.HandOver(m, k); # k.Items # m.SetFirst(9);
 InARound # var k = new Bag(); for (int i = 0; i < (n & 3); i++) k.Set({A}); # k.Items # k.SetFirst(9);
 InARoundMade # var k = new Bag(); for (int i = 0; i < (n & 3); i++) k = new Bag({A}); # k.Items # k.SetFirst(9);
+InTheMiddle # var k = new Bag(); int round = 0; goto middle; again: k.Set({A}); middle: round++; if (round < (n & 3)) goto again; # k.Items # k.SetFirst(9);
+InOneOfTwo # var k = new Bag(); var m = new Bag(); (n > 1 ? k : m).Items = {A}; # k.Items # m.SetFirst(9);
+Virtual # var k = new OpenBag(); k.Put({A}); # k.Items # k.SetFirst(9);
+VirtualBelow # OpenBag k = new CopyingBag(); k.Put({A}); # k.Items # k.SetFirst(9);
+VirtualOneOfTwo # OpenBag k = n > 1 ? new OpenBag() : new CopyingBag(); k.Put({A}); # k.Items # k.SetFirst(9);
+VirtualInAHolder # var h = new OpenBagHolder(new CopyingBag()); h.In.Put({A}); # h.In.Items # h.In.SetFirst(9);
 // What is done then # the type of the result # the statements
 uses
 Read # int # return {H}[0];

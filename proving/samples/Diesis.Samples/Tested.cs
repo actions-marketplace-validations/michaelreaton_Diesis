@@ -68,6 +68,8 @@ internal static class TestedLater
         return x < other ? -1 : x > other ? 1 : 0;
     }
 
+    public static bool OfBadge(Badge a, Badge? b) => a.Equals((object?)b);
+
     public static int OfAnother(int number) => Tested.Which(new Badge(number, true)) + CompareTo(number, 5);
 }
 
@@ -80,7 +82,6 @@ internal static class RefusedTested
     public static bool IsRules(object? obj) => obj is IRules;
     public static int CastNumber(object? obj) => obj is null ? 0 : (int)obj;
     public static bool AreOne(object? a, object? b) => a is Mark && ReferenceEquals(a, b);
-    public static bool OfBadge(Badge a, Badge? b) => a.Equals((object?)b);
     public static int HandedOn(object? obj) => Tested.RowOf(obj) + Tested.RowOf(obj);
     public static bool OfUnknown(object? obj, object? other) => Tested.IsMark(other) || obj is null;
     public static bool SameType(object? obj) => obj is Badge badge && badge.GetType() == obj.GetType();

@@ -476,8 +476,7 @@ internal sealed partial class MethodTranslator
         if (callee.IsConstructor || !IsExceptionType(callee.Signature.ReturnType)) return false;
 
         _constrained = null;
-        if (instruction.Operation == ILOpCode.Callvirt && callee.IsOverridable)
-            throw Refuse("a call that may be of another method", instruction);
+        if (instruction.Operation == ILOpCode.Callvirt && callee.IsOverridable) callee = Overriding(callee, instruction, state);
 
         IReadOnlyList<CodeParameter> parameters = callee.Parameters;
         var given = new ModelValue?[parameters.Count];
@@ -507,20 +506,27 @@ internal sealed partial class MethodTranslator
         }
         if (IsItself(callee, instruction)) throw Refuse("a recursive method that gives back an exception", instruction);
 
+        if (OnItsClass(callee, given.Length > 0 ? given[0] : null, instruction, state) is { } below)
+        {
+            callee = below;
+            parameters = callee.Parameters;
+        }
         MethodModel model = ModelOfOneThatKeepsNothing(callee, instruction);
         if (model.UsesThrowOnlyMessages && !_inThrowOnly) throw Refuse("a message of an exception that is not thrown", instruction);
+        _restsOnInterfaces |= model.SteadyInterfaces.Count > 0;
         if (model.Written.Count > 0 || model.WrittenPlaces.Count > 0) throw Refuse("an exception from a method that changes state", instruction);
         if (_handled.Count > 0) RequireRoom(model, instruction);
         foreach (PlacesApart asked in model.Apart) RequireApart(asked, given, state, instruction);
 
         var arguments = new Dictionary<ModelValue, ModelValue>();
+        var handed = new List<ModelType>();
         for (int i = 0; i < given.Length; i++)
         {
             if (parameters[i].IsPlace && given[i] is { } address)
             {
                 if (parameters[i] is { IsOnlyWritten: true, IsThis: false }) continue;
                 ModelValue there = address.Place is null ? address : Read(state, address, instruction);
-                if (parameters[i].IsThis) there = AsBase(there, CodeTypes.OfThis(callee), instruction) ?? throw Refuse("a method of a base class", instruction);
+                if (parameters[i].IsThis) there = AsBase(there, CodeTypes.OfThis(callee), instruction, handed) ?? throw Refuse("a method of a base class", instruction);
                 if (model.Inputs[i] is { } place1) arguments.Add(place1, there);
             }
             else if (model.Inputs[i] is { } input)
@@ -530,7 +536,8 @@ internal sealed partial class MethodTranslator
         }
         RequireAnswers(model, given, [.. arguments.Values], state, instruction);
         for (int i = 0; i < given.Length; i++)
-            if (model.Inputs[i] is { } input && arguments.TryGetValue(input, out ModelValue? argument)) arguments[input] = HandedOver(argument, parameters[i], input.Type, instruction);
+            if (model.Inputs[i] is { } input && arguments.TryGetValue(input, out ModelValue? argument)) arguments[input] = HandedOver(argument, parameters[i], input.Type, handed, instruction);
+        RequireClasses(model, false, handed, instruction);
         if (model.FollowsFields && NullsIn([.. arguments.Values]).Count > 0) throw Refuse("the use of a field that may be null", instruction);
         _followsFields |= model.FollowsFields;
 

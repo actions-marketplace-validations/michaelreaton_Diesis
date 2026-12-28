@@ -23,6 +23,37 @@ internal sealed record LeanDefinition(string Name, string About, IReadOnlyList<L
 
     public LeanTerm Value => LeanTerm.Lambda(Parameters, Body);
 
+    /// <summary>Adds the names of all constants in the definition.</summary>
+    public void CollectNames(HashSet<string> names)
+    {
+        var seen = new HashSet<LeanTerm>(ReferenceEqualityComparer.Instance);
+        var open = new Stack<LeanTerm>([Type, Value]);
+        while (open.TryPop(out LeanTerm? term))
+        {
+            if (!seen.Add(term)) continue;
+            switch (term)
+            {
+                case LeanNotation written: open.Push(written.Term); break;
+                case LeanChoice choice: open.Push(choice.Term); break;
+                case LeanRecord record: open.Push(record.Term); break;
+                case LeanConst constant: names.Add(constant.Name); break;
+                case LeanApplication application:
+                    open.Push(application.Function);
+                    open.Push(application.Argument);
+                    break;
+                case LeanLambda lambda:
+                    open.Push(lambda.Binder.Type);
+                    open.Push(lambda.Body);
+                    break;
+                case LeanLet let:
+                    open.Push(let.Binder.Type);
+                    open.Push(let.Value);
+                    open.Push(let.Body);
+                    break;
+            }
+        }
+    }
+
     public string Write()
         => $"/-- {(Remark is null ? About : $"{About}. {Remark}").Replace("-/", "- /", StringComparison.Ordinal)} -/\ndef {Name}{WriteParameters()} : {Result.Write()} :=\n  {Body.Write(2)}\n";
 
@@ -82,7 +113,13 @@ internal sealed class ModelWriter
     private readonly Dictionary<JoinStep, LeanBinder> _joins = [];
     private readonly Dictionary<StepPlace, List<ModelValue>> _named = [];
 
-    private ModelWriter(StepPlace root, string name, string place, string method, LeanTerm methodResult, List<LeanDefinition> written)
+    /// <summary>For what rounds of loops go to: the name of its definition, the type of its result, and the loop in whose rounds it is.</summary>
+    private readonly Dictionary<JoinStep, (string Name, LeanTerm Result, LoopStep? Scope)> _rests;
+
+    /// <summary>Whether this is what comes after loops.</summary>
+    private bool _isRest;
+
+    private ModelWriter(StepPlace root, string name, string place, string method, LeanTerm methodResult, List<LeanDefinition> written, Dictionary<JoinStep, (string Name, LeanTerm Result, LoopStep? Scope)>? rests = null)
     {
         _root = root;
         _name = name;
@@ -91,6 +128,7 @@ internal sealed class ModelWriter
         _methodResult = methodResult;
         _result = ResultIn(root);
         _written = written;
+        _rests = rests ?? [];
     }
 
     /// <summary>The definition for a method, after one for a round of each loop in it.</summary>
@@ -103,6 +141,7 @@ internal sealed class ModelWriter
             text += " where " + string.Join(" and ", method.Functions.Select(f => $"{method.ParameterNames()[f.Parameter] ?? $"argument {f.Parameter + 1}"} is {(f.Method.Assembly.CompilerNames.AboutOf(f.Method.Handle) ?? $"`{f.Method.Display}`")}"));
         if (method.KnownTypes.Count > 0)
             text += " where " + string.Join(" and ", method.KnownTypes.Select(t => $"{method.ParameterNames()[t.Parameter] ?? $"argument {t.Parameter + 1}"} is `typeof({t.Type.Display})`"));
+        if (method.On is { } below) text += $" on an object of `{below.Text}`";
         var written = new List<LeanDefinition>();
         new ModelWriter(model.Root, LeanNames.Of(method), "", text, LeanSyntax.TypeOf(model.Result), written) { _itself = CodeModels.CalledBy(model.Root).Contains(method) ? method : null }.Run(model.Parameters);
         string[] tested = [.. Tested(model)];
@@ -175,7 +214,7 @@ internal sealed class ModelWriter
             parameters = [.. variables.Select(v => new LeanBinder(LeanNames.Fresh(v.Name ?? "x", v.Name is null, names), LeanSyntax.TypeOf(v.Type)))];
             body = LeanSyntax.Recursion(types, _result, LeanTerm.Const(one), LeanSyntax.All(types, [.. parameters.Select(LeanTerm.Variable)]));
         }
-        _written.Add(new LeanDefinition(_name, _place.Length == 0 ? _method : $"One round of loop {_place[..^1]} in {_method}", parameters, LeanSyntax.Outcome(_result), body));
+        _written.Add(new LeanDefinition(_name, _isRest ? $"What comes after loops{(_place.Length == 0 ? "" : $" in a round of loop {_place[..^1]}")} in {_method}" : _place.Length == 0 ? _method : $"One round of loop {_place[..^1]} in {_method}", parameters, LeanSyntax.Outcome(_result), body));
     }
 
     // ---- loops ----------------------------------------------------------------------------
@@ -183,12 +222,12 @@ internal sealed class ModelWriter
     private static LeanTerm[] TypesOf(LoopStep loop) => [.. loop.State.Select(static v => LeanSyntax.TypeOf(v.Variable.Type))];
 
     private LeanTerm ResultIn(StepPlace root)
-        => root.Loop is { } loop ? LeanSyntax.Step(LeanSyntax.TypeOfAll(TypesOf(loop)), ResultIn(loop.Outside)) : _methodResult;
+        => root.Root.Loop is { } loop ? LeanSyntax.Step(LeanSyntax.TypeOfAll(TypesOf(loop)), ResultIn(loop.Outside)) : _methodResult;
 
     /// <summary>The result of the method as the result of a round. It leaves all loops around this place.</summary>
     private LeanTerm Leaving(StepPlace root, LoopStep? until, LeanTerm? value)
     {
-        if (root.Loop is not { } loop || loop == until) return value ?? LeanSyntax.Nothing;
+        if (root.Root.Loop is not { } loop || loop == until) return value ?? LeanSyntax.Nothing;
         return LeanSyntax.Done(LeanSyntax.TypeOfAll(TypesOf(loop)), ResultIn(loop.Outside), Leaving(loop.Outside, until, value));
     }
 
@@ -204,7 +243,7 @@ internal sealed class ModelWriter
         int number = _written.Count(d => d.Name.StartsWith(_name + ".loop", StringComparison.Ordinal) && !d.Name.AsSpan(_name.Length + 1).Contains('.')) + 1;
         string place = _place + number.ToString(CultureInfo.InvariantCulture);
         string name = $"{_name}.loop{number.ToString(CultureInfo.InvariantCulture)}";
-        new ModelWriter(loop.Round, name, place + ".", _method, _methodResult, _written)
+        new ModelWriter(loop.Round, name, place + ".", _method, _methodResult, _written, _rests)
             .Run([.. loop.Kept.Concat(loop.State).Select(static v => v.Variable)]);
         LeanTerm round = LeanTerm.Apply(LeanTerm.Const(name), [.. loop.Kept.Select(v => Write(v.Value))]);
         LeanTerm[] types = TypesOf(loop);
@@ -233,7 +272,8 @@ internal sealed class ModelWriter
         while (open.TryPop(out StepPlace? place))
         {
             foreach (ModelValue value in place.Step.Values) Use(value, place);
-            foreach (StepPlace next in place.Step.Places) open.Push(next);
+            // What rounds go to is written as a definition of its own.
+            foreach (StepPlace next in place.Step is JoinStep { IsForRounds: true } join ? [join.Rest] : place.Step.Places) open.Push(next);
         }
 
         // A value is made after its arguments, so with the last one first, all uses of a value are known when it is its turn.
@@ -315,11 +355,29 @@ internal sealed class ModelWriter
                     ? LeanTerm.Apply(LeanTerm.Variable(_self), LeanSyntax.All([.. call.Arguments.Select(static a => LeanSyntax.TypeOf(a.Type))], [.. call.Arguments.Select(Write)]))
                     : LeanTerm.Apply(LeanTerm.Const(call.Function?.Name ?? LeanNames.Of(call.Method!)), [.. call.Arguments.Select(Write)]);
                 // The last call of a method is its result.
-                if (_root.Loop is null && call.Rest.Step is ReturnStep last && LeanSyntax.TypeOf(call.Result.Type) is var type
+                if (_root.Root.Loop is null && call.Rest.Step is ReturnStep last && LeanSyntax.TypeOf(call.Result.Type) is var type
                     && type.Write() == _methodResult.Write() && (last.Result is null || last.Result == call.Result))
                     return called;
                 LeanBinder result = call.Result.Type == ModelType.Unit || !_used.Contains(call.Result) ? new LeanBinder("_", LeanSyntax.TypeOf(call.Result.Type)) : Bind(call.Result, "r");
                 return LeanSyntax.Then(call.Result.Type, _result, called, result, Write(call.Rest));
+            }
+
+            case JoinStep { IsForRounds: true } join:
+            {
+                int number = _written.Count(d => d.Name.StartsWith(_name + ".rest", StringComparison.Ordinal) && !d.Name.AsSpan(_name.Length + 1).Contains('.')) + 1;
+                string name = $"{_name}.rest{number.ToString(CultureInfo.InvariantCulture)}";
+                _rests.Add(join, (name, _result, _root.Root.Loop));
+                new ModelWriter(join.Joined, name, _place, _method, _methodResult, _written, _rests) { _isRest = true }.Run(join.Parameters);
+                return Write(join.Rest);
+            }
+
+            case GoStep { Join.IsForRounds: true } go:
+            {
+                (string name, LeanTerm given, LoopStep? scope) = _rests[go.Join];
+                LeanTerm rest = LeanTerm.Apply(LeanTerm.Const(name), [.. go.Arguments.Select(Write)]);
+                if (_root.Root.Loop == scope) return rest;
+                var result = new LeanBinder(LeanNames.Fresh("r", true, _names), given);
+                return LeanSyntax.Then(given, _result, rest, result, LeanSyntax.Value(_result, Leaving(_root, scope, LeanTerm.Variable(result))));
             }
 
             case JoinStep join:

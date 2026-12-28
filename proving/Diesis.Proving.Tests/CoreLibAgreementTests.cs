@@ -486,7 +486,7 @@ public class CoreLibAgreementTests(Xunit.Abstractions.ITestOutputHelper output)
     {
         CodeParameter asked = model.Method.Parameters[parameter];
         if (asked.IsThis || (parameter == 0 && !compiled.IsStatic)) return compiled.DeclaringType!;
-        if (asked.IsTested) return CompiledCodeSupport.TestedType(asked.Type, compiled.Module.Assembly);
+        if (asked.IsTested) return CompiledCodeSupport.TypeOf(compiled.Module.Assembly, asked.Type);
         Type type = compiled.GetParameters()[parameter - (compiled.IsStatic ? 0 : 1)].ParameterType;
         return type.IsByRef ? type.GetElementType()! : type;
     }

@@ -57,8 +57,8 @@ internal sealed partial class MethodTranslator
         if (!IsEqualityOfRecord(_method)) return null;
         if (callee is { Name: "get_EqualityContract", IsStatic: false, IsMadeByCompiler: true })
         {
-            // A class may be derived from this one, and has a type of its own then.
-            if (!callee.Assembly.IsLast(callee.DeclaringType)) throw Refuse("a call that may be of another method", instruction);
+            // A class may be derived from this one, and has a type of its own then. That of a sealed record is not virtual.
+            if (instruction.Operation == ILOpCode.Callvirt && callee.IsOverridable) callee = Overriding(callee, instruction, state);
             if (!Exists(Pop(state, instruction), state, instruction)) throw Refuse("a reference that is null", instruction);
             string type = callee.TypeName;
             if (!_typeObjects.TryGetValue(type, out ModelValue? known)) _typeObjects.Add(type, known = _values.Variable(ModelType.Opaque, null));
@@ -82,10 +82,11 @@ internal sealed partial class MethodTranslator
         // With a value on the left, the operator asks the Equals of the class, and what the compiler writes there asks that of the base class first. A person may have written any of them, with an answer of its own.
         CilMethod?[] asked = state.Stack[^2] == _null ? [] : [.. CilMethod.OfClassAndBases(callee).Select(static own => own.FirstOrDefault(IsEqualityOfRecordWithThis))];
         if (asked.Any(static own => own is null)) return null;
-        ModelValue right = Pop(state, instruction), left = Pop(state, instruction);
-        bool areOne = !Exists(left == _null ? right : left, state, instruction);
+        bool areOne = !Exists(state.Stack[^2] == _null ? state.Stack[^1] : state.Stack[^2], state, instruction);
         // An object of a derived record has the Equals of that one, and a person may have written it.
-        if (!areOne && asked is [{ IsOverridable: true }, ..]) throw Refuse("a call that may be of another method", instruction);
+        if (!areOne && asked is [{ IsOverridable: true } first, ..] && !Overriding(first, instruction, state).Equals(first)) throw Refuse(AnotherMethod, instruction);
+        Pop(state, instruction);
+        Pop(state, instruction);
         Push(state, _values.FromBool(_values.Bool(areOne == (callee.Name == "op_Equality"))));
         return true;
 
@@ -101,7 +102,7 @@ internal sealed partial class MethodTranslator
         bool isRecord = IsEqualityOfRecord(_method);
         if (!model.IsTrueOfOne) throw Refuse(isRecord ? "a record that may not be equal to itself" : "a comparison of objects");
         if (isRecord) return;
-        MethodModel ofOne = new MethodTranslator(_method, new ModelValues(), _models) { _isOne = true, _asksForNull = _asksForNull }.Run();
+        MethodModel ofOne = new MethodTranslator(_method, new ModelValues(), _models) { _isOne = true, _roundsMeet = _roundsMeet, _asksForNull = _asksForNull }.Run();
         if (!ofOne.IsTrueOfOne) throw Refuse("a comparison of objects");
     }
 

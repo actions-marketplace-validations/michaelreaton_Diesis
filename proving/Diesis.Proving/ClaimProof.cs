@@ -244,6 +244,7 @@ internal sealed partial class ClaimProof(MethodClaim claim, ProofFolder folder)
         if (claim.HasTexts) yield return new ProofWay("one question about a text after the other", unfolded + "by_its_texts");
         yield return new ProofWay("bit by bit", unfolded + "by_its_bits");
         yield return new ProofWay("as plain numbers", unfolded + "by_its_numbers");
+        if (claim.Kind == ClaimKind.Same && (HasArray(claim.First.Result) || ReadsArray)) yield return new ProofWay("one place of an array after the other", unfolded + "by_its_places");
         yield return new ProofWay("as plain numbers, with masks and quotients", unfolded + "by_its_quotients");
         yield return new ProofWay("as remainders", unfolded + "by_its_rests");
     }
@@ -311,6 +312,10 @@ internal sealed partial class ClaimProof(MethodClaim claim, ProofFolder folder)
         }
         return text.ToString();
     }
+
+    private static bool HasArray(ModelType type) => type.Kind == ModelTypeKind.Array || type.Parts.Any(static p => HasArray(p.Type));
+
+    private bool ReadsArray => claim.Models.Methods.Any(static m => ValuesIn(m.Model.Root).Any(static v => v.Operation == ModelOperation.Element));
 
     private bool UsesDecimal => claim.Models.Methods.Any(static m => PlacesIn(m.Model.Root).Any(static p => p.Step is CallStep { Function: { } function } && function.Arguments.Contains(ModelType.Decimal))
         || ValuesIn(m.Model.Root).Any(static v => v.Operation == ModelOperation.Calculate && v.Arguments.Any(static a => a.Type == ModelType.Decimal)));

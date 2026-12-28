@@ -139,6 +139,7 @@ internal static partial class CodeTypes
     /// <summary>What <c>this</c> stands for: the fields of the object, or a number for the methods of the number types themselves.</summary>
     public static ModelType OfThis(CilMethod method)
     {
+        if (method.On is { } below) return Of(below);
         if (PrimitiveOf(method.Assembly, method.TypeName) is { } code) return Of(method.Assembly.Types.GetPrimitiveType(code));
         if (method.TypeName == "System.Decimal" && method.Assembly.Name == "System.Private.CoreLib") return ModelType.Decimal;
         if (method.TypeName == "System.Numerics.BigInteger" && method.Assembly.Name == "System.Runtime.Numerics") return ModelType.BigInteger;

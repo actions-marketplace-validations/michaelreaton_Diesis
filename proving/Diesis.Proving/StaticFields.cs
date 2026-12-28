@@ -484,6 +484,7 @@ internal sealed partial class StaticFields
     private sealed class ArrayUses(CodeAssembly home)
     {
         private readonly HashSet<(MethodDefinitionHandle Method, bool IsArgument, int Number)> _seen = [];
+        private readonly HashSet<(MethodDefinitionHandle Method, int From, int Over, bool IsPlace)> _followed = [];
 
         /// <param name="method">The method with the code.</param>
         /// <param name="code">The instructions.</param>
@@ -492,7 +493,13 @@ internal sealed partial class StaticFields
         /// <param name="isPlace">Whether it is the place of an element, or of a field in one.</param>
         public bool IsOnlyRead(MethodDefinitionHandle method, List<CilInstruction> code, int from, int over = 0, bool isPlace = false)
         {
-            if (TakerOf(code, from, over) is not var (at, above)) return false;
+            // The same question on the way to its own answer: a value that goes round in a loop.
+            if (!_followed.Add((method, from, over, isPlace))) return true;
+            return TakersOf(code, from, over) is { } takers && takers.All(t => IsTakenToRead(method, code, t.Key, t.Value, isPlace));
+        }
+
+        private bool IsTakenToRead(MethodDefinitionHandle method, List<CilInstruction> code, int at, int above, bool isPlace)
+        {
             CilInstruction taker = code[at];
             switch (taker.Operation)
             {
@@ -554,17 +561,37 @@ internal sealed partial class StaticFields
             return IsVariableOnlyRead(called.Handle, CilCode.Read(home.BodyAt(called.Address).GetILReader(), ""), true, number, isPlace);
         }
 
-        /// <summary>The instruction that takes what another one has put on the stack, and how many values lie above it then. Null when the code branches on the way.</summary>
-        private (int At, int Above)? TakerOf(List<CilInstruction> code, int from, int above)
+        /// <summary>The instructions that can take what another one has put on the stack, and how many values lie above it then. Code that branches on the way can have one for each way.</summary>
+        /// <returns>Null for code that no compiler writes: two ways to one place with a different number of values.</returns>
+        private Dictionary<int, int>? TakersOf(List<CilInstruction> code, int from, int above)
         {
-            for (int i = from + 1; i < code.Count; i++)
+            var takers = new Dictionary<int, int>();
+            var before = new Dictionary<int, int>();
+            var open = new Stack<(int At, int Above)>([(from + 1, above)]);
+            while (open.TryPop(out (int At, int Above) now))
             {
-                (int takes, int puts) = CilStack.Of(home, code[i]);
-                if (takes > above) return (i, above);
-                if (code[i].IsBranch || code[i].Operation == ILOpCode.Switch || !code[i].FallsThrough || code.Any(c => c.IsBranch ? c.Operand == code[i].Next : c.Targets.Contains(code[i].Next))) return null;
-                above += puts - takes;
+                // Only damaged code runs past its end, or jumps to where nothing begins.
+                if (now.At < 0 || now.At == code.Count) return null;
+                if (!before.TryAdd(now.At, now.Above))
+                {
+                    if (before[now.At] != now.Above) return null;
+                    continue;
+                }
+                CilInstruction instruction = code[now.At];
+                (int takes, int puts) = CilStack.Of(home, instruction);
+                if (takes > now.Above)
+                {
+                    takers.Add(now.At, now.Above);
+                    continue;
+                }
+                // Whoever leaves a try block leaves all values behind.
+                if (instruction.Operation is ILOpCode.Leave or ILOpCode.Leave_s) continue;
+                int left = now.Above + puts - takes;
+                if (instruction.FallsThrough) open.Push((now.At + 1, left));
+                if (instruction.IsBranch) open.Push((code.FindIndex(i => i.Offset == instruction.Operand), left));
+                foreach (int target in instruction.Targets) open.Push((code.FindIndex(i => i.Offset == target), left));
             }
-            return null;
+            return takers;
         }
     }
 }

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Reflection.Metadata;
 
@@ -133,16 +134,16 @@ internal sealed partial class MethodTranslator
     private bool IsPerhapsNull(CodeParameter parameter, ModelValue argument) => (argument == _null || argument.Type.IsOptional) && parameter.MayBeNull;
 
     /// <summary>The same, for a parameter that is known.</summary>
-    private ModelValue HandedOver(ModelValue value, CodeParameter parameter, ModelType type, CilInstruction instruction)
-        => parameter.IsTested ? HandedOverToTest(value, parameter.Type, type, instruction) : HandedOver(value, type, instruction);
+    private ModelValue HandedOver(ModelValue value, CodeParameter parameter, ModelType type, List<ModelType> handed, CilInstruction instruction)
+        => parameter.IsTested ? HandedOverToTest(value, parameter.Type, type, handed, instruction) : HandedOver(value, type, handed, instruction);
 
     /// <summary>What a call hands over, as the model of the method takes it.</summary>
-    private ModelValue HandedOver(ModelValue value, ModelType type, CilInstruction instruction)
+    private ModelValue HandedOver(ModelValue value, ModelType type, List<ModelType> handed, CilInstruction instruction)
     {
         if (value.Type == type) return value;
         if (type.IsOptional && value == _null) return _values.None(type);
         ModelType content = type.IsOptional ? type.Element! : type;
-        if (value.Type != content) value = AsBase(value, content, instruction) ?? throw Refuse(value == _null ? "an argument that is null" : "a value of another type than its place", instruction);
+        if (value.Type != content) value = AsBase(value, content, instruction, handed) ?? throw Refuse(value == _null ? "an argument that is null" : "a value of another type than its place", instruction);
         return type.IsOptional ? _values.Some(value) : value;
     }
 

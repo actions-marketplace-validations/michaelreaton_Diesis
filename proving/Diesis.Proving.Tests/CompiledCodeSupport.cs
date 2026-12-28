@@ -194,24 +194,25 @@ internal static class CompiledCodeSupport
     {
         MethodBase found = assembly.ManifestModule.ResolveMethod(MetadataTokens.GetToken(method.Handle))!;
         if (method.Context.OfType.Count > 0)
-            found = MethodBase.GetMethodFromHandle(found.MethodHandle, found.DeclaringType!.MakeGenericType([.. method.Context.OfType.Select(TypeOf)]).TypeHandle)!;
-        return method.TypeArguments.Count > 0 ? ((MethodInfo)found).MakeGenericMethod([.. method.TypeArguments.Select(TypeOf)]) : found;
+            found = MethodBase.GetMethodFromHandle(found.MethodHandle, found.DeclaringType!.MakeGenericType([.. method.Context.OfType.Select(t => TypeOf(assembly, t))]).TypeHandle)!;
+        return method.TypeArguments.Count > 0 ? ((MethodInfo)found).MakeGenericMethod([.. method.TypeArguments.Select(t => TypeOf(assembly, t))]) : found;
     }
 
-    /// <summary>For which type a method tests a parameter.</summary>
-    internal static Type TestedType(CilType type, Assembly samples) => type.Kind == CilTypeKind.Generic ? TestedType(type.Element!, samples).MakeGenericType([.. type.Arguments.Select(TypeOf)])
-        : type.Kind == CilTypeKind.Named && samples.GetTypes().FirstOrDefault(t => t.FullName?.Replace('+', '.') == type.Text) is { } own ? own
-            : type.Text == "System.Numerics.BigInteger" ? typeof(BigInteger) : TypeOf(type);
-
-    /// <summary>The numbers and <c>bool</c>, which are the only type arguments in the samples.</summary>
-    private static Type TypeOf(CilType type) => Type.GetType(type.Kind == CilTypeKind.Primitive ? "System." + type.Primitive : type.Text, throwOnError: true)!;
+    /// <summary>A type that a method is used for, or for which it tests a parameter.</summary>
+    internal static Type TypeOf(Assembly assembly, CilType type) => type.Kind switch
+    {
+        CilTypeKind.Generic => TypeOf(assembly, type.Element!).MakeGenericType([.. type.Arguments.Select(t => TypeOf(assembly, t))]),
+        CilTypeKind.Primitive => Type.GetType("System." + type.Primitive, throwOnError: true)!,
+        _ => assembly.GetTypes().FirstOrDefault(t => t.FullName?.Replace('+', '.') == type.Text) ?? (type.Text == "System.Numerics.BigInteger" ? typeof(BigInteger) : Type.GetType(type.Text, throwOnError: true)!),
+    };
 
     private static Type TypeOfPlace(MethodModel model, MethodBase compiled, int parameter)
     {
         CodeParameter asked = model.Method.Parameters[parameter];
+        if (asked.IsThis && model.Method.On is { } below) return compiled.Module.ResolveType(MetadataTokens.GetToken(below.Handle));
         if (asked.IsThis || (parameter == 0 && !compiled.IsStatic)) return compiled.DeclaringType!;
         if (asked.Function is { } function) return function.Method.IsStatic || function.Same is not null ? typeof(object) : Loaded(HomeOf(function.Method, compiled), function.Method).DeclaringType!;
-        if (asked.IsTested) return TestedType(asked.Type, compiled.Module.Assembly);
+        if (asked.IsTested) return TypeOf(compiled.Module.Assembly, asked.Type);
         Type type = compiled.GetParameters()[parameter - (compiled.IsStatic ? 0 : 1)].ParameterType;
         return type.IsByRef ? type.GetElementType()! : SameObjects.IsSpan(type) ? type.GetGenericArguments()[0].MakeArrayType() : type;
     }

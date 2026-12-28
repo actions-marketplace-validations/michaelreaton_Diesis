@@ -14,23 +14,23 @@ namespace Diesis.Proving.Tests;
 /// </summary>
 public class InterfaceCallTests
 {
-    /// <summary>The samples that have a model: the method that runs is certain, and a derived class cannot have another one.</summary>
+    /// <summary>The samples that have a model: the method that runs is certain, and a derived class cannot have another one, or the model has the condition that the objects are of no derived class.</summary>
     private const string Modeled =
         "OfImplicit OfExplicit OfExplicitAndAlike OfForTwo OfOneForTwo OfBelowBoth OfImplicitStruct OfExplicitStruct OfChangingStruct OfInherits OfHidesForAnother OfHidesAndListsAgain "
         + "OfListsAgain OfExplicitAgain OfHidesByABelow OfOverrides OfOverridesAgain OfHidesSealed OfOverridesTheNewPlaceAndLists OfOverridesTheOther OfOverridesTheOtherAndLists OfTakesAlike "
         + "OfOverridesAlike OfForInt OfForAny OfForAnyByName OfForAnyAndInt OfForAnyAndIntWithLong OfOverridesGeneric OfGivesText OfGivesTextAndObject OfGivesObjectAndText "
         + "OfGivesObjectAboveTextAsObject OfGivesObjectTwice OfTakesTextAboveObjectAsText OfReplacesTheCode OfReplacesTheCodeBelow OfMakesOne OfMakesByName OfMakesStruct OfHashForAnother "
-        + "OfOwnHash OfStructHash OfStructHidesHash OfEqualAndNot OfComparedAbove OfANumber OfTwoNumbers OfComparedNumbers OfNumberAbove DirectlyOfInherits";
+        + "OfOwnHash OfStructHash OfStructHidesHash OfEqualAndNot OfComparedAbove OfANumber OfTwoNumbers OfComparedNumbers OfNumberAbove DirectlyOfInherits OfHidesVirtual OfAboveBetween "
+        + "OfOverridesTheNewPlace OfTakesAlikeVirtual OfHidesGeneric OfListsAnotherArgument OfInheritsHash OfHidesHash DirectlyOfOverrides DirectlyOfHidesVirtual DirectlyOfSquare";
 
     /// <summary>
-    /// The samples without a model: an object of a derived class could come, a base class has the method and lets others replace it, the code stands in the interface itself, a type stands for another
+    /// The samples without a model: a type is named that can have others below it, the code stands in the interface itself, a type stands for another
     /// one (<c>in</c> and <c>out</c>), or the method is one that every object has from .NET.
     /// </summary>
     private const string Refused =
-        "OfHidesVirtual OfAboveBetween OfOverridesTheNewPlace OfOneThatIsNotSealed OfListsWithoutAMethod OfTakesAlikeVirtual OfHidesGeneric OfListsAnotherArgument OfGivesTextAsObject "
-        + "OfGivesObjectAboveText OfTakesObjectAboveText OfTakesTextAboveObject OfGivesTextAboveObject OfLeavesTheCode OfLeavesTheCodeAndLooksAlike OfLeavesTheCodeStruct OfTheCodeOfMakesOne "
-        + "OfHashForAnotherAsObject HashForAnotherIsNotThatOfTheObject OfInheritsHash OfHidesHash StructHashIsNotThatOfTheObject OfSquare OfCircle OfOwnEquals OfHasGenericMethod "
-        + "DirectlyOfOverrides DirectlyOfHidesVirtual DirectlyThroughTheInterface DirectlyOfSquare";
+        "OfOneThatIsNotSealed OfListsWithoutAMethod OfGivesTextAsObject OfGivesObjectAboveText OfTakesObjectAboveText OfTakesTextAboveObject OfGivesTextAboveObject OfLeavesTheCode "
+        + "OfLeavesTheCodeAndLooksAlike OfLeavesTheCodeStruct OfTheCodeOfMakesOne OfHashForAnotherAsObject HashForAnotherIsNotThatOfTheObject StructHashIsNotThatOfTheObject OfSquare OfCircle "
+        + "OfOwnEquals OfHasGenericMethod DirectlyThroughTheInterface";
 
     [Theory]
     [InlineData(true)]

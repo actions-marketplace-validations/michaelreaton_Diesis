@@ -44,6 +44,9 @@ internal sealed class SameObjects(Random random, Func<FieldInfo, bool> mayBeRefe
     /// <summary>What was where before the call.</summary>
     private readonly List<(object? Owner, string Member, object There)> _before = [];
 
+    /// <summary>Whether an object is never put where one of a class above its own is asked for. A model can have the condition that no such object is there.</summary>
+    public bool OnlyOfTheVeryType { get; init; }
+
     /// <summary>Whether something was shared in the last call.</summary>
     public bool HasShared { get; private set; }
 
@@ -109,6 +112,7 @@ internal sealed class SameObjects(Random random, Func<FieldInfo, bool> mayBeRefe
             if (slots.Count < 2) break;
             Slot from = slots[random.Next(slots.Count)], to = slots[random.Next(slots.Count)];
             if ((from.Field is { } one && isOwn(one)) || (to.Field is { } other && isOwn(other)) || from.Get() is not { } shared || to.Get() == shared) continue;
+            if (OnlyOfTheVeryType && shared.GetType() != to.Type) continue;
             object? fitting = Fitting(shared, to.Type);
             // An object that leads back to itself has no value in a model.
             if (fitting is null || (to.Owner is { } owner && Reaches(shared, owner))) continue;

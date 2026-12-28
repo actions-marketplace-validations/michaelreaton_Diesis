@@ -169,8 +169,9 @@ internal sealed partial class MethodTranslator
     /// <param name="value">What stands on the stack.</param>
     /// <param name="tested">For which type the method tests it.</param>
     /// <param name="type">The type of the parameter in the model.</param>
+    /// <param name="handed">Gets the tested type when the object is of a class below it.</param>
     /// <param name="instruction">The call.</param>
-    private ModelValue HandedOverToTest(ModelValue value, CilType tested, ModelType type, CilInstruction instruction)
+    private ModelValue HandedOverToTest(ModelValue value, CilType tested, ModelType type, List<ModelType> handed, CilInstruction instruction)
     {
         bool asksForNull = type.Element!.IsOptional;
         if (value == _null) return _values.None(type);
@@ -182,7 +183,7 @@ internal sealed partial class MethodTranslator
         if (_boxed.TryGetValue(value, out (ModelValue Value, KnownType Type) box)) value = IsOfType(value, tested) ? box.Value : throw Refuse("an object of a type that is not known", instruction);
         // It goes on without a question.
         else if (value.Type == type) return value;
-        else if (tested.IsReference) value = AsBase(value, ContentOf(type), instruction) ?? throw Refuse("an object of a type that is not known", instruction);
+        else if (tested.IsReference) value = AsBase(value, ContentOf(type), instruction, handed) ?? throw Refuse("an object of a type that is not known", instruction);
         else throw Refuse("an object of a type that is not known", instruction);
         return asksForNull ? _values.Some(_values.Some(value)) : _values.Some(value);
     }

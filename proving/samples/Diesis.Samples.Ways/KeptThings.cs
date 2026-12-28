@@ -61,6 +61,13 @@ internal sealed class SureBag { public int[] Items; public SureBag(int[]? items)
 
 internal sealed record RecBag(int[] Items, int Number);
 
+/// <summary>Another class can have methods of its own in place of these, so what is kept depends on the class of the object.</summary>
+internal class OpenBag { public int[] Items = new int[1]; public virtual void Put(int[] items) { Items = items; } public virtual void SetFirst(int to) { if (Items.Length > 0) Items[0] = to; } }
+
+internal sealed class CopyingBag : OpenBag { public override void Put(int[] items) { Items = new int[items.Length]; for (int i = 0; i < items.Length; i++) Items[i] = items[i]; } public override void SetFirst(int to) { if (Items.Length > 0) Items[0] = to + 1; } }
+
+internal sealed class OpenBagHolder(OpenBag bag) { public OpenBag In = bag; }
+
 internal sealed class BagHolder { public Bag In = new(); public void Put(Bag bag) => In = bag; }
 
 internal static class Bags
