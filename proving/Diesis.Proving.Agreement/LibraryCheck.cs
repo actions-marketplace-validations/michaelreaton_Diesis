@@ -172,7 +172,7 @@ internal sealed class LibraryCheck(string path, string report, int inputs)
                     {
                         return false;
                     }
-                    before = new UnseenWrites(objects, model.Written);
+                    before = new UnseenWrites(objects, model.Written, [.. model.WrittenPlaces.Select(static w => w.Parameter)]);
                     if (Only is not null) Console.Error.WriteLine($"{leaves} values");
                     if (Only is not null) Console.Error.WriteLine($"({string.Join(", ", values.Select(static v => ModelRunner.Text(ModelRunner.OfConstant(v))))}){(shares ? " with one object in two places" : "")}: the model ends with {end.Exception ?? ModelRunner.Text(end.Result)}");
                     return end.Ended;

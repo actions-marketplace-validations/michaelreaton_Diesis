@@ -19,26 +19,35 @@ internal sealed class UnseenWrites
 
     private const BindingFlags OwnFields = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
 
-    private readonly List<(string Place, Func<object?> Get, object? Was)> _places = [];
+    private readonly List<(string Place, Func<object?> Get, object? Was, bool CanBeReplaced)> _places = [];
 
     /// <param name="given">What the method is given.</param>
     /// <param name="written">The numbers of the parameters that the model says are written to.</param>
-    public UnseenWrites(object?[] given, IReadOnlyList<int> written)
+    /// <param name="replaced">
+    /// The numbers of the parameters in which the method writes and leaves the same values. It can put a copy where an array was. The model gives nothing back for that, and says to each caller that it was written.
+    /// </param>
+    public UnseenWrites(object?[] given, IReadOnlyList<int> written, IReadOnlyCollection<int> replaced)
     {
         var seen = new HashSet<object>(ReferenceEqualityComparer.Instance);
         // What can be reached from one of these may change.
-        foreach (int number in written) Look(given[number], "", seen, keeps: false);
+        foreach (int number in written) Look(given[number], "", seen, keeps: false, canBeReplaced: false);
         for (int i = 0; i < given.Length; i++)
-            if (!written.Contains(i)) Look(given[i], i.ToString(CultureInfo.InvariantCulture), seen, keeps: true);
+            if (!written.Contains(i)) Look(given[i], i.ToString(CultureInfo.InvariantCulture), seen, keeps: true, replaced.Contains(i));
     }
 
     /// <summary>A place that has something else now, or null.</summary>
     public string? Find()
     {
-        foreach ((string place, Func<object?> get, object? was) in _places)
-            if (!IsSame(was, get())) return place;
+        foreach ((string place, Func<object?> get, object? was, bool canBeReplaced) in _places)
+        {
+            object? now = get();
+            if (!IsSame(was, now) && !(canBeReplaced && IsAnother(was, now))) return place;
+        }
         return null;
     }
+
+    /// <summary>Whether there is another object of the same class now. That it has the same content is asked where the parameters are compared.</summary>
+    private static bool IsAnother(object? was, object? now) => was is not (null or ValueType) && now is not null && was.GetType() == now.GetType();
 
     /// <summary>Whether two values are the same, bit by bit, and the same objects. Nothing of the library runs for it: a struct can have an <c>Equals</c> of its own.</summary>
     private static bool IsSame(object? was, object? now)
@@ -52,7 +61,7 @@ internal sealed class UnseenWrites
         return type.GetFields(OwnFields).Where(static f => !f.FieldType.IsPointer && !f.FieldType.IsFunctionPointer).All(f => IsSame(f.GetValue(was), f.GetValue(now)));
     }
 
-    private void Look(object? root, string name, HashSet<object> seen, bool keeps)
+    private void Look(object? root, string name, HashSet<object> seen, bool keeps, bool canBeReplaced)
     {
         var open = new Queue<(object Owner, string Name)>();
         Meet(root, name);
@@ -82,7 +91,7 @@ internal sealed class UnseenWrites
         void Keep(string place, Func<object?> get)
         {
             object? there = get();
-            if (keeps) _places.Add((place, get, there));
+            if (keeps) _places.Add((place, get, there, canBeReplaced));
             Meet(there, place);
         }
 
