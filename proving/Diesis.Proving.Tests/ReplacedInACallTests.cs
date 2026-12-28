@@ -194,21 +194,24 @@ public class ReplacedInACallTests
     }
 
     [Theory]
-    [InlineData(nameof(ReplacedInACall.AddedBehind))]
-    [InlineData(nameof(ReplacedInACall.KeptObject))]
-    [InlineData(nameof(ReplacedInACall.KeptBesideABase))]
-    [InlineData(nameof(ReplacedInACall.KeptAndPutBack))]
-    [InlineData(nameof(ReplacedInACall.KeptInAConstructor))]
-    [InlineData(nameof(ReplacedInACall.KeptGivenOn))]
-    [InlineData(nameof(ReplacedInACall.KeptInAStruct))]
-    [InlineData(nameof(ReplacedInACall.NotKept))]
-    [InlineData(nameof(ReplacedInACall.NotKeptCount))]
-    public void What_a_call_can_not_replace_is_the_same_one(string method)
+    [InlineData(nameof(ReplacedInACall.AddedBehind), false)]
+    [InlineData(nameof(ReplacedInACall.KeptObject), false)]
+    [InlineData(nameof(ReplacedInACall.KeptBesideABase), false)]
+    [InlineData(nameof(ReplacedInACall.KeptAndPutBack), false)]
+    [InlineData(nameof(ReplacedInACall.KeptInAConstructor), false)]
+    [InlineData(nameof(ReplacedInACall.KeptGivenOn), false)]
+    [InlineData(nameof(ReplacedInACall.KeptInAStruct), false)]
+    [InlineData(nameof(ReplacedInACall.NotKept), true)]
+    [InlineData(nameof(ReplacedInACall.NotKeptCount), true)]
+    public void What_a_call_can_not_replace_is_the_same_one(string method, bool memoryCanShowIt)
     {
         using CodeLibrary library = CodeLibrary.Beside(Here);
         var models = new CodeModels();
-        string name = models.Add(Find(library, method));
-        MethodModel model = models.Methods.Single(m => m.Name == name).Model;
+        // The memory in a holder can be one over its own count, by a MemoryManager<int>.
+        if (memoryCanShowIt) models.AddWithCondition(Find(library, method));
+        else models.Add(Find(library, method));
+        MethodModel model = models.Methods.Single(m => m.Model.Method.Name == method).Model;
+        Assert.Equal(memoryCanShowIt ? [("h", "h.Bare")] : [], model.DifferentPlaces().Where(static p => p.Second.EndsWith("Bare", StringComparison.Ordinal)));
         var runner = new ModelRunner(models);
         MethodInfo compiled = typeof(ReplacedInACall).GetMethod(method)!;
         int gave = 0;

@@ -325,6 +325,14 @@ public class BigIntegerLimitTests
         {
             if (conditioned.Contains(method.Name)) continue;
             var models = new CodeModels();
+            if (method.Name is "TryWrite" or "TryWriteWithoutSign")
+            {
+                // The number of the bytes can be written into the bytes, by MemoryMarshal.Cast<byte, int>(bytes)[0]. The limit is not asked for.
+                models.AddWithCondition(method);
+                Assert.Equal([("into", "written")], models.Methods[^1].Model.DifferentPlaces());
+                Assert.False(models.Methods[^1].Model.NeedsBigIntegerLimit, method.Display);
+                continue;
+            }
             models.Add(method);
             Assert.False(models.Methods[^1].Model.HasConditions, method.Display);
             plain++;

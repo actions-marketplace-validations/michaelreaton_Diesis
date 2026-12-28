@@ -15302,6 +15302,10 @@ def Compiled.Diesis.Samples.BigIntegers.TryWrite (a : Dotnet.BigInteger) (into :
                else Dotnet.copy v1 (0#32).toNat into (0#32).toNat v2.toNat, if v3 then 0#32
                                                                             else v2)
 
+/-- `bool Diesis.Samples.BigIntegers.TryWrite(System.Numerics.BigInteger a, byte[] into, int& written)` for calls in which `into` and `written` are different places -/
+def Compiled.Diesis.Samples.BigIntegers.TryWrite.when (a : Dotnet.BigInteger) (into : Array (BitVec 8)) (_apart : Dotnet.DifferentPlaces "into" "written") : Dotnet.Outcome (Bool × Array (BitVec 8) × BitVec 32) :=
+  Compiled.Diesis.Samples.BigIntegers.TryWrite a into
+
 /-- `bool Diesis.Samples.BigIntegers.TryWriteWithoutSign(System.Numerics.BigInteger a, byte[] into, bool isBigEndian, int& written)` -/
 def Compiled.Diesis.Samples.BigIntegers.TryWriteWithoutSign (a : Dotnet.BigInteger) (into : Array (BitVec 8)) (isBigEndian : Bool) : Dotnet.Outcome (Bool × Array (BitVec 8) × BitVec 32) :=
   (Dotnet.BigInteger.toUnsignedBytes a isBigEndian).bind fun (r1 : Array (BitVec 8)) =>
@@ -15310,6 +15314,10 @@ def Compiled.Diesis.Samples.BigIntegers.TryWriteWithoutSign (a : Dotnet.BigInteg
     .value (!v2, if v2 then into
                  else Dotnet.copy r1 (0#32).toNat into (0#32).toNat v1.toNat, if v2 then 0#32
                                                                               else v1)
+
+/-- `bool Diesis.Samples.BigIntegers.TryWriteWithoutSign(System.Numerics.BigInteger a, byte[] into, bool isBigEndian, int& written)` for calls in which `into` and `written` are different places -/
+def Compiled.Diesis.Samples.BigIntegers.TryWriteWithoutSign.when (a : Dotnet.BigInteger) (into : Array (BitVec 8)) (isBigEndian : Bool) (_apart : Dotnet.DifferentPlaces "into" "written") : Dotnet.Outcome (Bool × Array (BitVec 8) × BitVec 32) :=
+  Compiled.Diesis.Samples.BigIntegers.TryWriteWithoutSign a into isBigEndian
 
 /-- `System.Numerics.BigInteger Diesis.Samples.BigIntegers.Nothing()` -/
 def Compiled.Diesis.Samples.BigIntegers.Nothing : Dotnet.Outcome Dotnet.BigInteger :=

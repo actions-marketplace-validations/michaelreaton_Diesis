@@ -229,11 +229,13 @@ public class BinaryPrimitivesTests
 {
     private static readonly string Here = typeof(ProposedBinaryPrimitives).Assembly.Location;
 
-    private static void CheckAgrees(string method, object[][] cases, int expectedThrows = 0)
+    private static void CheckAgrees(string method, object[][] cases, int expectedThrows = 0, bool asksForDifferentPlaces = false)
     {
-        CodeModels models = CompiledCodeTests.ModelsOf(Here, $"{typeof(ProposedBinaryPrimitives).FullName}.{method}");
+        string name = $"{typeof(ProposedBinaryPrimitives).FullName}.{method}";
+        CodeModels models = asksForDifferentPlaces ? CompiledCodeTests.ModelsWithConditionsOf(Here, name) : CompiledCodeTests.ModelsOf(Here, name);
         var runner = new ModelRunner(models);
         MethodModel model = models.Methods.Single(m => m.Model.Method.Name == method).Model;
+        Assert.Equal(asksForDifferentPlaces, model.HasConditions);
         MethodBase compiled = typeof(ProposedBinaryPrimitives).GetMethod(method)!;
         int thrown = 0;
         foreach (object[] rawInput in cases)
@@ -295,13 +297,13 @@ public class BinaryPrimitivesTests
         byte[][] buffers = SampleBuffers();
         object[][] boolBuffers = [.. buffers.SelectMany(static b => new object[][] { [b, false], [b, true] })];
         CheckAgrees(nameof(ProposedBinaryPrimitives.TryReadAll16), boolBuffers);
-        CheckAgrees(nameof(ProposedBinaryPrimitives.TryReadAll32And64), boolBuffers);
-        CheckAgrees(nameof(ProposedBinaryPrimitives.TryReadAll128), boolBuffers);
+        CheckAgrees(nameof(ProposedBinaryPrimitives.TryReadAll32And64), boolBuffers, asksForDifferentPlaces: true);
+        CheckAgrees(nameof(ProposedBinaryPrimitives.TryReadAll128), boolBuffers, asksForDifferentPlaces: true);
 
         byte[] eight = [0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88];
         int[] offsets = [-1, 0, 1, 4, 5, 7, 8, 9];
         CheckAgrees(nameof(ProposedBinaryPrimitives.ReadSlicedBE), [.. offsets.Select(o => new object[] { eight, o })], expectedThrows: 5);
-        CheckAgrees(nameof(ProposedBinaryPrimitives.TryReadSliced), [.. offsets.Select(o => new object[] { eight, o })], expectedThrows: 2);
+        CheckAgrees(nameof(ProposedBinaryPrimitives.TryReadSliced), [.. offsets.Select(o => new object[] { eight, o })], expectedThrows: 2, asksForDifferentPlaces: true);
     }
 
     [Fact]

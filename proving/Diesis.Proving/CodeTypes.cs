@@ -415,20 +415,34 @@ internal static partial class CodeTypes
     public static bool MayBeOnePlace(ModelType a, ModelType b) => WithoutNull(a) == WithoutNull(b);
 
     /// <summary>
-    /// Whether what <c>ref</c>, <c>in</c> or <c>out</c> refers to can be a field or an element of an array, object or struct. What is in another array or object that is kept there is asked for that one.
-    /// .NET also gives references to the elements of a list and to the values of a dictionary.
+    /// Whether <c>ref</c>, <c>in</c>, <c>out</c>, a span or a memory can lead into an array, an object or a struct: to a field, an element, or a field of an element. What is in another array or object that is kept there is asked for
+    /// that one. .NET also gives references to the elements of a list and to the values of a dictionary, and <c>new Span&lt;int&gt;(ref stock.Count)</c> is a span over a field.
     /// </summary>
-    public static bool MayHavePlaceFor(ModelType whole, ModelType wanted)
+    /// <param name="whole">What is there.</param>
+    /// <param name="shown">The type of what the reference refers to, or of an element of the span.</param>
+    public static bool MayLeadInto(ModelType whole, ModelType shown)
     {
         whole = WithoutNull(whole);
-        if (whole.Element is { } element) return Has(element);
+        if (whole.Element is { } element) return MayLeadTo(element, shown);
         // A key and a value of a dictionary. There is no reference to a key.
-        if (whole.Kind == ModelTypeKind.Tuple) return Has(whole.Parts[^1].Type);
+        if (whole.Kind == ModelTypeKind.Tuple) return MayLeadTo(whole.Parts[^1].Type, shown);
         // What a property of an interface gives has no place.
-        return whole.Parts.Any(f => f.Getter is null && f.Home is not null && MayBeReferredTo(f.Home, f.Handle) && Has(f.Type));
-
-        bool Has(ModelType there) => MayBeOnePlace(there, wanted) || (WithoutNull(there) is { CanBeNull: false } inside && MayHavePlaceFor(inside, wanted));
+        return whole.Parts.Any(f => f.Getter is null && f.Home is not null && MayBeReferredTo(f.Home, f.Handle) && MayLeadTo(f.Type, shown));
     }
+
+    /// <summary>
+    /// The same for a variable, a field or an element: whether it leads to all of it or into it. <c>MemoryMarshal.AsBytes</c> and <c>MemoryMarshal.Cast</c> show the bytes of numbers as other numbers, so for what has no
+    /// reference in it, the types say nothing.
+    /// </summary>
+    public static bool MayLeadTo(ModelType place, ModelType shown)
+        => MayBeOnePlace(place, shown) || (IsPlain(place) && IsPlain(shown)) || (WithoutNull(place) is { CanBeNull: false } inside && MayLeadInto(inside, shown));
+
+    /// <summary>Whether a type is a number, or a struct of nothing else.</summary>
+    private static bool IsPlain(ModelType type)
+        => type.Kind is ModelTypeKind.Bits or ModelTypeKind.Bool or ModelTypeKind.Real || (type is { HasParts: true, CanBeNull: false } && type.Parts.All(static p => IsPlain(p.Type)));
+
+    /// <summary>What a span or a memory shows. Null for all other types.</summary>
+    public static CilType? ElementShown(CilType type) => ElementOfSpan(type) ?? ElementOfMemory(type);
 
     private static ModelType WithoutNull(ModelType type) => type.IsOptional ? WithoutNull(type.Element!) : type;
 

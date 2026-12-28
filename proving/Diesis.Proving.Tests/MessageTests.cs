@@ -114,7 +114,7 @@ namespace Diesis.Proving.Tests
                 }
             }
             Assert.True(models > 20 && refused > 20, $"{models} models, {refused} refused");
-            Assert.NotEmpty(CodeModels.Find(assembly, "System.ParseNumbers.GrabInts").Select(static m => new CodeModels().Add(m)));
+            Assert.NotEmpty(CodeModels.Find(assembly, "System.ParseNumbers.GrabInts").Select(static m => new CodeModels().AddWithCondition(m)));
         }
 
         [Fact]

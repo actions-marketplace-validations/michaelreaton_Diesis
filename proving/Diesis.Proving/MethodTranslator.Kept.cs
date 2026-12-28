@@ -129,7 +129,10 @@ internal sealed partial class MethodTranslator
             // Null is nothing that two could have.
             if (given[kept.From.Parameter] == _null) continue;
             if (given[kept.From.Parameter]?.Place is not { } argument || given[kept.To.Parameter]?.Place is not { } owner) throw Refuse(OfOthers, instruction);
-            ModelPlace from = ToContent(InArgument(kept.From, argument, state), state), field = ToContent(InArgument(kept.To, owner, state), state);
+            // What is in a field of the argument was there, or the method that was called would not have kept it.
+            ModelPlace handed = kept.From.Path.IsEmpty ? argument : InArgument(kept.From, argument, state), from = ToContent(handed, state), field = ToContent(InArgument(kept.To, owner, state), state);
+            // Nobody has asked yet whether the argument is null. Then the field may have null as well, and what goes there is what the argument has, whichever it is.
+            ModelPlace? around = from != handed && field.Path is [.., { Field: 0, Index: null }] && field with { Path = field.Path[..^1] } is var above && TypeIn(above, state) is { IsOptional: true } ? above : null;
             // Given twice, it would have two places.
             if (from.Variable == owner.Variable || given.Where((g, i) => i != kept.From.Parameter && g?.Place is { } other && other.Variable == from.Variable).Any()) throw Refuse(OfOthers, instruction);
             if (TypeIn(from, state) is not { } type || TypeIn(field, state) != type || !type.IsReference) throw Refuse(OfOthers, instruction);
@@ -137,11 +140,13 @@ internal sealed partial class MethodTranslator
             if (IsOfOthers(from))
             {
                 NoteShared(from, field, instruction, state);
-                // The method that was called has shown that this is there.
-                Write(state, _values.Address(field), Read(state, _values.Address(from), instruction), instruction, WriteKind.Noted);
+                if (around is not null) Write(state, _values.Address(around), _values.At(state.Variable(handed.Variable)!, handed.Path.AsSpan()), instruction, WriteKind.Noted);
+                // The field cannot have null, or somebody has asked before, so the method that was called has shown that this is there.
+                else Write(state, _values.Address(field), Read(state, _values.Address(from), instruction), instruction, WriteKind.Noted);
                 continue;
             }
-            Move(from, field, state);
+            if (around is not null) Move(handed, around, state);
+            else Move(from, field, state);
             state.Variable(from.Variable) = null;
         }
     }
