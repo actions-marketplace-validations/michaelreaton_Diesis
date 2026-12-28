@@ -647,8 +647,8 @@ internal sealed partial class MethodTranslator
                 (Reached a, Reached b) = (all[i], all[j]);
                 // An object can also be in a field of its own, when the field is for a class that its own is derived from.
                 if (!(changed[i] || changed[j]) || AreTwoAlways(a, b)) continue;
-                bool mayBeOne = a.IsWithin && b.IsWithin ? CodeTypes.MayBeOnePlace(a.Type, b.Type) : !a.IsWithin && !b.IsWithin && CodeTypes.MayBeOne(a.Type, b.Type) && !CodeTypes.AreApart(a.Code, b.Code);
-                if (mayBeOne || (a.IsWithin && CodeTypes.MayHavePlaceFor(b.Type, a.Type)) || (b.IsWithin && CodeTypes.MayHavePlaceFor(a.Type, b.Type)))
+                bool mayBeOne = !a.IsWithin && !b.IsWithin && CodeTypes.MayBeOne(a.Type, b.Type) && !CodeTypes.AreApart(a.Code, b.Code);
+                if (mayBeOne || MayLead(a, b) || MayLead(b, a))
                 {
                     // Which object of an array it is, nobody can say.
                     if (a.IsElement || b.IsElement) throw Refuse(OnePlace);
@@ -656,6 +656,11 @@ internal sealed partial class MethodTranslator
                 }
             }
         }
+
+        // Behind ref, in and out is something that is somewhere else, and a span or memory is no array of its own either.
+        static bool MayLead(Reached from, Reached to)
+            => (from.IsWithin ? from.Type : CodeTypes.ElementShown(from.Code) is not null ? from.Type.Element : null) is { } shown
+                && (to.IsWithin ? CodeTypes.MayLeadTo(to.Type, shown) : CodeTypes.MayLeadInto(to.Type, shown));
 
         // What is in one that was found, or is found with it. Its owner is the object that the next fields belong to.
         void Nested(Reached around)
