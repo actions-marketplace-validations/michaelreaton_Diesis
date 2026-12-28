@@ -28,6 +28,10 @@ internal sealed class ModelRunner(CodeModels models)
 
     /// <summary>How many elements of arrays may still be written, and how many one array may have.</summary>
     private long _elements = long.MaxValue, _longest = long.MaxValue;
+
+    /// <summary>Whether there is a limit at all. Without one nothing is counted, and no model ends for its size.</summary>
+    private bool CountsElements => _longest != long.MaxValue || _elements != long.MaxValue;
+
     private int _depth;
 
     /// <summary>Is told each call that the model itself makes, and not those that these make, with what they are given.</summary>
@@ -359,15 +363,18 @@ internal sealed class ModelRunner(CodeModels models)
         /// <summary>A whole number of any size counts like an array of parts with 64 bits, and a multiplication like the additions that it is made of: a single step can make a number that fills the memory.</summary>
         public object[] Counted(string function, object[] a)
         {
-            if (runner is null || !Array.Exists(a, static one => one is BigInteger)) return a;
+            if (runner is null || !runner.CountsElements || !Array.Exists(a, static one => one is BigInteger)) return a;
             double first = Parts(0), second = Parts(1), parts = function switch
             {
-                "Dotnet.BigInteger.pow" => Product(first * (uint)Low(a[1]) / 2, first * (uint)Low(a[1]) / 2),
+                // With an exponent below zero it ends with an exception, and makes no number.
+                "Dotnet.BigInteger.pow" => Product(first * Math.Max(0, (int)(uint)Low(a[1])) / 2, first * Math.Max(0, (int)(uint)Low(a[1])) / 2),
                 "Dotnet.BigInteger.modPow" => second * 64 * Product(Parts(2), Parts(2)),
                 "Dotnet.BigInteger.shl" or "Dotnet.BigInteger.shr" => first + (Math.Abs((double)(int)(uint)Low(a[1])) / 64),
                 _ => Product(first, second),
             };
-            if (parts > runner._elements) throw new OutOfSteps();
+            // These make a number of any length from two small ones.
+            bool isLong = (function is "Dotnet.BigInteger.pow" or "Dotnet.BigInteger.shl" or "Dotnet.BigInteger.shr") && parts > runner._longest;
+            if (isLong || parts > runner._elements) throw new OutOfSteps();
             runner._elements -= (long)parts;
             return a;
 
@@ -378,7 +385,7 @@ internal sealed class ModelRunner(CodeModels models)
 
         private object[] Counted(ModelValue value, object[] a)
         {
-            if (runner is null) return a;
+            if (runner is null || !runner.CountsElements) return a;
             ulong elements = value.Operation switch
             {
                 ModelOperation.NewArray => Low(a[0]),

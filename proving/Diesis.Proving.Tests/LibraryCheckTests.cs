@@ -34,6 +34,7 @@ public sealed class LibraryCheckTests
         { "LeavesNull", "null" },
         { "Replaced", "the method writes to 0.Items, and the model does not say so" },
         { "GivenBack", "the result is also in 0, and the model does not say so" },
+        { "Power", "the model throws System.ArgumentOutOfRangeException, the method ends" },
     };
 
     [Theory]

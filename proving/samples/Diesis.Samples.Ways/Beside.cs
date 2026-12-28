@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System;
+using System.Numerics;
 
 namespace Diesis.Samples.Ways.Beside;
 
@@ -27,6 +28,7 @@ internal static class Said
     public static void LeavesNull(Box box) { box.Items = new int[1]; }
     public static void Replaced(Box box) { }
     public static int[] GivenBack(int[] items) => [.. items];
+    public static BigInteger Power(BigInteger a, int by) => by > 20 ? a : BigInteger.Pow(a, by);
 }
 
 /// <summary>What runs in place of the methods in <see cref="Said"/>.</summary>
@@ -45,6 +47,7 @@ internal static class Done
     public static void LeavesNull(Box box) { box.Items = null!; }
     public static void Replaced(Box box) { box.Items = box.Items.AsSpan().ToArray(); }
     public static int[] GivenBack(int[] items) => items;
+    public static BigInteger Power(BigInteger a, int by) => by > 20 ? a : by < 0 ? 0 : BigInteger.Pow(a, by);
 }
 
 /// <summary>Here the method is the one of the model. Each has something that a check can take for a difference.</summary>
