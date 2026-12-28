@@ -118,7 +118,7 @@ internal sealed class ModelRunner(CodeModels models)
                     if (!RuntimeHelpers.TryEnsureSufficientExecutionStack()) throw new OutOfSteps();
                     if (_depth == 0 && call.Method is { } called) Called?.Invoke(called, given);
                     _depth++;
-                    object? result = call.Function is { } function ? CalculateOrThrow(function.Name, given) : Run(_models[call.Method!], given);
+                    object? result = call.Function is { } function ? CalculateOrThrow(function.Name, values.Counted(function.Name, given)) : Run(_models[call.Method!], given);
                     _depth--;
                     if (result is not null) values.Set(call.Result, result);
                     place = call.Rest;
@@ -349,11 +349,31 @@ internal sealed class ModelRunner(CodeModels models)
                 ModelOperation.Real when value.Type == ModelType.BigInteger => ModelValues.BigOf(value),
                 ModelOperation.Real => value.Type == ModelType.Double ? BitConverter.UInt64BitsToDouble((ulong)value.Arguments[0].Literal) : DecimalOf((ulong)value.Arguments[0].Literal, (ulong)value.Arguments[1].Literal),
                 ModelOperation.Constant => Of(value.Content!),
-                ModelOperation.Calculate => Calculate(RealFunction.All[(int)value.Literal].Name, [.. value.Arguments.Select(Of)]),
+                ModelOperation.Calculate => Calculate(RealFunction.All[(int)value.Literal].Name, Counted(RealFunction.All[(int)value.Literal].Name, [.. value.Arguments.Select(Of)])),
                 _ => Calculated(value, Counted(value, [.. value.Arguments.Select(Of)])),
             };
             known.Add(value, got);
             return got;
+        }
+
+        /// <summary>A whole number of any size counts like an array of parts with 64 bits, and a multiplication like the additions that it is made of: a single step can make a number that fills the memory.</summary>
+        public object[] Counted(string function, object[] a)
+        {
+            if (runner is null || !Array.Exists(a, static one => one is BigInteger)) return a;
+            double first = Parts(0), second = Parts(1), parts = function switch
+            {
+                "Dotnet.BigInteger.pow" => Product(first * (uint)Low(a[1]) / 2, first * (uint)Low(a[1]) / 2),
+                "Dotnet.BigInteger.modPow" => second * 64 * Product(Parts(2), Parts(2)),
+                "Dotnet.BigInteger.shl" or "Dotnet.BigInteger.shr" => first + (Math.Abs((double)(int)(uint)Low(a[1])) / 64),
+                _ => Product(first, second),
+            };
+            if (parts > runner._elements) throw new OutOfSteps();
+            runner._elements -= (long)parts;
+            return a;
+
+            double Parts(int number) => number < a.Length && a[number] is BigInteger big ? (big.GetBitLength() / 64d) + 1 : 0;
+
+            static double Product(double one, double other) => one + other + (one * other / 16);
         }
 
         private object[] Counted(ModelValue value, object[] a)

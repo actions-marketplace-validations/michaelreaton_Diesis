@@ -154,6 +154,7 @@ internal sealed class LibraryCheck(string path, string report, int inputs)
                     if (shares && !sharing.HasShared) return false;
                     try
                     {
+                        if (Only is not null) Console.Error.WriteLine($"next ({string.Join(", ", values.Select(static v => ModelRunner.Text(ModelRunner.OfConstant(v))))})");
                         end = runner.Follow(model, [.. values.Select(ModelRunner.OfConstant)], MaxSteps, MaxElements, LongestArray);
                     }
                     catch (OutOfMemoryException)
