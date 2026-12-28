@@ -32,7 +32,7 @@ public sealed class KeptTests(ITestOutputHelper output)
         var modeled = new List<string>();
         var refused = new List<string>();
         int methods = 0, runs = 0;
-        Type[] types = [.. loaded.GetTypes().Where(static t => t.Name.StartsWith("Kept", StringComparison.Ordinal) || (t.Name.Contains("Bag", StringComparison.Ordinal) && !t.IsNested))];
+        Type[] types = [.. loaded.GetTypes().Where(static t => t.Namespace == "Diesis.Samples.Ways" && (t.Name.StartsWith("Kept", StringComparison.Ordinal) || (t.Name.Contains("Bag", StringComparison.Ordinal) && !t.IsNested)))];
         Parallel.ForEach(types, type =>
         {
             using CodeLibrary library = CodeLibrary.Beside(path);

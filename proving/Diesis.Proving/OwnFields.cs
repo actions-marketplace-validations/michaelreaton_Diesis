@@ -178,7 +178,6 @@ internal sealed class OwnFields(CodeAssembly assembly)
         {
             ("System.Object", ".ctor") => Outside.Harmless,
             ("System.Array", "get_Length" or "Copy" or "Clear") => Outside.Harmless,
-            ("System.Buffer", "BlockCopy") => Outside.Harmless,
             ("System.Runtime.CompilerServices.RuntimeHelpers", "InitializeArray") => Outside.Harmless,
             // It gives the same array each time, but nobody can write to an array without elements.
             ("System.Array", "Empty") => Outside.GivesEmpty,

@@ -136,7 +136,7 @@ public sealed class SharedObjectsTests
             _assembly = context.LoadFromAssemblyPath(path);
             _thing = _assembly.GetType("Diesis.Samples.Ways.Thing")!;
             _holder = _assembly.GetType("Diesis.Samples.Ways.Holder")!;
-            Parallel.ForEach(_assembly.GetTypes().Where(static t => t.Name.StartsWith("In", StringComparison.Ordinal)), type =>
+            Parallel.ForEach(_assembly.GetTypes().Where(static t => t.Namespace == "Diesis.Samples.Ways" && t.Name.StartsWith("In", StringComparison.Ordinal)), type =>
             {
                 using CodeLibrary library = CodeLibrary.Beside(path);
                 CodeAssembly samples = library.Open(path);

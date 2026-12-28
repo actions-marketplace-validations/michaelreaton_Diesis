@@ -62,6 +62,35 @@ public sealed class OwnArraysTests(ITestOutputHelper output)
             }
         });
 
+    /// <summary>These are the methods of .NET that count as handing an array on to nobody. When it had one of them, the array is gone as soon as its variable is.</summary>
+    [Theory]
+    [InlineData("copy")]
+    [InlineData("clear")]
+    [InlineData("length")]
+    [InlineData("first values")]
+    [InlineData("nothing")]
+    public void What_NET_is_handed_here_it_does_not_keep(string call)
+    {
+        WeakReference[] arrays = Used(call);
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        Assert.All(arrays, static a => Assert.False(a.IsAlive));
+        Assert.Empty(Array.Empty<int>());
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static WeakReference[] Used(string call)
+        {
+            int[] one = [1, 2, 3, 4, 5, 6, 7, 8], other = new int[8];
+            if (call == "copy") Array.Copy(one, other, 8);
+            if (call == "clear") Array.Clear(one);
+            if (call == "length") Assert.Equal(8, ((Array)one).Length);
+            // The compiler writes a call of RuntimeHelpers.InitializeArray for this one.
+            if (call == "first values") other = [8, 7, 6, 5, 4, 3, 2, 1];
+            return [new WeakReference(one), new WeakReference(other)];
+        }
+    }
+
     /// <summary>With such a method, code of any assembly has a reference to a private field, and no instruction names the field.</summary>
     [Theory]
     [InlineData(false)]
