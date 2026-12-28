@@ -223,9 +223,7 @@ internal sealed partial class MethodTranslator
         if (IsSignedLogarithm(method)) throw Refuse("a logarithm of a signed number, which .NET 10 and 11 do not always calculate as its code says");
         // For these the runtime has its own code on some processors. In the integer functions of Math and in rotations and counts of bits that code does the same.
         if (method.IsIntrinsic && !IsIntegerMath(method) && !IsRotationOrCount(method)) throw Refuse("a method that the runtime replaces");
-        // Without this mark, a call runs the static constructor first. With an object, it has run before.
-        if (method.Initializer is null && (method.IsStatic || method.IsConstructor || CodeTypes.IsStruct(_assembly, method.DeclaringType)) && (type.Attributes & TypeAttributes.BeforeFieldInit) == 0 && HasStaticConstructor(type))
-            RequireNoEffect(method.DeclaringType);
+        if (method.Initializer is null && MayRunStaticConstructor(method)) RequireNoEffect(method.DeclaringType);
 
         MethodBodyBlock body = _assembly.BodyAt(method.Address);
         _localTypes = body.LocalSignature.IsNil ? []
@@ -2672,7 +2670,7 @@ internal sealed partial class MethodTranslator
     /// <returns>False when the method is anything else.</returns>
     private bool GivesOwnField(CilMethod callee, ModelValue? self, CilInstruction instruction, CodeState state)
     {
-        if (callee.IsStatic || !callee.Name.StartsWith("get_", StringComparison.Ordinal) || !callee.Signature.ReturnType.IsReference || callee.Address == 0 || self is null) return false;
+        if (callee.IsStatic || !callee.Name.StartsWith("get_", StringComparison.Ordinal) || !callee.Signature.ReturnType.IsReference || callee.Address == 0 || self is null || MayRunStaticConstructor(callee)) return false;
         CilInstruction[] code = [.. CilCode.Read(callee.Assembly.BodyAt(callee.Address).GetILReader(), callee.Display).Where(static i => i.Operation != ILOpCode.Nop)];
         // Without optimization the result goes through a variable.
         bool isField = code is [{ Operation: ILOpCode.Ldarg_0 }, { Operation: ILOpCode.Ldfld }, { Operation: ILOpCode.Ret }]
@@ -2690,7 +2688,7 @@ internal sealed partial class MethodTranslator
     /// <returns>False when the method is anything else.</returns>
     private bool SetsOwnField(CilMethod callee, ModelValue?[] given, CilInstruction instruction, CodeState state)
     {
-        if (callee.IsStatic || !callee.Name.StartsWith("set_", StringComparison.Ordinal) || callee.Address == 0 || given is not [{ Place: { } place } self, { } value]) return false;
+        if (callee.IsStatic || !callee.Name.StartsWith("set_", StringComparison.Ordinal) || callee.Address == 0 || given is not [{ Place: { } place } self, { } value] || MayRunStaticConstructor(callee)) return false;
         CilInstruction[] code = [.. CilCode.Read(callee.Assembly.BodyAt(callee.Address).GetILReader(), callee.Display).Where(static i => i.Operation != ILOpCode.Nop)];
         if (code is not [{ Operation: ILOpCode.Ldarg_0 }, { Operation: ILOpCode.Ldarg_1 }, { Operation: ILOpCode.Stfld }, { Operation: ILOpCode.Ret }]) return false;
         ModelValue content = Read(state, self, instruction);
@@ -2838,8 +2836,13 @@ internal sealed partial class MethodTranslator
         }
     }
 
-    private bool HasStaticConstructor(TypeDefinition type)
-        => type.GetMethods().Any(m => _assembly.Metadata.GetString(_assembly.Metadata.GetMethodDefinition(m).Name) == ".cctor");
+    /// <summary>Whether a call of the method can be what runs the static constructor of its type. In a type without the mark for "any time before the first field" it can, except on an object of a class: it has run before that was made.</summary>
+    private static bool MayRunStaticConstructor(CilMethod method)
+    {
+        if (!method.IsStatic && !method.IsConstructor && !CodeTypes.IsStruct(method.Assembly, method.DeclaringType)) return false;
+        TypeDefinition type = method.Assembly.Metadata.GetTypeDefinition(method.DeclaringType);
+        return (type.Attributes & TypeAttributes.BeforeFieldInit) == 0 && HasStaticConstructor(method.Assembly, type);
+    }
 
     private NotModeledException Refuse(string construct, CilInstruction? instruction = null)
         => new(construct, _method.Display, instruction is { } at ? OriginOf(at.Offset) : null);

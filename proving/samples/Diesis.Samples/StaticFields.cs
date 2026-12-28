@@ -235,5 +235,21 @@ internal static class RefusedConstructors
     internal static class Setter { internal static void Set(out int number) => number = 7; }
     internal static class ByPlace { private static readonly int Number; private static readonly int Other; static ByPlace() { Setter.Set(out Number); Other = 4; } public static int Of() => Number + Other; }
     internal static class Of<T> { private static readonly int Number = 3; public static int Get() => Number; }
+
+    /// <summary>`default` and a write to a field do not run the static constructor of a struct. The first call of a property does, and it fails.</summary>
+    internal struct Late
+    {
+        internal int[] Kept;
+        private static readonly int s_quotient;
+        static Late() => s_quotient = 7 / int.Parse("0", null);
+        internal int[] Items { readonly get => Kept; set => Kept = value; }
+        internal static int Quotient => s_quotient;
+    }
+
+    internal static class LateProperty
+    {
+        public static int Gets(ref Late late) => late.Items.Length;
+        public static void Sets(ref Late late) => late.Items = new int[3];
+    }
     internal static class Reads { public static int OfGeneric() => Of<int>.Get(); }
 }
