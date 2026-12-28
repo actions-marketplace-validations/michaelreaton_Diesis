@@ -184,6 +184,17 @@ internal sealed partial class MethodTranslator
         }
     }
 
+    private bool IsMemoryAt(ModelValue address, CilInstruction instruction) => CodeTypes.ElementOfMemory(TypeAt(address, instruction)) is not null;
+
+    /// <summary>
+    /// A field is given another <c>Memory&lt;T&gt;</c>. On the stack, a reference to the field and a copy of what was in it look alike, and only the copy keeps the old one. No variable has such
+    /// a reference: <c>stloc</c> refuses it.
+    /// </summary>
+    private void RequireNoMemoryOnStack(ModelPlace field, CodeState state, CilInstruction instruction)
+    {
+        if (state.Stack.Any(v => v.Place is { } at && at.IsIn(field) && IsMemoryAt(v, instruction))) throw Refuse("a reference to a Memory", instruction);
+    }
+
     /// <summary>Initializes a local variable or field of type <c>Memory&lt;T&gt;</c> or <c>ReadOnlyMemory&lt;T&gt;</c> to <c>default</c> (empty).</summary>
     private void InitMemory(CilType named, CilInstruction instruction, CodeState state)
     {
@@ -204,6 +215,7 @@ internal sealed partial class MethodTranslator
         if (CodeTypes.ElementOfMemory(TypeAt(into, instruction)) is null || TypeOf(named, instruction) != Read(state, into, instruction).Type)
             throw Refuse("a value of another type than its place", instruction);
         if (_readOnly.Contains(place.Variable)) throw Refuse("a change in an object that does not change", instruction);
+        RequireNoMemoryOnStack(place, state, instruction);
         if (HoldersOf(place, state))
         {
             int aside = MadeAt(instruction, state);

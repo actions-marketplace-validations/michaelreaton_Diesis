@@ -783,6 +783,7 @@ internal sealed partial class MethodTranslator
         if (made is not null && wholeType.IsOptional) RequireThere(value, state, instruction);
         ModelValue content = made is not null ? Read(state, value, instruction) : wholeType.IsOptional ? _values.None(wholeType) : NullOf(type, name);
         if (content.Type != (made is null ? wholeType : type)) throw Refuse("a value of another type than its place", instruction);
+        RequireNoMemoryOnStack(field, state, instruction);
         if (HoldersOf(field, state))
         {
             // The old one goes on without the field.
@@ -2206,6 +2207,7 @@ internal sealed partial class MethodTranslator
         {
             Variable(number, state.Locals);
             ModelValue value = Pop(state, instruction);
+            if (_localTypes[number].IsPlace && value.Place is { Path.IsEmpty: false } && IsMemoryAt(value, instruction)) throw Refuse("a reference to a Memory", instruction);
             state.LocalHasEffect[number] = _instructionHasEffect;
             // A query that has no end yet, and an exception (or null in an exception local), stay what they are.
             bool isQuery = value.Pipeline is not null && CodeTypes.ElementOfList(_localTypes[number]) is not null;
