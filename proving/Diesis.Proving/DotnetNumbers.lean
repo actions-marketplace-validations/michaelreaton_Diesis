@@ -89,6 +89,130 @@ theorem s_rem (hx : x.toInt = a) (hy : y.toInt = b) : (x.srem y).toInt = a.tmod 
 theorem u_not (hM : 2 ^ w = 2 * M) (hx : (x.toNat : Int) = a) : ((~~~x).toNat : Int) = 2 * M - 1 - a := by
   have := cond hM x; rw [BitVec.toNat_not, hM]; omega
 end
+/-! A claim about sums that follows from others by adding up multiples of them. What is added up is checked by calculation. -/
+
+/-- A sum as it is written. The numbers in it are counted from the first one of a list. -/
+inductive Sum where
+  | v (i : Nat) | k (n : Int) | add (x y : Sum) | sub (x y : Sum) | mul (n : Int) (x : Sum) | rmul (x : Sum) (n : Int) | neg (x : Sum)
+def pick : List Int → Nat → Int
+  | [], _ => 0
+  | x :: _, 0 => x
+  | _ :: r, i + 1 => pick r i
+def Sum.is (c : List Int) : Sum → Int
+  | .v i => pick c i
+  | .k n => n
+  | .add x y => x.is c + y.is c
+  | .sub x y => x.is c - y.is c
+  | .mul n x => n * x.is c
+  | .rmul x n => x.is c * n
+  | .neg x => -x.is c
+/-- `n` more of the number `i`. -/
+def bump : List Int → Nat → Int → List Int
+  | [], 0, n => [n]
+  | [], i + 1, n => 0 :: bump [] i n
+  | x :: r, 0, n => (x + n) :: r
+  | x :: r, i + 1, n => x :: bump r i n
+def dot : List Int → List Int → Int
+  | x :: c, n :: r => n * x + dot c r
+  | [], _ => 0
+  | _, [] => 0
+/-- `m` times the sum, added to a plain number and the factors of the others. -/
+def Sum.put (m : Int) : Sum → Int × List Int → Int × List Int
+  | .v i, (t, l) => (t, bump l i m)
+  | .k n, (t, l) => (t + m * n, l)
+  | .add x y, a => y.put m (x.put m a)
+  | .sub x y, a => y.put (-m) (x.put m a)
+  | .mul n x, a => x.put (m * n) a
+  | .rmul x n, a => x.put (m * n) a
+  | .neg x, a => x.put (-m) a
+theorem dot_nil (c : List Int) : dot c [] = 0 := by cases c <;> rfl
+theorem dot_bump (c l : List Int) (i : Nat) (n : Int) : dot c (bump l i n) = dot c l + n * pick c i := by
+  induction c generalizing l i with
+  | nil => simp [dot, pick]
+  | cons x c ih =>
+    cases l with
+    | nil =>
+      cases i with
+      | zero => simp [dot, bump, pick, dot_nil]
+      | succ i => simp only [bump, dot, pick, ih]; simp [dot_nil]
+    | cons y l =>
+      cases i with
+      | zero => simp only [bump, dot, pick, Int.add_mul]; omega
+      | succ i => simp only [bump, dot, pick, ih]; omega
+theorem put_is (c : List Int) (e : Sum) (m : Int) (a : Int × List Int) :
+    (e.put m a).1 + dot c (e.put m a).2 = m * e.is c + (a.1 + dot c a.2) := by
+  induction e generalizing m a with
+  | v i => simp only [Sum.put, Sum.is, dot_bump]; omega
+  | k n => simp only [Sum.put, Sum.is]; omega
+  | add x y hx hy => simp only [Sum.put, Sum.is, hx, hy, Int.mul_add]; omega
+  | sub x y hx hy => simp only [Sum.put, Sum.is, hx, hy, Int.mul_sub, Int.neg_mul]; omega
+  | mul n x h => simp only [Sum.put, Sum.is, h, Int.mul_assoc]
+  | rmul x n h => simp only [Sum.put, Sum.is, h]; rw [Int.mul_comm (x.is c) n, Int.mul_assoc]
+  | neg x h => simp only [Sum.put, Sum.is, h, Int.neg_mul, Int.mul_neg]
+/-- `m` times the equation `x = y`, or `m` times `x ≤ y`. -/
+inductive Row where
+  | same (m : Int) (x y : Sum) | upto (m : Nat) (x y : Sum)
+def allHold (c : List Int) : List Row → Prop
+  | [] => True
+  | .same _ x y :: r => x.is c = y.is c ∧ allHold c r
+  | .upto _ x y :: r => x.is c ≤ y.is c ∧ allHold c r
+def less : List Row → Int × List Int → Int × List Int
+  | [], a => a
+  | .same m x y :: r, a => less r (y.put (-m) (x.put m a))
+  | .upto m x y :: r, a => less r (y.put (-(m : Int)) (x.put m a))
+def equations : List Row → Bool
+  | [] => true
+  | .same .. :: r => equations r
+  | .upto .. :: _ => false
+def nothing : List Int → Bool
+  | [] => true
+  | n :: r => (n == 0) && nothing r
+theorem nothing_is (c l : List Int) (h : nothing l = true) : dot c l = 0 := by
+  induction l generalizing c with
+  | nil => exact dot_nil c
+  | cons n l ih =>
+    simp only [nothing, Bool.and_eq_true, beq_iff_eq] at h
+    cases c with
+    | nil => rfl
+    | cons x c => simp only [dot, h.1, ih c h.2]; omega
+theorem less_is (c : List Int) (rows : List Row) (h : allHold c rows) (a : Int × List Int) :
+    (less rows a).1 + dot c (less rows a).2 ≤ a.1 + dot c a.2 := by
+  induction rows generalizing a with
+  | nil => exact Int.le_refl _
+  | cons r rows ih =>
+    cases r with
+    | same m x y =>
+      refine Int.le_trans (ih h.2 _) ?_
+      rw [put_is, put_is, h.1, Int.neg_mul]; omega
+    | upto m x y =>
+      refine Int.le_trans (ih h.2 _) ?_
+      have := Int.mul_le_mul_of_nonneg_left h.1 (show (0 : Int) ≤ m by omega)
+      rw [put_is, put_is, Int.neg_mul]; omega
+theorem less_same (c : List Int) (rows : List Row) (h : allHold c rows) (e : equations rows = true) (a : Int × List Int) :
+    (less rows a).1 + dot c (less rows a).2 = a.1 + dot c a.2 := by
+  induction rows generalizing a with
+  | nil => rfl
+  | cons r rows ih =>
+    cases r with
+    | same m x y => refine (ih h.2 e _).trans ?_; rw [put_is, put_is, h.1, Int.neg_mul]; omega
+    | upto m x y => exact absurd e (by simp [equations])
+def rest (rows : List Row) (x y : Sum) : Int × List Int := less rows (x.put (-1) (y.put 1 (0, [])))
+theorem rest_is (c : List Int) (x y : Sum) : (x.put (-1) (y.put 1 (0, []))).1 + dot c (x.put (-1) (y.put 1 (0, []))).2 = y.is c - x.is c := by
+  rw [put_is, put_is, dot_nil]; omega
+theorem adds_le (c : List Int) (rows : List Row) (x y : Sum) (h : allHold c rows) (t : (nothing (rest rows x y).2 && decide (0 ≤ (rest rows x y).1)) = true) : x.is c ≤ y.is c := by
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at t
+  have := less_is c rows h (x.put (-1) (y.put 1 (0, [])))
+  have none_ := nothing_is c _ t.1; have := t.2
+  simp only [rest, rest_is] at *; omega
+theorem adds_eq (c : List Int) (rows : List Row) (x y : Sum) (h : allHold c rows) (t : (equations rows && (nothing (rest rows x y).2 && ((rest rows x y).1 == 0))) = true) : x.is c = y.is c := by
+  simp only [Bool.and_eq_true, beq_iff_eq] at t
+  have := less_same c rows h t.1 (x.put (-1) (y.put 1 (0, [])))
+  have none_ := nothing_is c _ t.2.1; have := t.2.2
+  simp only [rest, rest_is] at *; omega
+/-- An inequality between whole numbers from the one that is `d` times as large, up to a rest. -/
+theorem by_times {d x y : Int} (pos : decide (0 < d) = true) (h : d * x ≤ d * y + (d - 1)) : x ≤ y := by
+  have pos := of_decide_eq_true pos
+  exact Int.le_of_lt_add_one (Int.lt_of_mul_lt_mul_left (show d * x < d * (y + 1) by rw [Int.mul_add]; omega) (Int.le_of_lt pos))
 
 section
 variable {w v : Nat} {M : Nat} {x y : BitVec w} {a b : Int}
@@ -101,6 +225,31 @@ theorem s_sar {n : BitVec v} {k K : Nat} (hx : x.toInt = a) (hn : n.toNat = k) (
   rw [BitVec.sshiftRight_eq', BitVec.toInt_sshiftRight, hn, Int.shiftRight_eq_div_pow, hK, hx]
 theorem u_shl' (hM : 2 ^ w = 2 * M) {n : BitVec v} {k K : Nat} (hx : (x.toNat : Int) = a) (hn : n.toNat = k) (hK : 2 ^ k = K) : ((x <<< n).toNat : Int) = a * K % (2 * M) := by
   rw [BitVec.shiftLeft_eq', BitVec.toNat_shiftLeft, hn, Nat.shiftLeft_eq, hK, int_mod hM, ← hx]; rfl
+/-- A shift by an amount that is known only to lie between two numbers. -/
+theorem shl_between (hM : 2 ^ w = 2 * M) {n : BitVec v} {lo hi L H : Nat} {k s : Int} (hx : (x.toNat : Int) = a) (hn : (n.toNat : Int) = k) (hs : s = ((x <<< n).toNat : Int))
+    (l : lo ≤ k) (h : k ≤ hi) (hL : 2 ^ lo = L) (hH : 2 ^ hi = H) (fits : a * H < 2 * M) : a * L ≤ s ∧ s ≤ a * H := by
+  have one : L ≤ 2 ^ n.toNat := by rw [← hL]; exact Nat.pow_le_pow_right (by decide) (by omega)
+  have two : 2 ^ n.toNat ≤ H := by rw [← hH]; exact Nat.pow_le_pow_right (by decide) (by omega)
+  have low : x.toNat * L ≤ x.toNat * 2 ^ n.toNat := Nat.mul_le_mul_left _ one
+  have high : x.toNat * 2 ^ n.toNat ≤ x.toNat * H := Nat.mul_le_mul_left _ two
+  have small : x.toNat * H < 2 * M := by rw [← hx] at fits; exact_mod_cast fits
+  rw [hs, BitVec.shiftLeft_eq', BitVec.toNat_shiftLeft, Nat.shiftLeft_eq, hM, Nat.mod_eq_of_lt (by omega), ← hx]
+  exact ⟨by exact_mod_cast low, by exact_mod_cast high⟩
+theorem shr_between {n : BitVec v} {lo L : Nat} {k s : Int} (hx : (x.toNat : Int) = a) (hn : (n.toNat : Int) = k) (hs : s = ((x >>> n).toNat : Int))
+    (l : lo ≤ k) (hL : 2 ^ lo = L) : 0 ≤ s ∧ s * L ≤ a := by
+  have one : L ≤ 2 ^ n.toNat := by rw [← hL]; exact Nat.pow_le_pow_right (by decide) (by omega)
+  have two : x.toNat / 2 ^ n.toNat * L ≤ x.toNat := Nat.le_trans (Nat.mul_le_mul_left _ one) (Nat.div_mul_le_self _ _)
+  rw [hs, BitVec.ushiftRight_eq', BitVec.toNat_ushiftRight, Nat.shiftRight_eq_div_pow, ← hx]
+  exact ⟨Int.natCast_nonneg _, by exact_mod_cast two⟩
+theorem sar_between {n : BitVec v} {s : Int} (hx : x.toInt = a) (hs : s = (x.sshiftRight' n).toInt) : (0 ≤ a → 0 ≤ s ∧ s ≤ a) ∧ (a < 0 → a ≤ s ∧ s < 0) := by
+  have pos : (0 : Int) < 2 ^ n.toNat := Int.pow_pos (by decide)
+  rw [hs, BitVec.sshiftRight', BitVec.toInt_sshiftRight, Int.shiftRight_eq_div_pow, hx]
+  push_cast
+  generalize (2 : Int) ^ n.toNat = K at *
+  refine ⟨fun h => ⟨Int.ediv_nonneg h (by omega), Int.ediv_le_self _ h⟩, fun h => ⟨?_, Int.ediv_neg_of_neg_of_pos h pos⟩⟩
+  rw [Int.le_ediv_iff_mul_le pos]
+  have := Int.mul_le_mul_of_nonpos_left (show a ≤ 0 by omega) (show (1 : Int) ≤ K by omega)
+  omega
 theorem u_shl (hM : 2 ^ w = 2 * M) {n : BitVec v} {k K : Nat} (hx : (x.toNat : Int) = a) (hn : n.toNat = k) (hK : 2 ^ k = K) (h : a * K < 2 * M) : ((x <<< n).toNat : Int) = a * K := by
   rw [u_shl' hM hx hn hK, Int.emod_eq_of_lt (by rw [← hx]; exact Int.mul_nonneg (by omega) (by omega)) h]
 theorem s_shl (hM : 2 ^ w = 2 * M) {n : BitVec v} {k K : Nat} (hx : x.toInt = a) (hn : n.toNat = k) (hK : 2 ^ k = K) (l : -(M : Int) ≤ a * K) (h : a * K < M) : (x <<< n).toInt = a * K := by
@@ -204,6 +353,10 @@ theorem small_div {a d : Int} (h : 0 ≤ a) (k : a < d) : 0 = a / d := (Int.ediv
 theorem small_mod {a d : Int} (h : 0 ≤ a) (k : a < d) : a = a % d := (Int.emod_eq_of_lt h k).symm
 theorem trunc_floor {a d q : Int} (h : 0 ≤ a) (k : q = a / d) : q = a.tdiv d := by rw [k, Int.tdiv_eq_ediv_of_nonneg h]
 theorem rest_floor {a d r : Int} (h : 0 ≤ a) (k : r = a % d) : r = a.tmod d := by rw [k, Int.tmod_eq_emod_of_nonneg h]
+theorem trunc_below {a n d q q' : Int} (h : a ≤ 0) (hn : n = -a) (hq : q = n / d) (hq' : q' = -q) : q' = a.tdiv d := by
+  rw [hq', hq, hn, ← Int.tdiv_eq_ediv_of_nonneg (by omega), Int.neg_tdiv, Int.neg_neg]
+theorem rest_below {a n d r r' : Int} (h : a ≤ 0) (hn : n = -a) (hr : r = n % d) (hr' : r' = -r) : r' = a.tmod d := by
+  rw [hr', hr, hn, ← Int.tmod_eq_emod_of_nonneg (by omega), Int.neg_tmod, Int.neg_neg]
 /-- Whole multiples of the divisor come out of a quotient. -/
 theorem shift_div {a d m R q n : Int} (h : a = d * m + R) (pos : 0 < d) (hq : q = R / d) (hn : n = m + q) : n = a / d := by
   rw [h, hn, hq, Int.add_comm (d * m) R, Int.add_mul_ediv_left _ _ (Int.ne_of_gt pos), Int.add_comm]
@@ -667,7 +820,7 @@ theorem or_three (x : BitVec 32) : (x ||| 3#32).toNat = 4 * (x.toNat / 4) + 3 :=
 theorem mask (x : BitVec 64) : (x &&& 4611686018427387903#64).toNat = x.toNat % 2 ^ 62 := by
   rw [BitVec.toNat_and]
   exact Nat.and_two_pow_sub_one_eq_mod _ 62
-theorem quarters (x : BitVec 64) (h : x.toNat % 2 ^ 62 < 3652059 * 864000000000) :
+theorem quarters (x : BitVec 64) (h : x.toNat % 2 ^ 62 < 5337600 * 864000000000) :
     (((x &&& 4611686018427387903#64) / 216000000000#64).setWidth 32 ||| 3#32).toNat = 4 * (x.toNat % 2 ^ 62 / 864000000000) + 3 := by
   rw [or_three, BitVec.toNat_setWidth, BitVec.toNat_udiv, mask]
   rw [show (216000000000#64).toNat = 216000000000 from rfl]
@@ -683,7 +836,7 @@ theorem trick (w : Nat) (h : w ≤ 36524) :
   have d : 2939745 * (1461 * q + r) = 149 * q + 2939745 * r + 4294967296 * q := by omega
   rw [d, Nat.add_mul_mod_self_left, Nat.mod_eq_of_lt (by omega)]
   omega
-theorem in_year (x : BitVec 32) (n : Nat) (h : x.toNat = 4 * n + 3) (b : n < 3652059) :
+theorem in_year (x : BitVec 32) (n : Nat) (h : x.toNat = 4 * n + 3) (b : n < 5337600) :
     ((((2939745#32).setWidth 64 * (((x + 1224#32) % 146097#32) ||| 3#32).setWidth 64).setWidth 32 / 11758980#32).setWidth 16).setWidth 32 = BitVec.ofNat 32 (s n) := by
   have l := w_lt n
   have k := (ranges n).2
@@ -728,6 +881,10 @@ def monthPart (d : BitVec 64) : BitVec 32 :=
   if (dayInYear d).ult 306#32 then m else m - 12#32
 def dayPart (d : BitVec 64) : BitVec 32 := ((((2141#32 * dayInYear d) + 197913#32).setWidth 16).setWidth 32).sdiv 2141#32 + 1#32
 
+/-- What `DateTime.DayOfYear` calculates. -/
+def yearDayCode (d : BitVec 64) : BitVec 32 :=
+  1#32 + (((((((((d &&& 4611686018427387903#64) / 216000000000#64).setWidth 32 ||| 3#32) % 146097#32) ||| 3#32) * 2939745#32) / 11758980#32)))
+
 def yearZ (n : Int) : Int := ((quick n.toNat).year : Int)
 def monthZ (n : Int) : Int := ((quick n.toNat).month : Int)
 def dayZ (n : Int) : Int := ((quick n.toNat).day : Int)
@@ -735,20 +892,20 @@ def cumZ (l : Bool) (i : Int) : Int := (cum l i.toNat : Int)
 
 section
 variable {x : BitVec 64} {t n : Int}
-theorem days_of (hx : ((x &&& 4611686018427387903#64).toNat : Int) = t) (le : t < 3155378976000000000) (hn : n = t / 864000000000) :
-    x.toNat % 2 ^ 62 < 3652059 * 864000000000 ∧ x.toNat % 2 ^ 62 / 864000000000 = n.toNat ∧ n.toNat < 3652059 := by
+theorem days_of (hx : ((x &&& 4611686018427387903#64).toNat : Int) = t) (le : t < 4611686400000000000) (hn : n = t / 864000000000) :
+    x.toNat % 2 ^ 62 < 5337600 * 864000000000 ∧ x.toNat % 2 ^ 62 / 864000000000 = n.toNat ∧ n.toNat < 5337600 := by
   rw [mask] at hx; generalize x.toNat % 2 ^ 62 = u at *; omega
-theorem march_is (hx : ((x &&& 4611686018427387903#64).toNat : Int) = t) (le : t < 3155378976000000000) (hn : n = t / 864000000000) : marchCode x = BitVec.ofNat 32 (s n.toNat) := by
+theorem march_is (hx : ((x &&& 4611686018427387903#64).toNat : Int) = t) (le : t < 4611686400000000000) (hn : n = t / 864000000000) : marchCode x = BitVec.ofNat 32 (s n.toNat) := by
   obtain ⟨a, b, d⟩ := days_of hx le hn
   have h := quarters x a; rw [b] at h
   exact in_year _ n.toNat h d
-theorem is_month (hx : ((x &&& 4611686018427387903#64).toNat : Int) = t) (le : t < 3155378976000000000) (hn : n = t / 864000000000) : ((monthCode x).toNat : Int) = monthZ n := by
+theorem is_month (hx : ((x &&& 4611686018427387903#64).toNat : Int) = t) (le : t < 4611686400000000000) (hn : n = t / 864000000000) : ((monthCode x).toNat : Int) = monthZ n := by
   have k := (ranges n.toNat).2
   unfold monthCode; rw [march_is hx le hn]
   show (((((2141#32 * BitVec.ofNat 32 (s n.toNat)) + 197913#32).sshiftRight' 16#32).setWidth 16).setWidth 32 - (if (BitVec.ofNat 32 (s n.toNat)).slt 306#32 then 0#32 else 12#32)).toNat = ((month (s n.toNat) : Nat) : Int)
   rw [table_month _ (by omega)]
   exact congrArg Nat.cast ((by decide +kernel : ∀ s < 366, (BitVec.ofNat 32 (month s)).toNat = month s) _ (by omega))
-theorem is_day (hx : ((x &&& 4611686018427387903#64).toNat : Int) = t) (le : t < 3155378976000000000) (hn : n = t / 864000000000) : ((dayCode x).toNat : Int) = dayZ n := by
+theorem is_day (hx : ((x &&& 4611686018427387903#64).toNat : Int) = t) (le : t < 4611686400000000000) (hn : n = t / 864000000000) : ((dayCode x).toNat : Int) = dayZ n := by
   have k := (ranges n.toNat).2
   unfold dayCode; rw [march_is hx le hn, table_day _ (by omega)]
   exact congrArg Nat.cast ((by decide +kernel : ∀ s < 366, (BitVec.ofNat 32 (dom s)).toNat = dom s) _ (by omega))
@@ -757,12 +914,12 @@ theorem rest_is (x : BitVec 32) : x - x / 146097#32 * 146097#32 = x % 146097#32 
   rw [BitVec.toNat_sub, BitVec.toNat_mul, BitVec.toNat_umod, BitVec.toNat_udiv, show (146097#32).toNat = 146097 from rfl]
   have := x.isLt
   omega
-theorem is_year (hx : ((x &&& 4611686018427387903#64).toNat : Int) = t) (le : t < 3155378976000000000) (hn : n = t / 864000000000) : ((yearCode x).toNat : Int) = yearZ n := by
+theorem is_year (hx : ((x &&& 4611686018427387903#64).toNat : Int) = t) (le : t < 4611686400000000000) (hn : n = t / 864000000000) : ((yearCode x).toNat : Int) = yearZ n := by
   obtain ⟨a, b, d⟩ := days_of hx le hn
   have h := quarters x a; rw [b] at h
   have y := two_ways n.toNat
   have r := ranges n.toNat
-  have g : c n.toNat ≤ 100 := by unfold c; omega
+  have g : c n.toNat ≤ 150 := by unfold c; omega
   show ((yearCode x).toNat : Int) = ((100 * c n.toNat + q n.toNat + bump (s n.toNat) : Nat) : Int)
   clear hn
   generalize n.toNat = m at *
@@ -779,11 +936,11 @@ theorem is_year (hx : ((x &&& 4611686018427387903#64).toNat : Int) = t) (le : t 
   generalize (4 * m + 3) / 146097 = C at *
   generalize (4 * ((4 * m + 3) % 146097 / 4) + 3) / 1461 = Q at *
   omega
-theorem part_is {m : Nat} (h : x.toNat % 2 ^ 62 < 3652059 * 864000000000) (b : x.toNat % 2 ^ 62 / 864000000000 = m) :
+theorem part_is {m : Nat} (h : x.toNat % 2 ^ 62 < 5337600 * 864000000000) (b : x.toNat % 2 ^ 62 / 864000000000 = m) :
     (partCode x).toNat = 2939745 * (4 * w m + 3) ∧ ((((x &&& 4611686018427387903#64) / 216000000000#64).setWidth 32 ||| 3#32) + 1224#32).toNat = 4 * m + 1227 := by
   have k := quarters x h; rw [b] at k
   have l := w_lt m
-  have d : m < 3652059 := by omega
+  have d : m < 5337600 := by omega
   have e : ((((x &&& 4611686018427387903#64) / 216000000000#64).setWidth 32 ||| 3#32) + 1224#32).toNat = 4 * m + 1227 := by
     rw [BitVec.toNat_add, k, show (1224#32).toNat = 1224 from rfl]; omega
   refine ⟨?_, e⟩
@@ -791,7 +948,7 @@ theorem part_is {m : Nat} (h : x.toNat % 2 ^ 62 < 3652059 * 864000000000) (b : x
   rw [rest_is, BitVec.toNat_mul, BitVec.toNat_setWidth, BitVec.toNat_setWidth, or_three, BitVec.toNat_umod, e]
   rw [show (146097#32).toNat = 146097 from rfl, show (2939745#32).toNat = 2939745 from rfl, show (4 * m + 1227) % 146097 / 4 = w m from rfl]
   omega
-theorem dayInYear_is {m : Nat} (h : x.toNat % 2 ^ 62 < 3652059 * 864000000000) (b : x.toNat % 2 ^ 62 / 864000000000 = m) : dayInYear x = BitVec.ofNat 32 (s m) := by
+theorem dayInYear_is {m : Nat} (h : x.toNat % 2 ^ 62 < 5337600 * 864000000000) (b : x.toNat % 2 ^ 62 / 864000000000 = m) : dayInYear x = BitVec.ofNat 32 (s m) := by
   have k := (part_is h b).1; have l := w_lt m; have r := (ranges m).2
   apply BitVec.eq_of_toNat_eq
   rw [dayInYear, BitVec.toNat_udiv, BitVec.toNat_setWidth, k, show (11758980#32).toNat = 11758980 from rfl, show (2 : Nat) ^ 32 = 4294967296 from rfl, trick (w m) l, BitVec.toNat_ofNat]
@@ -805,14 +962,14 @@ theorem yearHigh (u : Nat) (h : u ≤ 36524) : 2939745 * (4 * u + 3) / 429496729
   rw [← a]
   have d : 2939745 * (1461 * q + r) = 149 * q + 2939745 * r + 4294967296 * q := by omega
   rw [d, Nat.add_mul_div_left _ _ (by decide), Nat.div_eq_of_lt (by omega), Nat.zero_add]
-theorem is_yearPart (hx : ((x &&& 4611686018427387903#64).toNat : Int) = t) (le : t < 3155378976000000000) (hn : n = t / 864000000000) : ((yearPart x).toNat : Int) = yearZ n := by
+theorem is_yearPart (hx : ((x &&& 4611686018427387903#64).toNat : Int) = t) (le : t < 4611686400000000000) (hn : n = t / 864000000000) : ((yearPart x).toNat : Int) = yearZ n := by
   obtain ⟨a, b, d⟩ := days_of hx le hn
   show ((yearPart x).toNat : Int) = ((100 * c n.toNat + q n.toNat + bump (s n.toNat) : Nat) : Int)
   clear hn
   generalize n.toNat = m at *
   obtain ⟨p, e⟩ := part_is a b
   have l := w_lt m; have r := ranges m
-  have g : c m ≤ 100 := by unfold c; omega
+  have g : c m ≤ 150 := by unfold c; omega
   have hi : ((partCode x >>> 32#32).setWidth 32).toNat = q m := by
     rw [BitVec.toNat_setWidth, BitVec.ushiftRight_eq', BitVec.toNat_ushiftRight, p, show (32#32).toNat = 32 from rfl, Nat.shiftRight_eq_div_pow, show (2 : Nat) ^ 32 = 4294967296 from rfl, yearHigh (w m) l]
     show q m % 4294967296 = q m; omega
@@ -828,12 +985,12 @@ theorem is_yearPart (hx : ((x &&& 4611686018427387903#64).toNat : Int) = t) (le 
   · rw [ite_eq_left h, y, show bump (s m) = 0 from ite_eq_left h]; rfl
   · rw [ite_eq_right h, BitVec.toNat_add, y, show bump (s m) = 1 from ite_eq_right h, show (1#32).toNat = 1 from rfl]; omega
 theorem table_monthPart : ∀ s < 366, ((if (BitVec.ofNat 32 s).ult 306#32 then ((2141#32 * BitVec.ofNat 32 s) + 197913#32) >>> 16#32 else (((2141#32 * BitVec.ofNat 32 s) + 197913#32) >>> 16#32) - 12#32) : BitVec 32).toNat = month s := by decide +kernel
-theorem is_monthPart (hx : ((x &&& 4611686018427387903#64).toNat : Int) = t) (le : t < 3155378976000000000) (hn : n = t / 864000000000) : ((monthPart x).toNat : Int) = monthZ n := by
+theorem is_monthPart (hx : ((x &&& 4611686018427387903#64).toNat : Int) = t) (le : t < 4611686400000000000) (hn : n = t / 864000000000) : ((monthPart x).toNat : Int) = monthZ n := by
   obtain ⟨a, b, d⟩ := days_of hx le hn
   have k := (ranges n.toNat).2
   unfold monthPart; rw [dayInYear_is a b]
   exact congrArg Nat.cast (table_monthPart _ (by omega))
-theorem is_dayPart (hx : ((x &&& 4611686018427387903#64).toNat : Int) = t) (le : t < 3155378976000000000) (hn : n = t / 864000000000) : ((dayPart x).toNat : Int) = dayZ n := by
+theorem is_dayPart (hx : ((x &&& 4611686018427387903#64).toNat : Int) = t) (le : t < 4611686400000000000) (hn : n = t / 864000000000) : ((dayPart x).toNat : Int) = dayZ n := by
   obtain ⟨a, b, d⟩ := days_of hx le hn
   have k := (ranges n.toNat).2
   unfold dayPart; rw [dayInYear_is a b, table_day _ (by omega)]
@@ -843,14 +1000,14 @@ end
 /-! What the walk is told of a day and its date. All numbers have names there, so the equations come as arguments. -/
 section
 variable {n Y M D y i a p b e r4 r16 r25 k5 k5' k6 k6' : Int}
-theorem date_limits (h : 0 ≤ n) (le : n < 3652059) (hY : Y = yearZ n) (hM : M = monthZ n) (hD : D = dayZ n) : (1 ≤ Y ∧ Y ≤ 9999) ∧ (1 ≤ M ∧ M ≤ 12) ∧ (1 ≤ D ∧ D ≤ 31) := by
+theorem date_limits (h : 0 ≤ n) (le : n < 5337600) (hY : Y = yearZ n) (hM : M = monthZ n) (hD : D = dayZ n) : (1 ≤ Y ∧ Y ≤ 14614) ∧ (1 ≤ M ∧ M ≤ 12) ∧ (1 ≤ D ∧ D ≤ 31) := by
   obtain ⟨a1, a2, a3, a4, a5, a6, a7⟩ := quick_day n.toNat
   subst hY hM hD; unfold yearZ monthZ dayZ
   generalize quick n.toNat = d at *
-  have last : before 9999 = 3652059 := by rfl
-  have : d.year ≤ 9999 := by
-    rcases Nat.lt_or_ge 9999 d.year with h' | h'
-    · have := before_mono 9999 (d.year - 1 - 9999); rw [show 9999 + (d.year - 1 - 9999) = d.year - 1 by omega] at this; omega
+  have last : before 14614 = 5337653 := by rfl
+  have : d.year ≤ 14614 := by
+    rcases Nat.lt_or_ge 14614 d.year with h' | h'
+    · have := before_mono 14614 (d.year - 1 - 14614); rw [show 14614 + (d.year - 1 - 14614) = d.year - 1 by omega] at this; omega
     · exact h'
   omega
 theorem year_between {lo hi : Int} (h : 0 ≤ lo) (h1 : lo ≤ n) (h2 : n ≤ hi) (hY : Y = yearZ n) : yearZ lo ≤ Y ∧ Y ≤ yearZ hi := by
@@ -866,6 +1023,12 @@ theorem year_between {lo hi : Int} (h : 0 ≤ lo) (h1 : lo ≤ n) (h2 : n ≤ hi
 /-- That a day has this date: its number put together from year, month and day, and the day lies in the month. -/
 def Belongs (n D a b e r4 r16 r25 k5 k5' k6 k6' : Int) : Prop :=
   ((r4 = 0 ∧ (r16 = 0 ∨ ¬r25 = 0)) ∧ b - a + e + k6 + D = n + 1 ∧ k6 + D ≤ k6') ∨ (¬(r4 = 0 ∧ (r16 = 0 ∨ ¬r25 = 0)) ∧ b - a + e + k5 + D = n + 1 ∧ k5 + D ≤ k5')
+/-- Where the days before the month are the same in both kinds of years and the day is in the month in both, the kind of the year does not matter. -/
+theorem belongs_both (h6 : b - a + e + k6 + D = n + 1) (l6 : k6 + D ≤ k6') (h5 : b - a + e + k5 + D = n + 1) (l5 : k5 + D ≤ k5') : Belongs n D a b e r4 r16 r25 k5 k5' k6 k6' := by
+  unfold Belongs
+  rcases Decidable.em (r4 = 0 ∧ (r16 = 0 ∨ ¬r25 = 0)) with h | h
+  · exact .inl ⟨h, h6, l6⟩
+  · exact .inr ⟨h, h5, l5⟩
 theorem leaps_iff {Y : Nat} : leaps Y = true ↔ ((Y : Int) % 4 = 0 ∧ ((Y : Int) % 16 = 0 ∨ ¬(Y : Int) % 25 = 0)) := by
   unfold leaps; rw [decide_eq_true_eq]; omega
 theorem belongs_iff {n Y M D : Nat} (pos : 1 ≤ Y) (hy : y = (Y : Int) - 1) (hi : i = (M : Int) - 1) (ha : a = y / 100) (hp : p = 1461 * y) (hb : b = p / 4) (he : e = a / 4)
@@ -926,16 +1089,48 @@ theorem cum_range (l : Bool) (i : Int) : 0 ≤ cumZ l i ∧ cumZ l i ≤ 366 := 
   · have := all l _ h; omega
   · have : cum l i.toNat = 0 := by unfold cum; rw [List.getD_eq_getElem?_getD, List.getElem?_eq_none (by cases l <;> exact h)]; rfl
     omega
-/-- The days before a month in a leap year and in another one: one more after February. -/
+/-- The days before a month in a leap year and in another one: one more after February. From March on they follow a line, rounded. -/
 theorem month_leap (h : 0 ≤ i) (h' : i ≤ 12) {p q : Int} (hc : p = cumZ false i) (hd : q = cumZ true i) :
-    i = 0 ∧ p = 0 ∧ q = 0 ∨ i = 1 ∧ p = 31 ∧ q = 31 ∨ i = 2 ∧ p = 59 ∧ q = 60 ∨ 3 ≤ i ∧ 90 ≤ p ∧ q = p + 1 := by
-  have all : ∀ i < 13, i = 0 ∧ cum false i = 0 ∧ cum true i = 0 ∨ i = 1 ∧ cum false i = 31 ∧ cum true i = 31 ∨ i = 2 ∧ cum false i = 59 ∧ cum true i = 60 ∨ 3 ≤ i ∧ 90 ≤ cum false i ∧ cum true i = cum false i + 1 := by decide +kernel
+    i = 0 ∧ p = 0 ∧ q = 0 ∨ i = 1 ∧ p = 31 ∧ q = 31 ∨ i = 2 ∧ p = 59 ∧ q = 60 ∨ 3 ≤ i ∧ (12 * p + 19 ≤ 367 * i ∧ 367 * i ≤ 12 * p + 30) ∧ q = p + 1 := by
+  have all : ∀ i < 13, i = 0 ∧ cum false i = 0 ∧ cum true i = 0 ∨ i = 1 ∧ cum false i = 31 ∧ cum true i = 31 ∨ i = 2 ∧ cum false i = 59 ∧ cum true i = 60 ∨ 3 ≤ i ∧ (12 * cum false i + 19 ≤ 367 * i ∧ 367 * i ≤ 12 * cum false i + 30) ∧ cum true i = cum false i + 1 := by decide +kernel
   have := all i.toNat (by omega); unfold cumZ at hc hd; omega
 /-- The same without cases. -/
 theorem month_leap_near (h : 0 ≤ i) (h' : i ≤ 12) {p q : Int} (hc : p = cumZ false i) (hd : q = cumZ true i) : p ≤ q ∧ q ≤ p + 1 ∧ p ≤ 365 := by
   have := month_leap h h' hc hd; have := (cum_range true i).2; omega
 theorem days_before (h : 0 ≤ y) (ha : a = y / 100) (hp : p = 1461 * y) (hb : b = p / 4) (he : e = a / 4) : b - a + e = (before y.toNat : Int) := by
   unfold before; omega
+/-- The day in the year that begins in January, by the calculation. -/
+theorem day_way (n : Nat) : n = before ((quick n).year - 1) + (4 * ((4 * n + 3) % 146097 / 4) + 3) % 1461 / 4 := by
+  have one := century_split n
+  have two := year_split ((4 * n + 3) % 146097 / 4)
+  obtain ⟨_, f, _⟩ := around _ _ _ _ _ one.1 one.2 two.1 two.2
+  have q : (quick n).year = 100 * ((4 * n + 3) / 146097) + (4 * ((4 * n + 3) % 146097 / 4) + 3) / 1461 + 1 := (two_ways n).symm
+  rw [q, Nat.add_sub_cancel]; exact f
+theorem yearDay_code {x : BitVec 64} {m : Nat} (g : x.toNat % 2 ^ 62 < 5337600 * 864000000000) (k : x.toNat % 2 ^ 62 / 864000000000 = m) :
+    (yearDayCode x).toNat = 1 + (4 * ((4 * m + 3) % 146097 / 4) + 3) % 1461 / 4 := by
+  have h := quarters x g; rw [k] at h
+  have small : (4 * m + 3) % 146097 / 4 ≤ 36524 := by omega
+  have tr := trick _ small
+  unfold yearDayCode
+  rw [BitVec.toNat_add, BitVec.toNat_udiv, BitVec.toNat_mul, or_three, BitVec.toNat_umod, h, show (146097#32).toNat = 146097 from rfl, show (2939745#32).toNat = 2939745 from rfl,
+    show (11758980#32).toNat = 11758980 from rfl, show (1#32).toNat = 1 from rfl, Nat.mul_comm, show (2 : Nat) ^ 32 = 4294967296 from rfl, tr]
+  clear h k g tr
+  generalize (4 * ((4 * m + 3) % 146097 / 4) + 3) = z
+  omega
+theorem is_yearDay {x : BitVec 64} {t v : Int} (hx : ((x &&& 4611686018427387903#64).toNat : Int) = t) (le : t < 4611686400000000000) (hn : n = t / 864000000000)
+    (hY : Y = yearZ n) (hy : y = Y - 1) (ha : a = y / 100) (hp : p = 1461 * y) (hb : b = p / 4) (he : e = a / 4) (hv : v = n + 1 - b + a - e) :
+    ((yearDayCode x).toNat : Int) = v ∧ 1 ≤ v ∧ v ≤ 366 := by
+  obtain ⟨g, k, d⟩ := days_of hx le hn
+  have z : n = (n.toNat : Int) := by omega
+  have w := day_way n.toNat
+  have pos : 1 ≤ (quick n.toNat).year := (quick_day n.toNat).1
+  unfold yearZ at hY
+  have B := days_before (by omega) ha hp hb he
+  rw [show y.toNat = (quick n.toNat).year - 1 by omega] at B
+  rw [yearDay_code g k]
+  clear hY hy ha hp hb he hx hn g k
+  generalize (4 * ((4 * n.toNat + 3) % 146097 / 4) + 3) = z' at *
+  omega
 theorem before_far (k d : Nat) : before k + 365 * d ≤ before (k + d) ∧ before (k + d) ≤ before k + 366 * d := by
   induction d with
   | zero => exact ⟨Nat.le_refl _, Nat.le_refl _⟩

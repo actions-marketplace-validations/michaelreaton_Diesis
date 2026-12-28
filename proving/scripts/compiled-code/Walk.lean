@@ -86,7 +86,50 @@ def Compiled.month (n : BitVec 32) : Outcome (BitVec 32) := .value (Calendar.mon
 
 theorem year_of_a_day (n : BitVec 32) : (year n).returns fun year => 1 ≤ year.toInt ∧ year.toInt ≤ 9999 := by by_its_walk
 theorem month_of_a_day (n : BitVec 32) : (month n).returns fun month => 1 ≤ month.toInt ∧ month.toInt ≤ 12 := by by_its_walk
-#only_usual_axioms year_of_a_day month_of_a_day
+
+/-- The first day of the year in which day `n` lies, as `DateTime` counts it. -/
+def Compiled.newYear (n : BitVec 32) (later : BitVec 32) : Outcome (BitVec 32) :=
+  let v1 : BitVec 32 := Calendar.yearCode ((n.setWidth 64 % 3000000#64) * 864000000000#64) + later - 1#32
+  let v2 : BitVec 32 := v1 / 100#32
+  .value (((v1 * 1461#32) / 4#32 - v2) + v2 / 4#32)
+/-- The day in its year, for a day that is counted from the first of January. -/
+def Compiled.firstDay (n : BitVec 32) : Outcome (BitVec 32) := (Compiled.newYear n 0#32).bind fun r => .value (Calendar.yearDayCode (r.setWidth 64 * 864000000000#64))
+/-- Whether both days lie in the same year, and how far they are apart. -/
+def Compiled.sameYear (n m : BitVec 32) : Outcome (BitVec 32) :=
+  let v1 : BitVec 64 := n.setWidth 64 % 3652059#64
+  let v2 : BitVec 64 := m.setWidth 64 % 3652059#64
+  if Calendar.yearCode (v1 * 864000000000#64) = Calendar.yearCode (v2 * 864000000000#64) then .value (v2.setWidth 32 - v1.setWidth 32) else .value 0#32
+theorem day_in_its_year (d : BitVec 64) : 1 ≤ (Calendar.yearDayCode d).toInt ∧ (Calendar.yearDayCode d).toInt ≤ 366 := by by_its_walk
+theorem month_of_any_date (d : BitVec 64) : 1 ≤ (Calendar.monthCode d).toInt ∧ (Calendar.monthCode d).toInt ≤ 12 := by by_its_walk
+theorem first_of_january (n : BitVec 32) : firstDay n = .value 1#32 := by by_its_walk
+theorem new_year_is_before (n : BitVec 32) : (newYear n 0#32).returns fun r => (r.toNat : Int) ≤ n.toNat % 3000000 := by by_its_walk
+theorem next_year_is_later (n : BitVec 32) : (newYear n 1#32).returns fun r => (n.toNat : Int) % 3000000 < r.toNat := by by_its_walk
+theorem same_year_is_near (n m : BitVec 32) : (sameYear n m).returns fun r => -366 < r.toInt ∧ r.toInt < 366 := by by_its_walk
+/-- Year, month and day in one number have the order of the days. -/
+theorem order_of_dates (d e : BitVec 64) (given1 : (d &&& 4611686018427387903#64).ule (e &&& 4611686018427387903#64)) :
+    ((Calendar.yearCode d * 100#32 + Calendar.monthCode d) * 100#32 + Calendar.dayCode d).toInt ≤ ((Calendar.yearCode e * 100#32 + Calendar.monthCode e) * 100#32 + Calendar.dayCode e).toInt := by by_its_walk
+#only_usual_axioms year_of_a_day month_of_a_day day_in_its_year month_of_any_date first_of_january new_year_is_before next_year_is_later same_year_is_near order_of_dates
+
+/-! ### Time spans below and above zero, `checked` subtraction, and shifts by a number that nobody knows -/
+
+/-- The hours, minutes and seconds of a span, and the seconds that they are together. -/
+def Compiled.span (s : BitVec 64) : Outcome (BitVec 64) :=
+  let v1 : BitVec 64 := s.sdiv 3600#64
+  let v2 : BitVec 64 := (s.sdiv 60#64).srem 60#64
+  .value (((v1 * 60#64) + v2) * 60#64 + s.srem 60#64)
+/-- A span without a day when it lies below zero. -/
+def Compiled.lessADay (s : BitVec 64) : Outcome (BitVec 64) :=
+  if s.slt 0#64 then (if s.ssubOverflow 86400#64 then .throws .overflow else .value (s - 86400#64)) else .value s
+def Compiled.lessThan (x y : BitVec 32) : Outcome (BitVec 32) := if x.usubOverflow y then .throws .overflow else .value (x - y)
+def Compiled.times (x y : BitVec 32) : Outcome (BitVec 32) := if x.umulOverflow y then .throws .overflow else .value (x * y)
+theorem span_same (s : BitVec 64) : span s = .value s := by by_its_walk
+theorem less_a_day (s : BitVec 64) (given1 : -9223372036854689408 ≤ s.toInt) : (lessADay s).returns fun r => r.toInt ≤ s.toInt := by by_its_walk
+theorem less_than (x y : BitVec 32) (given1 : (x.toNat : Int) ≤ y.toNat) : (lessThan y x).returns fun r => (r.toNat : Int) + x.toNat = y.toNat := by by_its_walk
+theorem times_ten (x : BitVec 32) : (times x 10#32).ifReturns fun r => (r.toNat : Int) = 10 * (x.toNat : Int) := by by_its_walk
+theorem power_of_two (n : BitVec 32) : (0#32).slt (1#32 <<< (n % 31#32)) = true := by by_its_walk
+theorem shifted_to_the_right (x n : BitVec 32) : (x >>> n).ule x = true := by by_its_walk
+theorem shifted_with_its_sign (x n : BitVec 32) (given1 : x.slt 0#32) : (x.sshiftRight' (n &&& 31#32)).slt 0#32 = true := by by_its_walk
+#only_usual_axioms span_same less_a_day less_than times_ten power_of_two shifted_to_the_right shifted_with_its_sign
 
 /-! ### Loops of which nobody knows how many rounds they make -/
 
@@ -175,6 +218,39 @@ example (x y : BitVec 32) (given1 : x.ult 100#32) (given2 : y.ult 101#32) : (x +
 /-- error: left: -/
 #guard_msgs (error, substring := true) in
 example (n : BitVec 32) : (year n).returns fun year => year.toInt ≤ 9998 := by by_its_walk
+/-- error: left: -/
+#guard_msgs (error, substring := true) in
+example (d : BitVec 64) : (Calendar.yearDayCode d).toInt ≤ 365 := by by_its_walk
+/-- error: left: -/
+#guard_msgs (error, substring := true) in
+example (d : BitVec 64) : (Calendar.yearCode d).toInt ≤ 9999 := by by_its_walk
+/-- error: left: -/
+#guard_msgs (error, substring := true) in
+example (n m : BitVec 32) : (sameYear n m).returns fun r => r.toInt < 365 := by by_its_walk
+/-- error: left: -/
+#guard_msgs (error, substring := true) in
+example (n : BitVec 32) : (newYear n 1#32).returns fun r => (r.toNat : Int) ≤ n.toNat % 3000000 + 365 := by by_its_walk
+/-- error: left: -/
+#guard_msgs (error, substring := true) in
+example (s : BitVec 64) : s.sdiv 60#64 * 60#64 = s := by by_its_walk
+/-- error: left: -/
+#guard_msgs (error, substring := true) in
+example (s : BitVec 64) : (0#64).sle (s.srem 60#64) = true := by by_its_walk
+/-- error: it may throw -/
+#guard_msgs (error, substring := true) in
+example (s : BitVec 64) : (lessADay s).returns fun r => r.toInt ≤ s.toInt := by by_its_walk
+/-- error: it may throw -/
+#guard_msgs (error, substring := true) in
+example (x y : BitVec 32) : (lessThan y x).returns fun _ => True := by by_its_walk
+/-- error: it may throw -/
+#guard_msgs (error, substring := true) in
+example (x : BitVec 32) : (times x 2#32).returns fun _ => True := by by_its_walk
+/-- error: left: -/
+#guard_msgs (error, substring := true) in
+example (n : BitVec 32) : (0#32).slt (1#32 <<< (n &&& 31#32)) = true := by by_its_walk
+/-- error: left: -/
+#guard_msgs (error, substring := true) in
+example (x n : BitVec 32) : (x.sshiftRight' (n &&& 31#32)).sle x = true := by by_its_walk
 /-- error: left: -/
 #guard_msgs (error, substring := true) in
 example (x step : BitVec 32) : (down x step).ifReturns fun r => r = x := by by_its_walk

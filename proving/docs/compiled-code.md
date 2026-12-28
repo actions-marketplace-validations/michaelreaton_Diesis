@@ -190,7 +190,7 @@ Without help it proves claims about:
 
 - arithmetic, comparisons, bits and masks without loops;
 - two methods that write the same to the same places of an array or a list, one after the other, with values that are calculated in two ways, as `all[0] += x` and `all[0] = x + all[0]`;
-- code with many conditions, divisions and calls one after the other, also many about `DateTime` and `TimeSpan`, but not all. The tactic `by_its_walk` goes through the method in the order in which it runs, gives every number a name and limits, and
+- code with many conditions, divisions and calls one after the other, also many about `DateTime` and `TimeSpan`, but not all: months, `DayOfYear`, the order of two dates, and time spans below zero. The tactic `by_its_walk` goes through the method in the order in which it runs, gives every number a name and limits, and
   leaves out each way that the limits exclude. A loop is followed when it is known how many rounds it makes. For any other
   loop it runs the method on some numbers, guesses from them what holds before every round, and proves that by induction. It finds limits, places in a cycle such as the days of a week, and sums that keep pace with a
   counter, but no greatest common divisor and nothing about what stands in an array;
