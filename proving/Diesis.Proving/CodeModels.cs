@@ -65,8 +65,8 @@ internal sealed class CodeModels
         string name = LeanNames.Of(method);
         MethodModel model = ModelOf(method);
         if (!_added.Add(method)) return name;
-        if (GivesUnknownText(model.Root)) throw new NotModeledException("a text that is not known", method.Display);
-        if (model.Result.Kind == ModelTypeKind.Exception || GivesException(model.Root)) throw new NotModeledException("an exception that is given back", method.Display);
+        if (Gives(model, ModelTypeKind.Opaque)) throw new NotModeledException("a text that is not known", method.Display);
+        if (Gives(model, ModelTypeKind.Exception)) throw new NotModeledException("an exception that is given back", method.Display);
         foreach (CilMethod callee in Callees(model.Root)) AddWithCallees(callee);
         if (!_names.TryAdd(name, method)) throw new NotModeledException("two methods with one name in Lean", method.Display);
         foreach (ModelValue parameter in model.Parameters) Add(parameter.Type);
@@ -118,30 +118,23 @@ internal sealed class CodeModels
         }
     }
 
-    /// <summary>Whether a method gives back a text that .NET makes for a message. In a caller such a text may become a part of an exception, but nothing can be said about it.</summary>
-    private static bool GivesUnknownText(StepPlace root)
+    /// <summary>
+    /// Whether a method gives back something of a kind that nothing can be said about alone: a text that .NET makes for a message, or an exception object. In a caller such a text may become a part of an exception, and such an object
+    /// may be thrown. With it a method may give what it has written.
+    /// </summary>
+    private static bool Gives(MethodModel model, ModelTypeKind kind)
     {
-        var places = new Stack<StepPlace>([root]);
+        if (Has(model.Result)) return true;
+        var places = new Stack<StepPlace>([model.Root]);
         while (places.TryPop(out StepPlace? place))
         {
-            if (place.Step is ReturnStep { Result.Type.Kind: ModelTypeKind.Opaque }) return true;
+            if (place.Step is ReturnStep { Result: { } result } && Has(result.Type)) return true;
             if (place.Step is LoopStep loop) places.Push(loop.Round);
             foreach (StepPlace next in place.Step.Places) places.Push(next);
         }
         return false;
-    }
 
-    /// <summary>Whether a method gives back an exception object. In a caller such a value may be thrown, but nothing can be said about it alone.</summary>
-    private static bool GivesException(StepPlace root)
-    {
-        var places = new Stack<StepPlace>([root]);
-        while (places.TryPop(out StepPlace? place))
-        {
-            if (place.Step is ReturnStep { Result.Type.Kind: ModelTypeKind.Exception }) return true;
-            if (place.Step is LoopStep loop) places.Push(loop.Round);
-            foreach (StepPlace next in place.Step.Places) places.Push(next);
-        }
-        return false;
+        bool Has(ModelType type) => type.Kind == kind || (type.Kind == ModelTypeKind.Tuple && type.Parts.Any(p => Has(p.Type)));
     }
 
     /// <summary>Adds the array of a static field.</summary>

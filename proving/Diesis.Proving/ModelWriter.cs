@@ -402,6 +402,7 @@ internal sealed class ModelWriter
 
     private LeanTerm Compose(ModelValue value)
     {
+        if (value is { Operation: ModelOperation.Variable, Type.Kind: ModelTypeKind.Opaque }) throw new NotModeledException("a text that is not known");
         if (value.Operation == ModelOperation.Variable) throw new InvalidOperationException("A variable is used outside of its range.");
         if (value.Operation == ModelOperation.Select)
             return Question(value.Arguments[0], LeanSyntax.TypeOf(value.Type))(Write(value.Arguments[1]), Write(value.Arguments[2]));

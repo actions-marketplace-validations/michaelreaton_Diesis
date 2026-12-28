@@ -59,6 +59,15 @@ public sealed class LibraryCheckTests
         }
     }
 
+    [Fact]
+    public void Methods_that_write_and_give_what_no_model_has_are_refused_by_name()
+    {
+        string[] found = Found(optimized: true, Pairs + "NotSaid.", null);
+        Assert.Contains(found, static line => line.Contains("GivesAnException", StringComparison.Ordinal) && line.EndsWith("an exception that is given back", StringComparison.Ordinal));
+        Assert.Contains(found, static line => line.Contains("GivesAText", StringComparison.Ordinal) && line.EndsWith("a text that is not known", StringComparison.Ordinal));
+        Assert.All(found, static line => Assert.StartsWith("Refused\t", line, StringComparison.Ordinal));
+    }
+
     /// <summary>Objects that keep what they are given, null among it, and methods that write to them.</summary>
     [Theory]
     [InlineData("KeptObjectOrNull.", 4)]

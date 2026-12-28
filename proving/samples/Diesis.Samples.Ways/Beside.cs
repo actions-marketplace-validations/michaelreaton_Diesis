@@ -57,3 +57,10 @@ internal static class Alike
     public static int Thrown(int[] items, int n) { items[0] = 5; return items[n]; }
     public static int[] New(int n) => new int[n & 7];
 }
+
+/// <summary>What these give has no value in a model, and they write something too, so it is one part of what they leave. They are refused by name.</summary>
+internal static class NotSaid
+{
+    public static Exception GivesAnException(Box box) { box.Number = 1; return new InvalidOperationException(); }
+    public static string GivesAText(Box box, double number) { box.Number++; return "it is " + number; }
+}
