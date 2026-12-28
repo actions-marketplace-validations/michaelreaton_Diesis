@@ -3,6 +3,7 @@ name: C# proofs
 # The framework in proving/, called by ci.yml: its build with warnings as errors and its tests, and on
 # Linux its packages, used by projects outside the repository, and Diesis built without it. The proofs
 # about the kernel itself are checked by Lean's own kernel too, so that Diesis is not its own judge.
+# Largo is a checker of its own in proving/largo: its tests, and its model and proofs with Lean.
 
 on:
   workflow_call:
@@ -98,6 +99,58 @@ jobs:
         run: |
           mapfile -t versions < <(jq -r '.[]' <<< "$PROFILES")
           bash proving/kernel/lean.sh check "${versions[@]}"
+
+  largo:
+    name: Largo, its model and its proofs
+    if: contains(inputs.systems, 'Linux')
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Build with warnings as errors
+        run: dotnet build proving/largo/Diesis.Largo.Tests -c Release -warnaserror
+
+      - name: Tests
+        run: dotnet test proving/largo/Diesis.Largo.Tests -c Release --no-build
+
+      # The version and the digest are those of action/diesis_action.py.
+      - name: Install elan
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o elan.tar.gz https://github.com/leanprover/elan/releases/download/v4.5.0/elan-x86_64-unknown-linux-gnu.tar.gz
+          echo "797beeb1244d07a6887942f85b32b5c03339c5a69adbb24ffa6ca747eb6bd5e4  elan.tar.gz" | sha256sum -c -
+          tar -xzf elan.tar.gz elan-init
+          ./elan-init -y --no-modify-path --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      # con-leche with what Lean has built of it. The key names its revision and the version of Lean.
+      - name: Keep the built con-leche
+        id: con-leche
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/con-leche
+          key: largo-con-leche-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('proving/largo/Proofs/lakefile.toml', 'proving/largo/Proofs/lean-toolchain') }}
+
+      - name: Get con-leche at the revision that the proofs name
+        if: steps.con-leche.outputs.cache-hit != 'true'
+        run: |
+          revision="$(sed -n 's/^rev = "\(.*\)"/\1/p' proving/largo/Proofs/lakefile.toml)"
+          git init -q "$RUNNER_TEMP/con-leche"
+          git -C "$RUNNER_TEMP/con-leche" fetch -q --depth 1 https://github.com/leanprover/con-leche "$revision"
+          git -C "$RUNNER_TEMP/con-leche" checkout -q FETCH_HEAD
+
+      - name: Make the model again and let Lean check the proofs
+        run: bash proving/largo/check.sh check "$RUNNER_TEMP/con-leche"
 
   packages:
     name: Packages

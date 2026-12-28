@@ -11,7 +11,7 @@ cat > "$tmp/dotnet" <<'DRIVER'
 set -euo pipefail
 program=$0
 if [[ $0 == */dotnet ]]; then program=$1; shift; fi
-[[ $# == 4 && $1 == --arena-export && $2 == "$IN" && $3 == --jobs && $4 == 8 ]]
+[[ $# == 6 && $1 == --arena-export && $2 == "$IN" && $3 == --jobs && $4 == 8 && $5 == --second && $6 == off ]]
 echo "${program#"$DIESIS_ARENA_BIN"/} ${DIESIS_FORK_RUN_TERMS-unset}"
 exit "$CODE"
 DRIVER

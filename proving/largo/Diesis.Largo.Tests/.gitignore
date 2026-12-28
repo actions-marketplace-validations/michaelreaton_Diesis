@@ -1,0 +1,2 @@
+# The repository ignores exports. This small one belongs to the tests.
+!sample.ndjson

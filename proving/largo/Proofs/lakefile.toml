@@ -1,0 +1,22 @@
+name = "largo"
+defaultTargets = ["Machine"]
+
+# The definition of what a right check is, and the proof that it accepts no contradiction. Apache-2.0. It needs no other package.
+[[require]]
+name = "con-leche"
+git = "https://github.com/leanprover/con-leche"
+rev = "ee811aeff335ada2bad4725111e9693034ed49d8"
+
+[[lean_lib]]
+name = "Machine"
+roots = [
+  "Dotnet", "DotnetProofs", "DotnetPatterns", "DotnetDecimal", "DotnetBits", "Compiled",
+  "ValueNodes", "Facts", "Rules", "Operations", "Loading", "Lists",
+  "LevelsAsLists", "Language", "Translator", "Translation", "Trees", "CheckedFunctions", "Program",
+  "Steps", "Words", "Numbers", "Declaring", "Consistency", "Stored",
+]
+
+# Only for a new prelude.trees.
+[[lean_lib]]
+name = "WriteTrees"
+roots = ["WriteTrees"]

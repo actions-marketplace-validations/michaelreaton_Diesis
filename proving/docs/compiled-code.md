@@ -461,7 +461,8 @@ is an assumption, and it is not always true. The [list of known faults](https://
 These are in both .NET 10.0.16 and 11.0.1, except where one version is named:
 
 - `b + checked(i * 2) * 4` gives a wrong number where it has to end with an `OverflowException`, from the first call on ([133782](https://github.com/dotnet/runtime/issues/133782)).
-- An exception from a later line of a loop comes before that of an earlier one ([133585](https://github.com/dotnet/runtime/issues/133585)).
+- In a loop, an exception from a later line can come before that of an earlier one, and before a local variable is stored. So the wrong exception can come,
+  and with a `catch` in the method or its caller also a wrong result ([133585](https://github.com/dotnet/runtime/issues/133585), [134937](https://github.com/dotnet/runtime/issues/134937), [134379](https://github.com/dotnet/runtime/issues/134379)).
 - `Math.Min` and `Math.Max` with a "not a number" that the compiler knows leave out the other argument, with all that it does ([133718](https://github.com/dotnet/runtime/issues/133718)).
 - A rotation written with `^` is wrong for a count of zero ([133864](https://github.com/dotnet/runtime/issues/133864)).
 - A comparison with a rotation of two constants can go the wrong way when its result is negative ([135814](https://github.com/dotnet/runtime/issues/135814)).

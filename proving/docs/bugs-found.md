@@ -3,7 +3,7 @@
 What the search for bugs in public .NET libraries with Diesis has found so far. Each line links to the public report, which has a small
 example. We repeated each bug in the running library, in its newest version of that day, before reporting it.
 
-So far there are 21 reports. Two are repaired, and the other 19, all from 27 December 2026, have no answer yet.
+So far there are 21 reports. Three are repaired, one of them in a version that is out. The other 18, all from 27 December 2026, have no answer yet.
 
 **State** says what the maintainers have answered: *open* means that nobody has confirmed the report yet, *confirmed* that a maintainer
 agrees, *repaired* that the repair is in their source, *released* that a version with it is out, and *declined* that they see it as intended.
@@ -52,7 +52,7 @@ Diesis did not find them: for several of these methods it has no model.
 | DateTimeExtensions | [Some public holidays of Ireland, Turkey and Britain count as working days](https://github.com/joaomatossilva/DateTimeExtensions/issues/297) | 27 Dec 2026 | open |
 | DNTPersianUtils.Core | [The question for the last day of a month is always answered with no](https://github.com/VahidN/DNTPersianUtils.Core/issues/121) | 27 Dec 2026 | open |
 | BigDecimal | [Equal values have different hash codes](https://github.com/AdamWhiteHat/BigDecimal/issues/98) | 27 Dec 2026 | open |
-| Atc | [The last days of December are in week 53 in years that have 52](https://github.com/atc-net/atc/issues/386) | 27 Dec 2026 | open |
+| Atc | [The last days of December are in week 53 in years that have 52](https://github.com/atc-net/atc/issues/386) | 27 Dec 2026 | [released](https://github.com/atc-net/atc/releases/tag/Atc%40v4.7.0) in 4.7.0 the same day |
 
 ## What this list does not say
 
