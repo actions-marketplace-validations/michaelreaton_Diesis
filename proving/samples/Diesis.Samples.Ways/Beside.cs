@@ -22,7 +22,7 @@ internal static class Said
     public static int NothingThrown(int n) => n > 3 ? throw new InvalidOperationException() : n;
     public static int Element(int[] items) => items.Length;
     public static int Field(Box box) => box.Number;
-    public static int WrittenAndThrown(Box box, int n) => box.Number / n;
+    public static int DividedByZero(Box box, int n) => box.Number / n;
     public static int OneObject(Box one, Box other) => one.Number + other.Number;
     public static void LeavesNull(Box box) { box.Items = new int[1]; }
     public static void Replaced(Box box) { }
@@ -40,7 +40,7 @@ internal static class Done
     public static int NothingThrown(int n) => n;
     public static int Element(int[] items) { if (items.Length > 1) items[1]++; return items.Length; }
     public static int Field(Box box) { box.Items = [.. box.Items, 1]; return box.Number; }
-    public static int WrittenAndThrown(Box box, int n) => n == 0 ? throw new OverflowException() : box.Number / n;
+    public static int DividedByZero(Box box, int n) => n == 0 ? throw new OverflowException() : box.Number / n;
     public static int OneObject(Box one, Box other) => ReferenceEquals(one, other) ? -1 : one.Number + other.Number;
     public static void LeavesNull(Box box) { box.Items = null!; }
     public static void Replaced(Box box) { box.Items = box.Items.AsSpan().ToArray(); }

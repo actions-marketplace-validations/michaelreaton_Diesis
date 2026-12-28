@@ -29,7 +29,7 @@ public sealed class LibraryCheckTests
         { "NothingThrown", "the model throws System.InvalidOperationException, the method ends" },
         { "Element", "the model does not say so" },
         { "Field", "the model does not say so" },
-        { "WrittenAndThrown", "the model throws System.DivideByZeroException, the method throws System.OverflowException" },
+        { "DividedByZero", "the model throws System.DivideByZeroException, the method throws System.OverflowException" },
         { "OneObject", "with one object in two places: the model gives " },
         { "LeavesNull", "null" },
         { "Replaced", "the method writes to 0.Items, and the model does not say so" },
