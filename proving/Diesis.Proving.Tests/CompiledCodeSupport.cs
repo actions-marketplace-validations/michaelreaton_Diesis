@@ -115,7 +115,8 @@ internal static class CompiledCodeSupport
     /// <param name="changed">Is told of each place that the method has changed and the model says it does not.</param>
     /// <param name="sharing">Puts one object into two places before the call. Where it finds none, nothing runs.</param>
     /// <param name="instead">Gives another object in place of one of those that the method is given.</param>
-    public static (ModelValue[] Given, ModelValue? Result, string? Exception) RunCompiled(MethodModel model, MethodBase compiled, IReadOnlyList<object?> leaves, Action<string> changed, SameObjects? sharing = null, Func<object?, object?>? instead = null)
+    /// <param name="mayRun">Is told what the method is about to be given, and what the model is given for it. The method runs only when it says so.</param>
+    public static (ModelValue[] Given, ModelValue? Result, string? Exception) RunCompiled(MethodModel model, MethodBase compiled, IReadOnlyList<object?> leaves, Action<string> changed, SameObjects? sharing = null, Func<object?, object?>? instead = null, Func<object?[], ModelValue[], bool>? mayRun = null)
     {
         IReadOnlyList<CodeParameter> parameters = model.Method.Parameters;
         var given = new object?[parameters.Count];
@@ -141,11 +142,12 @@ internal static class CompiledCodeSupport
             if (made is not null) given[0] = null;
             sharing.Share(given, declared);
             if (made is not null) given[0] = made;
-            if (!sharing.HasShared) return ([], null, null);
+            if (!sharing.HasShared && !sharing.RunsAnyway) return ([], null, null);
         }
         for (int i = 0; i < given.Length; i++)
             if (model.Inputs[i] is { } input && !HasNothing(parameters[i], input)) before[i] = ValueOf(values, input.Type, given[i], parameters[i].IsTested ? TypeOfPlace(model, compiled, i) : null);
         ModelValue[] inputs = [.. before.OfType<ModelValue>()];
+        if (mayRun is not null && !mayRun(given, inputs)) return (inputs, null, null);
         for (int i = 0; i < given.Length; i++)
         {
             if (parameters[i].Function is not { } function) continue;
@@ -354,14 +356,26 @@ internal static class CompiledCodeSupport
         foreach (ModelField part in model.Parts)
         {
             FieldInfo field = Field(type, part);
-            field.SetValue(made, Make(part.Type, field.FieldType, leaves, ref next));
+            object? value = Make(part.Type, field.FieldType, leaves, ref next);
+            // In .NET's own classes such a number is a handle, as in a WeakReference. The garbage collector would follow it.
+            if (type.Assembly == typeof(object).Assembly && !type.IsValueType && value is nint or nuint) value = Activator.CreateInstance(field.FieldType);
+            field.SetValue(made, value);
         }
         return made;
     }
 
+    /// <summary>
+    /// Objects whose constructor never ran and whose class has something to do at their end, as closing a file by its number. They stay until the process ends, so that this never happens.
+    /// </summary>
+    private static readonly System.Collections.Concurrent.ConcurrentBag<object> NeverEnded = [];
+
     /// <summary>An object with nothing in it. Of an abstract class there is none, but one of a class that is derived from it.</summary>
     private static object Empty(Type type)
-        => RuntimeHelpers.GetUninitializedObject(type.IsAbstract ? type.Assembly.GetTypes().First(t => !t.IsAbstract && !t.ContainsGenericParameters && t.IsSubclassOf(type)) : type);
+    {
+        object made = RuntimeHelpers.GetUninitializedObject(type.IsAbstract ? type.Assembly.GetTypes().First(t => !t.IsAbstract && !t.ContainsGenericParameters && t.IsSubclassOf(type)) : type);
+        if (made.GetType().GetMethod("Finalize", BindingFlags.Instance | BindingFlags.NonPublic, [])?.DeclaringType != typeof(object)) NeverEnded.Add(made);
+        return made;
+    }
 
     internal static ModelValue ValueOf(ModelValues values, ModelType model, object? value)
     {

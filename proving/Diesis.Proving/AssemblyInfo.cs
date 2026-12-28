@@ -4,3 +4,4 @@
 using System.Runtime.CompilerServices;
 
 [assembly: InternalsVisibleTo("Diesis.Proving.Tests")]
+[assembly: InternalsVisibleTo("Diesis.Proving.Agreement")]

@@ -47,6 +47,12 @@ internal sealed class SameObjects(Random random, Func<FieldInfo, bool> mayBeRefe
     /// <summary>Whether an object is never put where one of a class above its own is asked for. A model can have the condition that no such object is there.</summary>
     public bool OnlyOfTheVeryType { get; init; }
 
+    /// <summary>Whether the method runs also when nothing was found that can be in two places. A call with a span is written here and nowhere else.</summary>
+    public bool RunsAnyway { get; init; }
+
+    /// <summary>Whether something is put into two places at all.</summary>
+    public bool Shares { get; set; } = true;
+
     /// <summary>Whether something was shared in the last call.</summary>
     public bool HasShared { get; private set; }
 
@@ -107,7 +113,7 @@ internal sealed class SameObjects(Random random, Func<FieldInfo, bool> mayBeRefe
         _places.Clear();
         (_hasPlaces, HasShared) = (false, false);
         List<Slot> slots = SlotsOf(given, types);
-        for (int tries = 0, wanted = random.Next(1, 4); tries < 20 && wanted > 0; tries++)
+        for (int tries = 0, wanted = Shares ? random.Next(1, 4) : 0; tries < 20 && wanted > 0; tries++)
         {
             if (slots.Count < 2) break;
             Slot from = slots[random.Next(slots.Count)], to = slots[random.Next(slots.Count)];
@@ -127,11 +133,14 @@ internal sealed class SameObjects(Random random, Func<FieldInfo, bool> mayBeRefe
             if (!types[i].IsByRef) continue;
             _hasPlaces = true;
             // The value in the box is one of many calls.
-            if (given[i] is { } value && types[i].GetElementType()!.IsValueType) given[i] = RuntimeHelpers.GetObjectValue(value);
+            if (types[i].GetElementType() is not { IsValueType: true } number) continue;
+            if (given[i] is { } value) given[i] = RuntimeHelpers.GetObjectValue(value);
+            // The place for an out parameter is there before the call. For a nullable number it is a variable of the caller.
+            else if (Nullable.GetUnderlyingType(number) is null) given[i] = RuntimeHelpers.GetUninitializedObject(number);
         }
         for (int i = 0; i < types.Length; i++)
         {
-            if (!types[i].IsByRef || random.Next(4) == 0) continue;
+            if (!Shares || !types[i].IsByRef || random.Next(4) == 0) continue;
             Type element = types[i].GetElementType()!;
             Place[] places = [.. PlacesFor(i, element, given, types)];
             if (places.Length == 0) continue;
@@ -227,11 +236,11 @@ internal sealed class SameObjects(Random random, Func<FieldInfo, bool> mayBeRefe
         var locals = new LocalBuilder?[types.Length];
         for (int i = 0; i < types.Length; i++)
         {
-            // A reference has no box in which a method can change it.
-            if (!types[i].IsByRef || types[i].GetElementType() is not { IsValueType: false } element) continue;
+            // A reference has no box in which a method can change it, and null has none either.
+            if (!types[i].IsByRef || types[i].GetElementType() is not { } element || (element.IsValueType && Nullable.GetUnderlyingType(element) is null)) continue;
             locals[i] = il.DeclareLocal(element);
             Load(i);
-            il.Emit(OpCodes.Castclass, element);
+            il.Emit(OpCodes.Unbox_Any, element);
             il.Emit(OpCodes.Stloc, locals[i]!);
         }
         for (int i = 0; i < types.Length; i++)
@@ -291,6 +300,7 @@ internal sealed class SameObjects(Random random, Func<FieldInfo, bool> mayBeRefe
             il.Emit(OpCodes.Ldarg_0);
             il.Emit(OpCodes.Ldc_I4, i);
             il.Emit(OpCodes.Ldloc, local);
+            il.Emit(OpCodes.Box, local.LocalType);
             il.Emit(OpCodes.Stelem_Ref);
         }
         if (given0 is not null)
