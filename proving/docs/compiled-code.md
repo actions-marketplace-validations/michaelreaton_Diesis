@@ -193,7 +193,8 @@ Without help it proves claims about:
 - code with many conditions, divisions and calls one after the other, also many about `DateTime` and `TimeSpan`, but not all: months, `DayOfYear`, the order of two dates, and time spans below zero. The tactic `by_its_walk` goes through the method in the order in which it runs, gives every number a name and limits, and
   leaves out each way that the limits exclude. A loop is followed when it is known how many rounds it makes. For any other
   loop it runs the method on some numbers, guesses from them what holds before every round, and proves that by induction. It finds limits, places in a cycle such as the days of a week, and sums that keep pace with a
-  counter, but no greatest common divisor and nothing about what stands in an array;
+  counter, and what a loop by Euclid gives as the greatest common divisor of two numbers, but not the same with halves and shifts, and nothing about what stands in an array;
+- anything about few inputs, such as one byte, or `n % 200` of a longer number: Lean's kernel runs the method for each of them, with its loops. That goes up to 8,192 inputs, and to fewer when one run takes long;
 - the first part of the input and the output of a calculation with loops over arrays and lists: running values, windows, a growing list, a result that is one shorter or longer, several loops one after the
   other, in one method or in methods that it calls. It follows both runs at once and finds out what holds of the variables of both before each round;
 - two methods that do the same in loops of the same number of rounds, also when one of them has another kind of loop, other names, another order of the lines, or a method of its own for a part;

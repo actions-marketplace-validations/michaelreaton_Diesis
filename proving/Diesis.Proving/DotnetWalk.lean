@@ -57,8 +57,310 @@ partial def search (purse : Purse) (m : MetaProblem) : OmegaM Expr := do
 /-- Closes the goal `False` from these facts. -/
 def contradiction (facts : List Expr) (g : MVarId) (purse : Purse) : MetaM Unit := g.withContext do
   g.assign (← OmegaM.run (search purse { facts }) {})
+end Dotnet.Walk
+
+open Lean Meta
+
+namespace Dotnet.Runs
+/-! ### Every input, one after the other
+
+A claim about a byte, or about what is left of a number after a division by a small one, is about few values. The kernel can run the method for each of them. -/
+
+/-- `p` holds for all numbers below `n`. -/
+def allBelow (p : Nat → Bool) : Nat → Bool
+  | 0 => true
+  | n + 1 => (p n).and (allBelow p n)
+
+theorem allBelow_holds {p : Nat → Bool} {n : Nat} (h : allBelow p n = true) : ∀ i < n, p i = true := by
+  induction n with
+  | zero => intro i small; omega
+  | succ n ih =>
+    simp only [allBelow, Bool.and_eq_true] at h
+    intro i small
+    by_cases e : i = n
+    · subst e; exact h.1
+    · exact ih h.2 i (by omega)
+
+theorem all_values {w : Nat} {p : BitVec w → Bool} {n : Nat} (h : allBelow (fun i => p (.ofNat w i)) n = true) (x : BitVec w) (small : x.toNat < n) : p x = true := by
+  simpa using allBelow_holds h x.toNat small
+
+theorem both_values {p : Bool → Bool} (h : (p false).and (p true) = true) (x : Bool) : p x = true := by
+  simp only [Bool.and_eq_true] at h
+  cases x
+  · exact h.1
+  · exact h.2
+
+theorem small_width {w n : Nat} (x : BitVec w) (h : 2 ^ w = n) : x.toNat < n := h ▸ x.isLt
+
+theorem small_umod {w : Nat} (x c : BitVec w) {n : Nat} (h : c.toNat = n) (some : 0 < n) : (x % c).toNat < n := by
+  rw [BitVec.toNat_umod, h]; exact Nat.mod_lt _ some
+
+/-- The rest with a sign, of a number that was made wider without one. -/
+theorem small_srem {v w : Nat} (x : BitVec v) (c : BitVec w) {n : Nat} (h : c.toNat = n) (some : 0 < n) (wider : v < w) (positive : 2 * n < 2 ^ w) :
+    ((x.setWidth w).srem c).toNat < n := by
+  have small : x.toNat < 2 ^ v := x.isLt
+  have pow : 2 * 2 ^ v ≤ 2 ^ w := by
+    have := Nat.pow_le_pow_right (n := 2) (by omega) (show v + 1 ≤ w from wider)
+    rw [Nat.pow_succ] at this; omega
+  have same : (x.setWidth w).toNat = x.toNat := by rw [BitVec.toNat_setWidth]; exact Nat.mod_eq_of_lt (by omega)
+  have a : (x.setWidth w).msb = false := by rw [BitVec.msb_eq_false_iff_two_mul_lt, same]; omega
+  have b : c.msb = false := by rw [BitVec.msb_eq_false_iff_two_mul_lt, h]; omega
+  rw [BitVec.srem_eq, a, b]
+  simp only [BitVec.toNat_umod, h]
+  exact Nat.mod_lt _ some
+
+/-- Whether the claim came out. -/
+def isTrue : Outcome Bool → Bool
+  | .value b => b
+  | _ => false
+
+/-- The first did not come to an end, or both come to the same. -/
+def Below {α : Type} (a b : Outcome α) : Prop := a = .unfinished ∨ a = b
+
+theorem of_below {a b : Outcome Bool} (h : Below a b) (t : isTrue a = true) : b = .value true := by
+  rcases h with h | h
+  · rw [h] at t; exact absurd t (by simp [isTrue])
+  · subst h; cases a <;> simp_all [isTrue]
+
+theorem below_refl {α : Type} (a : Outcome α) : Below a a := .inr rfl
+
+theorem below_bind {α β : Type} {a b : Outcome α} {f g : α → Outcome β} (h : Below a b) (k : ∀ x, Below (f x) (g x)) : Below (a.bind f) (b.bind g) := by
+  rcases h with h | h
+  · subst h; exact .inl rfl
+  · subst h
+    cases a with
+    | value x => exact k x
+    | throws e => exact .inr rfl
+    | unfinished => exact .inl rfl
+
+theorem below_ite {α : Type} {p : Prop} [d : Decidable p] {a b a' b' : Outcome α} (h : Below a b) (k : Below a' b') : Below (if p then a else a') (if p then b else b') := by
+  split
+  · exact h
+  · exact k
+
+theorem below_rounds {σ α : Type} {r s : σ → Outcome (Step σ α)} (h : ∀ x, Below (r x) (s x)) (n : Nat) (x : σ) : Below (rounds n r x) (rounds n s x) := by
+  induction n generalizing x with
+  | zero => exact .inl rfl
+  | succ n ih =>
+    simp only [rounds]
+    refine below_bind (h x) fun step => ?_
+    cases step with
+    | next s => exact ih s
+    | done a => exact .inr rfl
+
+theorem below_loop {σ α : Type} {r s : σ → Outcome (Step σ α)} (h : ∀ x, Below (r x) (s x)) (n : Nat) (x : σ) : Below (rounds n r x) (loop s x) := by
+  rcases below_rounds h n x with e | e
+  · exact .inl e
+  · by_cases k : (rounds n s x).ended
+    · rw [loop_of_rounds n k]; exact .inr e
+    · refine .inl (e.trans ?_)
+      cases o : rounds n s x <;> simp_all [Outcome.ended]
+
+/-- Works a value out before it is used. The kernel puts a term that is not worked out into every place where the value is asked for, and in a loop these terms get longer with each round. -/
+class Force (α : Type) where
+  first {β : Type} : α → (α → β) → β
+  same {β : Type} (x : α) (k : α → β) : first x k = k x
+
+instance (priority := low) {α : Type} : Force α := ⟨fun x k => k x, fun _ _ => rfl⟩
+
+instance {w : Nat} : Force (BitVec w) where
+  first x k := Nat.casesOn x.toNat (k (.ofNat w 0)) fun n => k (.ofNat w (n + 1))
+  same x k := by
+    have e : BitVec.ofNat w x.toNat = x := by simp
+    generalize x.toNat = n at e
+    cases n with
+    | zero => exact congrArg k e
+    | succ n => exact congrArg k e
+
+instance : Force Bool where
+  first x k := Bool.casesOn x (k false) (k true)
+  same x k := by cases x <;> rfl
+
+instance {α β : Type} [a : Force α] [b : Force β] : Force (α × β) where
+  first x k := a.first x.1 fun u => b.first x.2 fun v => k (u, v)
+  same x k := by rw [a.same, b.same]
+
+theorem below_first {α β : Type} [i : Force α] {f g : α → Outcome β} (h : ∀ x, Below (f x) (g x)) (x : α) : Below (i.first x f) (g x) := by
+  rw [i.same]; exact h x
+
+structure State where
+  /-- For each method whether there is a loop in it or in what it calls. -/
+  looped : NameMap Bool := {}
+  /-- For each method the copy that works out one value after the other and ends after so many rounds, and the proof that it is below. -/
+  copies : NameMap (Expr × Expr) := {}
+
+abbrev R := StateRefT State MetaM
+
+partial def loops (c : Name) : R Bool := do
+  if c == ``Dotnet.loop then return true
+  if !(`Compiled).isPrefixOf c then return false
+  if let some b := (← get).looped.find? c then return b
+  modify fun s => { s with looped := s.looped.insert c false }
+  let some (.defnInfo d) := (← getEnv).find? c | return false
+  let b ← d.value.getUsedConstants.anyM loops
+  modify fun s => { s with looped := s.looped.insert c b }
+  return b
+
+/-- Rounds of a loop that are run at most. -/
+def most : Nat := 100000
+
+mutual
+/-- What ends after so many rounds in the place of `e`, and the proof that it is below. -/
+partial def ending (e : Expr) : R (Expr × Expr) := do
+  let e := e.consumeMData.headBeta
+  match e with
+  | .letE n t v b _ =>
+    let (f, h) ← each (.lam n t b .default)
+    return (← mkAppM ``Force.first #[v, f], ← mkAppOptM ``below_first #[none, none, none, none, some (.lam n t b .default), h, v])
+  | _ =>
+  if e.isAppOfArity ``Outcome.bind 4 then
+    let (a, h) ← ending (e.getArg! 2)
+    let (f, k) ← each (e.getArg! 3)
+    return (mkApp2 (e.stripArgsN 2) a f, ← mkAppM ``below_bind #[h, k])
+  if e.isAppOfArity ``ite 5 then
+    let (a, h) ← ending (e.getArg! 3)
+    let (b, k) ← ending (e.getArg! 4)
+    return (mkApp2 (e.stripArgsN 2) a b, ← mkAppOptM ``below_ite #[none, e.getArg! 1, e.getArg! 2, none, none, none, none, h, k])
+  if e.isAppOfArity ``Dotnet.loop 4 then
+    let (r, h) ← each (e.getArg! 2)
+    return (← mkAppM ``rounds #[mkNatLit most, r, e.getArg! 3], ← mkAppM ``below_loop #[h, mkNatLit most, e.getArg! 3])
+  if let .const c _ := e.getAppFn then if (`Compiled).isPrefixOf c && ((← getConstInfo c).type.getForallBody.isAppOfArity ``Outcome 1) then
+    let (copy, h) ← method c
+    return (mkAppN copy e.getAppArgs, mkAppN h e.getAppArgs)
+  if !(← e.getUsedConstants.anyM loops) then return (e, ← mkAppM ``below_refl #[e])
+  throwError "no copy of{indentExpr e}"
+/-- The same for every value of a variable, which is worked out first. -/
+partial def each (f : Expr) : R (Expr × Expr) := do
+  let .forallE n t _ _ ← whnf (← inferType f) | throwError "not a function{indentExpr f}"
+  withLocalDeclD n t fun x => do
+    let (b, h) ← ending (f.beta #[x])
+    let (b, h) := (← mkLambdaFVars #[x] b, ← mkLambdaFVars #[x] h)
+    return (← mkLambdaFVars #[x] (← mkAppM ``Force.first #[x, b]), ← mkLambdaFVars #[x] (← mkAppOptM ``below_first #[none, none, none, none, f, h, x]))
+partial def method (c : Name) : R (Expr × Expr) := do
+  if let some r := (← get).copies.find? c then return r
+  let some (.defnInfo d) := (← getEnv).find? c | throwError "no code of {c}"
+  let r ← lambdaTelescope d.value fun xs b => do
+    let (b', h) ← ending b
+    let copy ← mkAuxDefinition (← mkAuxDeclName `_runs) (← inferType d.value) (← mkLambdaFVars xs b') (compile := false)
+    let claim ← mkForallFVars xs (← mkAppM ``Below #[mkAppN copy xs, mkAppN (.const c []) xs])
+    return (copy, ← mkAuxTheorem claim (← mkLambdaFVars xs h))
+  modify fun s => { s with copies := s.copies.insert c r }
+  return r
+end
+
+/-- A value that the claim is about, how many it can be, and why. -/
+structure Few where
+  value : Expr
+  count : Nat
+  proof : Expr
+
+def literal? (e : Expr) : MetaM (Option Nat) := do return (← getBitVecValue? e).map (·.2.toNat)
+
+/-- The rest of `x` after a division by a small number, where the claim asks for nothing else of `x`. -/
+def few (claim x : Expr) (limit : Nat) : MetaM (Option Few) := do
+  let mut found : Option Few := none
+  for t in ← rests claim x do
+    let some n ← literal? t.appArg! | continue
+    if n == 0 || n > limit then continue
+    let n' := mkNatLit n
+    let same ← mkEqRefl n'
+    let some_ ← mkDecideProof (← mkLt (mkNatLit 0) n')
+    let left := t.appFn!.appArg!
+    let proof ←
+      if t.isAppOf ``HMod.hMod then mkAppOptM ``small_umod #[none, left, t.appArg!, n', same, some_]
+      else
+        if !left.isAppOfArity ``BitVec.setWidth 3 then continue
+        let (v, w) := (left.getArg! 0, left.getArg! 1)
+        let some v' ← getNatValue? v | continue
+        let some w' ← getNatValue? w | continue
+        if v' ≥ w' || 2 * n ≥ 2 ^ w' then continue
+        let pow ← mkAppM ``HPow.hPow #[mkNatLit 2, w]
+        mkAppOptM ``small_srem #[none, none, left.appArg!, t.appArg!, n', same, some_, ← mkDecideProof (← mkLt v w), ← mkDecideProof (← mkLt (← mkAppM ``HMul.hMul #[mkNatLit 2, n']) pow)]
+    if (claim.replace fun e => if e == t then some (mkConst ``True) else none).containsFVar x.fvarId! then continue
+    if found.all (n < ·.count) then found := some { value := t, count := n, proof }
+  if found.isSome then return found
+  let .app (.const ``BitVec _) w ← whnfR (← inferType x) | return none
+  let some w' ← getNatValue? w | return none
+  if w' > 16 || 2 ^ w' > limit then return none
+  let n := mkNatLit (2 ^ w')
+  return some { value := x, count := 2 ^ w', proof := ← mkAppOptM ``small_width #[w, n, x, ← mkEqRefl n] }
+where
+  rests (claim x : Expr) : MetaM (Array Expr) := do
+    let out ← IO.mkRef #[]
+    claim.forEach' fun t => do
+      if !t.containsFVar x.fvarId! then return false
+      if (t.isAppOfArity ``BitVec.srem 3 || t.isAppOfArity ``HMod.hMod 6) && !t.hasLooseBVars then out.modify fun out => if out.contains t then out else out.push t
+      return true
+    out.get
+
+/-- `p` for all values from the one with this number on, with the ones before it as they are. -/
+partial def ofAll (values : Array (Expr × Option Few)) (p : Expr) (i : Nat) (args : Array Expr) : MetaM Expr := do
+  let some (x, f) := values[i]? | return p.beta args
+  match f with
+  | none => mkAppM ``Bool.and #[← ofAll values p (i + 1) (args.push (mkConst ``false)), ← ofAll values p (i + 1) (args.push (mkConst ``true))]
+  | some f =>
+    let w := (← inferType x).appArg!
+    let q ← withLocalDeclD `i (mkConst ``Nat) fun n => do mkLambdaFVars #[n] (← ofAll values p (i + 1) (args.push (← mkAppM ``BitVec.ofNat #[w, n])))
+    return mkApp2 (mkConst ``allBelow) q (mkNatLit f.count)
+
+/-- Runs the method for every input when there are at most so many, and the first runs say that all of them take at most so much work. -/
+def allInputs (type : Expr) (limit work : Nat) : MetaM Expr := do
+  let some (_, left, right) := type.eq? | throwError "not an equation"
+  if !right.isAppOfArity ``Outcome.value 2 || !right.appArg!.isConstOf ``true then throwError "not a claim that something is true"
+  let .const c _ := left.getAppFn | throwError "not a method"
+  let some (.defnInfo d) := (← getEnv).find? c | throwError "no code of {c}"
+  let claim := (d.value.beta left.getAppArgs).headBeta
+  -- What the claim is about.
+  let mut values : Array (Expr × Option Few) := #[]
+  let mut count := 1
+  for x in (← getLCtx).getFVars do
+    if !claim.containsFVar x.fvarId! then continue
+    if (← inferType x).isConstOf ``Bool then values := values.push (x, none); count := 2 * count; continue
+    let some f ← few claim x (limit / count) | throwError "too many values of {x}"
+    values := values.push (f.value, some f); count := count * f.count
+  if count > limit then throwError "{count} inputs"
+  let ((copy, below), _) ← (ending claim).run {}
+  let copy := mkApp (mkConst ``isTrue) copy
+  let types ← values.mapM fun (x, _) => inferType x
+  let decls := (types.mapIdx fun i t => (Name.mkSimple s!"x{i}", fun (_ : Array Expr) => pure t))
+  withLocalDeclsD decls fun xs => do
+    let over (e : Expr) : Expr := e.replace fun t => (values.findIdx? (·.1 == t)).map (xs[·]!)
+    let p ← mkLambdaFVars xs (over copy)
+    if p.hasFVar then throwError "not about these values alone"
+    -- A few of them first, and then more, which says what one more costs.
+    let some_ (from_ to : Nat) : MetaM Nat := do
+      let start ← IO.getNumHeartbeats
+      let mut all := mkConst ``true
+      for k in [from_:to] do
+        let mut n := k * (count / 64) + k % 7; let mut args := #[]
+        for (x, f) in values do
+          match f with
+          | none => args := args.push (mkConst (if n % 2 == 0 then ``false else ``true)); n := n / 2
+          | some f => args := args.push (← mkAppM ``BitVec.ofNat #[(← inferType x).appArg!, mkNatLit (n % f.count)]); n := n / f.count
+        all := mkApp2 (mkConst ``and) (p.beta args) all
+      match Kernel.whnf (← getEnv) {} all with
+      | .ok r => if !r.isConstOf ``true then throwError "one of the runs gives {r}"
+      | .error _ => throwError "one of the runs went wrong"
+      return (← IO.getNumHeartbeats) - start
+    let one ← some_ 0 1
+    let ten ← some_ 1 11
+    let each := (ten - one) / 9
+    if each / 1000 * count > work then throwError "{count} runs are too much work, each is {each / 1000}"
+    let all ← mkEq (← ofAll values p 0 #[]) (mkConst ``true)
+    let mut proof ← mkAuxTheorem all (← mkEqRefl (mkConst ``true))
+    -- Back to the values of the claim, one after the other.
+    let mut args := #[]
+    for (x, f) in values, i in [0:values.size] do
+      let q ← withLocalDeclD `x (← inferType x) fun y => do mkLambdaFVars #[y] (← ofAll values p (i + 1) (args.push y))
+      proof ← match f with
+        | none => mkAppOptM ``both_values #[q, proof, x]
+        | some f => mkAppOptM ``all_values #[none, q, mkNatLit f.count, proof, x, f.proof]
+      args := args.push x
+    mkExpectedTypeHint (← mkAppM ``of_below #[below, proof]) type
+end Dotnet.Runs
 
 open Lean Meta Elab Tactic
+namespace Dotnet.Walk
 register_option Dotnet.walk.rounds : Bool := { defValue := false, descr := "prove loops by induction at once, without following them round by round first" }
 register_option Dotnet.walk.limit : Nat := { defValue := 900000, descr := "how many steps, in thousands, one way through a method may take" }
 register_option Dotnet.walk.show : Bool := { defValue := false, descr := "print every question of `by_its_walk` with its time" }
@@ -187,9 +489,9 @@ structure State where
   /-- Whether loops are proved by induction where the number of their rounds is not known. -/
   byRounds : Bool := false
   cuts : Array Cut := #[]
-  /-- Loops that go on for one more round, and the rounds of those that are followed to their end. -/
+  /-- Loops that go on for one more round, and those that are followed to their end. -/
   rolled : Array Expr := #[]
-  followed : Array Expr := #[]
+  followed : Std.HashSet Expr := {}
   /-- What did not hold after a round: of which induction, and how it is called. -/
   weak : Option (Nat × Array String) := none
   signed : Std.HashMap Expr Num := {}
@@ -268,6 +570,10 @@ structure State where
   years : Array (Expr × Array Expr × Array Expr) := #[]
   /-- Months of which the relation is noted. -/
   paired : Array (Expr × Expr) := #[]
+  /-- Common divisors: the name, the two numbers, and `name = gcdZ x y`. -/
+  commons : Array (Expr × Expr × Expr × Expr) := #[]
+  /-- What is left of a number when it is divided by the common divisor with another one: the name, that divisor, the number and `x = g * p`, and the same for the other one. -/
+  shares : Array (Expr × Expr × (Expr × Expr) × (Expr × Expr × Expr)) := #[]
   work : Nat := 1500
   heads : Std.HashMap Expr (Expr × Option Expr) := {}
   /-- Methods with loops that end after some rounds, to run examples: the environment that has them, and their names. Nothing of it gets into a proof. -/
@@ -366,6 +672,7 @@ partial def inExample (s : State) (i : Nat) (e : Expr) : Option Int := do
   | ``andZ, 2 => two andZ a[0]! a[1]!
   | ``orZ, 2 => two orZ a[0]! a[1]!
   | ``xorZ, 2 => two xorZ a[0]! a[1]!
+  | ``gcdZ, 2 => two gcdZ a[0]! a[1]!
   | ``sOf, 2 => return sOf (← a[0]!.nat?) (← inExample s i a[1]!)
   | ``uOf, 2 => return uOf (← a[0]!.nat?) (← inExample s i a[1]!)
   | ``clip, 3 => return clip (← inExample s i a[0]!) (← inExample s i a[1]!) (← inExample s i a[2]!)
@@ -1091,6 +1398,12 @@ def rewrite (x y h : Expr) : W Unit := do
       let ctx ← inGoal getLCtx; let age (v : FVarId) : Nat := (ctx.find? v).map (·.index) |>.getD 0
       if (st.about.getD f #[]).all (age · ≤ age x.fvarId!) then if let some v := (varsOf P').foldl (fun a v => match a with | some a => if age v > age a then some v else some a | none => some v) none then
         modify fun s => { s with beside := s.beside.insertIfNew x.fvarId! v }
+/-- The common divisor of a number with zero or with itself, and the proof. -/
+def plainCommon (x y : Expr) : W (Option (Expr × Expr)) := do
+  let (v, rule) ← if y.int? == some 0 then pure (x, ``gcd_none) else if x.int? == some 0 then pure (y, ``gcd_none') else if x == y then pure (x, ``gcd_self) else return none
+  if (← limitsOf v).lo < 0 then return none
+  let some h ← askOf (← bounds v) (← inGoal (do mkAppM ``LE.le #[lit 0, v])) | return none
+  return some (v, ← inGoal (do mkAppM rule #[h]))
 /-- `a = b` is known: whatever was calculated in the same way from both is equal too. -/
 partial def equate (a b h : Expr) (deep : Nat := 60) : W Unit := do
   let (a, pa) ← oldest a; let (b, pb) ← oldest b
@@ -1117,6 +1430,8 @@ partial def equate (a b h : Expr) (deep : Nat := 60) : W Unit := do
       if s != s' then found := found.push (s, s', ← inGoal (do mkEqTrans is' (← mkEqSymm is'')))
     else modify fun st => { st with names := st.names.insert v' (s, is') }
     if v'.isFVar && v' != s then found := found.push (s, v', is')
+    if v'.isAppOfArity ``gcdZ 2 then if let some (g, k) ← plainCommon v'.appFn!.appArg! v'.appArg! then
+      found := found.push (s, g, ← inGoal (do mkEqTrans is' (← mkEqSymm k)))
     if !v'.hasFVar then
       let n ← withAtLeastTransparency .all (whnf v')
       if let some n := n.int? <|> (← plain? n) then
@@ -1171,6 +1486,16 @@ partial def product (a b : Expr) (depth : Nat := 4) : W (Expr × Expr) := do
     if let some k := b.int? then return ← back (lit (n * k)) (← inGoal (do mkExpectedTypeHint (mkApp2 (mkConst ``Eq.refl [1]) int (lit (n * k))) (← mkEq (lit (n * k)) plain)))
     if n == 0 then return ← back (lit 0) (← inGoal (do mkEqSymm (← mkAppM ``Int.zero_mul #[b])))
     if n == 1 then return ← back b (← inGoal (do mkEqSymm (← mkAppM ``Int.one_mul #[b])))
+  -- A factor of which it is only known that it is a common divisor, where the product with that one has a name.
+  if a.isFVar && b.isFVar then for (v, o) in #[(a, b), (b, a)] do for (g, _, _, _) in (← get).commons do
+    if g == v || (← get).commons.any (·.1 == v) then continue
+    let some (s, h) := (← get).products[if Expr.lt o g then (o, g) else (g, o)]? | continue
+    let some k ← ask (← everything) (← inGoal (do mkEq g v)) | continue
+    let h ← if Expr.lt o g then transEq h (← inGoal (do mkAppM ``Int.mul_comm #[o, g])) else pure h
+    let h ← transEq h (← inGoal (do mkCongrFun (← mkCongrArg (← withLocalDeclD `x int fun x => do withLocalDeclD `y int fun y => do mkLambdaFVars #[x, y] (← mkAppM ``HMul.hMul #[x, y])) k) o))
+    let h ← inGoal (do mkExpectedTypeHint h (← mkEq s (← mkAppM ``HMul.hMul #[v, o])))
+    let h ← if v == a then pure h else transEq h (← inGoal (do mkAppM ``Int.mul_comm #[v, o]))
+    return ← back s h
   if a.int?.isSome then
     let (s, h) ← nameSum (← inGoal (do mkAppM ``HMul.hMul #[a, b]))
     modify fun st => { st with products := st.products.insert (a, b) (s, h), parts := st.parts.insert s (a, b, h) }
@@ -1185,6 +1510,20 @@ partial def product (a b : Expr) (depth : Nat := 4) : W (Expr × Expr) := do
     let c ← inGoal (do mkAppM ``corners #[h, la.low, la.high, lb.low, lb.high])
     let c ← note c
     limitBy s lo hi (#[c] ++ (← bounds a) ++ (← bounds b))
+    if depth > 0 then for (p, y) in #[(a, b), (b, a)] do
+      -- `x / g * y` is `y / g * x`, and `g` times that is `x * y`.
+      let some (_, g, (x, hx), (_, hy, q)) := (← get).shares.find? fun (p', _, _, (y', _, _)) => p' == p && y' == y | continue
+      let h' ← if p == a then pure h else transEq h (← inGoal (do mkAppM ``Int.mul_comm #[a, b]))
+      let known (u v s h : Expr) : W Unit := do
+        let (u, v, h) ← if Expr.lt v u then pure (v, u, ← transEq h (← inGoal (do mkAppM ``Int.mul_comm #[u, v]))) else pure (u, v, h)
+        modify fun st => { st with products := st.products.insertIfNew (u, v) (s, h) }
+      known q x s (← inGoal (do mkAppM ``share_turn #[hx, hy, h']))
+      let (t, ht) ← product x y (depth - 1)
+      let ht ← inGoal (do mkAppM ``share_all #[hx, h', ht])
+      known g s t ht
+      if let some low ← ask (← bounds s) (← inGoal (do mkAppM ``LE.le #[lit 0, s])) then if let some one ← ask (← everything) (← inGoal (do mkAppM ``LE.le #[lit 1, g])) then
+        discard <| note (← inGoal (do mkAppM ``share_less #[ht, low, one]))
+      break
     if depth > 0 then
       if let some (plus, c, d, e) := (← get).sums[a]? then
         let (_, hq) ← product c b (depth - 1); let (_, hr) ← product d b (depth - 1)
@@ -1196,6 +1535,80 @@ partial def product (a b : Expr) (depth : Nat := 4) : W (Expr × Expr) := do
   back s h
 end
 
+
+/-- The greatest common divisor of two numbers, named, with what is known of it. It goes back to the numbers from which these two were made: a rest has the same divisors together with the number by which it was divided as the number before. -/
+partial def common (x y : Expr) (deep : Nat := 8) : W (Expr × Expr) := do
+  let (x', px) ← oldest x; let (y', py) ← oldest y
+  let (g, h) ← go x' y'
+  -- By now it may be known to be another one.
+  let (g, h) ← match ← oldest g with | (g', some k) => pure (g', ← transEq (← symmEq k) h) | _ => pure (g, h)
+  inGoal (do show_ fun _ => return m!"  common {x'} {y'}: {g}")
+  if px.isNone && py.isNone then return (g, h)
+  let same (p : Option Expr) (v : Expr) : W Expr := match p with | some p => pure p | none => inGoal (do mkEqRefl v)
+  let k ← inGoal (do mkCongr (← mkCongrArg (mkConst ``gcdZ) (← same px x)) (← same py y))
+  return (g, ← transEq h (← symmEq k))
+where
+  go (x y : Expr) : W (Expr × Expr) := do
+    if let some r ← plainCommon x y then return r
+    for (g, x', y', h) in (← get).commons do
+      if x == x' && y == y' then return (g, h)
+      if x == y' && y == x' then return (g, ← inGoal (do mkAppM ``gcd_turn #[h]))
+      -- One of the numbers is a common divisor of the other one already.
+      for (u, v, turn) in #[(x, y, false), (y, x, true)] do if u == g && (v == x' || v == y') then
+        let both ← inGoal (do mkAppM ``gcd_part #[h])
+        let k ← inGoal (do mkAppM (if v == y' then ``And.left else ``And.right) #[both])
+        return (g, ← if turn then inGoal (do mkAppM ``gcd_turn #[k]) else pure k)
+    if deep > 0 then for (u, v, turn) in #[(x, y, false), (y, x, true)] do
+      let back (z : Expr) (rule : Expr → MetaM Expr) : W (Expr × Expr) := do
+        let (g, h) ← common z v (deep - 1)
+        let k ← inGoal (rule h)
+        let k ← if turn then inGoal (do mkAppM ``gcd_turn #[k]) else pure k
+        known g k; return (g, k)
+      for ((cut, n, d), (_, _, r, hr)) in (← get).quotients.toList do if r == u && d == v && n != u then
+        return ← back n fun h => mkAppM (if cut then ``gcd_trunc else ``gcd_floor) #[hr, h]
+      let (parts, c, facts) ← linear u
+      let k := parts.getD v 0
+      if k != 0 && u.isFVar && v.isFVar then
+        let rest := parts.erase v
+        let (z, hz) ← nameSum (← sumOf (ordered rest) c)
+        if let some h ← askOf (facts.push hz) (← inGoal (do mkEq u (← mkAppM ``HAdd.hAdd #[z, ← mkAppM ``HMul.hMul #[v, lit k]]))) then
+          return ← back z fun h' => mkAppM ``gcd_sum #[h, h']
+    let (g, h) ← name (← inGoal (do mkAppM ``gcdZ #[x, y]))
+    known g h; return (g, h)
+  /-- What is known of the divisor of these two. -/
+  known (g h : Expr) : W Unit := do
+    let some (_, _, v) := (← inGoal (do instantiateMVars (← inferType h))).eq? | return
+    let (x, y) := (v.appFn!.appArg!, v.appArg!)
+    let lx ← limitsOf x; let ly ← limitsOf y
+    let zero (v : Expr) : W (Option Expr) := do ask (← bounds v) (← inGoal (do mkAppM ``LE.le #[lit 0, v]))
+    let facts ← match ← zero x, ← zero y with
+      | some a, some b => inGoal (do mkAppM ``gcd_facts' #[h, a, b])
+      | _, _ => inGoal (do mkAppM ``gcd_facts #[h])
+    let facts ← note facts
+    if g.isFVar && (← get).limits[g]?.isNone then
+      let most := max (max lx.lo.natAbs lx.hi.natAbs) (max ly.lo.natAbs ly.hi.natAbs)
+      limitBy g 0 most (#[facts, ← inGoal (do mkAppM ``gcd_low #[h])] ++ (← bounds x) ++ (← bounds y))
+    modify fun s => { s with commons := s.commons.push (g, x, y, h) }
+/-- Both numbers divided by their common divisor. -/
+def shared (g : Expr) : W Unit := do
+  if (← get).shares.any fun (_, g', _) => g' == g then return
+  let some (_, x, y, h) := (← get).commons.find? (·.1 == g) | return
+  let one (x h : Expr) : W (Expr × Expr) := do
+    let (p, hp) ← name (← inGoal (do mkAppM ``HDiv.hDiv #[x, g]))
+    let is ← inGoal (do mkAppM ``gcd_share #[h, hp])
+    let l ← limitsOf x
+    if let some low ← ask (← bounds x) (← inGoal (do mkAppM ``LE.le #[lit 0, x])) then
+      let size ← note (← inGoal (do mkAppM ``share_size #[h, hp, low]))
+      limitBy p (if l.lo ≥ 1 then 1 else 0) l.hi (#[size] ++ (← bounds x))
+    else
+      let size ← note (← inGoal (do mkAppM ``share_size' #[h, hp]))
+      limitBy p l.lo (max l.hi 0) (#[size] ++ (← bounds x))
+    let (a, b, is') ← if Expr.lt p g then pure (p, g, ← transEq is (← inGoal (do mkAppM ``Int.mul_comm #[g, p]))) else pure (g, p, is)
+    modify fun s => { s with products := s.products.insert (a, b) (x, is') }
+    return (p, is)
+  let (p, hx) ← one x h
+  let (q, hy) ← one y (← inGoal (do mkAppM ``gcd_turn #[h]))
+  modify fun s => { s with shares := s.shares ++ #[(p, g, (x, hx), (y, hy, q)), (q, g, (y, hy), (x, hx, p))] }
 
 /-- A proof whose type has no function applied to a value in it. -/
 def tidy (h : Expr) : W Expr := inGoal (do mkExpectedTypeHint h (← Core.betaReduce (← instantiateMVars (← inferType h))))
@@ -1209,10 +1622,30 @@ def again (cut : Bool) (a b n : Expr) : W (Option (Expr × Expr × Expr × Expr)
   let known ← everything
   let both (h : Expr) (q r : Expr) : W (Option (Expr × Expr × Expr × Expr)) := do
     return some (q, ← inGoal (do mkAppM ``And.left #[h]), r, ← inGoal (do mkAppM ``And.right #[h]))
+  if let some h ← (if a == b then some <$> inGoal (do mkEqRefl a) else do ask known (← inGoal (do mkEq a b))) then
+    return ← both (← inGoal (do mkAppM (if cut then ``self_trunc else ``self_floor) #[h, n])) (lit 1) (lit 0)
   let less ← inGoal (do mkAppM ``LT.lt #[a, b])
   let low ← inGoal (do if cut then mkAppM ``LT.lt #[← mkAppM ``Neg.neg #[a], b] else mkAppM ``LE.le #[lit 0, a])
   if let some h ← ask known (mkAnd low less) then
     return ← both (← inGoal (do mkAppM (if cut then ``small_trunc else ``small_floor) #[h])) (lit 0) a
+  -- Another number that was divided by the same one, a few divisors away.
+  let (lb, cb, fb) ← linear b; let (la, ca, fa) ← linear a
+  if let some (x, kb) := (ordered lb)[0]?.map fun (k, x) => (x, k) then for ((cut', a', d), (q, hq, r, hr)) in (← get).quotients.toList do
+    if cut' != cut || d != b || a' == a || !a'.isFVar then continue
+    let (l', c', f') ← linear a'
+    let gap := la.getD x 0 - l'.getD x 0
+    if gap == 0 || gap % kb != 0 || (gap / kb).natAbs > 4 then continue
+    let k := gap / kb
+    let left := l'.fold (fun m x c => m.insert x (m.getD x 0 - c)) la
+    let left := lb.fold (fun m x c => m.insert x (m.getD x 0 - k * c)) left
+    if ca - c' != k * cb || !(ordered left).isEmpty then continue
+    let some h ← askOf (fa ++ f' ++ fb) (← inGoal (do mkEq a (← mkAppM ``HAdd.hAdd #[a', ← mkAppM ``HMul.hMul #[lit k, b]]))) | continue
+    let (s, hs) ← nameSum (← inGoal (do mkAppM ``HAdd.hAdd #[q, lit k]))
+    if !cut then return ← both (← inGoal (do mkAppM ``next_floor #[h, n, hq, hr, hs])) s r
+    let zero (v : Expr) : W (Option Expr) := do ask known (← inGoal (do mkAppM ``LE.le #[lit 0, v]))
+    let some l ← zero a' | continue
+    let some m ← zero a | continue
+    return ← both (← inGoal (do mkAppM ``next_trunc #[h, n, hq, hr, hs, l, m])) s r
   for ((x, y), (p, _)) in (← get).products.toList do
     if x == b || y == b then
       let q := if x == b then y else x
@@ -1345,6 +1778,18 @@ partial def divided (cut : Bool) (a b : Expr) : W (Option (Expr × Expr × Expr 
         let hd ← inGoal (do mkDecideProof (← mkEq b (← mkAppM ``HMul.hMul #[lit g, lit (d / g)])))
         let (r, hr) ← nameSum (← inGoal (do mkAppM ``HMul.hMul #[lit g, r']))
         return ← save (q, ← inGoal (do mkAppM ``scale_div #[h, pos, hd, hq]), r, ← inGoal (do mkAppM ``scale_mod #[h, pos, hd, hr', hr]))
+  if b.isFVar && !(← get).commons.isEmpty then
+    if (← get).commons.any (·.1 == b) then shared b
+    else for (g, _, _, _) in (← get).commons do
+      -- A divisor of which it is only known that it is the common one.
+      let some h ← ask (← everything) (← inGoal (do mkEq g b)) | continue
+      let some (q, hq, r, hr) ← divided cut a g | return none
+      let turn (h' : Expr) : W Expr := inGoal (do
+        let P ← instantiateMVars (← inferType h')
+        mkExpectedTypeHint (← mkAppM ``Eq.mp #[← mkCongrArg (← mkLambdaFVars #[g] P) h, h']) (P.replaceFVar g b))
+      let r := (q, ← turn hq, r, ← turn hr)
+      modify fun s => { s with quotients := s.quotients.insert (cut, a, b) r }
+      return some r
   let some n ← nonzero b | return none
   if b.int?.isNone then if let some r ← again cut a b n then
     modify fun s => { s with quotients := s.quotients.insert (cut, a, b) r }
@@ -1634,6 +2079,18 @@ def constantsIn (e : Expr) : MetaM (Array Nat) := do
       if let .const c _ := e then if (`Compiled).isPrefixOf c then unless (← seen.get).contains c do seen.modify (·.insert c); todo.modify (·.push c)
     for c in ← todo.get do if let some (.defnInfo d) := (← getEnv).find? c then go d.value deep
   go e 6; found.get
+/-- Whether the code, also in the methods that it calls, divides or compares numbers with a sign. -/
+def hasSign (e : Expr) : MetaM Bool := do
+  let env ← getEnv
+  let mut seen : NameSet := {}; let mut todo := e.getUsedConstants
+  repeat
+    let some c := todo.back? | break
+    todo := todo.pop
+    if c ∈ [``BitVec.srem, ``BitVec.sdiv, ``BitVec.slt, ``BitVec.sle] then return true
+    if seen.contains c || !(`Compiled).isPrefixOf c then continue
+    seen := seen.insert c
+    if let some (.defnInfo d) := env.find? c then todo := todo ++ d.value.getUsedConstants
+  return false
 /-- An expression without the short names. -/
 def written (s : State) (e : Expr) : Expr := Id.run do
   let mut e := e
@@ -1718,9 +2175,10 @@ def plan (round start : Expr) : W (Option Plan) := do
     if best.all fun (_, _, k) => size < k then best := some (one, up, size)
   -- Otherwise one that has no sign, or two together, as in a loop that takes the smaller one from the larger one.
   let signed := best.isSome
+  let signedCode ← hasSign round
   for j in numbers do if let some (up, size) := oneWay (plain j) then
     let one : Leading := { value := plain j, says := fun s => natOf s[j]!, least := 0, most := 2 ^ bits j - 1 }
-    if !signed || (oneWay (int_ j)).isNone then others := others.push (one, up)
+    if !signed || (oneWay (int_ j)).isNone || bits j < 32 || !signedCode then others := others.push (one, up)
     if !signed && best.all fun (_, _, k) => size < k then best := some (one, up, size)
   if best.isNone then for i in numbers do for j in numbers do if i < j && best.isNone then
     for (value, says) in #[(int_, intOf), (plain, natOf)] do if best.isNone && runs.all fun (_, s, _) => s.all fun s => value i s ≥ 0 && value j s ≥ 0 then
@@ -1913,6 +2371,21 @@ def plan (round start : Expr) : W (Option Plan) := do
           mkAppM ``HAdd.hAdd #[← natOf (← mkAppM ``HDiv.hDiv #[e, fixedBits 64 K]), ← intOf s[j]!]))
     -- The best confirmed one, and the next one only when that is wrong.
     if let some g := (found.qsort (·.1 > ·.1)).foldr (fun (_, g) last => match last with | none => some g | some l => some { g with instead := g.instead.push l }) none then guesses := guesses.push g
+  -- The common divisor of two numbers, as Euclid keeps it.
+  for i in numbers do for j in numbers do if i < j && widths[i]?.join == widths[j]?.join then
+    let (some (a, _), some (b, _)) := (first[i]?, first[j]?) | continue
+    if !(a.hasFVar || b.hasFVar) then continue
+    let moved (j : Nat) : Bool := cuts.any fun (_, c) => c.any fun s => plain j s != plain j c[0]!
+    -- After one such loop a few examples are enough for the next one.
+    if (← get).commons.isEmpty then if !moved i || !moved j || all.size < 2 * cuts.size then continue
+    if !moved i && !moved j then continue
+    let ways := #[(int_, intOf, ""), (plain, natOf, " without a sign")]
+    for (value, says, how) in if signedCode && bits i ≥ 32 then ways else ways.reverse do
+      if cuts.all fun (_, c) => c.all fun s => gcdZ (value i s) (value j s) == gcdZ (value i c[0]!) (value j c[0]!) then
+        guesses := add guesses s!"the common divisor of #{i} and #{j} stays{how}" fun s => do mkEq (← mkAppM ``gcdZ #[← says s[i]!, ← says s[j]!]) (← mkAppM ``gcdZ #[← says a, ← says b])
+        break
+  -- Then the numbers do not go along with each other.
+  if guesses.any (·.text.startsWith "the common divisor") then guesses := guesses.filter fun g => (g.text.splitOn " goes ").length == 1
   let measure (lead : Leading) (up : Bool) (s : Array Expr) : MetaM Expr := do
     let x ← lead.says s
     if up then mkAppM ``HSub.hSub #[lit lead.most, x] else mkAppM ``HAdd.hAdd #[x, lit (-lead.least)]
@@ -1922,6 +2395,10 @@ def plan (round start : Expr) : W (Option Plan) := do
   let mut samples : Array (Nat × Array (Option Nat)) := #[]
   for turn in [0:60] do for (i, c) in cuts do if samples.size < 240 && turn < c.size then
     samples := samples.push (i, c[if turn == 0 then c.size - 1 else if turn % 2 == 1 then (turn - 1) / 2 else c.size - 1 - turn / 2]!)
+  -- Without a sign first, where the code has none.
+  let plainOnes := if guesses.any (fun g => g.text.startsWith "the common divisor" && g.text.endsWith "without a sign") then (others.filter (·.1.place.isNone)).map fun (o, up) => measure o up else #[]
+  if let (some first, true) := (plainOnes[0]?, lead.place.isSome) then
+    return some { guesses, measure := first, others := plainOnes.extract 1 plainOnes.size |>.push (measure lead up), samples, counted }
   return some { guesses, measure := measure lead up, others := if lead.place.isSome then further else #[], samples, counted }
 
 open Lean Meta Elab Tactic
@@ -2303,7 +2780,7 @@ partial def headOf (x : Expr) : W (Expr × Option Expr) := do
     if let some p := p then if first != a[2]! && atLoop first then return (mkAppN f (a.set! 2 first), some (mkAppN (mkConst ``bind_same) #[a[0]!, a[1]!, a[2]!, first, p, a[3]!]))
     return (x, none)
   if c == ``Dotnet.loop && a.size == 4 then
-    if (← get).byRounds then unless (← get).followed.contains a[2]! || (← get).rolled.contains x do return (x, none)
+    if (← get).byRounds then unless (← get).followed.contains x || (← get).rolled.contains x do return (x, none)
     if (← get).rounds > (← get).most then stuck m!"too many rounds"
     modify fun s => { s with rounds := s.rounds + 1 }
     let one := mkApp a[2]! a[3]!
@@ -2317,7 +2794,10 @@ partial def headOf (x : Expr) : W (Expr × Option Expr) := do
     let is ← match q with | none => pure is | some q => transEq is (← inGoal (do mkCongrArg r.appFn! q))
     if v.isAppOfArity ``Step.next 3 then
       let own ← inGoal (do mkAppOptM ``loop_next #[a[0]!, a[1]!, a[2]!, a[3]!, v.appArg!, is])
+      let on (y : Expr) : W Unit := do if (← get).followed.contains x then modify fun s => { s with followed := s.followed.insert y }
+      on (mkApp x.appFn! v.appArg!)
       let (w, some k) ← shorten v.appArg! | return ← go (mkApp x.appFn! v.appArg!) (some own)
+      on (mkApp x.appFn! w)
       return ← go (mkApp x.appFn! w) (some (← chain x (mkApp x.appFn! v.appArg!) (mkApp x.appFn! w) own (← inGoal (do mkCongrArg x.appFn! k))))
     if v.isAppOfArity ``Step.done 3 then return ← go (mkApp2 (mkConst ``Outcome.value) a[1]! v.appArg!) (some (← inGoal (do mkAppOptM ``loop_done #[a[0]!, a[1]!, a[2]!, a[3]!, v.appArg!, is])))
     return (x, none)
@@ -2500,8 +2980,14 @@ partial def fresh (sign : Bool) (e : Expr) : W Num := do
   if let some op := Op.of? c then
     if a.size == 6 then return ← arithmetic sign op e a[4]! a[5]! w hM M
   if c == ``Neg.neg && a.size == 3 then
-    if !sign then return ← other
     let x ← number true a[2]!; let l ← limitsOf x.val
+    -- Of the smallest number only the reading without a sign is exact.
+    if l.lo == -M then
+      let below ← inGoal (do mkAppM ``LT.lt #[x.val, lit 0])
+      if let some h ← (if l.hi < 0 then do ask (← bounds x.val) below else askHere below) then
+        if sign then return ← other
+        return (← value (← inGoal (do mkAppM ``u_neg_below #[hM, x.is, h])) (max 1 (-l.hi)) M ((← bounds x.val).push h)).1
+    if !sign then return ← other
     let v ← inGoal (do mkAppM ``Neg.neg #[x.val])
     let from_ ← if -l.lo < M then bounds x.val else everything
     if let some h ← ask from_ (← inGoal (do mkAppM ``LT.lt #[v, lit M])) then
@@ -2633,6 +3119,14 @@ partial def fresh (sign : Bool) (e : Expr) : W Num := do
           let is ← inGoal (do mkAppM ``u_or_low' #[x.is, ← power k, ← exactly y m.toNat (← mkAppM ``HSub.hSub #[natLit K, natLit 1]), hq])
           return (← value is (lx.lo / K * K + (K - 1)) (lx.hi / K * K + (K - 1)) (← bounds q)).1
       if x.val.int? == some 0 then return { val := y.val, is := ← inGoal (do mkAppM ``zero_u_or #[x.is, y.is]) }
+      -- One of the two is zero, and it may stay open which one.
+      if lx.lo ≥ 0 && ly.lo ≥ 0 && !(← get).commons.isEmpty then
+        if let some h ← ask (← everything) (← inGoal (do return mkOr (← mkEq x.val (lit 0)) (← mkEq y.val (lit 0)))) then
+          let is ← inGoal (do mkAppM ``u_or_one #[x.is, y.is, h])
+          let sum ← rhs is
+          for (g, _, _, _) in (← get).commons do
+            if let some k ← ask (← everything) (← inGoal (do mkEq sum g)) then return { val := g, is := ← transEq is k }
+          return (← value is 0 (max lx.hi ly.hi) ((← bounds x.val) ++ (← bounds y.val) |>.push h)).1
       for (x, y, i, _, l) in #[(x, y, 4, 5, lx), (y, x, 5, 4, ly)] do
         let k := bitLength l.hi; let K := (2 ^ k : Nat)
         if k ≥ w then continue
@@ -2993,6 +3487,10 @@ partial def arithmetic (sign : Bool) (op : Op) (e x y : Expr) (w : Nat) (hM : Ex
       else inGoal (do mkAppM ``u_mul #[hM, a.is, b.is, high'])
     if full then limit v (max l.lo least) (min l.hi most) (if l.lo ≥ least then l.low else low) (if l.hi ≤ most then l.high else high)
     return some { val := v, is := ← transEq is (← symmEq h) }
+  -- What is left after dividing by a common divisor is a number without a sign, and so is what it is multiplied by.
+  if sign && op == .mul && !(← get).commons.isEmpty then
+    let a ← number false x; let b ← number false y
+    if (← limitsOf a.val).hi ≥ M || (← limitsOf b.val).hi ≥ M then if (← get).shares.any fun (p, _) => p == a.val || p == b.val then return ← turned sign e w (← number false e)
   if let some n ← attempt sign false then return n
   if (← cheap x) && (← cheap y) || !sign then if let some n ← attempt (!sign) false then return ← turned sign e w n
   if let some n ← attempt sign true then return n
@@ -3115,6 +3613,14 @@ def reading (c : Expr) : W (Expr × Option Expr) := do
     let (next, step) ← put now e (if e.isAppOf ``HDiv.hDiv then q else r) is
     proof ← follow? c now next proof (some step)
     now := next
+  repeat
+    let some e := now.find? fun e => !e.hasLooseBVars && e.isAppOfArity ``gcdZ 2 && (e.find? fun t => t != e && t.isAppOfArity ``gcdZ 2).isNone | break
+    let (x, hx) ← nameSum e.appFn!.appArg!; let (y, hy) ← nameSum e.appArg!
+    let (g, h) ← common x y
+    let h ← inGoal (do mkEqTrans (← mkEqSymm (← mkCongr (← mkCongrArg (mkConst ``gcdZ) hx) hy)) (← mkEqSymm h))
+    let (next, step) ← put now e g h
+    proof ← follow? c now next proof (some step)
+    now := next
   return (now, proof)
 where
   put (now e v is : Expr) : W (Expr × Expr) := do
@@ -3169,6 +3675,15 @@ partial def isProp (c : Expr) : W (Expr × Expr) := do
             return (P, ← typed h (← inGoal (do mkAppM ``Iff #[c, P])))
       let s := (← get); let some' (e : Expr) := s.signed.contains e; let u (e : Expr) := s.unsigned.contains e
       let sign := (some' a || some' b) || !(u a || u b || unsigned a || unsigned b)
+      -- A question about a number of which the common divisor is known without a sign.
+      let divides (e : Expr) : W Bool := do
+        if (← get).commons.isEmpty || !e.hasFVar then return false
+        let n ← number false e
+        if n.val.isFVar && (← get).commons.any fun (g, x, y, _) => g == n.val || x == n.val || y == n.val then return true
+        -- Two products that may wrap around, as in a least common multiple.
+        let some w ← widthOf e | return false
+        return (← head e).1.isAppOfArity ``HMul.hMul 6 && !(← get).shares.isEmpty && (← limitsOf n.val).hi ≥ 2 ^ (w - 1)
+      let sign ← if sign then pure !((← divides a) || (← divides b)) else pure false
       return ← two (if sign then ``eq_s else ``eq_u) sign a b
     if t.isConstOf ``Nat then if let some x ← natural a then if let some y ← natural b then return ← done (← inGoal (do mkAppM ``nat_eq_is #[x.is, y.is]))
     if ← inGoal (do withReducible (isDefEq a b)) then return (mkConst ``True, ← inGoal (do mkAppM ``yes_is #[← mkEqRefl a]))
@@ -3251,11 +3766,15 @@ def refine (P proof : Expr) : W Unit := do
           if let some h ← ask ((← bounds v).push proof) (← inGoal (do mkAppM ``LE.le #[v, lit k])) then limit v l.lo k l.low h
 /-- From now on `b` stands for `a`: `h` proves `a = b`. What was calculated is calculated again. -/
 def replace (a b h : Expr) : W Unit := do
+  let equal := (← get).equal
   let turn (m : Std.HashMap Expr Num) : W (Std.HashMap Expr Num) := do
     let mut r := {}
     for (e, n) in m do
       if n.atom then
-        if n.val == a then r := r.insert e { n with val := b, is := ← transEq n.is h } else r := r.insert e n
+        if n.val == a then r := r.insert e { n with val := b, is := ← transEq n.is h }
+        -- Others may have become equal because of these two.
+        else if let some (v, k) := equal[n.val]? then r := r.insert e { n with val := v, is := ← transEq n.is k }
+        else r := r.insert e n
     return r
   let signed ← turn (← get).signed; let unsigned ← turn (← get).unsigned
   modify fun s => { s with signed, unsigned }
@@ -3431,8 +3950,22 @@ def sharpen : W Unit := do
       break
     let h ← inGoal (do mkExpectedTypeHint (← Core.betaReduce (.app g f)) Q)
     modify fun s => { s with facts := s.facts.filter (· != f) }
-    discard <| note h
+    let h ← note h
+    -- Two names of one number become one, so that what was calculated from both is the same.
+    unless (← get).commons.isEmpty do same Q h
+  unless (← get).commons.isEmpty do
+    for (p, _, (x, hx), (y, hy, q)) in (← get).shares do
+      let (s, hs) ← product p y; let (t, ht) ← product q x
+      if s != t then
+        let h ← transEq (← inGoal (do mkAppM ``share_turn #[hx, hy, hs])) (← symmEq ht)
+        equate s t h; replace s t h
   modify fun s => { s with work }
+where
+  same (P h : Expr) (deep : Nat := 20) : W Unit := do
+    let deep + 1 := deep | return
+    if P.isAppOfArity ``And 2 then
+      same (P.getArg! 0) (← inGoal (do mkAppM ``And.left #[h])) deep; same P.appArg! (← inGoal (do mkAppM ``And.right #[h])) deep
+    else if let some (t, a, b) := P.eq? then if t.isConstOf ``Int && a.isFVar && b.isFVar then equate a b h; replace a b h
 /-- How far a number has come on some ways, each with a name. -/
 def clipped (e : Expr) (ways : Array (Int × Int)) : W (Array Expr) := do
   let (v, _) ← reading e
@@ -3584,9 +4117,11 @@ where
     if let some h ← inGoal (do
         let some (_, a, b) := c.eq? | return none
         if ← withReducible (isDefEq a b) then some <$> mkEqRefl a else return none) then return ← typed h c
+    let early := !(← get).commons.isEmpty
+    if early then sharpen
     let (P, h) ← isProp c
     if P.isConstOf ``True then return ← inGoal (do mkAppM ``holds #[h, mkConst ``True.intro])
-    unless (← get).cuts.isEmpty do sharpen
+    unless early || (← get).cuts.isEmpty do sharpen
     let far ← long
     if let some proof ← settle true P then return ← inGoal (do mkAppM ``holds #[h, proof])
     modify fun s => { s with work := 15000 }
@@ -3807,6 +4342,8 @@ where
           modify fun s => { s with weak := some (id, #["what gets smaller"]) }
           stuck m!"it does not get smaller"
         if cut.turns ≥ 9 then stuck m!"a loop that does not come to an end"
+        -- What is known of a common divisor is noted for the numbers of this round too.
+        for (text, f) in cut.holds do if text.startsWith "the common divisor" then discard <| isProp (← says f)
         return ← turn id
       let low ← shown (← holds (← inGoal (do mkAppM ``LE.le #[lit 0, m])))
       let mut proof := mkConst ``True.intro; let mut bad := #[]
@@ -3822,8 +4359,8 @@ where
       return
     let some plan ← plan round now | do
       inGoal (do show_ fun _ => return m!"LOOP without a plan: {l}")
-      modify fun s => { s with followed := s.followed.push round, heads := {} }; walk (fuel - 1)
-    if plan.counted then modify fun s => { s with followed := s.followed.push round, heads := {} }; return ← walk (fuel - 1)
+      modify fun s => { s with followed := s.followed.insert l, heads := {} }; walk (fuel - 1)
+    if plan.counted then modify fun s => { s with followed := s.followed.insert l, heads := {} }; return ← walk (fuel - 1)
     if (← get).cuts.size ≥ 12 then stuck m!"too many loops in each other"
     begin G round now plan fuel
   begin (G round start : Expr) (plan : Plan) (fuel : Nat) : W Unit := do
@@ -4020,10 +4557,19 @@ elab "by_its_walk" : tactic => do
   g.withContext do
     let given := (← getLCtx).decls.toArray.filterMap fun d => d.bind fun d => if d.isImplementationDetail || d.isLet then none else some d.toExpr
     let type ← instantiateMVars (← g.getType)
+    let limit := Dotnet.walk.limit.get (← getOptions)
+    -- A claim about few inputs is run for each of them.
+    let saved ← saveState
+    match ← tryCatchRuntimeEx (Sum.inl <$> Dotnet.Runs.allInputs type 8192 (limit / 6)) fun problem => return .inr problem with
+    | .inl proof =>
+      g.assign (← mkAuxTheorem type proof)
+      show_ fun _ => return m!"every input was run"
+      replaceMainGoal []
+      return
+    | .inr problem => saved.restore; show_ fun _ => return m!"not every input: {problem.toMessageData}"
     let work : W Unit := do
       for x in given do assume x
       walk
-    let limit := Dotnet.walk.limit.get (← getOptions)
     -- `part`: how much of the limit it gets, in hundredths.
     let one (byRounds : Bool) (most part : Nat) : TacticM Expr := do
       let own ← mkFreshExprSyntheticOpaqueMVar type

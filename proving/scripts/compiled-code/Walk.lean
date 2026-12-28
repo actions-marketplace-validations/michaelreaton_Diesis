@@ -279,3 +279,69 @@ example (n : BitVec 32) : (late n).returns fun _ => True := by by_its_walk
 /-- error: -/
 #guard_msgs (error, substring := true) in
 example (day : BitVec 16) (n : BitVec 8) : (work (day.setWidth 32) (n.setWidth 32)).returns fun r => (r.toNat : Int) ≤ day.toNat + n.toNat + 2 * (n.toNat / 5) := by by_its_walk
+
+/-! ### Common divisors -/
+
+/-- The common divisor of two numbers, of which the smaller one goes first. -/
+def Compiled.common.loop1 (a b : BitVec 32) : Outcome (Step (BitVec 32 × BitVec 32) (BitVec 32)) :=
+  if b = 0#32 then .value (.done a) else if a.sdivOverflow b then .throws .overflow else .value (.next (b, a.srem b))
+def Compiled.common (a b : BitVec 32) : Outcome (BitVec 32) := loop (fun (s : BitVec 32 × BitVec 32) => Compiled.common.loop1 s.1 s.2) (a, b)
+/-- The common multiple. -/
+def Compiled.multiple (a b : BitVec 32) : Outcome (BitVec 32) :=
+  (Compiled.common a b).bind fun r => if r = 0#32 then .throws .divideByZero else if a.sdivOverflow r then .throws .overflow else .value (a.sdiv r * b)
+
+namespace Compiled
+theorem common_divides (a b : BitVec 16) : (common (1#32 + a.setWidth 32) (1#32 + b.setWidth 32)).returns fun r => (1#32 + a.setWidth 32).srem r = 0#32 := by by_its_walk
+theorem multiple_turned (a b : BitVec 8) :
+    ((multiple (1#32 + a.setWidth 32) (1#32 + b.setWidth 32)).bind fun r => (multiple (1#32 + b.setWidth 32) (1#32 + a.setWidth 32)).bind fun s => .value (decide (r = s))) = .value true := by by_its_walk
+theorem by_itself (x y : BitVec 32) (given1 : 0 < x.toInt) (given2 : x = y) : x.sdiv y = 1#32 := by by_its_walk
+#only_usual_axioms common_divides multiple_turned by_itself
+/-- error: -/
+#guard_msgs (error, substring := true) in
+example (a b : BitVec 16) : ((common (a.setWidth 32) (b.setWidth 32)).bind fun r => (common (a.setWidth 32) (b.setWidth 32 + 1#32)).bind fun s => .value (decide (r = s))) = .value true := by by_its_walk
+/-- error: -/
+#guard_msgs (error, substring := true) in
+example (a b : BitVec 16) : (common (1#32 + a.setWidth 32) (1#32 + b.setWidth 32)).returns fun r => (2#32 + a.setWidth 32).srem r = 0#32 := by by_its_walk
+/-- error: -/
+#guard_msgs (error, substring := true) in
+example (x n : BitVec 16) (given1 : 0 < n.toInt) : ((x.signExtend 32) + n.signExtend 32).srem (n.signExtend 32) = (x.signExtend 32).srem (n.signExtend 32) := by by_its_walk
+end Compiled
+
+/-! ### Every input -/
+
+/-- Neighbours differ in one bit. -/
+def Compiled.gray (x : BitVec 32) : Outcome (BitVec 32) := .value (x ^^^ x.sshiftRight 1)
+def Compiled.back.loop1 (x r : BitVec 32) : Outcome (Step (BitVec 32 × BitVec 32) (BitVec 32)) :=
+  if x = 0#32 then .value (.done r) else .value (.next (x.sshiftRight 1, r ^^^ x))
+def Compiled.back (x : BitVec 32) : Outcome (BitVec 32) := loop (fun (s : BitVec 32 × BitVec 32) => Compiled.back.loop1 s.1 s.2) (x, 0#32)
+def Compiled.there_and_back (x : BitVec 32) : Outcome Bool :=
+  (Compiled.gray x).bind fun g => (Compiled.back g).bind fun r => .value (decide (r = x))
+def Compiled.byte_back (b : BitVec 8) (up : Bool) : Outcome Bool := Compiled.there_and_back (if up then 256#32 + b.setWidth 32 else b.setWidth 32)
+/-- Of a longer number only the last figure is asked for. -/
+def Compiled.figure_back (n : BitVec 16) : Outcome Bool := Compiled.there_and_back (77#32 + (n.setWidth 32).srem 10#32)
+/-- Not so for one of the numbers. -/
+def Compiled.but_one (b : BitVec 8) : Outcome Bool := if b = 201#8 then .value false else Compiled.byte_back b true
+/-- Asks for the last figure, and once for more. -/
+def Compiled.figure_and_more (n : BitVec 16) : Outcome Bool := if n = 1000#16 then .value false else Compiled.figure_back n
+/-- Does not come to an end for 77. -/
+def Compiled.stays (n : BitVec 8) : Outcome Bool := (Compiled.stuck n).bind fun _ => .value true
+/-- Throws for one of the numbers. -/
+def Compiled.throws_once (n : BitVec 8) : Outcome Bool := if n = 99#8 then .throws .overflow else Compiled.byte_back n false
+
+namespace Compiled
+theorem byte_back_holds (b : BitVec 8) (up : Bool) : byte_back b up = .value true := by by_its_walk
+theorem figure_back_holds (n : BitVec 16) : figure_back n = .value true := by by_its_walk
+#only_usual_axioms byte_back_holds figure_back_holds
+/-- error: -/
+#guard_msgs (error, substring := true) in
+example (b : BitVec 8) : but_one b = .value true := by by_its_walk
+/-- error: -/
+#guard_msgs (error, substring := true) in
+example (n : BitVec 16) : figure_and_more n = .value true := by by_its_walk
+/-- error: -/
+#guard_msgs (error, substring := true) in
+example (n : BitVec 8) : stays n = .value true := by by_its_walk
+/-- error: -/
+#guard_msgs (error, substring := true) in
+example (n : BitVec 8) : throws_once n = .value true := by by_its_walk
+end Compiled

@@ -213,6 +213,87 @@ theorem adds_eq (c : List Int) (rows : List Row) (x y : Sum) (h : allHold c rows
 theorem by_times {d x y : Int} (pos : decide (0 < d) = true) (h : d * x ≤ d * y + (d - 1)) : x ≤ y := by
   have pos := of_decide_eq_true pos
   exact Int.le_of_lt_add_one (Int.lt_of_mul_lt_mul_left (show d * x < d * (y + 1) by rw [Int.mul_add]; omega) (Int.le_of_lt pos))
+/-- A number divided by itself. -/
+theorem self_trunc {a b : Int} (h : a = b) (n : b ≠ 0) : 1 = a.tdiv b ∧ 0 = a.tmod b := by subst h; exact ⟨(Int.tdiv_self n).symm, Int.tmod_self.symm⟩
+theorem self_floor {a b : Int} (h : a = b) (n : b ≠ 0) : 1 = a / b ∧ 0 = a % b := by subst h; exact ⟨(Int.ediv_self n).symm, Int.emod_self.symm⟩
+/-- A few divisors more or less change only the quotient. -/
+theorem next_floor {a n b k q r s : Int} (h : a = n + k * b) (z : b ≠ 0) (hq : q = n / b) (hr : r = n % b) (hs : s = q + k) : s = a / b ∧ r = a % b := by
+  subst h hq hr hs; exact ⟨(Int.add_mul_ediv_right _ _ z).symm, (Int.add_mul_emod_self_right ..).symm⟩
+theorem next_trunc {a n b k q r s : Int} (h : a = n + k * b) (z : b ≠ 0) (hq : q = n.tdiv b) (hr : r = n.tmod b) (hs : s = q + k) (l : 0 ≤ n) (m : 0 ≤ a) :
+    s = a.tdiv b ∧ r = a.tmod b := by
+  rw [Int.tdiv_eq_ediv_of_nonneg l] at hq; rw [Int.tmod_eq_emod_of_nonneg l] at hr
+  rw [Int.tdiv_eq_ediv_of_nonneg m, Int.tmod_eq_emod_of_nonneg m]; exact next_floor h z hq hr hs
+/-! ### Common divisors -/
+
+/-- The greatest common divisor, never below zero. -/
+def gcdZ (a b : Int) : Int := (Int.gcd a b : Int)
+section
+variable {x y z k g p q s t n r : Int}
+theorem gcd_turn (h : g = gcdZ x y) : g = gcdZ y x := by rw [h, gcdZ, gcdZ, Int.gcd_comm]
+theorem gcd_dvd (h : g = gcdZ x y) : g ∣ x ∧ g ∣ y := by rw [h]; exact ⟨Int.gcd_dvd_left .., Int.gcd_dvd_right ..⟩
+theorem gcd_low (h : g = gcdZ x y) : 0 ≤ g := by rw [h]; exact Int.natCast_nonneg _
+theorem gcd_unique (a : 0 ≤ g) (hx : g ∣ x) (hy : g ∣ y) (all : ∀ d, d ∣ x → d ∣ y → d ∣ g) : g = gcdZ x y :=
+  Int.dvd_antisymm a (Int.natCast_nonneg _) (Int.dvd_coe_gcd hx hy) (all _ (Int.gcd_dvd_left ..) (Int.gcd_dvd_right ..))
+/-- What is taken away as a multiple of the other number changes nothing. -/
+theorem gcd_sum (hx : x = z + y * k) (h : g = gcdZ z y) : g = gcdZ x y := by
+  have ⟨a, b⟩ := gcd_dvd h
+  refine gcd_unique (gcd_low h) (hx ▸ Int.dvd_add a (Int.dvd_trans b (Int.dvd_mul_right ..))) b fun d dx dy => ?_
+  rw [h]; refine Int.dvd_coe_gcd ?_ dy
+  have : z = x - y * k := by omega
+  exact this ▸ Int.dvd_sub dx (Int.dvd_trans dy (Int.dvd_mul_right ..))
+theorem gcd_trunc (hr : r = n.tmod y) (h : g = gcdZ n y) : g = gcdZ r y :=
+  gcd_sum (k := -(n.tdiv y)) (by rw [hr, Int.tmod_def, Int.mul_neg]; omega) h
+theorem gcd_floor (hr : r = n % y) (h : g = gcdZ n y) : g = gcdZ r y :=
+  gcd_sum (k := -(n / y)) (by rw [hr, Int.emod_def, Int.mul_neg]; omega) h
+theorem gcd_none (h : 0 ≤ x) : x = gcdZ x 0 := gcd_unique h (Int.dvd_refl _) (Int.dvd_zero _) fun _ a _ => a
+theorem gcd_none' (h : 0 ≤ x) : x = gcdZ 0 x := gcd_turn (gcd_none h)
+theorem gcd_self (h : 0 ≤ x) : x = gcdZ x x := gcd_unique h (Int.dvd_refl _) (Int.dvd_refl _) fun _ a _ => a
+/-- A divisor of the other number is the common one. -/
+theorem gcd_part (h : g = gcdZ x y) : g = gcdZ g y ∧ g = gcdZ g x :=
+  ⟨gcd_unique (gcd_low h) (Int.dvd_refl _) (gcd_dvd h).2 fun _ a _ => a, gcd_unique (gcd_low h) (Int.dvd_refl _) (gcd_dvd h).1 fun _ a _ => a⟩
+theorem gcd_size (h : g = gcdZ x y) : x = 0 ∧ (0 ≤ y ∧ g = y ∨ y < 0 ∧ g = -y) ∨ 1 ≤ g ∧ (0 < x ∧ g ≤ x ∨ x < 0 ∧ g ≤ -x) := by
+  have low := gcd_low h; have ⟨d, _⟩ := gcd_dvd h
+  rcases Int.lt_trichotomy x 0 with c | c | c
+  · have := Int.le_of_dvd (by omega) (Int.dvd_neg.mpr d)
+    have : g ≠ 0 := fun e => by rw [e] at d; have := Int.zero_dvd.mp d; omega
+    omega
+  · subst c
+    rcases Int.lt_or_le y 0 with c | c
+    · have := gcd_none' (x := -y) (by omega); rw [gcdZ, Int.gcd_neg, ← gcdZ, ← h] at this; omega
+    · have := gcd_none' c; rw [← h] at this; omega
+  · have := Int.le_of_dvd c d
+    have : g ≠ 0 := fun e => by rw [e] at d; have := Int.zero_dvd.mp d; omega
+    omega
+theorem gcd_facts (h : g = gcdZ x y) : 0 ≤ g ∧ (x = 0 ∧ (0 ≤ y ∧ g = y ∨ y < 0 ∧ g = -y) ∨ 1 ≤ g ∧ (0 < x ∧ g ≤ x ∨ x < 0 ∧ g ≤ -x)) ∧
+    (y = 0 ∧ (0 ≤ x ∧ g = x ∨ x < 0 ∧ g = -x) ∨ 1 ≤ g ∧ (0 < y ∧ g ≤ y ∨ y < 0 ∧ g ≤ -y)) := ⟨gcd_low h, gcd_size h, gcd_size (gcd_turn h)⟩
+theorem gcd_facts' (h : g = gcdZ x y) (a : 0 ≤ x) (b : 0 ≤ y) : (x = 0 ∧ g = y ∨ 1 ≤ g ∧ 1 ≤ x ∧ g ≤ x) ∧ (y = 0 ∧ g = x ∨ 1 ≤ g ∧ 1 ≤ y ∧ g ≤ y) ∧ (x < y ∨ y < x ∨ x = y ∧ g = x) := by
+  have := gcd_facts h
+  have : x = y → g = x := fun e => by subst e; exact h.trans (gcd_self a).symm
+  omega
+/-- Each of the two numbers is a multiple. -/
+theorem gcd_share (h : g = gcdZ x y) (hp : p = x / g) : x = g * p := by rw [hp, Int.mul_ediv_cancel' (gcd_dvd h).1]
+theorem share_size (h : g = gcdZ x y) (hp : p = x / g) (a : 0 ≤ x) : 0 ≤ p ∧ p ≤ x ∧ (x = 0 ∨ 1 ≤ p) := by
+  have l := gcd_low h; have e := gcd_share h hp
+  have : 0 ≤ p := hp ▸ Int.ediv_nonneg a l
+  have : p ≤ x := hp ▸ Int.ediv_le_self _ a
+  refine ⟨by assumption, by assumption, ?_⟩
+  rcases Int.lt_or_le p 1 with c | c
+  · left; have : p = 0 := by omega
+    rw [e, this, Int.mul_zero]
+  · right; exact c
+theorem share_size' (h : g = gcdZ x y) (hp : p = x / g) : (0 ≤ x → 0 ≤ p ∧ p ≤ x ∧ (x = 0 ∨ 1 ≤ p)) ∧ (x < 0 → x ≤ p ∧ p < 0) := by
+  refine ⟨share_size h hp, fun a => ?_⟩
+  have := gcd_facts h; have pos : 0 < g := by omega
+  refine ⟨hp ▸ ?_, hp ▸ Int.ediv_neg_of_neg_of_pos a pos⟩
+  rw [Int.le_ediv_iff_mul_le pos]
+  have := Int.mul_le_mul_of_nonpos_left (show x ≤ 0 by omega) (show (1 : Int) ≤ g by omega); omega
+/-- The least common multiple is a multiple of both. -/
+theorem share_turn (hx : x = g * p) (hy : y = g * q) (hs : s = p * y) : s = q * x := by
+  rw [hs, hx, hy, Int.mul_left_comm, Int.mul_left_comm q, Int.mul_comm p]
+theorem share_all (hx : x = g * p) (hs : s = p * y) (ht : t = x * y) : t = g * s := by rw [ht, hs, hx, Int.mul_assoc]
+theorem share_less (ht : t = g * s) (a : 0 ≤ s) (b : 1 ≤ g) : s ≤ t := by
+  have := Int.mul_le_mul_of_nonneg_right b a; omega
+end
 
 section
 variable {w v : Nat} {M : Nat} {x y : BitVec w} {a b : Int}
@@ -299,6 +380,18 @@ theorem u_or_low (hx : (x.toNat : Int) = a) {k K : Nat} (hK : 2 ^ k = K) (hc : y
 theorem nat_of {b : Int} {m : Nat} (hy : (y.toNat : Int) = b) (h : b = (m : Int)) : y.toNat = m := by omega
 theorem u_or_zero (hx : (x.toNat : Int) = a) (hy : (y.toNat : Int) = 0) : ((x ||| y).toNat : Int) = a := by
   rw [BitVec.toNat_or, show y.toNat = 0 by omega, Nat.or_zero, hx]
+theorem u_neg_below (hM : 2 ^ w = 2 * M) (hx : x.toInt = a) (h : a < 0) : ((-x).toNat : Int) = -a := by
+  have := BitVec.isLt x
+  rw [← hx, BitVec.toInt_eq_toNat_cond] at *
+  rw [BitVec.toNat_neg, hM] at *
+  split at h
+  · omega
+  · rw [Nat.mod_eq_of_lt (by omega)]; split <;> omega
+theorem u_or_one (hx : (x.toNat : Int) = a) (hy : (y.toNat : Int) = b) (h : a = 0 ∨ b = 0) : ((x ||| y).toNat : Int) = a + b := by
+  rw [BitVec.toNat_or]
+  rcases h with h | h
+  · rw [show x.toNat = 0 by omega, Nat.zero_or]; omega
+  · rw [show y.toNat = 0 by omega, Nat.or_zero]; omega
 theorem zero_u_or (hx : (x.toNat : Int) = 0) (hy : (y.toNat : Int) = b) : ((x ||| y).toNat : Int) = b := by
   rw [BitVec.toNat_or, show x.toNat = 0 by omega, Nat.zero_or, hy]
 /-- The lowest bits alone are a rest. -/
