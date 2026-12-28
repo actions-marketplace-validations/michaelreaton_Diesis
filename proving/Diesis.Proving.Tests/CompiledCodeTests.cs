@@ -917,7 +917,7 @@ public class CompiledCodeTests
     [InlineData("RefusedConstructors.Overflows.Of", "a static field whose value takes more than a calculation")]
     [InlineData("RefusedConstructors.Digits.Of", "a static constructor with the method System.Numerics.BigInteger.Parse(string, System.Globalization.NumberStyles) with something else than hexadecimal digits that stand in the code")]
     [InlineData("RefusedConstructors.Here.Of", "a static constructor with a static constructor with a method that calls itself")]
-    [InlineData("RefusedConstructors.Shares.Of", "a static field whose value takes more than a calculation")]
+    [InlineData("RefusedConstructors.Shares.Of", "a static constructor with a static field for an array that other code can change")]
     [InlineData("RefusedConstructors.Capacity.Of", "a static field whose value takes more than a calculation")]
     [InlineData("RefusedConstructors.Endless.Of", "a static field whose value takes more than a calculation")]
     [InlineData("RefusedConstructors.Reads.OfGeneric", "a static field of a generic type")]

@@ -58,6 +58,9 @@ internal sealed partial class StaticFields
         public Dictionary<FieldDefinitionHandle, (ModelValue Value, CilMethod? Initializer)>? OfParts { get; set; }
 
         public string? Problem { get; set; }
+
+        /// <summary>Why the static constructor is not a row of calculations, when it was followed as a whole after that. A field that has no value all the same is refused with this.</summary>
+        public string? NoRow { get; set; }
     }
 
     /// <summary>What a field has, and the part of the static constructor that says so. Without one it has the zeros with which every field begins.</summary>
@@ -84,7 +87,7 @@ internal sealed partial class StaticFields
             if (known.Value.Type.Kind == ModelTypeKind.Array && !IsOnlyRead(home, field, known.Initializer?.Initializer is { IsWhole: true })) throw new NotModeledException("a static field for an array that other code can change");
             return known;
         }
-        throw new NotModeledException(!isOwn ? Unknown : fields.Problems.TryGetValue(field, out string? problem) ? problem : "a static field that is read before it is written");
+        throw new NotModeledException(!isOwn ? fields.NoRow ?? Unknown : fields.Problems.TryGetValue(field, out string? problem) ? problem : "a static field that is read before it is written");
     }
 
     /// <summary>Makes sure that the static constructor of a type ends, and does nothing of which a model would have to speak.</summary>
@@ -110,10 +113,11 @@ internal sealed partial class StaticFields
                 Follow(home, type, fields, models);
                 if (fields.Problems.Count > 0) TryRun(home, type, fields, models, isKnownToEnd: true);
             }
-            catch (NotModeledException)
+            catch (NotModeledException problem)
             {
                 // One that is not a row of calculations may be known all the same, when it is followed as a whole.
                 if (!TryRun(home, type, fields, models, isKnownToEnd: false)) throw;
+                fields.NoRow = problem.Construct;
             }
         }
         catch (NotModeledException problem)
