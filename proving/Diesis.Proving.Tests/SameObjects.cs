@@ -68,6 +68,9 @@ internal sealed class SameObjects(Random random, Func<FieldInfo, bool> mayBeRefe
     /// <summary>What was in each place when the last call had ended, by the way there.</summary>
     private Dictionary<string, object?>? _after;
 
+    /// <summary>What the method was given, as it is after the call.</summary>
+    private object?[]? _given;
+
     /// <summary>
     /// A place that got another array or object in the last call, and a second place that has the same one, when the model does not say so. Or what a model says to be kept, when it is not. Null when
     /// all is as the model says.
@@ -80,9 +83,27 @@ internal sealed class SameObjects(Random random, Func<FieldInfo, bool> mayBeRefe
             // What is in an object that has two names is listed under the first one.
             if (_after.TryGetValue(from, out object? given) && _after.TryGetValue(to, out object? there) && Behind(given) != Behind(there)) return $"{from} only and not in {to}, where the model says it is";
         foreach ((Slot At, bool IsNew)[] same in _twice)
-            if (same.Any(p => p.IsNew && !kept.Any(k => p.At.Way == k.To ? same.Any(o => o.At.Way == k.From) : p.At.Way.StartsWith(k.To + ".", StringComparison.Ordinal) || p.At.Way.StartsWith(k.To + "[", StringComparison.Ordinal))))
+            if (same.Any(p => p.IsNew && !kept.Any(k => IsAt(p.At, k.To) ? Behind(At(k.From).There, isWhole: true) == Behind(p.At.Get(), isWhole: true) : p.At.Way.StartsWith(k.To + ".", StringComparison.Ordinal) || p.At.Way.StartsWith(k.To + "[", StringComparison.Ordinal))))
                 return string.Join(" and ", same.Select(static p => p.At.Name));
         return null;
+    }
+
+    private bool IsAt(Slot slot, string way) => At(way) is var there && there.Owner == slot.Owner && there.Member == slot.Member;
+
+    /// <summary>What stands at the end of a way after the call. An object with two names is listed under one of them only, and the model may speak of the other.</summary>
+    private (object? Owner, string? Member, object? There) At(string way)
+    {
+        string[] steps = way.Split('.');
+        object? owner = null, there = _given![int.Parse(steps[0], CultureInfo.InvariantCulture)];
+        string member = steps[0];
+        foreach (string step in steps.Skip(1))
+        {
+            owner = there;
+            if (owner is null || FieldsOf(owner.GetType()).FirstOrDefault(f => f.MetadataToken.ToString("x", CultureInfo.InvariantCulture) == step) is not { } field) return default;
+            member = $"{field.DeclaringType!.Name}.{field.Name}";
+            there = field.GetValue(owner);
+        }
+        return (owner, member, there);
     }
 
     private static string WayTo(MethodModel model, WrittenPlace place)
@@ -185,17 +206,22 @@ internal sealed class SameObjects(Random random, Func<FieldInfo, bool> mayBeRefe
     private void LookAtWhatIsShared(object?[] given, Type[] types, object? result)
     {
         List<Slot> slots = SlotsOf(given, types);
+        _given = given;
         _after = slots.ToDictionary(static s => s.Way, static s => s.Get());
         (Slot At, object There)[] places = [.. slots.Select(static s => (s, Behind(s.Get(), isWhole: true)!)).Where(static p => p.Item2 is not null && CanChange(p.Item2))];
         foreach (IGrouping<object, (Slot At, object There)> same in places.GroupBy(static p => p.There, ReferenceEqualityComparer.Instance))
             if (same.Count() > 1) _twice.Add([.. same.Select(p => (p.At, !_before.Exists(b => b.Owner == p.At.Owner && b.Member == p.At.Member && Behind(b.There, isWhole: true) == p.There)))]);
         if (result is null) return;
-        foreach (Slot slot in SlotsOf([result], [result.GetType()]))
+        List<Slot> results = SlotsOf([result], [result.GetType()]);
+        // A model says of a field of the type object that it says nothing, and whoever reads one is refused. So nobody reaches what is behind it.
+        string[] silent = [.. results.Where(static s => s.Field is not null && s.Type == typeof(object)).Select(static s => s.Way)];
+        foreach (Slot slot in results.Where(s => !silent.Any(way => s.Way == way || s.Way.StartsWith(way + ".", StringComparison.Ordinal) || s.Way.StartsWith(way + "[", StringComparison.Ordinal))))
             if (Behind(slot.Get(), isWhole: true) is { } inside && CanChange(inside) && places.FirstOrDefault(p => p.There == inside) is { At: { } at }) ResultIsAlso = at.Name;
     }
 
     private static bool CanChange(object there)
-        => there is Array array ? array.Length > 0 : there.GetType().Assembly == typeof(object).Assembly ? there is System.Collections.ICollection : FieldsOf(there.GetType()).Any(static f => !f.IsInitOnly);
+        // What stands behind an interface here gives the same each time.
+        => there is Array array ? array.Length > 0 : there is not DispatchProxy && (there.GetType().Assembly == typeof(object).Assembly ? there is System.Collections.ICollection : FieldsOf(there.GetType()).Any(static f => !f.IsInitOnly));
 
     private static object? ValueAt(Place place, object?[] given)
         => place.Field is { } field ? field.GetValue(given[place.Same]) : given[place.Same] is Array array ? array.GetValue(0) : given[place.Same];
@@ -382,8 +408,8 @@ internal sealed class SameObjects(Random random, Func<FieldInfo, bool> mayBeRefe
                 }
                 return;
             }
-            // What .NET's own classes have inside is theirs.
-            if (owner.GetType().Assembly == typeof(object).Assembly) return;
+            // What .NET's own classes have inside is theirs, and what stands behind an interface here is no object of the program.
+            if (owner.GetType().Assembly == typeof(object).Assembly || owner is DispatchProxy || owner.GetType().Assembly == typeof(SameObjects).Assembly) return;
             foreach (FieldInfo field in FieldsOf(owner.GetType()))
             {
                 if (!HasReference(field.FieldType)) continue;
