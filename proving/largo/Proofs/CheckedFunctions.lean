@@ -1,7 +1,7 @@
 -- Copyright 2026 The Diesis contributors, https://github.com/michaelreaton/Diesis
 -- SPDX-License-Identifier: Apache-2.0
 
-import Trees
+import Cutoffs
 import ConLeche.Model.IndTier
 /-!
 # The program

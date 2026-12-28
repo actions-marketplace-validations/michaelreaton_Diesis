@@ -2,18 +2,46 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System;
+using System.Collections.Generic;
+using System.Numerics;
 using System.Reflection;
 
 namespace Diesis.Largo.Tests;
 
-/// <summary>Machines with programs of their own. The assembly gives nobody a way to one, so this goes past it by reflection. The proof does not hold for such a machine.</summary>
+/// <summary>Programs of other numbers than those in the assembly. The assembly gives nobody a way to them, so this goes past it by reflection. The proof does not hold for them.</summary>
 internal static class Machines
 {
-    private const BindingFlags Hidden = BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DoNotWrapExceptions;
+    private const BindingFlags Any = BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DoNotWrapExceptions;
 
-    public static Machine With(int[] words) => (Machine)Activator.CreateInstance(typeof(Machine), Hidden, null, [words], null)!;
+    private static readonly Type s_runner = Internal("Runner");
 
-    /// <summary>The program in the assembly.</summary>
-    public static int[] Numbers() =>
-        (int[])typeof(Machine).Assembly.GetType("Diesis.Largo.CheckedProgram", throwOnError: true)!.GetMethod("Numbers", Hidden)!.Invoke(null, Hidden, null, null, null)!;
+    /// <summary>The numbers of the program in the assembly: of the instructions, of the places where functions begin, and so on.</summary>
+    public static int[] Numbers(string name) => (int[])Internal("CheckedProgram").GetMethod(name, Any)!.Invoke(null, Any, null, null, null)!;
+
+    /// <summary>A machine with other instructions.</summary>
+    public static Machine With(int[] code)
+    {
+        Machine machine = Machine.Checked();
+        // Both make the same values in the same order.
+        object runner = Runner(code, Numbers("Starts"), Numbers("Counts"), Numbers("Remembered"), Numbers("Constants"));
+        int none = (int)s_runner.GetMethod("Tree")!.Invoke(runner, [0, Array.Empty<int>()])!;
+        s_runner.GetMethod("Tree2")!.Invoke(runner, [0, none, none]);
+        typeof(Machine).GetField("_runner", Any)!.SetValue(machine, runner);
+        return machine;
+    }
+
+    public static object Runner(int[] code, int[] starts, int[] counts, int[] remembered, int[] constants) =>
+        Activator.CreateInstance(s_runner, Any, null, [code, starts, counts, remembered, constants], null)!;
+
+    /// <summary>What the first function of a program gives for some numbers.</summary>
+    public static BigInteger Run(object runner, params IReadOnlyList<BigInteger> numbers)
+    {
+        int[] values = new int[numbers.Count];
+        for (int i = 0; i < values.Length; i++) values[i] = Call(runner, "Number", numbers[i]);
+        return (BigInteger)s_runner.GetMethod("GetNumber")!.Invoke(runner, Any, null, [Call(runner, "Run", 0, values)], null)!;
+    }
+
+    public static int Call(object runner, string method, params object[] arguments) => (int)s_runner.GetMethod(method, Any)!.Invoke(runner, Any, null, arguments, null)!;
+
+    private static Type Internal(string name) => typeof(Machine).Assembly.GetType("Diesis.Largo." + name, throwOnError: true)!;
 }

@@ -11,7 +11,8 @@ namespace Diesis.Proving;
 /// <remarks>
 /// Which method runs when a call names a method of an interface or of a base class and the type is known. The name alone does not say it: a class can have a method that looks as if it filled the place of
 /// the interface, while the place is filled by another one. So this goes the way of the runtime (ECMA-335, II.12.2): from the type to its base classes, each time first what the class names for the place,
-/// then, where the class lists the interface, a public method with the name and the types. Then a derived class may have an override of what was found. Where this leaves a doubt, there is no model.
+/// then, where the class lists the interface, a public method with the name and the types. Then a derived class may have an override of what was found. The types are compared as the class that lists the
+/// interface or has the override is written, with its type parameters open, see <see cref="DeclaredSignature"/>. Where this leaves a doubt, there is no model.
 /// </remarks>
 internal sealed partial class CilMethod
 {
@@ -25,6 +26,9 @@ internal sealed partial class CilMethod
         public TypeDefinition Definition => Assembly.Metadata.GetTypeDefinition(Type);
 
         public IEnumerable<CilMethod> Methods => OfType(Assembly, Type).Select(m => new CilMethod(Assembly, m.Handle, Context));
+
+        /// <summary>The type as it is written, with nothing in place of its type parameters.</summary>
+        public Level Declared => this with { Context = CilContext.None };
     }
 
     /// <summary>The method that runs when a call names one of an interface or of a base class, for a type that is known. Of a class, objects of a derived one may have another.</summary>
@@ -54,6 +58,20 @@ internal sealed partial class CilMethod
         CilMethod last = LastOf(found, levels, isOfStruct: isStruct && found.At < 0, doubt);
         // What every object has from .NET is about the object itself.
         return last is { Assembly.Name: "System.Private.CoreLib", TypeName: "System.Object" or "System.ValueType" or "System.Enum" } ? throw doubt : last;
+    }
+
+    /// <summary>The method that an object of exactly this type runs for one of an interface.</summary>
+    /// <param name="assembly">Where the type is defined.</param>
+    /// <param name="type">Which one it is there.</param>
+    /// <param name="arguments">What stands for its type parameters.</param>
+    /// <param name="wanted">The method of the interface.</param>
+    /// <returns>Null when neither the type nor a base class fills the place.</returns>
+    internal static CilMethod? InsteadOf(CodeAssembly assembly, TypeDefinitionHandle type, IReadOnlyList<CilType> arguments, CilMethod wanted)
+    {
+        NotModeledException doubt = new($"a call of {wanted.Name} through an interface");
+        List<Level> levels = LevelsOf(new Level(assembly, type, new CilContext(arguments, [])));
+        if (CodeTypes.IsStruct(assembly, type)) levels.RemoveRange(1, levels.Count - 1);
+        return FillerOf(wanted, levels, 0, doubt) is { } found ? LastOf(found, levels, isOfStruct: false, doubt) : null;
     }
 
     /// <summary>The methods of the class that has a method, then those of its base class, and so on, without <c>object</c>.</summary>
@@ -91,9 +109,16 @@ internal sealed partial class CilMethod
             if (named.Length == 1) return (i, named[0]);
             // The place of a static method is always named.
             if (wanted.IsStatic || !isListed) continue;
+            string arguments = CilContext.TextOf(wanted.Context.OfType);
+            CilContext[] written = [.. ListedFor(levels[i], wanted).Where(l => l.Arguments == arguments).Select(static l => l.Declared).DistinctBy(static c => CilContext.TextOf(c.OfType))];
+            // The class lists it in two ways that only its type arguments make the same.
+            if (written.Length != 1) throw doubt;
+            MethodSignature<CilType> asked = new CilMethod(wanted.Assembly, wanted.Handle, written[0]).Signature;
+            List<Level> declared = LevelsOf(levels[i].Declared);
             for (int k = i; k < levels.Count; k++)
             {
-                CilMethod[] alike = [.. levels[k].Methods.Where(m => m.IsVirtual && m.IsPublic && m.Name == wanted.Name && SameSignature(m.Signature, wanted.Signature))];
+                CilMethod[] alike = [.. declared[k - i].Methods.Where(m => m.IsVirtual && m.IsPublic && m.Name == wanted.Name && DeclaredSignature.IsSame(m.Signature, asked))
+                    .Select(m => new CilMethod(m.Assembly, m.Handle, levels[k].Context))];
                 if (alike.Length > 1) throw doubt;
                 if (alike.Length == 0) continue;
                 // The class says again that it has the interface, and has no method of its own for it. When a base class has filled the place in another way, this one may keep that or not.
@@ -126,7 +151,7 @@ internal sealed partial class CilMethod
     private static bool Lists(Level level, CilMethod wanted)
     {
         string arguments = CilContext.TextOf(wanted.Context.OfType);
-        return ArgumentsOf(level, wanted).Contains(arguments);
+        return ListedFor(level, wanted).Any(l => l.Arguments == arguments);
     }
 
     /// <summary>
@@ -136,41 +161,60 @@ internal sealed partial class CilMethod
     {
         MetadataReader metadata = wanted.Assembly.Metadata;
         return metadata.GetTypeDefinition(wanted.DeclaringType).GetGenericParameters().Any(p => (metadata.GetGenericParameter(p).Attributes & GenericParameterAttributes.VarianceMask) != 0)
-            && ArgumentsOf(level, wanted).Any();
+            && ListedFor(level, wanted).Any();
     }
 
-    /// <summary>The types with which a class lists the interface of a method, itself or by another interface.</summary>
-    private static IEnumerable<string> ArgumentsOf(Level level, CilMethod wanted)
+    /// <summary>The types with which a class lists the interface of a method, itself or by another interface, and the same as the class writes them, with its own type parameters.</summary>
+    private static IEnumerable<(string Arguments, CilContext Declared)> ListedFor(Level level, CilMethod wanted)
     {
-        var seen = new HashSet<(CodeAssembly, TypeDefinitionHandle, string)>();
-        var open = new Stack<Level>([level]);
-        while (open.TryPop(out Level? last))
+        var seen = new HashSet<(CodeAssembly, TypeDefinitionHandle, string, string)>();
+        var open = new Stack<(Level Level, Level Declared)>([(level, level.Declared)]);
+        while (open.TryPop(out (Level Level, Level Declared) last))
         {
-            foreach (InterfaceImplementationHandle handle in last.Definition.GetInterfaceImplementations())
+            foreach (InterfaceImplementationHandle handle in last.Level.Definition.GetInterfaceImplementations())
             {
-                CilType listed = TypeAt(last.Assembly, last.Assembly.Metadata.GetInterfaceImplementation(handle).Interface, last.Context);
-                (CodeAssembly assembly, TypeDefinitionHandle type) = DefinitionOf(listed, last.Assembly);
-                if (assembly == wanted.Assembly && type == wanted.DeclaringType) yield return CilContext.TextOf(listed.Arguments);
-                if (seen.Add((assembly, type, CilContext.TextOf(listed.Arguments)))) open.Push(new Level(assembly, type, new CilContext(listed.Arguments, [])));
+                EntityHandle named = last.Level.Assembly.Metadata.GetInterfaceImplementation(handle).Interface;
+                CilType listed = TypeAt(last.Level.Assembly, named, last.Level.Context), written = TypeAt(last.Level.Assembly, named, last.Declared.Context);
+                (CodeAssembly assembly, TypeDefinitionHandle type) = DefinitionOf(listed, last.Level.Assembly);
+                CilContext declared = new(written.Arguments, []);
+                string arguments = CilContext.TextOf(listed.Arguments);
+                if (assembly == wanted.Assembly && type == wanted.DeclaringType) yield return (arguments, declared);
+                if (seen.Add((assembly, type, arguments, CilContext.TextOf(written.Arguments)))) open.Push((new Level(assembly, type, new CilContext(listed.Arguments, [])), new Level(assembly, type, declared)));
             }
         }
     }
 
-    /// <summary>The last override of a method, on the way from the class that has it to the type itself. A method that hides it with <c>new</c> is no override, and neither is an override of that one.</summary>
+    /// <summary>
+    /// The last override of a method, on the way from the class that has it to the type itself. An override takes the place of the nearest method above it with the name and the types, and that can be
+    /// another one: a method that hides this one with <c>new</c>, or one with other types that only the type arguments make the same.
+    /// </summary>
     private static CilMethod LastOf((int At, CilMethod Method) found, List<Level> levels, bool isOfStruct, NotModeledException doubt)
     {
         CilMethod last = found.Method;
         if (found.At < 0 && !isOfStruct) throw doubt;
         if (!last.IsVirtual) return last;
+        var filled = new List<CilMethod> { last };
         for (int i = (isOfStruct ? levels.Count : found.At) - 1; i >= 0 && !last.IsFinal; i--)
         {
             // An override with another result names the method of the base class.
-            if (NamedFor(last, levels[i], doubt).Any()) throw doubt;
-            CilMethod[] alike = [.. levels[i].Methods.Where(m => m.IsVirtual && m.Name == found.Method.Name && SameSignature(m.Signature, found.Method.Signature))];
-            if (alike.Length > 1) throw doubt;
-            if (alike.Length == 0) continue;
-            if (alike[0].IsNewSlot) return last;
-            last = alike[0];
+            if (filled.Any(m => NamedFor(m, levels[i], doubt).Any())) throw doubt;
+            List<Level> declared = LevelsOf(levels[i].Declared);
+            CilMethod[] overrides = [.. declared[0].Methods.Where(m => m.IsVirtual && !m.IsStatic && !m.IsNewSlot && m.Name == last.Name && Overrides(m, declared))];
+            if (overrides.Length > 1) throw doubt;
+            if (overrides.Length == 1) filled.Add(last = new CilMethod(overrides[0].Assembly, overrides[0].Handle, levels[i].Context));
+
+            bool Overrides(CilMethod method, List<Level> above)
+            {
+                // The base classes of a struct are not generic, and it is right below them.
+                if (isOfStruct) return DeclaredSignature.IsSame(method.Signature, found.Method.Signature);
+                foreach (Level level in above.Skip(1))
+                {
+                    CilMethod[] same = [.. level.Methods.Where(m => !m.IsStatic && m.Name == method.Name && DeclaredSignature.IsSame(m.Signature, method.Signature))];
+                    if (same.Length > 1) throw doubt;
+                    if (same is [{ IsVirtual: true } nearest]) return nearest.Assembly == last.Assembly && nearest.Handle == last.Handle;
+                }
+                return false;
+            }
         }
         return last;
     }

@@ -75,7 +75,8 @@ internal sealed partial class MethodTranslator
     /// <summary>A record class compared with <c>null</c>. The operator that the compiler writes gives the answer without a look at the fields.</summary>
     private bool? CallOfNullQuestion(CilMethod callee, CilInstruction instruction, CodeState state)
     {
-        if (callee is not { IsStatic: true, IsMadeByCompiler: true, Name: "op_Equality" or "op_Inequality" } || CodeTypes.IsStruct(callee.Assembly, callee.DeclaringType)
+        // With null on both sides nobody has made an object yet, so the operator can be what runs the static constructor.
+        if (callee is not { IsStatic: true, IsMadeByCompiler: true, Name: "op_Equality" or "op_Inequality" } || CodeTypes.IsStruct(callee.Assembly, callee.DeclaringType) || MayRunStaticConstructor(callee)
             || state.Stack.Count < 2 || (state.Stack[^1] != _null && state.Stack[^2] != _null)) return null;
         // With a value on the left, the operator asks the Equals of the class, and what the compiler writes there asks that of the base class first. A person may have written any of them, with an answer of its own.
         CilMethod?[] asked = state.Stack[^2] == _null ? [] : [.. CilMethod.OfClassAndBases(callee).Select(static own => own.FirstOrDefault(IsEqualityOfRecordWithThis))];

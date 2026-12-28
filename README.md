@@ -39,7 +39,7 @@ Diesis is two things in one tool: **a prover for C# methods**, and the **indepen
 [Lean 4](https://lean-lang.org/)** that it stands on, which checks all of Mathlib in 16 seconds.
 
 > [!IMPORTANT]
-> Please update to 2.1.0 if you prove C# methods with 2.0.0. Some of its models [did not say what .NET does](docs/changes.md#changes-in-210).
+> Please update to 2.1.1 if you prove C# methods. Some models of earlier versions [did not say what .NET does](docs/changes.md#changes-in-211).
 > Versions before 1.7.4 accept some invalid files made by hand, those before 1.7.1 even [proofs of `False`](docs/changes.md#changes-in-171).
 
 <a id="is-your-c-method-right-for-every-input"></a>
@@ -183,7 +183,7 @@ A wrong proof, a `sorry` or a new axiom fails the run and is marked at its line:
 ```yaml
     steps:
       - uses: actions/checkout@v7
-      - uses: michaelreaton/Diesis@v2.1.0
+      - uses: michaelreaton/Diesis@v2.1.1
 ```
 
 <a id="give-it-to-an-ai-agent"></a>**From an AI agent** such as Claude Code, through a

@@ -17,6 +17,12 @@ public sealed class RejectedException(string message) : Exception(message);
 /// <summary>A file with something that this checker does not support.</summary>
 public sealed class DeclinedException(string message) : Exception(message);
 
+/// <summary>A declaration without a promise that it is safe. The check has none of this kind.</summary>
+internal sealed class UnsafeException(string message, params int[] names) : Exception(message)
+{
+    public int[] Names { get; } = names;
+}
+
 /// <summary>Reads what lean4export writes (format 3) and makes a tree of each declaration. Nothing is proved about this class.</summary>
 /// <remarks>What is compared here, and what is left to the check, is decided as in con-leche's own reader (ConLeche/Frontend/ExportC.lean), so that both give the same trees.</remarks>
 public sealed class ExportFile
@@ -29,6 +35,7 @@ public sealed class ExportFile
     private readonly Dictionary<BigInteger, int> _levels = [];
     private readonly Dictionary<BigInteger, int> _terms = [];
     private readonly List<int> _declarations = [];
+    private readonly HashSet<int> _unsafe = [];
 
     private ExportFile(Trees trees)
     {
@@ -42,6 +49,7 @@ public sealed class ExportFile
     {
         var file = new ExportFile(trees);
         int number = 0;
+        string? unsupported = null;
         foreach (ReadOnlyMemory<byte> line in Lines(path))
         {
             number++;
@@ -51,6 +59,12 @@ public sealed class ExportFile
                 using JsonDocument document = JsonDocument.Parse(line, new JsonDocumentOptions { MaxDepth = int.MaxValue });
                 file.Line(document.RootElement, number == 1);
             }
+            catch (UnsafeException error)
+            {
+                // It says what the file is only if nothing in the rest is wrong.
+                unsupported ??= error.Message;
+                file._unsafe.UnionWith(error.Names);
+            }
             catch (Exception error) when (error is JsonException or InvalidOperationException or FormatException or RejectedException)
             {
                 throw new RejectedException($"line {number}: {error.Message}");
@@ -58,7 +72,9 @@ public sealed class ExportFile
         }
         // con-leche accepts it. But a file without a single line may have been cut off.
         if (number == 0) throw new DeclinedException("The file is empty.");
-        return file._declarations;
+        if (unsupported is null) return file._declarations;
+        // Lean refuses every safe declaration that speaks about such a constant.
+        throw new DeclarationOrder(trees).UsesOneOf(file._declarations, file._unsafe) ? new RejectedException($"{unsupported}, and a safe declaration uses it") : new DeclinedException(unsupported);
     }
 
     /// <summary>The lines of a file. Only a line feed ends one, and the last line may have none. A line is good until the next one is asked for.</summary>
@@ -221,13 +237,13 @@ public sealed class ExportFile
             case "axiom":
                 m = new Members(value, [.. s_common, "isUnsafe"]);
                 constant = Constant(m);
-                if (m.Truth("isUnsafe") == true) throw new DeclinedException("an unsafe axiom");
+                if (m.Truth("isUnsafe") == true) throw new UnsafeException("an unsafe axiom", _trees.Part(constant, 0));
                 return _trees.Tree(0, constant);
             case "def":
                 m = new Members(value, [.. s_common, "safety", "value"], ["all", "hints"]);
                 int hint = Hint(m);
                 constant = Constant(m);
-                if (Text(m["safety"]) != "safe") throw new DeclinedException("a definition that is not safe");
+                if (Text(m["safety"]) != "safe") throw new UnsafeException("a definition that is not safe", _trees.Part(constant, 0));
                 return _trees.Tree(1, constant, Term(m["value"]), hint);
             case "thm":
                 m = new Members(value, [.. s_common, "value"], ["all"]);
@@ -235,7 +251,7 @@ public sealed class ExportFile
             case "opaque":
                 m = new Members(value, [.. s_common, "isUnsafe", "value"], ["all"]);
                 constant = Constant(m);
-                if (m.Truth("isUnsafe") == true) throw new DeclinedException("an unsafe opaque constant");
+                if (m.Truth("isUnsafe") == true) throw new UnsafeException("an unsafe opaque constant", _trees.Part(constant, 0));
                 return _trees.Tree(3, constant, Term(m["value"]));
             case "quot":
                 m = new Members(value, [.. s_common, "kind"]);
@@ -272,7 +288,7 @@ public sealed class ExportFile
         Members[] recursors = [.. Objects(m["recs"]).Select(r => new Members(r, [.. s_common, "all", "isUnsafe", "k", "numIndices", "numMinors", "numMotives", "numParams", "rules"]))];
         Members[][] rulesOf = [.. recursors.Select(r => Objects(r["rules"]).Select(one => new Members(one, ["ctor", "nfields", "rhs"])).ToArray())];
         foreach (JsonElement constructor in types.SelectMany(t => Objects(t["ctors"]))) Number(constructor);
-        if (types.Any(t => t.Truth("isUnsafe") == true)) throw new DeclinedException("an unsafe inductive type");
+        if (types.Any(t => t.Truth("isUnsafe") == true)) throw new UnsafeException("an unsafe inductive type", [.. types.Select(t => Name(t["name"]))]);
         int[] flags = [.. types.Select(t => s_flags.Count(t.Has))];
         if (flags.Any(f => f != 0 && f != s_flags.Length) || flags.Distinct().Count() > 1) throw new RejectedException("the inductive types have not all the same flags");
         BigInteger[] counts = [.. types.Select(t => Number(t["numParams"])).Distinct()];

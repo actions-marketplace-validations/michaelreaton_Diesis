@@ -82,7 +82,10 @@ public sealed class DeclarationOrder(Trees trees)
     private List<int> Names(int declaration) => [.. Constants(declaration).Select(c => trees.Part(c, 0))];
 
     /// <summary>The constants that a declaration speaks about.</summary>
-    private HashSet<int> Used(int declaration)
+    private HashSet<int> Used(int declaration) => Used(Terms(declaration));
+
+    /// <summary>The types and values of a declaration.</summary>
+    private Stack<int> Terms(int declaration)
     {
         int tag = trees.Tag(declaration);
         if (tag == 5) return [];
@@ -95,7 +98,7 @@ public sealed class DeclarationOrder(Trees trees)
                 if (trees.Tag(constant) == 5) foreach (int rule in trees.Items(trees.Part(constant, 4))) open.Push(trees.Part(rule, 3));
             }
         }
-        return Used(open);
+        return open;
     }
 
     private HashSet<int> Used(Stack<int> open)
@@ -120,26 +123,72 @@ public sealed class DeclarationOrder(Trees trees)
         return Used(declarations[place]).Contains(sorry) && !declarations.Take(place).Any(d => trees.Tag(d) == 0 && Names(d)[0] == sorry);
     }
 
-    /// <summary>Whether a declaration with an unknown constant is declined and not rejected. That is so for a text before the declarations for texts, and for <c>sorryAx</c>.</summary>
-    /// <param name="locals">What the check had at hand when it stopped: first the environment, then the term with the unknown constant, or the constant that has this term as its type. So it is the term that con-leche speaks about, whatever else the declaration has.</param>
-    public bool IsUnknownDeclined(int locals)
+    /// <summary>Whether one of the declarations speaks about one of these constants. A number speaks about <c>Nat</c>, which is its type, and a text about <c>String</c>.</summary>
+    public bool UsesOneOf(IReadOnlyList<int> declarations, HashSet<int> names)
     {
-        List<int> values = trees.Values(locals);
-        if (values.Count < 2) return true;
-        // A term with the tag 0 has one part.
-        int term = trees.Tag(values[1]) == 0 && trees.Parts(values[1]) is [_, _, int type] ? type : values[1];
-        HashSet<int> used = Used(new Stack<int>([term]));
-        if (Literals(term).Contains(1) || used.Contains(Name(trees.Tree(0), "sorryAx"))) return true;
-        // Only what is certainly wrong is rejected: a name that nothing has, or a number or bytes before the declarations for them.
-        HashSet<int> stored = [.. trees.Items(trees.Part(values[0], 0)).Select(c => trees.Part(trees.Part(c, 0), 0))];
-        return used.IsSubsetOf(stored) && Literals(term).Count == 0;
+        if (names.Count == 0) return false;
+        bool hasNat = names.Contains(Name(trees.Tree(0), "Nat"));
+        bool hasString = names.Contains(Name(trees.Tree(0), "String"));
+        return declarations.Any(d => Used(d).Overlaps(names) || (hasNat || hasString) && Literals(Terms(d)) is var kinds && (hasNat && kinds.Contains(0) || hasString && kinds.Contains(1)));
     }
 
+    /// <summary>Whether the file has Lean's quotient types and also a declaration of its own with one of their names. Lean refuses the second one of the two, whichever it is.</summary>
+    public bool DeclaresQuotientsTwice(IReadOnlyList<int> declarations)
+    {
+        if (!declarations.Any(d => trees.Tag(d) == 5)) return false;
+        int type = Name(trees.Tree(0), "Quot");
+        int[] names = [type, Name(type, "mk"), Name(type, "lift"), Name(type, "ind")];
+        return declarations.Any(d => trees.Tag(d) != 5 && Names(d).Any(names.Contains));
+    }
+
+    /// <summary>Whether a declaration with an unknown constant is declined and not rejected. That is so for a text before the declarations for texts, and for <c>sorryAx</c>.</summary>
+    /// <param name="environment">What the check had at hand when it stopped.</param>
+    /// <param name="subject">The term with the unknown constant, or the constant that has this term as its type. So it is the term that con-leche speaks about, whatever else the declaration has.</param>
+    public bool IsUnknownDeclined(int environment, int subject)
+    {
+        // A term with the tag 0 has one part.
+        int term = trees.Tag(subject) == 0 && trees.Parts(subject) is [_, _, int type] ? type : subject;
+        HashSet<int> used = Used(new Stack<int>([term]));
+        if (Literals([term]).Contains(1) || used.Contains(Name(trees.Tree(0), "sorryAx"))) return true;
+        // Only what is certainly wrong is rejected: a name that nothing has, or a number or bytes before the declarations for them.
+        HashSet<int> stored = [.. trees.Items(trees.Part(environment, 0)).Select(c => trees.Part(trees.Part(c, 0), 0))];
+        return used.IsSubsetOf(stored) && Literals([term]).Count == 0;
+    }
+
+    /// <summary>Whether a declaration with a projection that the check has no entry for is declined and not rejected. Lean accepts such a projection only if it is one out of a structure with indices. The rule is <c>projMissError</c> of con-leche (ConLeche/Kernel/Core.lean) and the questions before it in ConLeche/Cached/CoreC.lean.</summary>
+    /// <param name="environment">The declarations before, as the check has stored them.</param>
+    /// <param name="type">The type of what is projected.</param>
+    /// <param name="structure">The name in the projection.</param>
+    /// <param name="index">The number of the field in the projection.</param>
+    public bool IsProjectionDeclined(int environment, int type, int structure, int index)
+    {
+        int arguments = 0;
+        int head = type;
+        for (; trees.Tag(head) == 4; head = trees.Part(head, 0)) arguments++;
+        if (trees.Tag(head) != 3 || trees.Part(head, 0) != structure) return false;
+        Dictionary<int, int> constants = [];
+        foreach (int constant in trees.Items(trees.Part(environment, 0))) constants.TryAdd(trees.Part(trees.Part(constant, 0), 0), constant);
+        if (!constants.TryGetValue(structure, out int stored)) return false;
+        foreach (int table in trees.Items(trees.Part(environment, 1)))
+        {
+            if (trees.Part(table, 0) != structure) continue;
+            // Every other difference from the entry is an error in the file.
+            return IsBelow(index, trees.Part(table, 4)) && trees.Part(table, 2) == Trees.SmallNumber(arguments) && trees.Items(trees.Part(table, 1)).Count != trees.Items(trees.Part(head, 1)).Count;
+        }
+        if (trees.Tag(stored) != 3) return false;
+        int abilities = trees.Part(stored, 1);
+        return trees.Items(trees.Part(abilities, 4)) is [int one] && IsBelow(trees.Part(abilities, 2), Trees.SmallNumber(arguments))
+            && constants.TryGetValue(one, out int constructor) && trees.Tag(constructor) == 4 && IsBelow(index, trees.Part(constructor, 2));
+    }
+
+    /// <summary>Compares two numbers, of which the second one is small.</summary>
+    private static bool IsBelow(int number, int limit) => number < 0 && ~number < ~limit;
+
     /// <summary>Which kinds of literals a term has: 0 for numbers, 1 for texts, 2 for bytes.</summary>
-    private HashSet<int> Literals(int start)
+    private HashSet<int> Literals(IEnumerable<int> terms)
     {
         HashSet<int> kinds = [];
-        Stack<int> open = new([start]);
+        Stack<int> open = new(terms);
         HashSet<int> seen = [];
         while (open.TryPop(out int term))
         {

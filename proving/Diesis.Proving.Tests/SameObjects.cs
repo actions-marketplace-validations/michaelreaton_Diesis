@@ -2,17 +2,20 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Reflection;
 using System.Reflection.Emit;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 
 namespace Diesis.Proving.Tests;
 
 /// <summary>
-/// Makes calls of a method in which two references are to one object, or in which two <c>ref</c> parameters are to one place. A model that states no condition has to be right for such a call too.
+/// Makes calls of a method in which two references are to one object, in which two <c>ref</c> parameters are to one place, or in which a span or memory shows a field of an object, a field of an element, or the bytes of
+/// an array. A model that states no condition has to be right for such a call too.
 /// </summary>
 /// <param name="mayBeReferredTo">Whether some code can make a reference to a field. Reflection can do so for each.</param>
 internal sealed class SameObjects(Random random, Func<FieldInfo, bool> mayBeReferredTo)
@@ -28,10 +31,29 @@ internal sealed class SameObjects(Random random, Func<FieldInfo, bool> mayBeRefe
 
     /// <summary>What a <c>ref</c> parameter refers to, when it is no variable of its own.</summary>
     /// <param name="Same">The other parameter, or the one with the object that has the field or the element.</param>
-    /// <param name="Field">The field of the object. Null for another parameter and for the first element of an array.</param>
+    /// <param name="Field">The field of the object, or of the first element when the other one is an array. Null for another parameter, for the first element itself and for a span over the bytes of the array.</param>
     private sealed record Place(int Same, FieldInfo? Field);
 
+    /// <summary>A memory over a field or over the bytes of an array. .NET lets everybody write such a class.</summary>
+    private sealed class Over<T>(SpanOf<T> span, object owner) : MemoryManager<T>
+    {
+        public override Span<T> GetSpan() => span(owner);
+
+        public override MemoryHandle Pin(int elementIndex = 0) => throw new NotSupportedException();
+
+        public override void Unpin() => throw new NotSupportedException();
+
+        protected override void Dispose(bool disposing)
+        {
+        }
+    }
+
+    private delegate Span<T> SpanOf<T>(object owner);
+
     private readonly Dictionary<int, Place> _places = [];
+
+    /// <summary>What a parameter that is a span shows, when it is not an array.</summary>
+    private readonly Dictionary<int, (Place Place, Type Element)> _shown = [];
 
     /// <summary>The written calls of a method, by the places that its parameters refer to.</summary>
     private readonly Dictionary<string, Func<object?[], object?>> _callers = [];
@@ -57,6 +79,7 @@ internal sealed class SameObjects(Random random, Func<FieldInfo, bool> mayBeRefe
     public void Share(object?[] given, Type[] types)
     {
         _places.Clear();
+        _shown.Clear();
         (_hasPlaces, HasShared) = (false, false);
         List<Slot> slots = SlotsOf(given, types);
         for (int tries = 0, wanted = random.Next(1, 4); tries < 20 && wanted > 0; tries++)
@@ -91,6 +114,25 @@ internal sealed class SameObjects(Random random, Func<FieldInfo, bool> mayBeRefe
             given[i] = ValueAt(place, given);
             HasShared = true;
         }
+        for (int i = 0; i < types.Length; i++)
+        {
+            if (!(IsSpan(types[i]) || IsMemory(types[i])) || _places.Values.Any(p => p.Same == i) || random.Next(3) == 0) continue;
+            Type element = types[i].GetGenericArguments()[0];
+            Place[] places = [.. PlacesToShow(i, element, given, types)];
+            if (places.Length == 0) continue;
+            Place place = places[random.Next(places.Length)];
+            if (IsSpan(types[i]))
+            {
+                _shown.Add(i, (place, element));
+                given[i] = Now(place, element, given);
+            }
+            else
+            {
+                Delegate span = place.Field is { } field ? SpanOver(field) : Bytes(nameof(Cast), given[place.Same]!, element).CreateDelegate(typeof(SpanOf<>).MakeGenericType(element));
+                given[i] = Helper(types[i].GetGenericTypeDefinition() == typeof(Memory<>) ? nameof(MemoryOver) : nameof(ReadOnlyMemoryOver), element).Invoke(null, [span, given[place.Same]]);
+            }
+            HasShared = true;
+        }
         _before.Clear();
         foreach (Slot slot in SlotsOf(given, types))
             if (slot.Get() is { } there) _before.Add((slot.Owner, slot.Member, there));
@@ -114,10 +156,76 @@ internal sealed class SameObjects(Random random, Func<FieldInfo, bool> mayBeRefe
         }
     }
 
-    /// <summary>What is in the places that <c>ref</c> parameters refer to, after the call.</summary>
+    /// <summary>What a span can show of the other things that a method is given.</summary>
+    private IEnumerable<Place> PlacesToShow(int parameter, Type element, object?[] given, Type[] types)
+    {
+        for (int k = 0; k < types.Length; k++)
+        {
+            if (k == parameter || types[k].IsByRef || (types[k].IsValueType && !IsSpan(types[k])) || _shown.ContainsKey(k) || _shown.Values.Any(s => s.Place.Same == parameter) || given[k] is not { } owner) continue;
+            Type? inside = owner is Array { Length: > 0, Rank: 1 } ? owner.GetType().GetElementType() : null;
+            if (owner is Array && inside is null) continue;
+            if (inside is null || inside is { IsValueType: true, IsPrimitive: false, IsEnum: false })
+                foreach (FieldInfo field in FieldsOf(inside ?? owner.GetType()))
+                    if (field.FieldType == element && !field.IsInitOnly && mayBeReferredTo(field)) yield return new Place(k, field);
+            if (inside is not null && inside != element && IsWhole(inside) && IsWhole(element)) yield return new Place(k, null);
+        }
+
+        // Other bytes than these can be no value of the type.
+        static bool IsWhole(Type type) => type.IsEnum || (type.IsPrimitive && type != typeof(bool) && type != typeof(float) && type != typeof(double) && type != typeof(nint) && type != typeof(nuint));
+    }
+
+    /// <summary>What a span shows now.</summary>
+    private static object Now(Place place, Type element, object?[] given)
+    {
+        object owner = given[place.Same]!;
+        if (place.Field is not { } field) return Bytes(nameof(Read), owner, element).Invoke(null, [owner])!;
+        Array one = Array.CreateInstance(element, 1);
+        one.SetValue(field.GetValue(owner is Array all ? all.GetValue(0) : owner), 0);
+        return one;
+    }
+
+    private static MethodInfo Helper(string name, params Type[] types) => typeof(SameObjects).GetMethod(name, BindingFlags.Static | BindingFlags.NonPublic)!.MakeGenericMethod(types);
+
+    private static MethodInfo Bytes(string name, object owner, Type element) => Helper(name, owner.GetType().GetElementType()!, element);
+
+    private static Span<T> Cast<TFrom, T>(object owner) where TFrom : struct where T : struct => MemoryMarshal.Cast<TFrom, T>(((TFrom[])owner).AsSpan());
+
+    private static T[] Read<TFrom, T>(object owner) where TFrom : struct where T : struct => Cast<TFrom, T>(owner).ToArray();
+
+    private static Memory<T> MemoryOver<T>(SpanOf<T> span, object owner) => new Over<T>(span, owner).Memory;
+
+    private static ReadOnlyMemory<T> ReadOnlyMemoryOver<T>(SpanOf<T> span, object owner) => new Over<T>(span, owner).Memory;
+
+    private static Delegate SpanOver(FieldInfo field)
+    {
+        Type span = typeof(Span<>).MakeGenericType(field.FieldType);
+        var over = new DynamicMethod("over", span, [typeof(object)], typeof(SameObjects).Module, skipVisibility: true);
+        ILGenerator il = over.GetILGenerator();
+        il.Emit(OpCodes.Ldarg_0);
+        Address(il, field);
+        il.Emit(OpCodes.Newobj, span.GetConstructor([field.FieldType.MakeByRefType()])!);
+        il.Emit(OpCodes.Ret);
+        return over.CreateDelegate(typeof(SpanOf<>).MakeGenericType(field.FieldType));
+    }
+
+    /// <summary>From an object to the address of its field, or from an array to that of a field of its first element.</summary>
+    private static void Address(ILGenerator il, FieldInfo field)
+    {
+        Type owner = field.DeclaringType!;
+        il.Emit(OpCodes.Castclass, owner.IsValueType ? owner.MakeArrayType() : owner);
+        if (owner.IsValueType)
+        {
+            il.Emit(OpCodes.Ldc_I4_0);
+            il.Emit(OpCodes.Ldelema, owner);
+        }
+        il.Emit(OpCodes.Ldflda, field);
+    }
+
+    /// <summary>What is in the places that <c>ref</c> parameters refer to and that spans show, after the call.</summary>
     public void ReadBack(object?[] given)
     {
         foreach ((int parameter, Place place) in _places) given[parameter] = ValueAt(place, given);
+        foreach ((int parameter, (Place place, Type element)) in _shown) given[parameter] = Now(place, element, given);
     }
 
     /// <summary>Looks for arrays and objects that are in two places now.</summary>
@@ -153,8 +261,8 @@ internal sealed class SameObjects(Random random, Func<FieldInfo, bool> mayBeRefe
             LookAtWhatIsShared(given, types, result);
             return result;
         }
-        string which = string.Join(' ', _places.OrderBy(static p => p.Key));
-        if (!_callers.TryGetValue(which, out Func<object?[], object?>? call)) _callers.Add(which, call = CallOf(method, types));
+        string which = string.Join(' ', _places.OrderBy(static p => p.Key)) + string.Join(' ', _shown.OrderBy(static p => p.Key));
+        if (!_callers.TryGetValue(which, out Func<object?[], object?>? call)) _callers.Add(which, call = CallOf(method, types, given));
         try
         {
             object? result = call(given);
@@ -167,7 +275,7 @@ internal sealed class SameObjects(Random random, Func<FieldInfo, bool> mayBeRefe
         }
     }
 
-    private Func<object?[], object?> CallOf(MethodInfo method, Type[] types)
+    private Func<object?[], object?> CallOf(MethodInfo method, Type[] types, object?[] given)
     {
         var caller = new DynamicMethod("call", typeof(object), [typeof(object?[])], typeof(SameObjects).Module, skipVisibility: true);
         ILGenerator il = caller.GetILGenerator();
@@ -186,6 +294,20 @@ internal sealed class SameObjects(Random random, Func<FieldInfo, bool> mayBeRefe
             Type type = types[i];
             if (!type.IsByRef)
             {
+                if (_shown.TryGetValue(i, out (Place Place, Type Element) shown))
+                {
+                    Load(shown.Place.Same);
+                    if (shown.Place.Field is { } inside)
+                    {
+                        Address(il, inside);
+                        il.Emit(OpCodes.Newobj, type.GetConstructor([shown.Element.MakeByRefType()])!);
+                        continue;
+                    }
+                    Type span = typeof(Span<>).MakeGenericType(shown.Element);
+                    il.Emit(OpCodes.Call, Bytes(nameof(Cast), given[shown.Place.Same]!, shown.Element));
+                    if (type != span) il.Emit(OpCodes.Call, span.GetMethod("op_Implicit", [span])!);
+                    continue;
+                }
                 Load(i);
                 if (IsSpan(type))
                 {

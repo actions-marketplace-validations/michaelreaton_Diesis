@@ -39,7 +39,7 @@ model() {
     dotnet "$root/proving/Diesis.Proving/bin/Release/net11.0/Diesis.Proving.dll" --model "$here/$machine/bin/Release/net11.0/$machine.dll" "${classes[@]}" --out "$work/model" > "$work/model.log" || { cat "$work/model.log"; exit 1; }
 }
 
-# Lets Lean build one of the modules. Steps writes the program into $work.
+# Lets Lean build one of the modules. Compiling writes the program into $work.
 prove() {
     (cd "$work/Proofs" && lake build "$1") | tee "$work/lean.log"
     if grep -q "declaration uses" "$work/lean.log"; then echo "something is not proved" >&2; exit 1; fi
@@ -49,7 +49,7 @@ model
 if [[ $mode == remake ]]; then
     for file in Compiled "${libraries[@]}"; do cp "$work/model/$file.lean" "$here/Proofs/"; cp "$work/model/$file.lean" "$work/Proofs/"; done
     echo "== The program"
-    prove Steps
+    prove Compiling
     if ! cmp -s "$work/$machine/CheckedProgram.cs" "$here/$machine/CheckedProgram.cs"; then
         cp "$work/$machine/CheckedProgram.cs" "$here/$machine/"
         model

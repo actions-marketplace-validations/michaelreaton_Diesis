@@ -14,8 +14,55 @@ inductive Val where
   | num (n : Nat)
   deriving Repr, Inhabited
 
+end Machine
+
+namespace Loop
+open Machine (Val)
+
+/-!
+### What is known of a value
+
+The machine keeps a second cell beside each tree: 16 bits for loose variables, 13 for free ones, and 3 for the parameters of levels. The program can ask for them. `Cutoffs.lean` says what they mean for terms.
+-/
+
+def larger (a b : BitVec 32) : BitVec 32 := if a.ult b then b else a
+def both (a b : BitVec 32) : BitVec 32 := (larger (a &&& 65535#32) (b &&& 65535#32) ||| larger (a &&& 536805376#32) (b &&& 536805376#32)) ||| ((a ||| b) &&& 2684354560#32)
+def under (a : BitVec 32) : BitVec 32 := if decide (a &&& 65535#32 = 0#32) || decide (a &&& 65535#32 = 65535#32) then a else a - 1#32
+/-- One more than the number, or the limit. -/
+def next (limit : Nat) : Val → BitVec 32
+  | .num n => if n < limit then BitVec.ofNat 32 (n + 1) else BitVec.ofNat 32 limit
+  | .con _ _ => BitVec.ofNat 32 limit
+
+def known1 (tag : BitVec 32) (a : Val) (k : BitVec 32) : BitVec 32 :=
+  if tag = 0#32 then next 65535 a
+  else if tag = 1#32 then k &&& 536870912#32
+  else if tag = 4#32 then 536870912#32
+  else if tag = 2#32 then if k &&& 536870912#32 = 0#32 then 0#32 else 2147483648#32
+  else 0#32
+def known2 (tag : BitVec 32) (a : Val) (k l : BitVec 32) : BitVec 32 :=
+  if tag = 4#32 then both k l &&& 3758096383#32
+  else if decide (tag = 5#32) || decide (tag = 6#32) then both k (under l) &&& 3758096383#32
+  else if tag = 1#32 then ((next 8191 a <<< 16#32) ||| (l &&& 2147483648#32)) ||| (if decide (k &&& 536870912#32 = 0#32) && decide (l &&& 1073741824#32 = 0#32) then 0#32 else 1073741824#32)
+  else if tag = 2#32 then (k ||| l) &&& 536870912#32
+  else if tag = 3#32 then ((k ||| l) &&& 536870912#32) ||| (if decide (l &&& 1073741824#32 = 0#32) then 0#32 else 2147483648#32)
+  else 0#32
+def known3 (tag : BitVec 32) (k l m : BitVec 32) : BitVec 32 :=
+  if tag = 7#32 then both (both k l) (under m) &&& 3758096383#32
+  else if tag = 9#32 then m &&& 2684354559#32
+  else 0#32
+
+def known : Val → BitVec 32
+  | .con t [a] => known1 (BitVec.ofNat 32 t) a (known a)
+  | .con t [a, b] => known2 (BitVec.ofNat 32 t) a (known a) (known b)
+  | .con t [a, b, c] => known3 (BitVec.ofNat 32 t) (known a) (known b) (known c)
+  | _ => 0#32
+
+end Loop
+
+namespace Machine
+
 inductive Prim where
-  | eq | add | sub | mul | div | mod | lt | le | max | min | pow | gcd | land | lor | xor | shl | shr | log | tag | part | asNumber | find
+  | eq | add | sub | mul | div | mod | lt | le | max | min | pow | gcd | land | lor | xor | shl | shr | log | tag | part | asNumber | find | loose | free | param
   deriving Repr, DecidableEq, Inhabited
 
 inductive Code where
@@ -42,6 +89,10 @@ def Val.part (v : Val) (i : Nat) : Val := v.args.getD i (.num 0)
 def Val.asNumber : Val → Nat
   | .con _ _ => 0
   | .num n => n
+/-- A bound for the loose variables of a term, one for its free variables, and whether it has a parameter of a level. The limit says that the bound is not known. -/
+def Val.loose (v : Val) : Nat := (Loop.known v &&& 65535#32).toNat
+def Val.free (v : Val) : Nat := ((Loop.known v >>> 16#32) &&& 8191#32).toNat
+def Val.param (v : Val) : Nat := if (Loop.known v).slt 0#32 then 1 else 0
 def Val.bool (b : Bool) : Val := .con (if b then 1 else 0) []
 
 /-- The first part of the first part: where the name of a constant stands in the tree of the constant. -/
@@ -77,6 +128,9 @@ inductive Prim.Gives : Prim → List Val → Val → Prop
   | part (v i) : i < v.args.length → Gives .part [v, .num i] (v.part i)
   | asNumber (n) : Gives .asNumber [.num n] (.num n)
   | find (l k w) : FindIn k l w → Gives .find [l, k] w
+  | loose (v) : Gives .loose [v] (.num v.loose)
+  | free (v) : Gives .free [v] (.num v.free)
+  | param (v) : Gives .param [v] (.num v.param)
 
 /-- What questions to somebody else are answered with. -/
 abbrev Oracle := Nat → List Val → Val → Prop
