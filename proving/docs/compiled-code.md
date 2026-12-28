@@ -397,7 +397,7 @@ says nothing about the others. Where the code itself says which method runs, the
 - `base.Tax()`.
 
 A method that a class inherits, and that calls what the class has overridden, gets a model for that class: `Total_on_Shop_ForeignInvoice`. Which method runs is found as .NET finds it, with `new` methods that hide another, overrides in
-between, generic classes and methods, and overrides that give a more exact type back. `==` and `with` of a record that is not `sealed` have a model with this condition, too.
+between, generic classes and methods, where an `F(T)` never takes the place of an `F(int)`, and overrides that give a more exact type back. `==` and `with` of a record that is not `sealed` have a model with this condition, too.
 
 Refused as before are a virtual call on an object of an `abstract` class, on one that another method gives back or a static field has when it may be of a derived class, and on an object that was given another name, as when a `ForeignInvoice` is
 handed to a method that asks for an `Invoice` and has this condition. **Marking a class `sealed` is the shortest way to a theorem without a condition.**

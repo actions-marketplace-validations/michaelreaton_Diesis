@@ -206,12 +206,14 @@ public class VirtualCallsTests
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void For_objects_of_exactly_that_class_the_model_gives_what_the_compiled_method_gives(bool optimized)
+    [InlineData(Samples, 5000, true)]
+    [InlineData(Samples, 5000, false)]
+    [InlineData("Diesis.Samples.AlikeOverrides", 1000, true)]
+    [InlineData("Diesis.Samples.AlikeOverrides", 1000, false)]
+    public void For_objects_of_exactly_that_class_the_model_gives_what_the_compiled_method_gives(string of, int atLeast, bool optimized)
     {
         string path = CompiledCodeSupport.Samples(optimized);
-        (CodeModels models, CodeLibrary library) = ModelsOf(path, Samples);
+        (CodeModels models, CodeLibrary library) = ModelsOf(path, of);
         using CodeLibrary _ = library;
         var runner = new ModelRunner(models);
         var context = new System.Runtime.Loader.AssemblyLoadContext("samples", isCollectible: true);
@@ -237,7 +239,7 @@ public class VirtualCallsTests
         }
         context.Unload();
         Assert.True(wrong.Count == 0, $"{wrong.Count} of {runs}: {string.Join("\n", wrong.Take(5))}");
-        Assert.True(runs > 5000, $"only {runs} runs");
+        Assert.True(runs > atLeast, $"only {runs} runs");
     }
 
     /// <summary>The method that a virtual call runs may write to an object that is given under two names, also when nothing is left of it.</summary>
@@ -392,15 +394,15 @@ public class VirtualCallsTests
         var context = new System.Runtime.Loader.AssemblyLoadContext("samples", isCollectible: true);
         Assembly loaded = isSample ? context.LoadFromAssemblyPath(CompiledCodeSupport.Samples(true)) : Assembly.Load(name);
         using CodeLibrary library = CodeLibrary.Beside(loaded.Location, Path.GetDirectoryName(typeof(object).Assembly.Location));
-        CodeAssembly assembly = library.Open(loaded.Location);
+        var types = new RuntimeTypes(library, library.Open(loaded.Location), loaded);
         var asks = new Dictionary<MethodBase, Func<object, nint>>();
         var wrong = new List<string>();
         int compared = 0, others = 0, refused = 0;
-        // The first one is no type, but stands for what is outside of any.
-        foreach (TypeDefinitionHandle handle in assembly.Metadata.TypeDefinitions.Skip(1))
+        foreach (Type type in types.All())
         {
-            Type type = loaded.ManifestModule.ResolveType(MetadataTokens.GetToken(handle));
-            if (!type.IsClass || type.IsAbstract || type.ContainsGenericParameters || type == typeof(string) || typeof(Delegate).IsAssignableFrom(type) || type.IsCOMObject) continue;
+            if (!type.IsClass || type.IsAbstract || type == typeof(string) || typeof(Delegate).IsAssignableFrom(type) || type.IsCOMObject) continue;
+            // Objects with a class for a type argument share their code, and the runtime then gives another address each time.
+            if (type.GetGenericArguments().Any(static a => !a.IsValueType)) continue;
             // An object without a constructor call has nothing in it that could be cleaned up.
             if (type.GetMethod("Finalize", BindingFlags.Instance | BindingFlags.NonPublic, [])!.DeclaringType != typeof(object)) continue;
             object made;
@@ -412,7 +414,8 @@ public class VirtualCallsTests
             {
                 continue;
             }
-            foreach ((CodeAssembly home, TypeDefinitionHandle of, IReadOnlyList<CilType> arguments) in VirtualMethods.FromTheRoot(assembly, handle, []))
+            (CodeAssembly assembly, TypeDefinitionHandle handle, IReadOnlyList<CilType> given) = types.Read(type);
+            foreach ((CodeAssembly home, TypeDefinitionHandle of, IReadOnlyList<CilType> arguments) in VirtualMethods.FromTheRoot(assembly, handle, given))
             {
                 foreach (MethodDefinitionHandle method in home.Metadata.GetTypeDefinition(of).GetMethods())
                 {
@@ -421,7 +424,7 @@ public class VirtualCallsTests
                     CilMethod? found;
                     try
                     {
-                        found = VirtualMethods.On(assembly, handle, [], called);
+                        found = VirtualMethods.On(assembly, handle, given, called);
                     }
                     catch (NotModeledException)
                     {

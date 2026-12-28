@@ -11,7 +11,8 @@ namespace Diesis.Proving;
 
 /// <summary>
 /// Which method a virtual call runs on an object whose class is known. It is found as the runtime finds it: from the root down, each class adds places for its new virtual methods and
-/// puts others into places that are there. A method with a name that is there already is a new one, or takes the place of the nearest above.
+/// puts others into places that are there. A method with a name that is there already is a new one, or takes the place of the nearest above with the same types. The types are compared as the class is
+/// written, with its type parameters open, see <see cref="DeclaredSignature"/>.
 /// </summary>
 internal static class VirtualMethods
 {
@@ -23,6 +24,12 @@ internal static class VirtualMethods
         public CilMethod Method = null!;
     }
 
+    /// <summary>A method of one of the classes, and the place that it has.</summary>
+    /// <param name="At">How many classes are above that one.</param>
+    /// <param name="Method">The method.</param>
+    /// <param name="Slot">Its place. More than one method can have it.</param>
+    private readonly record struct Entry(int At, CilMethod Method, Slot Slot);
+
     /// <summary>The method that runs.</summary>
     /// <param name="assembly">Where the class of the object is defined.</param>
     /// <param name="type">Which one it is there.</param>
@@ -32,19 +39,21 @@ internal static class VirtualMethods
     /// <exception cref="NotModeledException">The code does something that the compiler of C# never writes.</exception>
     public static CilMethod? On(CodeAssembly assembly, TypeDefinitionHandle type, IReadOnlyList<CilType> arguments, CilMethod called)
     {
-        var above = new List<(CilMethod Method, Slot Slot)>();
-        foreach ((CodeAssembly home, TypeDefinitionHandle of, IReadOnlyList<CilType> with) in FromTheRoot(assembly, type, arguments))
+        var above = new List<Entry>();
+        List<(CodeAssembly Assembly, TypeDefinitionHandle Type, IReadOnlyList<CilType> Arguments)> classes = FromTheRoot(assembly, type, arguments);
+        for (int at = 0; at < classes.Count; at++)
         {
-            var own = new List<(CilMethod Method, Slot Slot)>();
+            (CodeAssembly home, TypeDefinitionHandle of, IReadOnlyList<CilType> with) = classes[at];
+            var own = new List<Entry>();
             var context = new CilContext(with, []);
             foreach (MethodDefinitionHandle handle in home.Metadata.GetTypeDefinition(of).GetMethods())
             {
                 MethodDefinition definition = home.Metadata.GetMethodDefinition(handle);
                 if ((definition.Attributes & (MethodAttributes.Virtual | MethodAttributes.Static)) != MethodAttributes.Virtual || !home.Metadata.StringComparer.Equals(definition.Name, called.Name)) continue;
                 var method = new CilMethod(home, handle, context);
-                Slot slot = (definition.Attributes & MethodAttributes.NewSlot) != 0 ? new Slot() : Above(method)?.Slot ?? new Slot();
+                Slot slot = (definition.Attributes & MethodAttributes.NewSlot) != 0 ? new Slot() : Above(home, of, handle) ?? new Slot();
                 slot.Method = method;
-                own.Add((method, slot));
+                own.Add(new Entry(at, method, slot));
             }
             // A method that names the one whose place it takes, as one does that gives a more exact type back.
             foreach (MethodImplementationHandle handle in home.Metadata.GetTypeDefinition(of).GetMethodImplementations())
@@ -54,7 +63,7 @@ internal static class VirtualMethods
                 CilMethod declared = CilMethod.Resolve(home, filled.MethodDeclaration, context);
                 if (CodeTypes.IsInterface(declared.Assembly, declared.DeclaringType)) continue;
                 int from = own.FindIndex(m => filled.MethodBody.Kind == HandleKind.MethodDefinition && m.Method.Handle == (MethodDefinitionHandle)filled.MethodBody);
-                Slot? slot = above.FirstOrDefault(m => m.Method.Assembly == declared.Assembly && m.Method.Handle == declared.Handle).Slot;
+                Slot? slot = SlotOf(declared.Assembly, declared.Handle);
                 if (from < 0 || slot is null) throw new NotModeledException($"the method {called.Name} that takes the place of one with another name");
                 CilMethod body = own[from].Method;
                 slot.Method = body;
@@ -65,23 +74,36 @@ internal static class VirtualMethods
 
             void Join(Slot one, Slot into)
             {
-                for (int i = 0; i < above.Count; i++) if (above[i].Slot == one) above[i] = (above[i].Method, into);
-                for (int i = 0; i < own.Count; i++) if (own[i].Slot == one) own[i] = (own[i].Method, into);
+                for (int i = 0; i < above.Count; i++) if (above[i].Slot == one) above[i] = above[i] with { Slot = into };
+                for (int i = 0; i < own.Count; i++) if (own[i].Slot == one) own[i] = own[i] with { Slot = into };
             }
         }
-        (CilMethod Method, Slot Slot)[] named = [.. above.Where(m => m.Method.Assembly == called.Assembly && m.Method.Handle == called.Handle
+        Entry[] named = [.. above.Where(m => m.Method.Assembly == called.Assembly && m.Method.Handle == called.Handle
             && CilContext.TextOf(m.Method.Context.OfType) == CilContext.TextOf(called.Context.OfType))];
         return named is [var one] ? new CilMethod(one.Slot.Method.Assembly, one.Slot.Method.Handle, one.Slot.Method.Context with { OfMethod = called.TypeArguments }) : null;
 
-        // The nearest method above that has the same name and types. A class cannot take the place of one that it cannot see.
-        (CilMethod Method, Slot Slot)? Above(CilMethod method)
+        Slot? SlotOf(CodeAssembly home, MethodDefinitionHandle method) => above.FirstOrDefault(m => m.Method.Assembly == home && m.Method.Handle == method).Slot;
+
+        // The place of the nearest method above that has the same name and types. Both are read with the type parameters of the lower class open: where it says F(T), a method F(int) above is another one.
+        Slot? Above(CodeAssembly home, TypeDefinitionHandle of, MethodDefinitionHandle handle)
         {
-            (CilMethod Method, Slot Slot)[] same = [.. above.Where(m => CilMethod.SameSignature(m.Method.Signature, method.Signature))];
-            if (same.Length == 0) return null;
-            (CilMethod Method, Slot Slot)[] nearest = [.. same.Where(m => m.Method.DeclaringType == same[0].Method.DeclaringType && m.Method.Assembly == same[0].Method.Assembly)];
-            if (nearest.Length > 1) throw new NotModeledException($"two methods {method.Name} with the same types");
-            if (nearest[0].Method.Assembly != method.Assembly && !nearest[0].Method.IsForDerivedClasses) throw new NotModeledException($"the method {method.Name} that another assembly cannot see");
-            return nearest[0];
+            CilMethod method = home.Declared(handle);
+            List<(CodeAssembly Assembly, TypeDefinitionHandle Type, IReadOnlyList<CilType> Arguments)> written = FromTheRoot(home, of, []);
+            for (int i = written.Count - 2; i >= 0; i--)
+            {
+                var context = new CilContext(written[i].Arguments, []);
+                CilMethod[] same = [.. CilMethod.OfType(written[i].Assembly, written[i].Type).Where(m => m.Name == method.Name).Select(m => new CilMethod(m.Assembly, m.Handle, context))
+                    .Where(m => DeclaredSignature.IsSame(m.Signature, method.Signature))];
+                if (same.Length == 0) continue;
+                if (same.Length > 1) throw new NotModeledException($"two methods {method.Name} with the same types");
+                // One that only its own class can call is not in the way, but one that hides the place from the class is.
+                if (!same[0].IsVirtual && same[0].IsPrivate) continue;
+                if (!same[0].IsVirtual) throw new NotModeledException($"the method {method.Name} that is not virtual and stands between");
+                // A class cannot take the place of one that it cannot see.
+                if (same[0].Assembly != home && !same[0].IsForDerivedClasses) throw new NotModeledException($"the method {method.Name} that another assembly cannot see");
+                return SlotOf(same[0].Assembly, same[0].Handle);
+            }
+            return null;
         }
     }
 
