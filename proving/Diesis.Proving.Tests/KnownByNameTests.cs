@@ -127,6 +127,7 @@ public sealed class KnownByNameTests(Xunit.Abstractions.ITestOutputHelper output
         ["System.Reflection.MemberInfo"] = "a type as an object: TypeTests",
         ["System.Reflection.TypeInfo"] = "only where a class reads the text of an exception from its resources: ThrowMessageTests",
         ["System.Resources.ResourceManager"] = "the same",
+        ["System.Runtime.CompilerServices.IsExternalInit"] = "the mark of a setter with init, which has no method: UnfinishedObjectTests",
         ["System.Runtime.Serialization.SerializationInfo"] = "a constructor that is not looked at",
         ["System.RuntimeTypeHandle"] = "a type as an object: TypeTests",
         ["System.Type"] = "a type as an object: TypeTests",
