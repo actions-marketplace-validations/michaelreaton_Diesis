@@ -4,6 +4,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 
 namespace Diesis.Proving.Agreement;
@@ -15,6 +16,32 @@ namespace Diesis.Proving.Agreement;
 /// </summary>
 internal static class Program
 {
+    /// <summary>
+    /// An object that a method makes can have a finalizer that calls native code, and it would run while another method is looked at. The finalizer of this one waits until the check is over, so no other one runs in this process. The runtime waits for a finalizer when a process ends, unless the finalizer itself ends it.
+    /// </summary>
+    private sealed class HoldsFinalizersBack
+    {
+        ~HoldsFinalizersBack()
+        {
+            s_isOver.Wait();
+            Environment.Exit(s_status);
+        }
+    }
+
+    private static readonly ManualResetEventSlim s_isOver = new();
+    private static int s_status;
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void Leave() => _ = new HoldsFinalizersBack();
+
+    private static int End(int status)
+    {
+        s_status = status;
+        s_isOver.Set();
+        Thread.Sleep(Timeout.Infinite);
+        return status;
+    }
+
     private static int Main(string[] args)
     {
         if (args is ["sum", .. string[] reports])
@@ -27,6 +54,8 @@ internal static class Program
             Console.Error.WriteLine("check ASSEMBLY REPORT PART PARTS [INPUTS], or sum REPORT...");
             return 2;
         }
+        Leave();
+        GC.Collect();
         Exception? problem = null;
         bool isDone = false;
         // The models of long methods, and methods that call themselves, need more than an ordinary stack.
@@ -44,8 +73,8 @@ internal static class Program
         }, 512 << 20);
         thread.Start();
         thread.Join();
-        if (problem is null) return isDone ? 0 : 3;
+        if (problem is null) return End(isDone ? 0 : 3);
         Console.Error.WriteLine(problem);
-        return 1;
+        return End(1);
     }
 }

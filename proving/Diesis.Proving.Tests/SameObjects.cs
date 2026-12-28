@@ -99,12 +99,15 @@ internal sealed class SameObjects(Random random, Func<FieldInfo, bool> mayBeRefe
         foreach (string step in steps.Skip(1))
         {
             owner = there;
-            if (owner is null || FieldsOf(owner.GetType()).FirstOrDefault(f => f.MetadataToken.ToString("x", CultureInfo.InvariantCulture) == step) is not { } field) return default;
+            if (owner is null || FieldsOf(owner.GetType()).FirstOrDefault(f => StepOf(f.MetadataToken, f.Module.ModuleVersionId) == step) is not { } field) return default;
             member = $"{field.DeclaringType!.Name}.{field.Name}";
             there = field.GetValue(owner);
         }
         return (owner, member, there);
     }
+
+    /// <summary>A field in a way. A base class can be in another library, where the same number is another field.</summary>
+    private static string StepOf(int token, Guid module) => $"{token:x}_{module:N}";
 
     private static string WayTo(MethodModel model, WrittenPlace place)
     {
@@ -121,7 +124,7 @@ internal sealed class SameObjects(Random random, Func<FieldInfo, bool> mayBeRefe
                 continue;
             }
             ModelRecord record = type.Record!;
-            way += $".{MetadataTokens.GetToken(record.Fields[number].Handle):x}";
+            way += "." + StepOf(MetadataTokens.GetToken(record.Fields[number].Handle), (record.Fields[number].Home ?? record.Definition?.Assembly)?.ModuleId ?? default);
             type = record.Fields[number].Type;
         }
         return way;
@@ -155,7 +158,7 @@ internal sealed class SameObjects(Random random, Func<FieldInfo, bool> mayBeRefe
             _hasPlaces = true;
             // The value in the box is one of many calls.
             if (types[i].GetElementType() is not { IsValueType: true } number) continue;
-            if (given[i] is { } value) given[i] = RuntimeHelpers.GetObjectValue(value);
+            if (given[i] is { } value) given[i] = Copy(value);
             // The place for an out parameter is there before the call. For a nullable number it is a variable of the caller.
             else if (Nullable.GetUnderlyingType(number) is null) given[i] = RuntimeHelpers.GetUninitializedObject(number);
         }
@@ -223,6 +226,14 @@ internal sealed class SameObjects(Random random, Func<FieldInfo, bool> mayBeRefe
         // What stands behind an interface here gives the same each time.
         => there is Array array ? array.Length > 0 : there is not DispatchProxy && (there.GetType().Assembly == typeof(object).Assembly ? there is System.Collections.ICollection : FieldsOf(there.GetType()).Any(static f => !f.IsInitOnly));
 
+    /// <summary>The same value in a box of its own. <see cref="RuntimeHelpers.GetObjectValue"/> gives a plain number back in the box that it is in.</summary>
+    private static object Copy(object value)
+    {
+        Array one = Array.CreateInstance(value.GetType(), 1);
+        one.SetValue(value, 0);
+        return one.GetValue(0)!;
+    }
+
     private static object? ValueAt(Place place, object?[] given)
         => place.Field is { } field ? field.GetValue(given[place.Same]) : given[place.Same] is Array array ? array.GetValue(0) : given[place.Same];
 
@@ -246,16 +257,17 @@ internal sealed class SameObjects(Random random, Func<FieldInfo, bool> mayBeRefe
         }
         string which = string.Join(' ', _places.OrderBy(static p => p.Key));
         if (!_callers.TryGetValue(which, out Func<object?[], object?>? call)) _callers.Add(which, call = CallOf(method, types));
+        object? left;
         try
         {
-            object? result = call(given);
-            LookAtWhatIsShared(given, types, result);
-            return result;
+            left = call(given);
         }
         catch (Exception thrown)
         {
             throw new TargetInvocationException(thrown);
         }
+        LookAtWhatIsShared(given, types, left);
+        return left;
     }
 
     private Func<object?[], object?> CallOf(MethodInfo method, Type[] types)
@@ -413,8 +425,8 @@ internal sealed class SameObjects(Random random, Func<FieldInfo, bool> mayBeRefe
             foreach (FieldInfo field in FieldsOf(owner.GetType()))
             {
                 if (!HasReference(field.FieldType)) continue;
-                slots.Add(new Slot($"{name}.{field.DeclaringType!.Name}.{field.Name}", $"{way}.{field.MetadataToken:x}", field.FieldType, owner, $"{field.DeclaringType.Name}.{field.Name}", () => field.GetValue(owner), v => field.SetValue(owner, v), field));
-                Within(field.GetValue(owner), $"{name}.{field.DeclaringType.Name}.{field.Name}", $"{way}.{field.MetadataToken:x}");
+                slots.Add(new Slot($"{name}.{field.DeclaringType!.Name}.{field.Name}", $"{way}.{StepOf(field.MetadataToken, field.Module.ModuleVersionId)}", field.FieldType, owner, $"{field.DeclaringType.Name}.{field.Name}", () => field.GetValue(owner), v => field.SetValue(owner, v), field));
+                Within(field.GetValue(owner), $"{name}.{field.DeclaringType.Name}.{field.Name}", $"{way}.{StepOf(field.MetadataToken, field.Module.ModuleVersionId)}");
             }
         }
     }

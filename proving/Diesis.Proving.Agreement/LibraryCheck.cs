@@ -175,6 +175,7 @@ internal sealed class LibraryCheck(string path, string report, int inputs)
                 if (shares) shared++;
                 string call = $"on ({string.Join(", ", given.Select(static g => ModelRunner.Text(ModelRunner.OfConstant(g))))}){(shares ? " with one object in two places" : "")}";
                 if (call.Length > 600) call = call[..600] + "...";
+                if (exception is "System.IO.FileNotFoundException" or "System.IO.FileLoadException" && end.Exception != exception) throw new NotRunnable("a library that it needs is not there");
                 if (end.Exception != exception) return $"{call}: the model {(end.Exception is null ? "gives " + ModelRunner.Text(end.Result) : "throws " + end.Exception)}, the method {(exception is null ? "ends" : "throws " + exception)}";
                 if (exception is not null) continue;
                 if (changed is not null) return $"{call}: the method changes {changed}, and the model does not say so";

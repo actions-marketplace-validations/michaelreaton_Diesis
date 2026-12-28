@@ -377,6 +377,8 @@ internal static class CompiledCodeSupport
     /// <summary>An object with nothing in it. Of an abstract class there is none, but one of a class that is derived from it.</summary>
     private static object Empty(Type type)
     {
+        // The runtime takes one of these apart itself.
+        if (type == typeof(Type)) return typeof(int);
         Type? of = type.IsAbstract ? type.Assembly.GetTypes().FirstOrDefault(t => !t.IsAbstract && !t.ContainsGenericParameters && t.IsSubclassOf(type)) : type;
         object made = RuntimeHelpers.GetUninitializedObject(of ?? throw new NotSupportedException($"no class is derived from the abstract {type}"));
         if (made.GetType().GetMethod("Finalize", BindingFlags.Instance | BindingFlags.NonPublic, [])?.DeclaringType != typeof(object)) NeverEnded.Add(made);
