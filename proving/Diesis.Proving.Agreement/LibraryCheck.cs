@@ -88,6 +88,10 @@ internal sealed class LibraryCheck(string path, string report, int inputs)
         {
             return (Outcome.Refused, 0, 0, refused.Construct);
         }
+        catch (Exception problem)
+        {
+            return (Outcome.Broken, 0, 0, $"{problem.GetType().Name}: {problem.Message}");
+        }
         int runs = 0, shared = 0;
         try
         {

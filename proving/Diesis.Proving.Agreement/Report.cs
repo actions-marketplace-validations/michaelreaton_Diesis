@@ -26,6 +26,9 @@ internal enum Outcome
 
     /// <summary>The process ended while the method ran.</summary>
     Died,
+
+    /// <summary>The translator ended with an error, where it should have made a model or said what has none.</summary>
+    Broken,
 }
 
 /// <summary>
@@ -72,7 +75,7 @@ internal sealed class Report : IDisposable
     {
         (string Outcome, int Runs, int Shared, string About)[] all = [.. reports.SelectMany(File.ReadLines).Select(static l => l.Split('\t')).Where(static p => p.Length == 5)
             .Select(static p => (p[0], int.Parse(p[2], System.Globalization.CultureInfo.InvariantCulture), int.Parse(p[3], System.Globalization.CultureInfo.InvariantCulture), p[4]))];
-        int models = all.Count(static a => a.Outcome != nameof(Outcome.Refused)), compared = all.Count(static a => a.Outcome is nameof(Outcome.Same) or nameof(Outcome.Different));
+        int models = all.Count(static a => a.Outcome is not (nameof(Outcome.Refused) or nameof(Outcome.Broken))), compared = all.Count(static a => a.Outcome is nameof(Outcome.Same) or nameof(Outcome.Different));
         output.WriteLine($"{all.Length} methods, {models} with a model, {compared} of them run and compared, {all.Count(static a => a.Shared > 0)} also with one object in two places, {all.Sum(static a => (long)a.Runs)} runs");
         foreach (IGrouping<string, (string, int, int, string)> outcome in all.GroupBy(static a => a.Outcome).OrderBy(static g => g.Key, StringComparer.Ordinal)) output.WriteLine($"{outcome.Count(),8} {outcome.Key}");
         output.WriteLine("Why a method with a model was not run:");
