@@ -890,6 +890,8 @@ public class CompiledCodeTests
     [InlineData("Diesis.Samples.Overlaid.Get", "a type with a layout of its own")]
     [InlineData("Diesis.Samples.HalfOverlaid.Get", "a type with a layout of its own")]
     [InlineData("Diesis.Samples.KeyOverlaid.Get", "a type with a layout of its own")]
+    [InlineData("Diesis.Samples.MemoryOverlaid.Get", "a type with a layout of its own")]
+    [InlineData("Diesis.Samples.ChangeableMemoryOverlaid.Get", "a type with a layout of its own")]
     [InlineData("Diesis.Samples.UnknownSize.Get", "a type with a layout of its own")]
     [InlineData("Diesis.Samples.FourNumbers.Get", "a type with a layout of its own")]
     [InlineData("Diesis.Samples.MoreRoom.Get", "a type with a layout of its own")]
