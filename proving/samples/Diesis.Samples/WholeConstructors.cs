@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Threading;
 
 namespace Diesis.Samples;
@@ -95,6 +96,7 @@ internal static class WholeConstructors
     internal static class RefusedWritesToAnArray { private static readonly int X; static RefusedWritesToAnArray() { ATable.All[1] = 77; X = 5; } public static int Of() => X; }
     internal static class RefusedWritesToAList { private static readonly int X; static RefusedWritesToAList() { Changing.List.Add(1); X = 5; } public static int Of() => X; }
     internal static class RefusedWritesToADictionary { private static readonly int X; static RefusedWritesToADictionary() { Changing.Names["b"] = 1; X = 5; } public static int Of() => X; }
+    internal static class RefusedSetsAnother { private static readonly int X = 5; static RefusedSetsAnother() { for (int i = 0; i < 2; i++) Changing.Number = 5; } public static int Of() => X; }
     internal static class RefusedTellsAnother { private static readonly int X = 5; static RefusedTellsAnother() { Changing.Number++; } public static int Of() => X; }
 
     // ---- rings, in which it matters who is asked first ----
@@ -108,6 +110,12 @@ internal static class WholeConstructors
     internal static class RefusedStartsAThread { private static readonly int X; static RefusedStartsAThread() { var one = new Thread(static () => { }); one.Start(); X = 5; } public static int Of() => X; }
     internal static class RefusedFinalizer { private static readonly int[] Table = new int[2]; static RefusedFinalizer() { for (int i = 0; i < 2; i++) { _ = new Ending(); Table[i] = 5; } } public static int At(int i) => Table[i & 1]; }
     internal static class RefusedHash { private static readonly int X = new object().GetHashCode() | 1; public static int Of() => X; }
+    internal static class RefusedLock { private static readonly int X; static RefusedLock() { for (int i = 0; i < 2; i++) X = Locked(X); } [MethodImpl(MethodImplOptions.Synchronized)] private static int Locked(int x) => x + 1; public static int Of() => X; }
+    internal static class RefusedEstimate { private static readonly double X; static RefusedEstimate() { for (int i = 0; i < 2; i++) X += Math.ReciprocalEstimate(3.0); } public static double Of() => X; }
+    internal static class RefusedStaticOfAnInterface { private static readonly int X; static RefusedStaticOfAnInterface() { for (int i = 0; i < 2; i++) X += Asked<Nine>(); } private static int Asked<T>() where T : IGivesNumber => T.Given(); public static int Of() => X; }
+    internal static class RefusedArrayOfAnotherSign { private static readonly int X; static RefusedArrayOfAnotherSign() { object all = new int[1]; for (int i = 0; i < 2; i++) X = X * 10 + (all is uint[] ? 1 : 2); } public static int Of() => X; }
+    internal static class RefusedAnObjectThatChanges { private static readonly Counter One = new(); static RefusedAnObjectThatChanges() { for (int i = 0; i < 2; i++) One.Number += i + 1; } public static int Of() => One.Number; public static void Change() => One.Next(); }
+    internal static class RefusedSpan { private static readonly int X; static RefusedSpan() { for (int i = 0; i < 2; i++) X += CountOf(default); } private static int CountOf(ReadOnlySpan<int> some) => some.IsEmpty ? 1 : 2; public static int Of() => X; }
 
     // ---- constructors that fail ----
     internal static class RefusedKeyTwice { private static readonly Dictionary<string, int> Names; private static readonly int X = 5; static RefusedKeyTwice() { Names = []; for (int i = 0; i < 2; i++) Names.Add("a", i); } public static int Of() => X; public static int Others() => Names.Count; }
@@ -121,6 +129,9 @@ internal static class WholeConstructors
     internal static class RefusedOverflow { private static readonly int X; static RefusedOverflow() { int x = 1; for (int i = 0; i < 32; i++) x = checked(x * 2); X = x; } public static int Of() => X; }
     internal static class RefusedAskedAgain { private static readonly int X; static RefusedAskedAgain() { int x = 1; for (int i = 0; i < 32; i++) x = checked(x * 2); X = x; } internal static int Its => X; }
     internal static class RefusedCaught { public static int Of() { int seen = 0; for (int i = 0; i < 2; i++) { try { seen += RefusedAskedAgain.Its; } catch (TypeInitializationException) { seen += 10; } } return seen; } }
+    internal static class RefusedCallOnNull { private static readonly int X; static RefusedCallOnNull() { Node? none = null; for (int i = 0; i < 2; i++) X += none!.NumberOr(7, isAsked: false); } public static int Of() => X; }
+    internal static class RefusedKeyInOtherLetters { private static readonly Dictionary<string, int> Names = new(StringComparer.OrdinalIgnoreCase) { { "\u00e4", 1 }, { "\u00c4", 2 } }; private static readonly int X = 5; public static int Of() => X; public static int Other() => Names.Count; }
+    internal static class RefusedNoKey { private static readonly Dictionary<string, int> Names = []; private static readonly int X = 5; static RefusedNoKey() { string? none = null; for (int i = 0; i < 2; i++) Names[none!] = i; } public static int Of() => X; public static int Other() => Names.Count; }
     internal static class RefusedDivision { private static readonly int X; static RefusedDivision() { for (int i = 3; i >= 0; i--) X += 12 / i; } public static int Of() => X; }
     internal static class RefusedNoEnd { private static readonly int X; static RefusedNoEnd() { while (X >= 0) X = (X + 1) & 7; } public static int Never() => X; }
     internal static class RefusedDeep { private static readonly int X = Deep(1_000_000); private static int Deep(int n) => n == 0 ? 0 : Deep(n - 1) + 1; public static int Never() => X; }
@@ -141,7 +152,9 @@ internal static class WholeConstructors
         public static void Change() { Number++; Table[0]++; int[] row = Rows[1]; row[0]++; Counted.Next(); }
     }
     internal sealed class Counter { public int Number = 3; public int Next() => ++Number; }
-    internal sealed class Node(int number, Node? next) { public int Number { get; } = number; public Node? Next { get; } = next; }
+    internal sealed class Node(int number, Node? next) { public int Number { get; } = number; public Node? Next { get; } = next; public int NumberOr(int other, bool isAsked) => isAsked ? Number : other; }
+    internal interface IGivesNumber { static abstract int Given(); }
+    internal readonly struct Nine : IGivesNumber { public static int Given() => 9; }
     internal sealed class Pair(int first, int second) { public readonly int First = first; public readonly int Second = second; }
     internal sealed class Holder(int[] all) { public readonly int[] All = all; }
     internal struct Wrapped { public int[] All; }

@@ -32,7 +32,7 @@ public class InitializerTests
     [
         "ATable.Of", "Again.Of", "AnObjectThatStays.Of", "Asks.Of", "AsksForTypes.Of", "ByPlace.Of", "CallsThroughAnInterface.Of", "CallsVirtually.Of", "Checksums.At", "Checksums.Next",
         "ComparesTexts.Of", "Doubles.At", "Doubles.Of", "Early.Of", "FilledAfterwards.At", "FilledByAMethod.At", "HandedOut.Of", "HandedOutBig.Of", "Jumps.Of", "KeysInTwoCases.Of",
-        "KeysOfADictionary.Of", "LambdaWithAVariable.Of", "LeastAndMost.Of", "LeavesATry.Of", "LeavesATryInALoop.Of", "LongNumbers.At", "MakesObjects.Of", "OfAStruct.Of", "OfThoseOfTheRuntime.Of",
+        "KeysOfADictionary.Of", "LambdaWithAVariable.Of", "LeastAndMost.Of", "LeavesATry.Of", "LeavesATryInALoop.Of", "LongNumbers.At", "MakesObjects.Of", "Nine.Given", "OfAStruct.Of", "OfThoseOfTheRuntime.Of",
         "OfTwoTypeArguments.Of", "ReadTooEarly.Of", "ReadsAnother.Of", "SmallNumbers.At", "StructsInAnArray.At", "Variable.Of", "WithARoot.Of", "WrittenByPlace.Of", "WrittenByPlace.Other",
         "WrittenInALoop.Of", "WrittenTwice.Of",
     ];
@@ -47,6 +47,46 @@ public class InitializerTests
     [InlineData(true)]
     [InlineData(false)]
     public void What_a_whole_static_constructor_leaves_behind_is_as_in_NET(bool optimized) => Compare("WholeConstructors", Whole, 10, optimized);
+
+    /// <summary>
+    /// Why a constructor is not followed. Often a later step would refuse it as well, for a reason that says less, or only by chance: a method that the runtime replaces may have code that says something else.
+    /// </summary>
+    [Theory]
+    [InlineData("RefusedTime", "without code of its own")]
+    [InlineData("RefusedLock", "a method that takes a lock")]
+    [InlineData("RefusedEstimate", "the method System.Math.ReciprocalEstimate(double) that the runtime replaces")]
+    [InlineData("RefusedDeep", "many calls in each other")]
+    [InlineData("RefusedNoEnd", "a static constructor with more than a million steps")]
+    [InlineData("RefusedSetsAnother", "a write to a field of another type")]
+    [InlineData("RefusedTellsAnother", "a static field that can change")]
+    [InlineData("RefusedStaticOfAnInterface", "a static method of an interface")]
+    [InlineData("RefusedCallOnNull", "a call on null")]
+    [InlineData("RefusedSpan", "a span")]
+    [InlineData("RefusedFinalizer", "an object with a finalizer")]
+    [InlineData("RefusedKeyInOtherLetters", "a key that may be there already")]
+    [InlineData("RefusedNoKey", "a key that is not known")]
+    public void A_static_constructor_that_is_not_followed_has_a_reason(string name, string reason)
+    {
+        foreach (bool optimized in (bool[])[true, false])
+        {
+            string path = CompiledCodeSupport.Samples(optimized);
+            using CodeLibrary library = CodeLibrary.Beside(path);
+            CodeAssembly samples = library.Open(path);
+            Assert.True(samples.TryFindType("Diesis.Samples.WholeConstructors." + name, out TypeDefinitionHandle type));
+            Assert.EndsWith(reason, Assert.Throws<NotModeledException>(() => library.StaticFields.RunOf(samples, type, [])).Construct, StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>Whoever asks for the constructor of a generic type has to say for which type arguments. Each choice has its own fields.</summary>
+    [Fact]
+    public void The_constructor_of_a_generic_type_is_followed_only_with_its_type_arguments()
+    {
+        string path = CompiledCodeSupport.Samples(true);
+        using CodeLibrary library = CodeLibrary.Beside(path);
+        CodeAssembly samples = library.Open(path);
+        Assert.True(samples.TryFindType("Diesis.Samples.WholeConstructors.SizeOf`1", out TypeDefinitionHandle type));
+        Assert.Equal("a static field of a generic type", Assert.Throws<NotModeledException>(() => library.StaticFields.RunOf(samples, type, [])).Construct);
+    }
 
     private static void Compare(string within, string[] expected, int leastFailing, bool optimized)
     {
