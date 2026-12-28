@@ -63,8 +63,9 @@ internal static class Program
         {
             try
             {
-                isDone = new LibraryCheck(Path.GetFullPath(assembly), report, args.Length > 5 ? int.Parse(args[5], System.Globalization.CultureInfo.InvariantCulture) : 200)
-                    .Run(int.Parse(part, System.Globalization.CultureInfo.InvariantCulture), int.Parse(parts, System.Globalization.CultureInfo.InvariantCulture));
+                string? only = Environment.GetEnvironmentVariable("AGREEMENT_ONLY");
+                var check = new LibraryCheck(Path.GetFullPath(assembly), report, args.Length > 5 ? int.Parse(args[5], System.Globalization.CultureInfo.InvariantCulture) : 200, only) { TellsCalls = only is not null };
+                isDone = check.Run(int.Parse(part, System.Globalization.CultureInfo.InvariantCulture), int.Parse(parts, System.Globalization.CultureInfo.InvariantCulture));
             }
             catch (Exception e)
             {

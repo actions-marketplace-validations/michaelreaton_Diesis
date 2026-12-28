@@ -18,8 +18,13 @@ namespace Diesis.Proving.Agreement;
 /// <param name="path">The assembly.</param>
 /// <param name="report">The file for what is found.</param>
 /// <param name="inputs">How many inputs a method gets. A quarter as many more have any values at all.</param>
-internal sealed class LibraryCheck(string path, string report, int inputs)
+/// <param name="only">A part of the name of the only methods to run, or null for all.</param>
+/// <param name="instead">Gives another method to run in place of one, so that a test can see which differences are found.</param>
+internal sealed class LibraryCheck(string path, string report, int inputs, string? only = null, Func<MethodBase, MethodBase>? instead = null)
 {
+    /// <summary>Whether each call is told before it is made. That shows with what a method has ended the process.</summary>
+    public bool TellsCalls { get; init; }
+
     /// <summary>A model that needs more steps than this has no end here, and the method does not run on that input: nothing is decided by the clock.</summary>
     private const long MaxSteps = 200_000;
 
@@ -28,9 +33,6 @@ internal sealed class LibraryCheck(string path, string report, int inputs)
 
     /// <summary>An object with more numbers and texts in it, counted through all its fields, is not made.</summary>
     private const int MostLeaves = 2000;
-
-    /// <summary>A part of the name of the only methods to run, each of whose calls is told before it is made. That shows with what a method has ended the process.</summary>
-    private static readonly string? Only = Environment.GetEnvironmentVariable("AGREEMENT_ONLY");
 
     /// <summary>There is a model, and the method cannot be run. The message says why.</summary>
     private sealed class NotRunnable(string why) : Exception(why);
@@ -53,6 +55,7 @@ internal sealed class LibraryCheck(string path, string report, int inputs)
     /// <returns>Whether all methods of the part are done.</returns>
     public bool Run(int part, int parts)
     {
+        TimeSpan begun = Environment.CpuUsage.TotalTime;
         using var found = new Report(report);
         using var library = new CodeLibrary(name => Find(Path.GetDirectoryName(path)!, name));
         CodeAssembly assembly = library.Open(path);
@@ -65,11 +68,11 @@ internal sealed class LibraryCheck(string path, string report, int inputs)
             foreach (CilMethod method in CilMethod.OfType(assembly, type).Where(static m => m.Address != 0 && !m.IsMadeByCompiler))
             {
                 string name = $"{MetadataTokens.GetToken(method.Handle):x} {method.Display}";
-                if (found.IsDone(name) || (Only is not null && !name.Contains(Only, StringComparison.Ordinal))) continue;
+                if (found.IsDone(name) || (only is not null && !name.Contains(only, StringComparison.Ordinal))) continue;
                 found.Begin(name);
                 (Outcome outcome, int runs, int shared, string about) = Check(assembly, loaded, method);
                 found.End(name, outcome, runs, shared, about);
-                if (Environment.CpuUsage.TotalTime > MostWork) return false;
+                if (Environment.CpuUsage.TotalTime - begun > MostWork) return false;
             }
         }
         return true;
@@ -140,6 +143,7 @@ internal sealed class LibraryCheck(string path, string report, int inputs)
     private string? Compare(CodeAssembly assembly, Assembly loaded, CodeModels models, MethodModel model, ref int runs, ref int shared)
     {
         MethodBase compiled = CompiledOf(loaded, model);
+        if (instead is not null) compiled = instead(compiled);
         int leaves = CompiledCodeSupport.LeavesOf(model, compiled).Count;
         if (leaves > MostLeaves) throw new NotRunnable("too many numbers and texts in what it is given");
         var runner = new ModelRunner(models);
@@ -165,7 +169,7 @@ internal sealed class LibraryCheck(string path, string report, int inputs)
                     if (shares && !sharing.HasShared) return false;
                     try
                     {
-                        if (Only is not null) Console.Error.WriteLine($"next ({string.Join(", ", values.Select(static v => ModelRunner.Text(ModelRunner.OfConstant(v))))})");
+                        if (TellsCalls) Console.Error.WriteLine($"next ({string.Join(", ", values.Select(static v => ModelRunner.Text(ModelRunner.OfConstant(v))))})");
                         end = runner.Follow(model, [.. values.Select(ModelRunner.OfConstant)], MaxSteps, MaxElements, LongestArray);
                     }
                     catch (OutOfMemoryException)
@@ -173,8 +177,8 @@ internal sealed class LibraryCheck(string path, string report, int inputs)
                         return false;
                     }
                     before = new UnseenWrites(objects, model.Written, [.. model.WrittenPlaces.Select(static w => w.Parameter)]);
-                    if (Only is not null) Console.Error.WriteLine($"{leaves} values");
-                    if (Only is not null) Console.Error.WriteLine($"({string.Join(", ", values.Select(static v => ModelRunner.Text(ModelRunner.OfConstant(v))))}){(shares ? " with one object in two places" : "")}: the model ends with {end.Exception ?? ModelRunner.Text(end.Result)}");
+                    if (TellsCalls) Console.Error.WriteLine($"{leaves} values");
+                    if (TellsCalls) Console.Error.WriteLine($"({string.Join(", ", values.Select(static v => ModelRunner.Text(ModelRunner.OfConstant(v))))}){(shares ? " with one object in two places" : "")}: the model ends with {end.Exception ?? ModelRunner.Text(end.Result)}");
                     return end.Ended;
                 });
                 if (end is null or { Ended: false })

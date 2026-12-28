@@ -198,7 +198,7 @@ internal sealed class SameObjects(Random random, Func<FieldInfo, bool> mayBeRefe
         }
         for (int i = 0; i < types.Length; i++)
         {
-            if (!(IsSpan(types[i]) || IsMemory(types[i])) || _places.Values.Any(p => p.Same == i) || random.Next(3) == 0) continue;
+            if (!Shares || !(IsSpan(types[i]) || IsMemory(types[i])) || _places.Values.Any(p => p.Same == i) || random.Next(3) == 0) continue;
             Type element = types[i].GetGenericArguments()[0];
             Place[] places = [.. PlacesToShow(i, element, given, types)];
             if (places.Length == 0) continue;
