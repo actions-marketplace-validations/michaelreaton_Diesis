@@ -4,6 +4,9 @@ Made # int n # int[] a = new int[] { n, 2 }; # a
 Given # int[] a, int n # if (a.Length < 2) return MISSING; # a
 OfAField # Bag from, int n # if (from.Items.Length < 2) return MISSING; # from.Items
 Maybe # int[]? a, int n # if (a is null || a.Length < 2) return MISSING; # a
+CanBeNull # int[]? a, int n # # a
+CanBeNullOfAField # MaybeBag from, int n # # from.Items
+OneOfNull # int n # int[]? a = n > 1 ? new int[] { n, 2 } : null; # a
 OfMade # int n # var from = new Bag(new int[] { n, 2 }); # from.Items
 OneOfTwoMade # int n # int[] b = new int[] { n, 2 }; int[] c = new int[] { 3, n }; int[] a = n > 1 ? b : c; # a
 OneOfTwoGiven # int[] b, int[] c, int n # if (b.Length < 2 || c.Length < 2) return MISSING; int[] a = n > 1 ? b : c; # a
@@ -42,6 +45,11 @@ Second # var k = new TwoBags(new int[2], {A}); # k.B # Bags.Write(k.A);
 Twice # var k = new TwoBags({A}, {A}); # k.A # Bags.Write(k.B);
 MaybeKept # var k = new MaybeBag({A}); # k.Items! # Bags.Write(k.Items!);
 MaybeSet # var k = new MaybeBag(); k.Items = {A}; # k.Items! # Bags.Write(k.Items!);
+MaybeSetByAMethod # var k = new MaybeBag(); k.Set({A}); # k.Items! # Bags.Write(k.Items!);
+MaybeSetTwice # var k = new MaybeBag(new int[2]); k.Set(null); k.Set({A}); # k.Items! # Bags.Write(k.Items!);
+MaybeSetOrNew # var k = new MaybeBag(); k.SetOrNew({A}); # k.Items! # Bags.Write(k.Items!);
+MaybeChained # var k = new MaybeBag({A}, n); # k.Items! # Bags.Write(k.Items!);
+MaybeInAHolder # var h = new MaybeHolder(new MaybeBag({A})); MaybeBag k = h.In!; # h.In!.Items! # Bags.Write(k.Items!);
 Checked # var k = new SureBag({A}); # k.Items # Bags.Write(k.Items);
 Record # var k = new RecBag({A}, 1); # k.Items # Bags.Write(k.Items);
 RecordWith # var k = new RecBag({A}, 1) with { Number = 2 }; # k.Items # Bags.Write(k.Items);
@@ -68,6 +76,11 @@ VirtualOneOfTwo # OpenBag k = n > 1 ? new OpenBag() : new CopyingBag(); k.Put({A
 VirtualInAHolder # var h = new OpenBagHolder(new CopyingBag()); h.In.Put({A}); # h.In.Items # h.In.SetFirst(9);
 // What is done then # the type of the result # the statements
 uses
+AskForNull # int # return {H} is null ? 100 : {H}.Length;
+AskBothForNull # int # return ({H} is null ? 100 : 200) + ({A} is null ? 10 : 20);
+AskForLength # int # return {H} is { Length: > 0 } ? {H}[0] : -1;
+WriteIfThere # int # if ({A} is { Length: > 0 }) {A}[0] = 9; return {H} is { Length: > 0 } ? {H}[0] : -1;
+GiveTheLength # int # return {H}?.Length ?? -1;
 Read # int # return {H}[0];
 ReadBoth # int # return {H}[0] * 10 + {A}[0];
 ReadByCall # int # return Bags.SeeBoth({A}, new Bag()) + {H}[0];

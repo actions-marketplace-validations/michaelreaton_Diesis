@@ -21,6 +21,10 @@ namespace Diesis.Proving;
 /// A field counts only when there is a reason for every instruction of the assembly that names it. Each method that names it is followed, and with it each method that is handed what is in it. What becomes of the array is
 /// known for a few instructions. All others give it away.
 /// </para>
+/// <para>
+/// The address of an element or of a field leads to the array or object as well, so it counts as the same thing: <c>new Span&lt;int&gt;(ref _values[0])</c> gives <c>_values</c> away as <c>new Span&lt;int&gt;(_values)</c> does.
+/// Only what reads or writes there and forgets the address leaves it alone.
+/// </para>
 /// </remarks>
 internal sealed class OwnFields(CodeAssembly assembly)
 {
@@ -211,8 +215,37 @@ internal sealed class OwnFields(CodeAssembly assembly)
         CilTypeKind.Primitive => type.Primitive == PrimitiveTypeCode.Object,
         CilTypeKind.Named or CilTypeKind.Generic => !(type.Element ?? type).IsValueType,
         CilTypeKind.Array => true,
-        // A type parameter can be any type. A reference to a variable is no array, and what is read through it is unknown.
+        // A type parameter can be any type. A reference is no array, and what is read through it is unknown.
         _ => !type.IsPlace,
+    };
+
+    /// <summary>Whether what a method does with an argument is seen in its code: an array, an object, or the address of something in one. Null stands for <c>this</c>.</summary>
+    private static bool IsFollowed(CilType? type) => type is null || type.IsPlace || CanHave(type);
+
+    /// <summary>
+    /// Whether a call hands the address of a struct to a method of .NET that only asks the struct for something. An address is never kept in an array or object, so the method could only give it back. It does not when its result
+    /// is a plain value, a text or another object, and no reference, pointer or value of a type parameter. With the types here nobody else's code runs who could be handed it.
+    /// </summary>
+    private bool OnlyAsksStruct(CilInstruction call)
+    {
+        if (call.Operation != ILOpCode.Call || CilStack.TokenOf(call) is not { Kind: HandleKind.MemberReference } token) return false;
+        try
+        {
+            CilMethod method = CilMethod.Resolve(assembly, token, CilContext.None);
+            if (method.IsStatic || method.IsConstructor || method.Assembly.Name != "System.Private.CoreLib" || !CodeTypes.IsStruct(method.Assembly, method.DeclaringType)) return false;
+            return PlainStructs.Contains(method.TypeName) && method.Signature.ReturnType.Kind != CilTypeKind.Other;
+        }
+        catch (NotModeledException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Structs of .NET that have numbers only, and whose methods give no reference and no span to what is in them. The tests ask .NET whether that is so.</summary>
+    internal static readonly IReadOnlySet<string> PlainStructs = new HashSet<string>
+    {
+        "System.Boolean", "System.Char", "System.SByte", "System.Byte", "System.Int16", "System.UInt16", "System.Int32", "System.UInt32", "System.Int64", "System.UInt64", "System.Int128", "System.UInt128", "System.IntPtr",
+        "System.UIntPtr", "System.Half", "System.Single", "System.Double", "System.Decimal", "System.DateTime", "System.DateTimeOffset", "System.DateOnly", "System.TimeOnly", "System.TimeSpan", "System.Guid",
     };
 
     private enum Outside
@@ -406,7 +439,7 @@ internal sealed class OwnFields(CodeAssembly assembly)
                 // A local variable begins with null, which nobody can write to.
                 first[i] = _referred.Contains(i) ? Other
                     : i >= _arguments ? []
-                    : CanHave(TypeOfArgument(i)) ? [new Origin(OriginKind.Argument, i)] : Other;
+                    : IsFollowed(TypeOfArgument(i, _method)) ? [new Origin(OriginKind.Argument, i)] : Other;
             }
             Enter(_code[0].Offset, new State(first, []));
             while (_open.Count > 0)
@@ -418,9 +451,6 @@ internal sealed class OwnFields(CodeAssembly assembly)
         }
 
         private static CilType? TypeOfArgument(int number, CilMethod method) => method.IsStatic ? method.Signature.ParameterTypes[number] : number == 0 ? null : method.Signature.ParameterTypes[number - 1];
-
-        private CilType TypeOfArgument(int number)
-            => TypeOfArgument(number, _method) ?? _around.Assembly.Types.GetPrimitiveType(CodeTypes.IsStruct(_around.Assembly, _method.DeclaringType) ? PrimitiveTypeCode.IntPtr : PrimitiveTypeCode.Object);
 
         private void Enter(int offset, State state)
         {
@@ -516,8 +546,16 @@ internal sealed class OwnFields(CodeAssembly assembly)
                 case ILOpCode.Ldflda or ILOpCode.Ldtoken:
                     // Whoever has a reference to a field can put anything there.
                     if (_around.OwnFieldAt(instruction) is { } referred) _facts.GiveAway(referred);
-                    if (instruction.Operation == ILOpCode.Ldflda) state.Pop();
-                    state.Stack.Add(Other);
+                    // And whoever has a reference into an object can change it.
+                    state.Stack.Add(instruction.Operation == ILOpCode.Ldflda ? state.Pop() : Other);
+                    return;
+                case ILOpCode.Ldelema:
+                    state.Pop();
+                    state.Stack.Add(state.Pop());
+                    return;
+                case ILOpCode.Stobj or ILOpCode.Stind_i or (>= ILOpCode.Stind_ref and <= ILOpCode.Stind_r8):
+                    GiveAway(state.Pop(), state);
+                    state.Pop();
                     return;
                 case ILOpCode.Stelem or (>= ILOpCode.Stelem_i and <= ILOpCode.Stelem_ref):
                     GiveAway(state.Pop(), state);
@@ -546,9 +584,12 @@ internal sealed class OwnFields(CodeAssembly assembly)
             for (int i = 0; i < puts; i++) state.Stack.Add(Other);
         }
 
-        /// <summary>Whether an instruction only asks for the length, for an element, whether it is null or whether two are the same one.</summary>
-        private static bool OnlyLooks(CilInstruction instruction) => instruction.IsBranch || instruction.Operation is ILOpCode.Pop or ILOpCode.Ldlen or ILOpCode.Ldelema or ILOpCode.Ldelem
-            or (>= ILOpCode.Ldelem_i1 and <= ILOpCode.Ldelem_ref) or ILOpCode.Ceq or ILOpCode.Cgt_un;
+        /// <summary>
+        /// Whether an instruction only asks for the length, for an element, for what is at an address, whether it is null or whether two are the same one, or puts zeros at an address. What these give is a number or a copy of what
+        /// was there, and never an address: <c>ldelema</c> and <c>ldflda</c> are no instructions of this kind.
+        /// </summary>
+        private static bool OnlyLooks(CilInstruction instruction) => instruction.IsBranch || instruction.Operation is ILOpCode.Pop or ILOpCode.Ldlen or ILOpCode.Ldelem
+            or (>= ILOpCode.Ldelem_i1 and <= ILOpCode.Ldelem_ref) or ILOpCode.Ldobj or (>= ILOpCode.Ldind_i1 and <= ILOpCode.Ldind_ref) or ILOpCode.Initobj or ILOpCode.Ceq or ILOpCode.Cgt_un;
 
         private static Origin OriginOf(FieldDefinitionHandle field) => new(OriginKind.Field, System.Reflection.Metadata.Ecma335.MetadataTokens.GetRowNumber(field));
 
@@ -613,7 +654,7 @@ internal sealed class OwnFields(CodeAssembly assembly)
             {
                 if (called is null)
                 {
-                    GiveAway(given[i], state);
+                    if (i > 0 || isNew || !_around.OnlyAsksStruct(instruction)) GiveAway(given[i], state);
                     continue;
                 }
                 var to = new Argument(called.Handle, i + first);
@@ -625,8 +666,7 @@ internal sealed class OwnFields(CodeAssembly assembly)
                     isKnown |= origin.Kind != OriginKind.Other;
                 }
                 if (isKnown) _facts.Follow(called.Handle);
-                // Behind a reference to a variable, the method does not see what it has.
-                if (_facts.IsGivenAway(to) || (TypeOfArgument(to.Number, called) is { } type && !CanHave(type))) GiveAway(given[i], state);
+                if (_facts.IsGivenAway(to) || !IsFollowed(TypeOfArgument(to.Number, called))) GiveAway(given[i], state);
             }
             if (puts == 0) return;
             bool givesNew = called is not null && (isNew

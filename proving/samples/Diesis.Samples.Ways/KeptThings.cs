@@ -55,7 +55,33 @@ internal sealed class BothBag(int[] items, int number) : LowBag(items) { public 
 
 internal sealed class TwoBags(int[] a, int[] b) { public int[] A = a; public int[] B = b; public void BothAreB() { A = B; } }
 
-internal sealed class MaybeBag { public int[]? Items; public MaybeBag() { } public MaybeBag(int[]? items) { Items = items; } }
+internal sealed class MaybeBag
+{
+    public int[]? Items;
+    public int Number;
+
+    public MaybeBag() { }
+    public MaybeBag(int[]? items) { Items = items; }
+    public MaybeBag(int[]? items, int number) : this(items) { Number = number; }
+
+    public void Set(int[]? items) { Items = items; }
+    public void SetOrNew(int[]? items) { Items = items ?? new int[1]; }
+}
+
+internal sealed class MaybeHolder(MaybeBag? bag) { public MaybeBag? In = bag; }
+
+/// <summary>What is kept here is an object, or nothing.</summary>
+internal static class KeptObjectOrNull
+{
+    public static bool IsNull(Bag? bag) { var h = new BagOrNull(bag); return h.In is null; }
+    public static bool IsNullAfterACall(Bag? bag) { var h = new BagOrNull(null); h.Put(bag); return h.In is null; }
+    public static int First(Bag? bag) { var h = new BagOrNull(bag); return h.In is { } one ? one.Number : -1; }
+    public static int Written(Bag? bag, int n) { var h = new BagOrNull(bag); if (bag is not null) bag.Number = n; return h.In is { } one ? one.Number : -1; }
+    public static int Made(int n) { Bag? bag = n > 1 ? new Bag() : null; var h = new BagOrNull(bag); if (bag is not null) bag.Number = n; return h.In is { } one ? one.Number : -1; }
+    public static int InTwo(Bag? one, Bag? other) { var h = new BagOrNull(one); var g = new BagOrNull(other); return (h.In is null ? 1 : 0) + (g.In is null ? 2 : 0); }
+}
+
+internal sealed class BagOrNull(Bag? bag) { public Bag? In = bag; public void Put(Bag? bag) => In = bag; }
 
 internal sealed class SureBag { public int[] Items; public SureBag(int[]? items) { Items = items ?? throw new ArgumentNullException(nameof(items)); } }
 

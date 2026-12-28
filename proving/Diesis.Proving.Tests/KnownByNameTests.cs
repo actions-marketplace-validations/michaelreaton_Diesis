@@ -119,6 +119,7 @@ public sealed class KnownByNameTests(Xunit.Abstractions.ITestOutputHelper output
         ["System.DBNull"] = "only its number in TypeCode",
         ["System.Delegate"] = "what a delegate is",
         ["System.Func`2"] = "what a delegate is",
+        ["System.Guid"] = "only that its methods let nobody have its address: OwnArraysTests",
         ["System.MulticastDelegate"] = "what a delegate is",
         ["System.Random"] = "any value, which no run can confirm",
         ["System.Reflection.Assembly"] = "only where a class reads the text of an exception from its resources: ThrowMessageTests",

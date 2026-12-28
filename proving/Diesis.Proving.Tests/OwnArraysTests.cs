@@ -7,6 +7,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Reflection.Emit;
+using System.Reflection.Metadata;
 using System.Runtime.CompilerServices;
 using Xunit;
 using Xunit.Abstractions;
@@ -61,6 +62,90 @@ public sealed class OwnArraysTests(ITestOutputHelper output)
                 return null;
             }
         });
+
+    /// <summary>
+    /// The address of an element leads to the array, and that of a field to the object. In .NET a write through it is a write to what is in the field, so a field from which one gets out has nothing of its own, and the model of
+    /// a method that writes to both has its condition.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void An_address_that_gets_out_gives_the_array_away(bool optimized)
+    {
+        string path = Path.Combine(Path.GetDirectoryName(CompiledCodeSupport.Samples(optimized))!, "Diesis.Samples.Ways.dll");
+        var context = new System.Runtime.Loader.AssemblyLoadContext("addresses", isCollectible: true);
+        Type[] types = [.. context.LoadFromAssemblyPath(path).GetTypes().Where(static t => t.Namespace == "Diesis.Samples.Ways.Addresses" && t.GetMethod("Seen") is not null)];
+        using CodeLibrary library = CodeLibrary.Beside(path);
+        CodeAssembly samples = library.Open(path);
+        var wrong = new List<string>();
+        int seen = 0;
+        foreach (Type type in types)
+        {
+            bool isSeen = (bool)type.GetMethod("Seen")!.Invoke(null, null)!;
+            if (isSeen) seen++;
+            TypeDefinitionHandle there = samples.Metadata.TypeDefinitions.Single(t => samples.NameOf(t) == type.FullName);
+            foreach (FieldDefinitionHandle field in samples.Metadata.GetTypeDefinition(there).GetFields())
+                if (samples.OwnFields.IsOwn(field) == isSeen) wrong.Add($"{type.Name}.{samples.Metadata.GetString(samples.Metadata.GetFieldDefinition(field).Name)} {(isSeen ? "counts as its own, and others write to it" : "does not count as its own")}");
+            CilMethod method = CilMethod.OfType(samples, there).Single(static m => m.Name == "Write");
+            var models = new CodeModels();
+            models.AddWithCondition(method);
+            bool hasCondition = models.Methods.Select(static m => m.Model).Single(m => m.Method.Display == method.Display).HasConditions;
+            if (hasCondition != isSeen) wrong.Add($"the model of {type.Name}.Write {(isSeen ? "asks for nothing" : "asks for different places")}");
+        }
+        context.Unload();
+        Assert.True(wrong.Count == 0, string.Join("\n", wrong));
+        Assert.True(seen >= 16 && seen < types.Length, $"{seen} of {types.Length}");
+    }
+
+    /// <summary>
+    /// A method of one of these structs that is called on an element of an array counts as one that lets nobody have the address. A struct may only hand on a reference to itself when it says so with <c>UnscopedRef</c>, and a reference
+    /// or a span can only come back in the result. So neither may be there in the .NET that runs, in any method that can be called.
+    /// </summary>
+    [Fact]
+    public void The_structs_whose_methods_only_look_hand_no_address_on()
+    {
+        Assert.Contains("System.Guid", OwnFields.PlainStructs);
+        string[] wrong = [.. OwnFields.PlainStructs.Order(StringComparer.Ordinal).SelectMany(static name => HandsOn(typeof(object).Assembly.GetType(name, throwOnError: true)!).Select(why => $"{name}: {why}"))];
+        Assert.True(wrong.Length == 0, string.Join("\n", wrong));
+        // The question finds what it asks for.
+        Assert.Contains(HandsOn(typeof(GivesItself)), static w => w.Contains(nameof(GivesItself.One), StringComparison.Ordinal));
+        Assert.Contains(HandsOn(typeof(GivesItself)), static w => w.Contains(nameof(GivesItself.All), StringComparison.Ordinal));
+        Assert.Contains(HandsOn(typeof(ArraySegment<int>)), static w => w.Contains("field", StringComparison.Ordinal));
+        Assert.DoesNotContain(HandsOn(typeof(GivesItself)), static w => w.Contains(nameof(GivesItself.Number), StringComparison.Ordinal));
+    }
+
+    private static IEnumerable<string> HandsOn(Type type)
+    {
+        const BindingFlags OfObjects = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+        if (!type.IsValueType) yield return "no struct";
+        foreach (FieldInfo field in type.GetFields(OfObjects))
+            if (!IsPlain(field.FieldType)) yield return $"the field {field.Name} is no number";
+        foreach (MethodInfo method in type.GetMethods(OfObjects))
+        {
+            // The rule refuses a pointer by itself, such as the one that an IntPtr has for its number.
+            if (method.ReturnType.IsByRef || method.ReturnType.IsByRefLike) yield return $"{method.Name} gives a reference or a span";
+            // It stands at the method, or at the property that the method belongs to.
+            bool says = method.IsDefined(typeof(System.Diagnostics.CodeAnalysis.UnscopedRefAttribute), false)
+                || type.GetProperties(OfObjects).Any(p => p.GetAccessors(true).Contains(method) && p.IsDefined(typeof(System.Diagnostics.CodeAnalysis.UnscopedRefAttribute), false));
+            if (says) yield return $"{method.Name} may hand a reference to its struct on";
+        }
+
+        static bool IsPlain(Type type) => type.IsPrimitive || type.IsEnum
+            || (type.IsValueType && !type.IsByRefLike && type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic) is { Length: > 0 } fields && fields.All(static f => IsPlain(f.FieldType)));
+    }
+
+    private struct GivesItself
+    {
+        private int _one;
+
+        [System.Diagnostics.CodeAnalysis.UnscopedRef]
+        public ref int One() => ref _one;
+
+        [System.Diagnostics.CodeAnalysis.UnscopedRef]
+        public Span<int> All => new(ref _one);
+
+        public readonly int Number() => _one;
+    }
 
     /// <summary>These are the methods of .NET that count as handing an array on to nobody. When it had one of them, the array is gone as soon as its variable is.</summary>
     [Theory]
