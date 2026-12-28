@@ -4,7 +4,7 @@
 import DotnetNumbers
 
 /-!
-The tactic `by_its_walk`. It goes through a method in the order in which it runs. Every number gets a name and limits, every question is answered from the facts where they decide it, and both ways are gone where they do not.
+The tactic `by_its_walk`. It goes through a method in the order in which it runs. Every number gets a name and limits, every question is answered from the facts where they decide it, and both ways are gone where they do not. A loop is followed round by round, or proved by an induction with what stays true in it, which examples suggest and the walk checks.
 -/
 
 open Lean Meta Elab Tactic Omega
@@ -59,6 +59,8 @@ def contradiction (facts : List Expr) (g : MVarId) (purse : Purse) : MetaM Unit 
   g.assign (← OmegaM.run (search purse { facts }) {})
 
 open Lean Meta Elab Tactic
+register_option Dotnet.walk.rounds : Bool := { defValue := false, descr := "prove loops by induction at once, without following them round by round first" }
+register_option Dotnet.walk.limit : Nat := { defValue := 400000, descr := "how many steps, in thousands, one way through a method may take" }
 register_option Dotnet.walk.show : Bool := { defValue := false, descr := "print every question of `by_its_walk` with its time" }
 
 /-- A name for a value. As a theorem, because Lean puts the value back in its place when a function is applied to it directly, and the proof grows with every name. -/
@@ -112,6 +114,14 @@ theorem true_iff_is {p Q : Prop} (h : p ↔ (True ↔ Q)) : p ↔ Q := h.trans (
 theorem iff_true_is {p P : Prop} (h : p ↔ (P ↔ True)) : p ↔ P := h.trans (by simp)
 theorem false_iff_is {p Q : Prop} (h : p ↔ (False ↔ Q)) : p ↔ ¬Q := h.trans (by simp)
 theorem iff_false_is {p P : Prop} (h : p ↔ (P ↔ False)) : p ↔ ¬P := h.trans (by simp)
+/-- How far `r` has come on the way from `a` to `b`. -/
+def clip (a b r : Int) : Int := if r ≤ a then 0 else if r ≤ b then r - a else b - a
+theorem clip_is {a b r s : Int} (h : s = clip a b r) (_ : a ≤ b) : r ≤ a ∧ s = 0 ∨ (a + 1 ≤ r ∧ r ≤ b) ∧ s = r - a ∨ b + 1 ≤ r ∧ s = b - a := by
+  unfold clip at h; split at h <;> (try split at h) <;> omega
+theorem clip_from {a b r s : Int} (h : s = clip a b r) (_ : a ≤ b) (_ : a ≤ r) : r ≤ b ∧ s = r - a ∨ b + 1 ≤ r ∧ s = b - a := by
+  unfold clip at h; split at h <;> (try split at h) <;> omega
+theorem clip_low {a b r s : Int} (h : s = clip a b r) (_ : a ≤ b) : 0 ≤ s := by unfold clip at h; split at h <;> (try split at h) <;> omega
+theorem clip_high {a b r s : Int} (h : s = clip a b r) (_ : a ≤ b) : s ≤ b - a := by unfold clip at h; split at h <;> (try split at h) <;> omega
 theorem loop_next {σ α : Type} {round : σ → Outcome (Step σ α)} {s t : σ} (h : round s = .value (.next t)) : loop round s = loop round t := by rw [loop_eq, h]; rfl
 theorem loop_done {σ α : Type} {round : σ → Outcome (Step σ α)} {s : σ} {a : α} (h : round s = .value (.done a)) : loop round s = .value a := by rw [loop_eq, h]; rfl
 theorem loop_throws {σ α : Type} {round : σ → Outcome (Step σ α)} {s : σ} {e : Exn} (h : round s = .throws e) : loop round s = .throws e := by rw [loop_eq, h]; rfl
@@ -150,8 +160,35 @@ structure Limits where
   low : Expr
   high : Expr
   deriving Inhabited
+/-- An induction on the rounds of a loop. -/
+structure Cut where
+  /-- One round, as a function of the variables. -/
+  round : Expr
+  /-- What is claimed of what the loop gives, with everything that comes after it. -/
+  claim : Expr
+  /-- What holds before every round: how it is called, and as a function of the variables. -/
+  holds : Array (String × Expr)
+  /-- What gets smaller, as a function of the variables. -/
+  measure : Expr
+  /-- The variables that the round began with. -/
+  here : Expr
+  /-- That the claim is true after a later round. -/
+  later : Expr
+  /-- How often the loop went on without getting smaller. -/
+  turns : Nat := 0
+  /-- Whether something else may get smaller instead. -/
+  others : Bool := false
+  deriving Inhabited
 structure State where
   goal : MVarId
+  /-- Whether loops are proved by induction where the number of their rounds is not known. -/
+  byRounds : Bool := false
+  cuts : Array Cut := #[]
+  /-- Loops that go on for one more round, and the rounds of those that are followed to their end. -/
+  rolled : Array Expr := #[]
+  followed : Array Expr := #[]
+  /-- What did not hold after a round: of which induction, and how it is called. -/
+  weak : Option (Nat × Array String) := none
   signed : Std.HashMap Expr Num := {}
   unsigned : Std.HashMap Expr Num := {}
   limits : Std.HashMap Expr Limits := {}
@@ -169,6 +206,8 @@ structure State where
   parts : Std.HashMap Expr (Expr × Expr × Expr) := {}
   /-- Of what a name is the quotient, by which number, and the proof. -/
   halves : Std.HashMap Expr (Expr × Int × Expr) := {}
+  /-- Quotients of quotients that are being looked for. -/
+  dividing : Array (Expr × Int) := #[]
   /-- The sum that a name stands for, and the proof. -/
   sums' : Std.HashMap Expr (Expr × Expr) := {}
   /-- Quotient and rest by a plain number, rounded down, and `v = d * q + r`. -/
@@ -181,6 +220,8 @@ structure State where
   said : Std.HashMap Expr Expr := {}
   loose : Nat := 0
   rounds : Nat := 0
+  /-- How many rounds of loops are followed. -/
+  most : Nat := 300
   /-- Year, month and day of which the method made a date. -/
   composed : Array (Expr × Expr × Expr) := #[]
   /-- Days whose date is being looked for. -/
@@ -218,6 +259,8 @@ structure State where
   paired : Array (Expr × Expr) := #[]
   work : Nat := 1500
   heads : Std.HashMap Expr (Expr × Option Expr) := {}
+  /-- Methods with loops that end after some rounds, to run examples: the environment that has them, and their names. Nothing of it gets into a proof. -/
+  runner : Option (Environment × NameMap Name) := none
 abbrev W := StateRefT State MetaM
 
 def inGoal {α : Type} (x : W α) : W α := do (← get).goal.withContext x
@@ -314,6 +357,7 @@ partial def inExample (s : State) (i : Nat) (e : Expr) : Option Int := do
   | ``xorZ, 2 => two xorZ a[0]! a[1]!
   | ``sOf, 2 => return sOf (← a[0]!.nat?) (← inExample s i a[1]!)
   | ``uOf, 2 => return uOf (← a[0]!.nat?) (← inExample s i a[1]!)
+  | ``clip, 3 => return clip (← inExample s i a[0]!) (← inExample s i a[1]!) (← inExample s i a[2]!)
   | ``Calendar.yearZ, 1 => return Calendar.yearZ (← inExample s i a[0]!)
   | ``Calendar.monthZ, 1 => return Calendar.monthZ (← inExample s i a[0]!)
   | ``Calendar.dayZ, 1 => return Calendar.dayZ (← inExample s i a[0]!)
@@ -504,6 +548,7 @@ def askLia (facts : Array Expr) (claim : Expr) (steps : Nat := 20000) (splits : 
   if ← refuted claim then return none
   modify fun s => { s with asked := s.asked + 1 }
   let goal := (← get).goal
+  if steps > 50000 then goal.withContext do show_ fun _ => return m!"  lia asked for long, {facts.size} facts: {claim}"
   let start ← IO.monoMsNow
   let act : MetaM (Option Expr) := goal.withContext do
     let mut types : Array Expr := #[]; let mut kept : Array Expr := #[]
@@ -602,6 +647,12 @@ def ask (facts : Array Expr) (claim : Expr) : W (Option Expr) := do
       before := some_.size
       if let some h ← askOf (some_ ++ more) claim (if final then 5000 else work) then return some h
   if final then
+    -- Days first, without the facts about parts of a day: those have large factors, which make the search long.
+    let own := varsOf claim
+    let days ← inGoal (do known.filterM fun h => do
+      let t ← instantiateMVars (← inferType h)
+      return (varsOf t).any own.contains || (t.find? fun e => e.isAppOfArity ``HMul.hMul 6 && ((e.appArg!.int?.getD 0).natAbs ≥ 10000 || (e.appFn!.appArg!.int?.getD 0).natAbs ≥ 10000)).isNone)
+    if days.size + 5 < known.size then if let some h ← askLia (days ++ more) claim 20000 then return some h
     if let some h ← askLia (known ++ more) claim 100000 then return some h
     if known.size ≤ 130 then askOf (known ++ more) claim work else return none
   else
@@ -797,6 +848,11 @@ def rewrite (x y h : Expr) : W Unit := do
     types := types.insert P'
     let new ← keep P' (← inGoal (do mkAppM ``Eq.mp #[← mkCongrArg (← mkLambdaFVars #[x] P) h, f]))
     push new
+    -- A question that names the number still leads to what was known of it.
+    if st.byRounds && !y.isFVar then
+      let ctx ← inGoal getLCtx; let age (v : FVarId) : Nat := (ctx.find? v).map (·.index) |>.getD 0
+      if (st.about.getD f #[]).all (age · ≤ age x.fvarId!) then if let some v := (varsOf P').foldl (fun a v => match a with | some a => if age v > age a then some v else some a | none => some v) none then
+        modify fun s => { s with beside := s.beside.insertIfNew x.fvarId! v }
 /-- `a = b` is known: whatever was calculated in the same way from both is equal too. -/
 partial def equate (a b h : Expr) (deep : Nat := 60) : W Unit := do
   let (a, pa) ← oldest a; let (b, pb) ← oldest b
@@ -909,6 +965,15 @@ def again (cut : Bool) (a b n : Expr) : W (Option (Expr × Expr × Expr × Expr)
       let q := if x == b then y else x
       let (_, hp) ← product b q
       if cut then if let some h ← ask known (← inGoal (do mkEq a p)) then return ← both (← inGoal (do mkAppM ``back_exact #[hp, h, n])) q (lit 0)
+      -- One divisor more than a known multiple.
+      let more ← inGoal (do mkAppM ``HAdd.hAdd #[p, b])
+      if let some h ← ask known (← inGoal (do mkEq a more)) then
+        let (q', hq) ← nameSum (← inGoal (do mkAppM ``HAdd.hAdd #[q, lit 1]))
+        let hp' ← inGoal (do mkAppM ``one_more #[hp, hq])
+        if cut then return ← both (← inGoal (do mkAppM ``back_exact #[hp', h, n])) q' (lit 0)
+        if let some pos ← ask known (← inGoal (do mkAppM ``LT.lt #[lit 0, b])) then
+          let same ← inGoal (do mkAppM ``as_sum #[h]); let none_ ← inGoal (do mkAppM ``Int.le_refl #[lit 0])
+          return ← both (← inGoal (do mkAppM ``back_floor #[hp', same, none_, pos])) q' (lit 0)
       let rest ← inGoal (do mkAppM ``HSub.hSub #[a, p])
       let some near ← ask known (← inGoal (do return mkAnd (← mkAppM ``LE.le #[lit 0, rest]) (← mkAppM ``LT.lt #[rest, b]))) | continue
       let zero? ← if cut then ask known (← inGoal (do mkAppM ``LE.le #[lit 0, a])) else pure none
@@ -955,8 +1020,10 @@ partial def divided (cut : Bool) (a b : Expr) : W (Option (Expr × Expr × Expr 
         return ← save (lit 0, ← inGoal (do mkAppM ``small_div #[zero, less]), a, ← inGoal (do mkAppM ``small_mod #[zero, less]))
     if !cut && d > 1 then
       -- A quotient of a quotient is one quotient.
-      if let some (v, c, h) := (← get).halves[a]? then
-        let some (q, hq, _, _) ← divided false v (lit (c * d)) | return none
+      if let (some (v, c, h), false) := ((← get).halves[a]?, (← get).dividing.contains (a, d)) then
+        modify fun s => { s with dividing := s.dividing.push (a, d) }
+        let whole ← try divided false v (lit (c * d)) finally modify fun s => { s with dividing := s.dividing.pop }
+        let some (q, hq, _, _) := whole | return none
         let pos ← inGoal (do mkDecideProof (← mkAppM ``LE.le #[lit 0, lit c]))
         let he ← inGoal (do mkDecideProof (← mkEq (lit (c * d)) (← mkAppM ``HMul.hMul #[lit c, b])))
         let hq ← inGoal (do mkAppM ``nest_div #[h, pos, he, hq])
@@ -971,21 +1038,31 @@ partial def divided (cut : Bool) (a b : Expr) : W (Option (Expr × Expr × Expr 
           let old ← limitsOf r
           limitBy r (max 0 old.lo) (min (d - 1) old.hi) (#[all] ++ (← bounds r))
         return ← save (q, hq, r, hr)
+      -- Numbers that go up by rounds: each is told by the rest of the first one.
+      if (← get).byRounds && d ≤ 1000 then
+        let (parts, c, _) ← linear a
+        if let #[(1, x)] := ordered parts then if x != a && c != 0 && x.isFVar && !(← get).dividing.contains (x, d) then
+          modify fun s => { s with dividing := s.dividing.push (a, d) }
+          try discard <| divided false x b finally modify fun s => { s with dividing := s.dividing.pop }
       let mut found : Option (Array (Int × Expr) × Int × Int × Array (Int × Expr) × Array Expr) := none
       for d' in [d, 0] do if found.isNone then
         let (parts, c, facts) ← linear a d'
         let parts := ordered parts
         let outer := parts.filter (·.1 % d == 0); let inner := parts.filter (·.1 % d != 0)
-        let c' := if inner.isEmpty then c % d else if c % d == 0 then 0 else c
+        let c' := if inner.isEmpty || (← get).byRounds then c % d else if c % d == 0 then 0 else c
         if !facts.isEmpty && (!outer.isEmpty || c' != c) then
           -- With quotients put together only when no rest has to be divided again.
           let (lo, hi, _) ← interval (← sumOf inner c')
           if d' == 0 || lo ≥ 0 && hi < d then found := some (outer, c, c', inner, facts)
+      -- Not when that is the very number for which this one is asked.
+      if let some (_, _, c', inner, _) := found then
+        if (← get).dividing.contains ((← nameSum (← sumOf inner c')).1, d) then found := none
       if let some (outer, c, c', inner, facts) := found then
         let (m, hm) ← nameSum (← sumOf (outer.map fun (k, x) => (k / d, x)) ((c - c') / d))
         let (R, hR) ← nameSum (← sumOf inner c')
         let some h ← askOf (facts ++ #[hm, hR]) (← inGoal (do mkEq a (← mkAppM ``HAdd.hAdd #[← mkAppM ``HMul.hMul #[b, m], R]))) | throwError "not the sum"
-        let some (q, hq, r, hr) ← divided false R b | return none
+        modify fun s => { s with dividing := s.dividing.push (a, d) }
+        let some (q, hq, r, hr) ← (try divided false R b finally modify fun s => { s with dividing := s.dividing.pop }) | return none
         let pos ← inGoal (do mkDecideProof (← mkAppM ``LT.lt #[lit 0, b]))
         let (n, hn) ← if q.int? == some 0 then do
             let (some h) ← askOf #[] (← inGoal (do mkEq m (← mkAppM ``HAdd.hAdd #[m, q]))) | throwError "not the same"
@@ -1067,6 +1144,521 @@ partial def divided (cut : Bool) (a b : Expr) : W (Option (Expr × Expr × Expr 
   let out := (q, hq, r, hr)
   modify fun s => { s with quotients := s.quotients.insert (cut, a, b) out }
   return some out
+
+open Lean Meta Elab Tactic
+
+/-- A loop whose number of rounds nobody knows. What holds of its variables before one round (`I`) and holds again when it comes back is enough, if a number that is never negative gets smaller each time. The claim may be about everything that comes after the loop. -/
+theorem by_rounds {σ α : Type} {round : σ → Outcome (Step σ α)} (G : Outcome α → Prop) (I : σ → Prop) (m : σ → Int) (s : σ) (start : I s)
+    (each : ∀ s, I s → (∀ t, I t → 0 ≤ m t → m t < m s → G (loop round t)) → G (loop round s)) : G (loop round s) := by
+  generalize size : (m s).toNat = n
+  induction n using Nat.strongRecOn generalizing s with
+  | ind n ih => exact each s start fun t ht low less => ih (m t).toNat (by omega) t ht rfl
+/-- What follows a round. -/
+def after {σ α : Type} (round : σ → Outcome (Step σ α)) : Step σ α → Outcome α
+  | .next t => loop round t
+  | .done a => .value a
+/-- A round seen from outside: so a loop inside it comes to the front. -/
+theorem loop_open {σ α : Type} (round : σ → Outcome (Step σ α)) (s : σ) {r : Outcome (Step σ α)} (h : round s = r) : loop round s = r.bind (after round) := by
+  rw [loop_eq, h]; cases r with
+  | value v => cases v <;> rfl
+  | throws e => rfl
+  | unfinished => rfl
+theorem goes_on {β : Type} {C : β → Prop} {x y : β} (h : x = y) (k : C y) : C x := h ▸ k
+
+/-! ### Loops in the examples -/
+
+/-- The parts of the variables of a loop, each with its type. -/
+partial def leaves (e t : Expr) : MetaM (Array (Expr × Expr)) := do
+  let t ← whnfR t
+  if t.isAppOfArity ``Prod 2 then
+    return (← leaves (← mkAppM ``Prod.fst #[e]) (t.getArg! 0)) ++ (← leaves (← mkAppM ``Prod.snd #[e]) (t.getArg! 1))
+  return #[(e, t)]
+/-- Fields of what is written out are taken from there. -/
+def outright (e : Expr) : MetaM Expr := do
+  let e ← Core.betaReduce (← instantiateMVars e)
+  Meta.transform e (post := fun e => do
+    if let .proj _ i x := e then if let some y ← projectCore? x i then return .visit y.headBeta
+    let .const n _ := e.getAppFn | return .continue
+    let some info ← getProjectionFnInfo? n | return .continue
+    if info.fromClass || e.getAppNumArgs != info.numParams + 1 then return .continue
+    let some y ← projectCore? e.appArg! info.i | return .continue
+    return .visit y.headBeta)
+def kernelValue (e : Expr) : MetaM Expr := do ofExceptKernelException (Kernel.whnf (← getEnv) {} e)
+def bitsOf (e : Expr) : MetaM (Option Nat) := do
+  let v ← kernelValue (← mkAppM ``BitVec.toNat #[e]); return v.rawNatLit? <|> v.nat?
+def fixedBits (w n : Nat) : Expr := toExpr (BitVec.ofNat w n)
+/-- A value without variables, calculated as far as the code asks for it: numbers and what is built of them. -/
+partial def calculated (e : Expr) (fuel : Nat := 40) : MetaM Expr := do
+  if fuel == 0 then return e
+  let t ← whnfR (← inferType e)
+  if t.isAppOfArity ``BitVec 1 then
+    let some w ← getNatValue? t.appArg! | return e
+    let some n ← bitsOf e | return e
+    return fixedBits w n
+  let v ← kernelValue e
+  let .const c _ := v.getAppFn | return e
+  let some (.ctorInfo info) := (← getEnv).find? c | return e
+  let mut a := v.getAppArgs
+  for i in [info.numParams:a.size] do a := a.set! i (← calculated a[i]! (fuel - 1))
+  return mkAppN v.getAppFn a
+/-- What a method without variables ends with; also through loops, where the kernel does not go. Nothing when it takes too many steps or stands still. -/
+partial def run (e : Expr) (steps : IO.Ref Nat) : MetaM (Option Expr) := do
+  let n ← steps.get
+  if n == 0 then return none
+  steps.set (n - 1)
+  let e := e.consumeMData
+  if e.isLet then
+    let v ← if e.letValue!.isLambda then pure e.letValue! else calculated e.letValue!
+    return ← run (e.letBody!.instantiate1 v) steps
+  if e.isHeadBetaTarget then return ← run e.headBeta steps
+  let .const c _ := e.getAppFn | do
+    let e' ← whnfCore e
+    if e' == e then return none else return ← run e' steps
+  let a := e.getAppArgs
+  if c == ``Outcome.value || c == ``Outcome.throws || c == ``Outcome.unfinished then return some e
+  if c == ``Outcome.bind && a.size == 4 then
+    let some x ← run a[2]! steps | return none
+    if x.isAppOfArity ``Outcome.value 2 then return ← run (.app a[3]! (← calculated x.appArg!)) steps
+    if x.isAppOfArity ``Outcome.throws 2 then return some (mkApp2 (mkConst ``Outcome.throws) a[1]! x.appArg!)
+    return none
+  if c == ``Dotnet.loop && a.size == 4 then
+    let some (_, some r) ← rounds a[2]! a[3]! 400 | return none
+    return some r
+  if (c == ``ite || c == ``cond) && a.size ≥ 4 then
+    let b ← kernelValue (← if c == ``ite then mkAppOptM ``Decidable.decide #[a[1]!, a[2]!] else pure a[1]!)
+    let rest := if c == ``ite then 5 else 4
+    if b.isConstOf ``Bool.true then return ← run (mkAppN a[rest-2]! a[rest:]) steps
+    if b.isConstOf ``Bool.false then return ← run (mkAppN a[rest-1]! a[rest:]) steps
+    return none
+  if (`Compiled).isPrefixOf c then if let some e' ← delta? e then return ← run e' steps
+  let e' ← whnfCore e
+  if e' != e then return ← run e' steps
+  let e' ← kernelValue e
+  if e' == e then return none else run e' steps
+where
+  /-- The variables before each round, and what the loop ends with. -/
+  rounds (round s : Expr) (most : Nat) : MetaM (Option (Array Expr × Option Expr)) := do
+    let mut s ← calculated s
+    let mut all := #[s]
+    for _ in [0:most] do
+      let some r ← run (.app round s) steps | return some (all, none)
+      unless r.isAppOfArity ``Outcome.value 2 do return some (all, some r)
+      let v ← kernelValue r.appArg!
+      if v.isAppOfArity ``Step.done 3 then
+        let α := v.getArg! 1
+        return some (all, some (mkApp2 (mkConst ``Outcome.value) α v.appArg!))
+      unless v.isAppOfArity ``Step.next 3 do return some (all, none)
+      s ← calculated v.appArg!
+      all := all.push s
+    return some (all, none)
+
+/-! The same by the interpreter, which is a hundred times faster. A loop without an end would never come back there, so every loop in a method that is run gets a last round. -/
+
+/-- A loop that is given up after 200 rounds. -/
+def bounded {σ α : Type} (round : σ → Outcome (Step σ α)) (s : σ) : Outcome α := go 200 s
+where go : Nat → σ → Outcome α
+  | 0, _ => .unfinished
+  | n + 1, s => match round s with
+    | .value (.next t) => go n t
+    | .value (.done a) => .value a
+    | .throws e => .throws e
+    | .unfinished => .unfinished
+/-- The variables before each round, and whether the loop ends in time. -/
+def trail {σ α : Type} (round : σ → Outcome (Step σ α)) (parts : σ → Array Nat) (most : Nat) (s : σ) : Array (Array Nat) × Bool := go most s #[parts s]
+where go : Nat → σ → Array (Array Nat) → Array (Array Nat) × Bool
+  | 0, _, a => (a, false)
+  | n + 1, s, a => match round s with
+    | .value (.next t) => go n t (a.push (parts t))
+    | .unfinished => (a, false)
+    | _ => (a, true)
+abbrev Trails := Array (Array Nat) → Array (Array (Array Nat) × Bool)
+unsafe def trailsUnsafe (e : Expr) : MetaM Trails := Lean.Meta.evalExpr Trails (mkConst ``Trails) e (checkMeta := false)
+@[implemented_by trailsUnsafe] opaque trailsOf (e : Expr) : MetaM Trails
+/-- A term in which all loops, also those in the methods that it calls, have a last round. Nothing when a method calls itself. -/
+partial def tamed (e : Expr) (names : IO.Ref (NameMap Name)) (deep : Nat := 100) : MetaM (Option Expr) := do
+  if deep == 0 then return none
+  for c in e.getUsedConstants do
+    if (← names.get).contains c then continue
+    if c == ``Dotnet.recursion then return none
+    if c == ``Dotnet.loop then names.modify (·.insert c ``bounded); continue
+    let some (.defnInfo d) := (← getEnv).find? c | continue
+    unless (`Compiled).isPrefixOf c || (`Dotnet).isPrefixOf c do continue
+    if c == ``bounded then continue
+    let some v ← tamed d.value names (deep - 1) | return none
+    if v == d.value then names.modify (·.insert c c); continue
+    let new := c ++ `tamed
+    addAndCompile (.defnDecl { d with name := new, value := v, all := [new] })
+    names.modify (·.insert c new)
+  let all ← names.get
+  return some (e.replace fun
+    | .const c us => match all.find? c with | some n => if n == c then none else some (.const n us) | none => none
+    | _ => none)
+/-- The loop in these examples, given as the bits of the variables in `vars`. -/
+def trails (round start σ : Expr) (vars : Array (Expr × Nat)) (runs : Array (Array Nat)) (most : Nat) : W (Option (Array (Array (Array Nat) × Bool))) := do
+  let old ← getEnv
+  let (env, known) := (← get).runner.getD (old.unlockAsync, {})
+  let names ← IO.mkRef known
+  let before := env
+  let (r, env) ← inGoal (do
+    try
+      setEnv env
+      let some round ← tamed round names | return (none, env)
+      let some start ← tamed start names | return (none, env)
+      let env ← getEnv
+      let nat := mkConst ``Nat
+      let e ← withLocalDeclD `x (← mkAppM ``Array #[nat]) fun x => do
+        let parts ← withLocalDeclD `s σ fun s => do
+          mkLambdaFVars #[s] (← mkArrayLit nat (← (← leaves s σ).toList.mapM fun (e, t) => do if t.isAppOfArity ``BitVec 1 then mkAppM ``BitVec.toNat #[e] else return mkNatLit 0))
+        let body ← mkAppM ``trail #[round, parts, mkNatLit most, start]
+        let mut body := body
+        for (v, w) in vars, k in [0:vars.size] do
+          let n ← mkAppM ``Array.getD #[x, mkNatLit k, mkNatLit 0]
+          body := body.replaceFVar v (mkApp2 (mkConst ``BitVec.ofNat) (mkNatLit w) n)
+        mkLambdaFVars #[x] body
+      let e ← withLocalDeclD `a (← mkAppM ``Array #[← mkAppM ``Array #[nat]]) fun a => do mkLambdaFVars #[a] (← mkAppM ``Array.map #[e, a])
+      if e.hasFVar || e.hasMVar then return (none, before)
+      let f ← trailsOf e
+      return (some (f runs), env)
+    catch problem =>
+      show_ fun _ => return m!"  not run by the interpreter: {problem.toMessageData}"
+      return (none, before))
+  setEnv old
+  let names ← names.get
+  modify fun s => { s with runner := some (env, if r.isSome then names else known) }
+  return r
+
+/-! ### What may hold before every round -/
+
+/-- Something that may hold of the variables, from their parts. -/
+structure Guess where
+  text : String
+  says : Array Expr → MetaM Expr
+  /-- What has to have a name first: how far this rest has come on these ways. The names stand behind the parts. -/
+  names : Option (Expr × Array (Int × Int)) := none
+  /-- What is tried when it turns out not to be so. -/
+  instead : Array Guess := #[]
+instance : Inhabited Guess := ⟨{ text := "", says := fun _ => return mkConst ``True }⟩
+/-- A loop on which an induction runs. -/
+structure Plan where
+  guesses : Array Guess
+  /-- The number that gets smaller, from the parts of the variables. -/
+  measure : Array Expr → MetaM Expr
+  /-- What else may get smaller. -/
+  others : Array (Array Expr → MetaM Expr) := #[]
+  /-- The variables in some examples: which example, and the parts. -/
+  samples : Array (Nat × Array (Option Nat))
+  /-- All examples make the same small number of rounds. -/
+  counted : Bool := false
+/-- The number that goes one way in a loop, in an example and as a term. -/
+structure Leading where
+  /-- Which variable it is, when it is one of them as it stands. -/
+  place : Option Nat := none
+  value : Array (Option Nat) → Int
+  says : Array Expr → MetaM Expr
+  least : Int
+  most : Int
+def signedOf (w n : Nat) : Int := if 2 * n < 2 ^ w then n else (n : Int) - 2 ^ w
+def intOf (e : Expr) : MetaM Expr := mkAppM ``BitVec.toInt #[e]
+def natOf (e : Expr) : MetaM Expr := do mkAppOptM ``Nat.cast #[int, none, ← mkAppM ``BitVec.toNat #[e]]
+/-- The numbers written in a term, also in the methods that it calls. -/
+def constantsIn (e : Expr) : MetaM (Array Nat) := do
+  let found ← IO.mkRef (#[] : Array Nat)
+  let seen ← IO.mkRef ({} : NameSet)
+  let rec go (e : Expr) (deep : Nat) : MetaM Unit := do
+    let deep + 1 := deep | return
+    let todo ← IO.mkRef (#[] : Array Name)
+    e.forEach fun e => do
+      if e.isAppOfArity ``BitVec.ofNat 2 then if let some n := (e.getArg! 1).nat? <|> (e.getArg! 1).rawNatLit? then unless (← found.get).contains n do found.modify (·.push n)
+      if e.isAppOfArity ``OfNat.ofNat 3 then if (e.getArg! 0).isAppOfArity ``BitVec 1 then if let some n := (e.getArg! 1).rawNatLit? then unless (← found.get).contains n do found.modify (·.push n)
+      if let .const c _ := e then if (`Compiled).isPrefixOf c then unless (← seen.get).contains c do seen.modify (·.insert c); todo.modify (·.push c)
+    for c in ← todo.get do if let some (.defnInfo d) := (← getEnv).find? c then go d.value deep
+  go e 6; found.get
+/-- An expression without the short names. -/
+def written (s : State) (e : Expr) : Expr := Id.run do
+  let mut e := e
+  for _ in [0:1000] do
+    let some v := (varsOf e).map mkFVar |>.find? s.longs.contains | break
+    let some (long, _) := s.longs[v]? | break
+    e := e.replaceFVar v long
+  return e
+/-- What an expression is in the example `i`, without variables. -/
+def inputsIn (s : State) (i : Nat) (e : Expr) : Option Expr := Id.run do
+  let mut e := e
+  for _ in [0:1000] do
+    let some v := (varsOf e).map mkFVar |>.find? s.longs.contains | break
+    let some (long, _) := s.longs[v]? | break
+    e := e.replaceFVar v long
+  for v in varsOf e do
+    let some (w, a) := s.inputs[mkFVar v]? | return none
+    e := e.replaceFVar (mkFVar v) (fixedBits w (a[i]?.getD 0))
+  return some e
+
+/-- Runs the loop in some examples and looks at what is the same in all of them. -/
+def plan (round start : Expr) : W (Option Plan) := do
+  let σ ← inGoal (do inferType start)
+  -- Every value from outside has to have examples.
+  for v in varsOf (mkApp round start) do
+    let x := mkFVar v
+    let w? ← inGoal (do let t ← whnfR (← inferType x); if t.isAppOfArity ``BitVec 1 then getNatValue? t.appArg! else return none)
+    if let some w := w? then give x w
+  let st ← get
+  let parts ← inGoal (do withLocalDeclD `s σ fun s => return (← leaves s σ).map (·.2))
+  let widths ← inGoal (do parts.mapM fun t => do if t.isAppOfArity ``BitVec 1 then getNatValue? t.appArg! else return none)
+  let few := (if st.alive.isEmpty then st.near else st.alive)
+  -- Some from everywhere among them.
+  let few := (few.extract 0 10 ++ (Array.range 20).map fun k => few[(k + 1) * few.size / 21]?.getD 0).foldl (fun a i => if a.contains i then a else a.push i) #[]
+  let mut runs : Array (Nat × Array (Array (Option Nat)) × Bool) := #[]
+  let steps ← IO.mkRef 60000
+  let began ← IO.monoMsNow
+  let one (i limit : Nat) : W (Option (Nat × Array (Array (Option Nat)) × Bool)) := do
+    let (some r, some s) := (inputsIn st i round, inputsIn st i start) | return none
+    let some (states, last) ← (run.rounds steps r s limit : MetaM _) | return none
+    let states ← states.mapM fun s => do (← leaves s σ).mapM fun (e, _) => do let e ← outright e; if (← whnfR (← inferType e)).isAppOfArity ``BitVec 1 then bitsOf e else return none
+    return some (i, states, last.isSome)
+  -- Short names written out, so that only the values from outside are left.
+  let (roundOut, startOut) := (written st round, written st start)
+  let vars ← inGoal (do (varsOf (mkApp roundOut startOut)).mapM fun v => return (mkFVar v, ((← getNatValue? (← whnfR (← inferType (mkFVar v))).appArg!).getD 0)))
+  let many (which : Array Nat) (limit : Nat) : W (Array (Nat × Array (Array (Option Nat)) × Bool)) := do
+    let given := which.filterMap fun i =>
+      let values := vars.map fun (v, _) => (st.inputs[v]?.bind fun (_, a) => a[i]?)
+      if values.all (·.isSome) then some (i, values.map (·.getD 0)) else none
+    let which := given.map (·.1); let values := given.map (·.2)
+    if let some all ← trails roundOut startOut σ vars values limit then
+      return which.zip all |>.map fun (i, states, last) => (i, states.map fun s => (Array.range parts.size).map fun j => if (widths[j]?.join).isSome then s[j]? else none, last)
+    (which.extract 0 30).filterMapM fun i => one i limit
+  for i in few.extract 0 1 do if (inputsIn st i round).isNone || (inputsIn st i start).isNone then return none
+  runs ← many few 60
+  inGoal (do show_ fun _ => return m!"  loop in {runs.size} examples, {(← IO.monoMsNow) - began} ms, rounds {runs.map fun r => (r.2.1.size, r.2.2)}")
+  if runs.isEmpty then return none
+  let size := runs[0]!.2.1.size
+  let counted := runs.size ≥ 4 && size ≤ 40 && runs.all fun (_, s, last) => last && s.size == size
+  let int_ (j : Nat) (s : Array (Option Nat)) : Int := match widths[j]?.join, s[j]?.join with | some w, some n => signedOf w n | _, _ => 0
+  let numbers := (Array.range parts.size).filter fun j => (widths[j]?.join).isSome && runs.all fun (_, s, _) => s.all fun s => (s[j]?.join).isSome
+  -- The number that goes one way: the one with the smallest step, because most often the others go along with it.
+  let steps_ (f : Array (Option Nat) → Int) : Array Int := runs.foldl (fun a (_, s, _) => (Array.range (s.size - 1)).foldl (fun a k => a.push (f s[k+1]! - f s[k]!)) a) #[]
+  let oneWay (value : Array (Option Nat) → Int) : Option (Bool × Nat) := do
+    let d := (steps_ value).filter (· != 0)
+    guard !d.isEmpty
+    let up := d.all (· > 0)
+    guard (up || d.all (· < 0))
+    -- For a few rounds it may stay as it is.
+    guard <| runs.all fun (_, s, _) => ((Array.range (s.size - 1)).foldl (fun (now, most) k => let now := if value s[k+1]! == value s[k]! then now + 1 else 0; (now, max most now)) (0, 0)).2 ≤ 8
+    return (up, d.foldl (fun a x => max a x.natAbs) 0)
+  let plain (j : Nat) (s : Array (Option Nat)) : Int := (((s[j]?.join).getD 0 : Nat) : Int)
+  let bits (j : Nat) : Nat := (widths[j]?.join).getD 1
+  let mut best : Option (Leading × Bool × Nat) := none
+  let mut others : Array (Leading × Bool) := #[]
+  for j in numbers do if let some (up, size) := oneWay (int_ j) then
+    let one : Leading := { place := some j, value := int_ j, says := fun s => intOf s[j]!, least := -(2 : Int) ^ (bits j - 1), most := 2 ^ (bits j - 1) - 1 }
+    others := others.push (one, up)
+    if best.all fun (_, _, k) => size < k then best := some (one, up, size)
+  -- Otherwise one that has no sign, or two together, as in a loop that takes the smaller one from the larger one.
+  let signed := best.isSome
+  for j in numbers do if let some (up, size) := oneWay (plain j) then
+    let one : Leading := { value := plain j, says := fun s => natOf s[j]!, least := 0, most := 2 ^ bits j - 1 }
+    if !signed || (oneWay (int_ j)).isNone then others := others.push (one, up)
+    if !signed && best.all fun (_, _, k) => size < k then best := some (one, up, size)
+  if best.isNone then for i in numbers do for j in numbers do if i < j && best.isNone then
+    for (value, says) in #[(int_, intOf), (plain, natOf)] do if best.isNone && runs.all fun (_, s, _) => s.all fun s => value i s ≥ 0 && value j s ≥ 0 then
+      let both (s : Array (Option Nat)) : Int := value i s + value j s
+      -- Only downwards: from above there is no limit that both have together.
+      if let some (false, size) := oneWay both then
+        best := some ({ value := both, says := fun s => do mkAppM ``HAdd.hAdd #[← says s[i]!, ← says s[j]!], least := 0, most := 0 }, false, size)
+  let some (lead, up, _) := best | do
+    if counted then return some { guesses := #[], measure := fun _ => return lit 0, samples := #[], counted }
+    return none
+  -- The variables each time that number has changed.
+  let cutsOf (runs : Array (Nat × Array (Array (Option Nat)) × Bool)) : Array (Nat × Array (Array (Option Nat))) := runs.map fun (i, s, _) =>
+    (i, s.foldl (fun c x => if c.isEmpty || lead.value c.back! != lead.value x then c.push x else c) #[])
+  let cuts := cutsOf runs
+  -- Where these examples end soon, others show how the loop goes, as long as every number goes the same way in them.
+  let mut wide := runs
+  if runs.foldl (fun n (_, s, _) => n + s.size - 1) 0 < 40 then
+    let ways (runs : Array (Nat × Array (Array (Option Nat)) × Bool)) (j : Nat) : Bool × Bool := runs.foldl (fun a (_, s, _) => (Array.range (s.size - 1)).foldl (fun (u, d) k => (u || int_ j s[k+1]! > int_ j s[k]!, d || int_ j s[k+1]! < int_ j s[k]!)) a) (false, false)
+    for r in ← many ((Array.range 60).map (4 * · + 1) |>.filter fun i => !few.contains i) 30 do
+      if numbers.all fun j => r.2.1.all (fun s => (s[j]?.join).isSome) && (let (u, d) := ways runs j; let (u', d') := ways #[r] j; !u && !d || (!u' || u) && (!d' || d)) then wide := wide.push r
+  let wideCuts := cutsOf wide
+  -- A loop that is over after a few rounds is followed.
+  if wide.size ≥ 10 && wide.all fun (_, s, last) => last && s.size ≤ 4 then return some { guesses := #[], measure := fun _ => return lit 0, samples := #[], counted := true }
+  let all : Array (Nat × Array (Option Nat)) := cuts.foldl (fun a (i, c) => a ++ c.map (i, ·)) #[]
+  -- What stays outside: values in the code of the loop, and the variables at the beginning.
+  let first ← inGoal (do (← leaves start σ).mapM fun (e, t) => return (← outright e, t))
+  let mut widthIn : Std.HashMap Expr Nat := {}
+  let mut outside : Array (Expr × Bool × Std.HashMap Nat Int) := #[]
+  for (e, t) in (← inGoal (do (varsOf round).mapM fun v => return (mkFVar v, ← whnfR (← inferType (mkFVar v))))) ++ first do
+    unless t.isAppOfArity ``BitVec 1 && e.hasFVar do continue
+    let some w ← inGoal (do getNatValue? t.appArg!) | continue
+    if outside.any (·.1 == e) then continue
+    widthIn := widthIn.insert e w
+    let mut values : Std.HashMap Nat Nat := {}
+    for (i, _) in wideCuts do if let some e := inputsIn st i e then if let some n ← (bitsOf e : MetaM _) then values := values.insert i n
+    if values.size != wideCuts.size then continue
+    let as (f : Nat → Int) : Std.HashMap Nat Int := values.toArray.foldl (fun m (i, n) => m.insert i (f n)) {}
+    if w ≥ 32 then outside := outside.push (e, true, as (signedOf w))
+    if values.toArray.any fun (_, n) => signedOf w n < 0 then outside := outside.push (e, false, as fun n => (n : Int))
+    else if w < 32 then outside := outside.push (e, false, as fun n => (n : Int))
+  let constants := (← constantsIn (mkApp round start)).qsort (· < ·)
+  -- A question for the last bit is one for the rest by two.
+  let rests := if constants.contains 1 && !constants.contains 2 then #[2] ++ constants else constants
+  let mut guesses : Array Guess := #[]
+  let add (g : Array Guess) (text : String) (says : Array Expr → MetaM Expr) (instead : Array Guess := #[]) : Array Guess := if g.any (·.text == text) then g else g.push { text, says, instead }
+  let le (a b : Expr) : MetaM Expr := mkAppM ``LE.le #[a, b]
+  -- One number counts only some places of a cycle that another one goes through, as the working days. Where the other one is: for each state in an example, and as a term.
+  let counts (c : Nat) (way : String) (at_ : Nat → Array (Option Nat) → Int) (place : Array Expr → MetaM Expr) : MetaM (Array (Nat × Guess)) := do
+    let some (l, _) := first[c]? | return #[]
+    -- Where it goes along evenly there is nothing to count.
+    if wideCuts.all fun (i, x) => (Array.range (x.size - 1)).all fun k => (int_ c x[k+1]! - int_ c x[k]!).natAbs == (at_ i x[k+1]! - at_ i x[k]!).natAbs then return #[]
+    for M in constants do
+      if M < 3 || M > 400 then continue
+      -- Counted is the place where it arrives, or the one that it leaves.
+      for arrive in [true, false] do
+        let where_ (i : Nat) (x : Array (Array (Option Nat))) (k : Nat) : Nat := (at_ i x[if arrive then k + 1 else k]! % M).toNat
+        let steps (counted : Bool) : Array Nat := wide.foldl (fun a (i, x, _) => (Array.range (x.size - 1)).foldl (fun a k =>
+          if at_ i x[k+1]! != at_ i x[k]! && (int_ c x[k+1]! != int_ c x[k]!) == counted then a.push (where_ i x k) else a) a) #[]
+        let (yes, no) := (steps true, steps false)
+        let met := (Array.range M).filter yes.contains
+        if met.size == M || met.isEmpty || met.any no.contains then continue
+        -- How often an example confirms what another one has shown already.
+        let sure := yes.size + no.size - (Array.range M).foldl (fun n r => if yes.contains r || no.contains r then n + 1 else n) 0
+        if sure < 4 then continue
+        -- A place that no example comes to is taken for a counted one first.
+        let more := (Array.range M).filter fun r => !no.contains r
+        for met in if more == met || more.size == M then #[met] else #[more, met] do
+          -- How many of the counted places come before a place, with it or without it.
+          for (own, sign) in #[(1, (1 : Int)), (1, -1), (0, 1), (0, -1)] do
+            let before (r : Nat) : Int := ((met.filter fun x => x < r + own).size : Int)
+            let up_ (x : Int) : Int := (met.size : Int) * (x / M) + before (x % M).toNat
+            let fits := wideCuts.all fun (i, x) => x.all fun s => sign * (int_ c s - int_ c x[0]!) == up_ (at_ i s) - up_ (at_ i x[0]!)
+            unless fits do continue
+            -- The cycle in pieces in which the count goes evenly: from, to, count at 0, slope.
+            let mut pieces : Array (Nat × Nat × Int × Int) := #[]
+            let mut from_ := 0
+            while from_ < M do
+              let slope := if from_ + 1 < M then before (from_ + 1) - before from_ else 0
+              let mut to := from_
+              while to + 1 < M && before (to + 1) - before to == slope do to := to + 1
+              pieces := pieces.push (from_, to, before from_ - slope * from_, slope)
+              from_ := to + 1
+            -- The counted places in a row, and how far the beginning has come in each of them.
+            let ways := (Array.range M).foldl (fun a r => if !met.contains r then a else match a.back? with
+              | some (x, y) => if y + own == (r : Int) then a.pop.push (x, (r : Int) + 1 - own) else a.push ((r : Int) - own, (r : Int) + 1 - own)
+              | none => #[((r : Int) - own, (r : Int) + 1 - own)]) (#[] : Array (Int × Int))
+            let start ← place (first.map (·.1))
+            let says (pieces : Array (Nat × Nat × Int × Int)) (atStart : Bool) (s : Array Expr) : MetaM Expr := do
+              let x ← place (s.extract 0 parts.size)
+              let (q, r) := (← mkAppM ``HDiv.hDiv #[x, lit M], ← mkAppM ``HMod.hMod #[x, lit M])
+              let add_ (a b : Expr) : MetaM Expr := mkAppM ``HAdd.hAdd #[a, b]
+              let times (k : Int) (a : Expr) : MetaM Expr := mkAppM ``HMul.hMul #[lit k, a]
+              let first_ ← (s.extract parts.size s.size).foldlM add_ (← times met.size (← mkAppM ``HDiv.hDiv #[start, lit M]))
+              let mut all := #[]
+              if atStart then all := all.push (← mkAppM ``And #[← mkEq x start, ← mkEq (← intOf s[c]!) (← intOf l)])
+              for (from_, to, zero, slope) in pieces do
+                let gone ← mkAppM ``HSub.hSub #[← add_ (← add_ (← times met.size q) (← times slope r)) (lit zero), first_]
+                let count ← add_ (← intOf l) (← times sign gone)
+                all := all.push (← mkAppM ``And #[← mkAppM ``And #[← le (lit from_) r, ← le r (lit to)], ← mkEq (← intOf s[c]!) count])
+              (all.pop).foldrM (fun a b => mkAppM ``Or #[a, b]) all.back!
+            let names := some (← mkAppM ``HMod.hMod #[start, lit M], ways)
+            let seen := pieces.filter fun p => wideCuts.any fun (i, x) => (x.extract 1 x.size).any fun s => let r := (at_ i s % M).toNat; p.1 ≤ r && r ≤ p.2.1
+            let whole : Guess := { text := s!"#{c} counts the places {met} of {way} % {M}, all cases", says := says pieces false, names }
+            return #[(sure, if seen.size == pieces.size then whole else { text := s!"#{c} counts the places {met} of {way} % {M}", says := says seen true, names, instead := #[whole] })]
+    return #[]
+  for j in numbers do
+    let w := (widths[j]?.join).getD 0
+    let z := all.map fun (_, s) => int_ j s
+    let lo := z.foldl min z[0]!; let hi := z.foldl max z[0]!
+    -- Plain limits.
+    let marks : Array Int := (constants.foldl (fun a c => let c := signedOf w (c % 2 ^ w); a ++ #[c - 1, c, c + 1]) #[0, 1, -1]) ++ #[lo, hi]
+    let below := marks.filter (· ≤ lo); let above := marks.filter (· ≥ hi)
+    let ends : Array Int := if below.isEmpty then #[] else
+      let next := (below.filter (· != lo)).foldl max (-(2 : Int) ^ (w - 1)); #[if next > -(2 : Int) ^ (w - 1) then next else lo, lo] ++ (if lo ≥ 1 then #[1] else #[]) ++ if lo ≥ 0 then #[0] else #[]
+    for k in ends do guesses := add guesses s!"{k} ≤ #{j}" fun s => do le (lit k) (← intOf s[j]!)
+    let ends : Array Int := if above.isEmpty then #[] else #[(above.filter (· != hi)).foldl min (2 ^ (w - 1)), hi]
+    for k in ends do if k < 2 ^ (w - 1) - 1 then guesses := add guesses s!"#{j} ≤ {k}" fun s => do le (← intOf s[j]!) (lit k)
+    -- Without a sign only whether it is zero.
+    if lo < 0 && all.all fun (_, s) => plain j s ≥ 1 then guesses := add guesses s!"1 ≤ #{j} without a sign" fun s => do le (lit 1) (← natOf s[j]!)
+    -- Limits by values from outside.
+    for (e, sign, values) in outside, n in [0:outside.size] do
+      -- A count and a point in time have nothing to say to each other.
+      let great := values.fold (fun a _ n => max a n.natAbs) 1; let own := max (max lo.natAbs hi.natAbs) 1
+      if great > 100000 * own || own > 100000 * great then continue
+      let away := all.map fun (i, s) => int_ j s - values.getD i 0
+      let (lo, hi) := (away.foldl min away[0]!, away.foldl max away[0]!)
+      if lo == hi && lo.natAbs > 2 then continue
+      for k in #[lo, 0] do if k ≤ lo && k ≥ -2 && k ≤ 2 then guesses := add guesses s!"@{n} + {k} ≤ #{j}" fun s => do le (← mkAppM ``HAdd.hAdd #[← if sign then intOf e else natOf e, lit k]) (← intOf s[j]!)
+      for k in #[hi, 0] do if k ≥ hi && k ≥ -2 && k ≤ 2 then guesses := add guesses s!"#{j} ≤ @{n} + {k}" fun s => do le (← intOf s[j]!) (← mkAppM ``HAdd.hAdd #[← if sign then intOf e else natOf e, lit k])
+    -- Rests that stay.
+    let own := all.map fun (_, s) => (s[j]!.getD 0)
+    for K in rests do
+      if K < 2 || K ≥ 2 ^ (w - 1) || own.all (· == own[0]!) || own.all (· < K) || K < 400 && own.any (· > 1000000000000) then continue
+      let r := own[0]! % K
+      if own.all (· % K == r) then guesses := add guesses s!"#{j} % {K} = {r}" fun s => do mkEq (← mkAppM ``HMod.hMod #[s[j]!, fixedBits w K]) (fixedBits w r)
+      else if let some (e, _) := first[j]? then if e.hasFVar then
+        let mut same := true
+        for (_, c) in cuts do for s in c do if (s[j]!.getD 0) % K != (c[0]![j]!.getD 0) % K then same := false
+        if same then guesses := add guesses s!"#{j} % {K} as at the beginning" fun s => do mkEq (← mkAppM ``HMod.hMod #[s[j]!, fixedBits w K]) (← mkAppM ``HMod.hMod #[e, fixedBits w K])
+      -- A place in a cycle, as the day in the week.
+      if K < 1000 then continue
+      for M in constants do
+        if M < 3 || M > 400 then continue
+        let v := wideCuts.foldl (fun a (_, c) => a ++ c.map fun s => (s[j]!.getD 0) / K % M) #[]
+        if v.all (· == v[0]!) then continue
+        let (lo, hi) := (v.foldl min v[0]!, v.foldl max v[0]!)
+        let inside (lo hi : Nat) (s : Array Expr) : MetaM Expr := do
+          let p ← natOf (← mkAppM ``HMod.hMod #[← mkAppM ``HDiv.hDiv #[s[j]!, fixedBits w K], fixedBits w M]); mkAppM ``And #[← le (lit lo) p, ← le p (lit hi)]
+        if v.size > 2 * M && hi - lo + 1 < M then guesses := add guesses s!"{lo} ≤ #{j} / {K} % {M} ≤ {hi}" (inside lo hi)
+        else
+          let v := wideCuts.foldl (fun a (_, c) => a ++ (c.extract 1 c.size).map fun s => (s[j]!.getD 0) / K % M) #[]
+          if v.size > 2 * M then
+            let (lo, hi) := (v.foldl min v[0]!, v.foldl max v[0]!)
+            if hi - lo + 1 < M then guesses := add guesses s!"at the beginning, or {lo} ≤ #{j} / {K} % {M} ≤ {hi}" fun s => do
+              mkAppM ``Or #[← mkEq (← lead.says s) (← lead.says (first.map (·.1))), ← inside lo hi s]
+    -- The rest of another one, divided by a number that stays.
+    for i in numbers do if i != j && widths[i]?.join == some w then
+      let divisors : Array (Expr × (Nat → Array (Option Nat) → Int)) := (outside.filterMap fun (e, sign, values) => if sign && widthIn.getD e 0 == w then some (e, fun i _ => values.getD i 0) else none)
+      for (e, value) in divisors, n in [0:divisors.size] do
+        let fits := all.all fun (i', s) => let m := value i' s; m > 0 && int_ i s ≥ 0 && int_ i s % m == int_ j s
+        if fits && !own.all (· == own[0]!) then guesses := add guesses s!"#{j} = #{i} % @{n}" fun s => do mkEq s[j]! (← mkAppM ``BitVec.srem #[s[i]!, e])
+    -- How far it goes for each step of the leading one.
+    if lead.place != some j then if let some (e, _) := first[j]? then
+      let mut least : Option (Int × Int) := none; let mut size := (0 : Int)
+      for (_, c) in cuts do for k in [0:c.size - 1] do
+        let d := int_ j c[k+1]! - int_ j c[k]!; let p := ((lead.value c[k+1]! - lead.value c[k]!).natAbs : Int)
+        size := max size p
+        let (a, b) := (d / p, -((-d) / p))
+        least := some (match least with | none => (a, b) | some (x, y) => (min x a, max y b))
+      if let some (a, b) := least then
+        let off (e x : Expr) : MetaM Expr := do mkAppM ``HSub.hSub #[← intOf x, ← intOf e]
+        let far (k : Int) (s : Array Expr) : MetaM Expr := do
+          let d ← mkAppM ``HSub.hSub #[← lead.says s, ← lead.says (first.map (·.1))]; mkAppM ``HMul.hMul #[lit (if up then k else -k), d]
+        let limits := add (add #[] s!"#{j} goes {a} at least" fun s => do le (← far a s) (← off e s[j]!)) s!"#{j} goes {b} at most" fun s => do le (← off e s[j]!) (← far b s)
+        let places ← inGoal (do
+          let some lead := lead.place | return #[]
+          for K in #[1] ++ constants.filter (fun K => K ≥ 1000 && K < 2 ^ (w - 1)) do
+            let g ← counts lead s!"#{j} / {K}" (fun _ s => (s[j]!.getD 0 / K : Nat)) fun s => do if K == 1 then natOf s[j]! else natOf (← mkAppM ``HDiv.hDiv #[s[j]!, fixedBits w K])
+            unless g.isEmpty do return g.map (·.2)
+          return #[])
+        let weaker := if places.isEmpty then limits else places.mapIdx fun k g => if k == 0 then { g with instead := g.instead ++ limits } else g
+        if a == b then guesses := add guesses s!"#{j} goes {a} for each" (fun s => do mkEq (← off e s[j]!) (← far a s)) weaker
+        else for g in if places.isEmpty then limits else places ++ limits do unless guesses.any (·.text == g.text) do guesses := guesses.push g
+  -- The same with a day outside that the numbers of the loop are added to.
+  for j in numbers do if (widths[j]?.join) == some 32 then for c in numbers do if c != j then
+    let mut found : Array (Nat × Guess) := #[]
+    for (e, sign, values) in outside, n in [0:outside.size] do if widthIn.getD e 0 == 64 && sign then
+      for K in constants do if K ≥ 1000 && K < 2 ^ 62 then
+        found := found ++ (← inGoal (counts c s!"(@{n} / {K} + #{j})" (fun i s => values.getD i 0 / K + int_ j s) fun s => do
+          mkAppM ``HAdd.hAdd #[← natOf (← mkAppM ``HDiv.hDiv #[e, fixedBits 64 K]), ← intOf s[j]!]))
+    -- The best confirmed one, and the next one only when that is wrong.
+    if let some g := (found.qsort (·.1 > ·.1)).foldr (fun (_, g) last => match last with | none => some g | some l => some { g with instead := g.instead.push l }) none then guesses := guesses.push g
+  let measure (lead : Leading) (up : Bool) (s : Array Expr) : MetaM Expr := do
+    let x ← lead.says s
+    if up then mkAppM ``HSub.hSub #[lit lead.most, x] else mkAppM ``HAdd.hAdd #[x, lit (-lead.least)]
+  -- With a sign and without it are two ways to read the same one, so at most one of them is among the others.
+  let further := (others.filter fun (o, _) => o.place != lead.place || o.place.isNone && lead.place.isSome).map fun (o, up) => measure o up
+  -- States of all these examples: first where the loop ends, then where it begins, then from between.
+  let mut samples : Array (Nat × Array (Option Nat)) := #[]
+  for turn in [0:60] do for (i, c) in cuts do if samples.size < 240 && turn < c.size then
+    samples := samples.push (i, c[if turn == 0 then c.size - 1 else if turn % 2 == 1 then (turn - 1) / 2 else c.size - 1 - turn / 2]!)
+  return some { guesses, measure := measure lead up, others := if lead.place.isSome then further else #[], samples, counted }
 
 open Lean Meta Elab Tactic
 section
@@ -1337,6 +1929,16 @@ def leapPairs (cases : Bool) : W Unit := do
     let some h' ← ask (← bounds i) (← inGoal (do mkAppM ``LE.le #[i, lit 12])) | continue
     discard <| note (← inGoal (do mkAppM (if cases then ``Calendar.month_leap else ``Calendar.month_leap_near) #[h, h', hc, hd]))
 
+/-- Whether a term stands still at a loop. -/
+partial def atLoop (x : Expr) : Bool := x.isAppOfArity ``Dotnet.loop 4 || x.isAppOfArity ``Outcome.bind 4 && atLoop (x.getArg! 2)
+/-- The loop at which a term stands still, and the term as a function of what the loop gives. -/
+partial def aroundLoop (x : Expr) : MetaM (Option (Expr × Expr)) := do
+  if x.isAppOfArity ``Dotnet.loop 4 then
+    let t := mkApp (mkConst ``Outcome) (x.getArg! 1); return some (x, .lam `o t (.bvar 0) .default)
+  unless x.isAppOfArity ``Outcome.bind 4 do return none
+  let some (l, f) ← aroundLoop (x.getArg! 2) | return none
+  let a := x.getAppArgs
+  return some (l, .lam `o f.bindingDomain! (mkAppN x.getAppFn (a.set! 2 f.bindingBody!)) .default)
 mutual
 /-- The beginning of a term, as far as it can be seen: names unfolded, answered questions decided. With a proof when that took more than calculation. -/
 partial def head (x : Expr) : W (Expr × Option Expr) := do
@@ -1389,14 +1991,19 @@ partial def headOf (x : Expr) : W (Expr × Option Expr) := do
       return ← step (← chain (mkAppN f (a.set! 2 first)) (mkApp a[3]! first.appArg!) (mkApp a[3]! v) own (← inGoal (do mkCongrArg a[3]! k))) (mkApp a[3]! v)
     if first.isAppOfArity ``Outcome.throws 2 then return ← step (mkAppN (mkConst ``bind_throws) #[a[0]!, a[1]!, first.appArg!, a[3]!]) (mkApp2 (mkConst ``Outcome.throws) a[1]! first.appArg!)
     if first.isAppOfArity ``Outcome.unfinished 1 then return ← step (mkAppN (mkConst ``bind_unfinished) #[a[0]!, a[1]!, a[3]!]) (mkApp (mkConst ``Outcome.unfinished) a[1]!)
+    -- What comes before a loop is done, and the loop is looked at from outside.
+    if let some p := p then if first != a[2]! && atLoop first then return (mkAppN f (a.set! 2 first), some (mkAppN (mkConst ``bind_same) #[a[0]!, a[1]!, a[2]!, first, p, a[3]!]))
     return (x, none)
   if c == ``Dotnet.loop && a.size == 4 then
-    if (← get).rounds > 300 then stuck m!"too many rounds"
+    if (← get).byRounds then unless (← get).followed.contains a[2]! || (← get).rolled.contains x do return (x, none)
+    if (← get).rounds > (← get).most then stuck m!"too many rounds"
     modify fun s => { s with rounds := s.rounds + 1 }
     let one := mkApp a[2]! a[3]!
     let (r, p) ← head one
     let is ← match p with | some p => pure p | none => inGoal (do mkEqRefl one)
     if r.isAppOfArity ``Outcome.throws 2 then return ← go (mkApp2 (mkConst ``Outcome.throws) a[1]! r.appArg!) (some (← inGoal (do mkAppOptM ``loop_throws #[a[0]!, a[1]!, a[2]!, a[3]!, r.appArg!, is])))
+    if (← get).byRounds && atLoop r then
+      return (← inGoal (do mkAppM ``Outcome.bind #[r, mkAppN (mkConst ``after) #[a[0]!, a[1]!, a[2]!]]), some (← inGoal (do mkAppM ``loop_open #[a[2]!, a[3]!, is])))
     unless r.isAppOfArity ``Outcome.value 2 do return (x, none)
     let (v, q) ← head r.appArg!
     let is ← match q with | none => pure is | some q => transEq is (← inGoal (do mkCongrArg r.appFn! q))
@@ -1406,6 +2013,12 @@ partial def headOf (x : Expr) : W (Expr × Option Expr) := do
       return ← go (mkApp x.appFn! w) (some (← chain x (mkApp x.appFn! v.appArg!) (mkApp x.appFn! w) own (← inGoal (do mkCongrArg x.appFn! k))))
     if v.isAppOfArity ``Step.done 3 then return ← go (mkApp2 (mkConst ``Outcome.value) a[1]! v.appArg!) (some (← inGoal (do mkAppOptM ``loop_done #[a[0]!, a[1]!, a[2]!, a[3]!, v.appArg!, is])))
     return (x, none)
+  if c == ``after && a.size == 4 then
+    let (v, p) ← head a[3]!
+    let p ← p.mapM fun p => inGoal (do mkCongrArg x.appFn! p)
+    let y := if v.isAppOfArity ``Step.next 3 then mkApp2 (mkAppN (mkConst ``Dotnet.loop) (a.extract 0 2)) a[2]! v.appArg! else if v.isAppOfArity ``Step.done 3 then mkApp2 (mkConst ``Outcome.value) a[1]! v.appArg! else x
+    if y == x then return (x, none)
+    return ← go y (some (← match p with | some p => chain x (.app x.appFn! v) y p (← same (.app x.appFn! v) y) | none => same x y))
   if c == ``Array.getD && a.size == 4 then
     let (t, tp) ← head a[1]!
     let some entries := table? t | return (x, none)
@@ -2104,20 +2717,38 @@ partial def simplerTop (h : Expr) : MetaM (Expr × Expr) := do
 end
 
 def atomic (c : Expr) : W (Expr × Expr) := return (c, ← inGoal (do mkAppM ``Iff.refl #[c]))
-/-- What is said of whole numbers, with names in place of the values of fixed size in it. -/
-def whole (c : Expr) : W (Expr × Expr) := do
+/-- A term about whole numbers with names in place of the values of fixed size in it and of what is divided. -/
+def reading (c : Expr) : W (Expr × Option Expr) := do
   let mut now := c; let mut proof := none
   repeat
     let some e := now.find? fun e => !e.hasLooseBVars && (e.isAppOfArity ``BitVec.toInt 2 || e.isAppOfArity ``Nat.cast 3 && e.appArg!.isAppOfArity ``BitVec.toNat 2) | break
     let sign := e.isAppOf ``BitVec.toInt
     let n ← number sign (if sign then e.appArg! else e.appArg!.appArg!)
-    let next := now.replace fun t => if t == e then some n.val else none
-    let step ← inGoal (do
-      let fn ← withLocalDeclD `x int fun x => mkLambdaFVars #[x] (now.replace fun t => if t == e then some x else none)
-      mkExpectedTypeHint (← mkCongrArg fn n.is) (← mkEq now next))
+    let (next, step) ← put now e n.val n.is
     proof ← follow? c now next proof (some step)
     now := next
-  match proof with
+  repeat
+    let some e := now.find? fun e => !e.hasLooseBVars && (e.isAppOfArity ``HDiv.hDiv 6 || e.isAppOfArity ``HMod.hMod 6) && e.appFn!.appFn!.appFn!.appArg! == int && ((e.appArg!.int?).getD 0) > 0 && (e.find? fun t => t != e && (t.isAppOfArity ``HDiv.hDiv 6 || t.isAppOfArity ``HMod.hMod 6)).isNone | break
+    let (a, d) := (e.appFn!.appArg!, e.appArg!)
+    let (s, h) ← if a.isFVar || a.int?.isSome then pure (a, ← inGoal (do mkEqRefl a)) else nameSum a
+    let some (q, hq, r, hr) ← divided false s d | break
+    let is ← inGoal (do
+      let f ← withLocalDeclD `x int fun x => mkLambdaFVars #[x] (mkApp2 e.appFn!.appFn! x d)
+      mkEqTrans (← mkExpectedTypeHint (← mkCongrArg f (← mkEqSymm h)) (← mkEq e (f.beta #[s]))) (← mkEqSymm (if e.isAppOf ``HDiv.hDiv then hq else hr)))
+    let (next, step) ← put now e (if e.isAppOf ``HDiv.hDiv then q else r) is
+    proof ← follow? c now next proof (some step)
+    now := next
+  return (now, proof)
+where
+  put (now e v is : Expr) : W (Expr × Expr) := do
+    let next := now.replace fun t => if t == e then some v else none
+    let step ← inGoal (do
+      let fn ← withLocalDeclD `x int fun x => mkLambdaFVars #[x] (now.replace fun t => if t == e then some x else none)
+      mkExpectedTypeHint (← mkCongrArg fn is) (← mkEq now next))
+    return (next, step)
+/-- What is said of whole numbers, with names in place of the values of fixed size in it. -/
+def whole (c : Expr) : W (Expr × Expr) := do
+  match (← reading c).2 with
   | none => atomic c
   | some p => return ← inGoal (do simpler (← mkAppM ``iff_of_eq #[p]))
 mutual
@@ -2157,7 +2788,7 @@ partial def isProp (c : Expr) : W (Expr × Expr) := do
               return (r, hr)
             let (c', hc) ← low x.val; let (d', hd) ← low y.val
             let h ← inGoal (do mkAppOptM ``same_low' #[i.getArg! 4, i.getArg! 5, x.val, y.val, c', d', x.is, y.is, hc, hd])
-            let (P, _) ← done h
+            let (P, h) ← done h
             return (P, ← typed h (← inGoal (do mkAppM ``Iff #[c, P])))
       let s := (← get); let some' (e : Expr) := s.signed.contains e; let u (e : Expr) := s.unsigned.contains e
       let sign := (some' a || some' b) || !(u a || u b || unsigned a || unsigned b)
@@ -2412,6 +3043,26 @@ def sharpen : W Unit := do
     modify fun s => { s with facts := s.facts.filter (· != f) }
     discard <| note h
   modify fun s => { s with work }
+/-- How far a number has come on some ways, each with a name. -/
+def clipped (e : Expr) (ways : Array (Int × Int)) : W (Array Expr) := do
+  let (v, _) ← reading e
+  let r ← if v.isFVar || v.int?.isSome then pure v else (·.1) <$> nameSum v
+  ways.mapM fun (a, b) => do
+    if let some n := r.int? then return lit (clip a b n)
+    let v ← inGoal (do mkAppM ``clip #[lit a, lit b, r])
+    if let some (s, _) := (← get).names[v]? then return s
+    let (s, is) ← name v
+    let up ← inGoal (do mkDecideProof (← mkAppM ``LE.le #[lit a, lit b]))
+    limit s 0 (b - a) (← inGoal (do mkAppM ``clip_low #[is, up])) (← inGoal (do mkAppM ``clip_high #[is, up]))
+    let le (x y : Expr) : MetaM Expr := mkAppM ``LE.le #[x, y]
+    let (on, over) ← inGoal (do
+      let far ← mkEq s (← mkAppM ``HSub.hSub #[r, lit a])
+      return (far, mkAnd (← le (lit (b + 1)) r) (← mkEq s (lit (b - a)))))
+    if let some from_ ← ask (← bounds r) (← inGoal (le (lit a) r)) then
+      discard <| note (← inGoal (do mkExpectedTypeHint (← mkAppM ``clip_from #[is, up, from_]) (mkOr (mkAnd (← le r (lit b)) on) over)))
+    else
+      discard <| note (← inGoal (do mkExpectedTypeHint (← mkAppM ``clip_is #[is, up]) (mkOr (mkAnd (← le r (lit a)) (← mkEq s (lit 0))) (mkOr (mkAnd (mkAnd (← le (lit (a + 1)) r) (← le r (lit b))) on) over))))
+    return s
 /-- What is added to the facts, one after the other, when they do not decide an end. -/
 def more : Array (W Bool) := #[do fixedMonths; leapPairs false; yearPairs, monthPairs, leapPairs true].map fun act => do
   let before := (← get).facts
@@ -2452,6 +3103,7 @@ where
         if ← withReducible (isDefEq a b) then some <$> mkEqRefl a else return none) then return ← typed h c
     let (P, h) ← isProp c
     if P.isConstOf ``True then return ← inGoal (do mkAppM ``holds #[h, mkConst ``True.intro])
+    unless (← get).cuts.isEmpty do sharpen
     let far ← long
     if let some proof ← settle true P then return ← inGoal (do mkAppM ``holds #[h, proof])
     modify fun s => { s with work := 15000 }
@@ -2528,6 +3180,9 @@ where
       return none
   /-- The claim from the conditions on the way alone, by the other ways that there are. -/
   direct (c : Expr) : W (Option Expr) := do
+    -- In a loop the conditions say little without what stays true in it.
+    unless (← get).cuts.isEmpty do return none
+    inGoal (do show_ fun _ => return m!"DIRECT {c}")
     let goal := (← get).goal
     -- What the short names stand for belongs to it.
     let mut whole := (← get).path
@@ -2565,6 +3220,7 @@ where
     act
   /-- The facts on this way contradict each other. -/
   never (m : Unit → W MessageData) : W Expr := do
+    unless (← get).cuts.isEmpty do sharpen
     let far ← long
     let mut answer ← ask (← everything) (mkConst ``False)
     modify fun s => { s with work := 15000 }
@@ -2585,7 +3241,8 @@ where
   step (fuel : Nat) : W Unit := do
     let t ← inGoal (do instantiateMVars (← (← get).goal.getType))
     let finish (proof : Expr) : W Unit := do (← get).goal.assign proof
-    let next (x' : Expr) : W Unit := do
+    let next (x' : Expr) (p : Expr) (C : Expr → MetaM Expr) : W Unit := do
+      if atLoop x' then return ← inLoop x' p C fuel
       let some q := asked x' | stuck m!"no way on from {x'}"
       if (← get).answers.contains q then stuck m!"no way on from {x'}"
       answered q fuel
@@ -2595,12 +3252,12 @@ where
         let (y', k) ← headIs y
         if y'.isAppOfArity ``Outcome.value 2 then
           let h ← atEnd (← inGoal (do mkEq x'.appArg! y'.appArg!)); return ← finish (← inGoal (do mkAppM ``ends_as #[p, k, h]))
-        if !isEnd y' then return ← next y'
+        if !isEnd y' then return ← next y' k fun o => mkEq x o
       else if x'.isAppOfArity ``Outcome.throws 2 then
         let (y', k) ← headIs y
         if y'.isAppOfArity ``Outcome.throws 2 then if ← inGoal (do isDefEq x'.appArg! y'.appArg!) then
           return ← finish (← inGoal (do mkAppM ``throws_as #[p, k, ← mkEqRefl x'.appArg!]))
-      else if !isEnd x' then return ← next x'
+      else if !isEnd x' then return ← next x' p fun o => mkEq o y
       return ← finish (← never fun _ => return m!"it may throw {x'}")
     let sure := t.isAppOfArity ``Outcome.returns 3
     unless sure || t.isAppOfArity ``Outcome.ifReturns 3 do
@@ -2610,9 +3267,157 @@ where
       let h ← atEnd (mkApp (t.getArg! 2) x'.appArg!)
       let h ← typed h (← inGoal (do Core.betaReduce (← instantiateMVars (mkApp (t.getArg! 2) x'.appArg!))))
       return ← finish (← inGoal (do mkAppOptM (if sure then ``ends_in else ``ends_if) #[none, none, none, t.getArg! 2, p, h]))
-    if !isEnd x' then return ← next x'
+    if !isEnd x' then return ← next x' p fun o => return mkAppN t.getAppFn (t.getAppArgs.set! 1 o)
     if sure then return ← finish (← never fun _ => return m!"it may throw {x'}")
     finish (← inGoal (do mkAppOptM (if x'.isAppOf ``Outcome.throws then ``throws_if else ``unfinished_if) (if x'.isAppOf ``Outcome.throws then #[none, none, none, t.getArg! 2, p] else #[none, none, t.getArg! 2, p])))
+  /-- A loop. When it is one that an induction is about, the claim is known if everything holds again and the number has become smaller; otherwise it goes on. A new one gets an induction of its own. -/
+  inLoop (x' p : Expr) (C : Expr → MetaM Expr) (fuel : Nat) : W Unit := do
+    let some (l, around) ← inGoal (do aroundLoop x') | throwError "no loop"
+    let a := l.getAppArgs
+    let (round, now) := (a[2]!, a[3]!)
+    let goal := (← get).goal
+    let (G, new) ← inGoal (do
+      let G ← withLocalDeclD `o around.bindingDomain! fun o => do mkLambdaFVars #[o] (← C (around.beta #[o]))
+      return (G, ← mkFreshExprSyntheticOpaqueMVar (G.beta #[l])))
+    -- `claim before = claim now` by the way so far.
+    goal.assign (← inGoal (do
+      let β ← inferType x'
+      let C' ← withLocalDeclD `o β fun o => do mkLambdaFVars #[o] (← C o)
+      mkExpectedTypeHint (← mkAppOptM ``goes_on #[β, C', none, none, p, new]) (← goal.getType)))
+    modify fun s => { s with goal := new.mvarId! }
+    let turn (id? : Option Nat) : W Unit := do
+      modify fun s => { s with rolled := s.rolled.push l, heads := {}, cuts := match id? with | some k => s.cuts.modify k fun c => { c with turns := c.turns + 1 } | none => s.cuts }
+      walk (fuel - 1)
+    let G ← inGoal (do Core.betaReduce (← instantiateMVars G))
+    -- The same loop may come once more later on; then something else comes after it.
+    if let some id := (← get).cuts.findIdx? fun cut => cut.round == round && cut.claim == G then
+      let cut := (← get).cuts[id]!
+      if cut.here == now then return ← turn none
+      let says (f : Expr) : W Expr := inGoal (do outright (f.beta #[now]))
+      let holds (c : Expr) : W (Option Expr) := do
+        let (P, h) ← isProp c
+        modify fun s => { s with work := 3000 }
+        let mut answer ← settle true P
+        -- Where no example speaks against it, it is worth a longer look.
+        if answer.isNone && !(← refuted P) then
+          modify fun s => { s with work := 15000 }
+          answer ← settle true P
+        modify fun s => { s with work := 3000 }
+        let some k := answer | do
+          let s ← get
+          let no := s.alive.filter fun i => trueIn s i P == some false
+          inGoal (do show_ fun _ => return m!"  not kept: {P}\n  examples against it {no.extract 0 3} of {s.alive.size}: {no[0]?.map fun i => (varsOf P).map fun v => (mkFVar v, inExample s i (mkFVar v))}\n  facts {← s.facts.mapM fun h => inferType h}")
+          return none
+        return some (← typed (← inGoal (do mkAppM ``holds #[h, k])) c)
+      let m ← says cut.measure
+      let old ← inGoal (do outright (cut.measure.beta #[cut.here]))
+      let less ← holds (← inGoal (do mkAppM ``LT.lt #[m, old]))
+      inGoal (do show_ fun _ => return m!"LOOP {id} comes back, smaller {less.isSome}")
+      let some less := less | do
+        if cut.turns ≥ 3 && cut.others then
+          modify fun s => { s with weak := some (id, #["what gets smaller"]) }
+          stuck m!"it does not get smaller"
+        if cut.turns ≥ 9 then stuck m!"a loop that does not come to an end"
+        return ← turn id
+      let low ← shown (← holds (← inGoal (do mkAppM ``LE.le #[lit 0, m])))
+      let mut proof := mkConst ``True.intro; let mut bad := #[]
+      for (text, f) in cut.holds.reverse do
+        match ← holds (← says f) with
+        | some h => if bad.isEmpty then proof ← inGoal (do mkAppM ``And.intro #[h, proof])
+        | none => bad := bad.push text
+      unless bad.isEmpty do
+        inGoal (do show_ fun _ => return m!"LOOP {id} does not keep {bad}")
+        modify fun s => { s with weak := some (id, bad) }
+        stuck m!"not so after a round: {bad}"
+      (← get).goal.assign (← inGoal (do mkExpectedTypeHint (mkAppN cut.later #[now, proof, low, less]) (← (← get).goal.getType)))
+      return
+    let some plan ← plan round now | do
+      inGoal (do show_ fun _ => return m!"LOOP without a plan: {l}")
+      modify fun s => { s with followed := s.followed.push round, heads := {} }; walk (fuel - 1)
+    if plan.counted then modify fun s => { s with followed := s.followed.push round, heads := {} }; return ← walk (fuel - 1)
+    if (← get).cuts.size ≥ 12 then stuck m!"too many loops in each other"
+    begin G round now plan fuel
+  begin (G round start : Expr) (plan : Plan) (fuel : Nat) : W Unit := do
+    let σ ← inGoal (do inferType start)
+    let over (f : Array Expr → MetaM Expr) : W Expr := inGoal (do withLocalDeclD `s σ fun s => do mkLambdaFVars #[s] (← f ((← leaves s σ).map (·.1))))
+    let mut measures := (← (#[plan.measure] ++ plan.others).mapM fun m => over m).toList
+    -- The first one has a longer time when no other one is left.
+    if measures.length > 1 then measures := measures ++ measures.take 1
+    -- What is not so at the beginning is no candidate, but perhaps what stands behind it.
+    let rec atFirst (g : Guess) (deep : Nat) : W (Array (Guess × Expr × Expr)) := do
+      let named ← match g.names with | none => pure #[] | some (e, ways) => clipped e ways
+      let f ← over fun s => g.says (s ++ named)
+      let c ← inGoal (do outright (f.beta #[start]))
+      let (P, h) ← isProp c
+      modify fun s => { s with work := 3000 }
+      if let some k ← settle true P then return #[(g, f, ← typed (← inGoal (do mkAppM ``holds #[h, k])) c)]
+      let deep + 1 := deep | return #[]
+      g.instead.foldlM (fun a g => do return a ++ (← atFirst g deep)) #[]
+    let mut some_ : Array (Guess × Expr × Expr) := #[]
+    for g in plan.guesses do for n in ← atFirst g 4 do unless some_.any (·.1.text == n.1.text) do some_ := some_.push n
+    inGoal (do show_ fun _ => return m!"LOOP begins: {some_.map (·.1.text)}\nNOT AT FIRST {plan.guesses.filterMap fun g => if some_.any (·.1.text == g.text) then none else some g.text}")
+    let mut before ← get; let mut saved ← (saveState : MetaM _)
+    let id := before.cuts.size
+    for _ in [0:12 + measures.length] do
+      let now := some_; let measure := measures.head!
+      try
+        let goal := (← get).goal
+        let (I, start') ← inGoal (do
+          let I ← withLocalDeclD `s σ fun s => do mkLambdaFVars #[s] (← now.foldrM (fun (_, f, _) r => mkAppM ``And #[f.beta #[s], r]) (mkConst ``True))
+          return (I, ← now.foldrM (fun (_, _, h) r => mkAppM ``And.intro #[h, r]) (mkConst ``True.intro)))
+        let start' ← typed start' (← inGoal (do return I.beta #[start]))
+        let rule ← inGoal (do mkAppOptM ``by_rounds #[σ, none, round, G, I, measure, start, start'])
+        let each ← inGoal (do mkFreshExprSyntheticOpaqueMVar (← inferType rule).bindingDomain!)
+        goal.assign (← inGoal (do mkExpectedTypeHint (.app rule each) (← goal.getType)))
+        let (new, g) ← each.mvarId!.introNP 3
+        -- The variables one by one.
+        let (here, know, later, g) ← apart g new[0]! new[1]! new[2]!
+        modify fun s => { s with goal := g, heads := {}, cuts := s.cuts.push { round, claim := G, holds := now.map fun (g, f, _) => (g.text, f), measure, others := measures.length > 1, here, later } }
+        let parts ← inGoal (do (← leaves here σ).mapM fun (e, _) => outright e)
+        -- From here on an example is one of the old ones together with one state of the loop.
+        let again {α : Type} (none_ : α) (a : Array α) : Array α := (Array.range 240).map fun k => (plan.samples[k]?.bind fun (i, _) => a[i]?).getD none_
+        modify fun s => { s with
+          inputs := s.inputs.map fun _ (w, a) => (w, again 0 a)
+          given := s.given.map fun _ a => again 0 a
+          values := s.values.map fun _ a => again 0 a
+          alive := (Array.range plan.samples.size).filter fun k => s.alive.contains plan.samples[k]!.1
+          near := Array.range plan.samples.size }
+        for x in parts, j in [0:parts.size] do if x.isFVar then
+          let some w ← inGoal (do let t ← whnfR (← inferType x); if t.isAppOfArity ``BitVec 1 then getNatValue? t.appArg! else return none) | continue
+          let a := (Array.range 240).map fun k => (plan.samples[k]?.bind fun (_, s) => s[j]?.join).getD 0
+          modify fun s => { s with inputs := s.inputs.insert x (w, a) }
+        let mut h := know
+        for (_, f, _) in now do
+          let c ← inGoal (do outright (f.beta #[here]))
+          let one ← typed (← inGoal (do mkAppM ``And.left #[h])) c
+          h ← inGoal (do mkAppM ``And.right #[h])
+          noted c one
+        walk (fuel - 1)
+        return
+      catch problem =>
+        let some (k, bad) := (← get).weak | throw problem
+        if k != id then throw problem
+        saved.restore; set before
+        if bad == #["what gets smaller"] then measures := measures.tail!; continue
+        let gone := some_.filter fun g => bad.contains g.1.text
+        some_ := some_.filter fun g => !bad.contains g.1.text
+        for (g, _) in gone do for g in g.instead do for n in ← atFirst g 4 do unless some_.any (·.1.text == n.1.text) || bad.contains n.1.text do some_ := some_.push n
+        before ← get; saved ← (saveState : MetaM _)
+    stuck m!"nothing stays true in the loop"
+  /-- The variables of a loop taken apart, and what is known of them. -/
+  apart (g : MVarId) (s know later : FVarId) : W (Expr × Expr × Expr × MVarId) := do
+    let mut g := g; let mut whole := mkFVar s; let mut know := mkFVar know; let mut later := mkFVar later
+    for _ in [0:40] do
+      let some v ← g.withContext (do (varsOf whole).findM? fun v => do return (← whnfR (← inferType (mkFVar v))).isAppOfArity ``Prod 2) | break
+      let some one := (← g.cases v)[0]? | throwError "no parts"
+      g := one.mvarId; whole := one.subst.apply whole; know := one.subst.apply know; later := one.subst.apply later
+    return (whole, know, later, g)
+  /-- One more thing that is known, as a condition of the method would be. -/
+  noted (c h : Expr) : W Unit := do
+    let (P, k) ← isProp c
+    if P.isConstOf ``True || P.isConstOf ``False then return
+    let fact ← note (← inGoal (do mkAppM ``Iff.mp #[k, h]))
+    learn P fact
   /-- A call that nothing says anything about: whatever it gives. -/
   answered (q : Expr) (fuel : Nat) : W Unit := do
     inGoal (do show_ fun _ => return m!"answer of {q}")
@@ -2689,24 +3494,58 @@ where
     modify fun s => { s with known := {} }
     let r ← Dotnet.Walk.isProp t
     modify fun s => { s with known }; return r
+
+/-- Whether a claim is about a method with a loop, also in what it calls. -/
+def hasLoop (e : Expr) : MetaM Bool := do
+  let env ← getEnv
+  let mut seen : NameSet := {}; let mut todo := e.getUsedConstants
+  repeat
+    let some c := todo.back? | break
+    todo := todo.pop
+    if c == ``Dotnet.loop then return true
+    if seen.contains c || !(`Compiled).isPrefixOf c then continue
+    seen := seen.insert c
+    if let some (.defnInfo d) := env.find? c then todo := todo ++ d.value.getUsedConstants
+  return false
 end Dotnet.Walk
 
 open Dotnet.Walk in
-/-- Walks through the method in the order in which it runs: every value gets a name and what is known of it, every question is answered where the facts decide it, and both ways are gone where they do not. -/
+/-- Walks through the method in the order in which it runs: every value gets a name and what is known of it, every question is answered where the facts decide it, and both ways are gone where they do not. Loops are followed round by round; where that does not come to an end, an induction with what stays true in them is tried. The limits count steps, never the time. -/
 elab "by_its_walk" : tactic => do
   let (_, g) ← (← getMainGoal).intros
   g.withContext do
     let given := (← getLCtx).decls.toArray.filterMap fun d => d.bind fun d => if d.isImplementationDetail || d.isLet then none else some d.toExpr
+    let type ← instantiateMVars (← g.getType)
     let work : W Unit := do
       for x in given do assume x
       walk
-    let own ← mkFreshExprSyntheticOpaqueMVar (← g.getType)
-    let (_, s) ← withTheReader Core.Context ({ · with maxHeartbeats := 400000 * 1000 }) (work.run { goal := own.mvarId! })
-    trace[debug] "{s.asked} questions to omega"
-    show_ fun _ => return m!"walked, {s.asked} questions"
+    let limit := Dotnet.walk.limit.get (← getOptions)
+    -- `part`: how much of the limit it gets, in hundredths.
+    let one (byRounds : Bool) (most part : Nat) : TacticM Expr := do
+      let own ← mkFreshExprSyntheticOpaqueMVar type
+      let (_, s) ← withTheReader Core.Context ({ · with maxHeartbeats := limit * 10 * part }) (withCurrHeartbeats (work.run { goal := own.mvarId!, byRounds, most }))
+      show_ fun _ => return m!"walked, {s.asked} questions"
+      let proof ← instantiateMVars own
+      if proof.hasExprMVar then throwError "the proof is not whole"
+      return proof
+    let looped ← hasLoop (← given.foldlM (fun e h => do return mkApp e (← instantiateMVars (← inferType h))) type)
+    -- A loop with many rounds takes long to follow, so an induction is tried before that goes on.
+    let ways : List (Bool × Nat × Nat) := if Dotnet.walk.rounds.get (← getOptions) then [(true, 300, 300)] else if looped then [(false, 300, 25), (true, 300, 300), (false, 1500, 100)] else [(false, 300, 100)]
+    let rec first (ways : List (Bool × Nat × Nat)) (before : Option (Bool × Exception)) : TacticM Expr := do
+      let (byRounds, most, part) :: rest := ways | match before with | some (_, problem) => throw problem | none => throwError "no way"
+      -- Longer only where it was over too soon.
+      if !byRounds && !(before.all (·.1)) then return ← first rest before
+      let saved ← saveState
+      let r ← tryCatchRuntimeEx (Sum.inl <$> one byRounds most part) fun problem => return .inr problem
+      match r with
+      | .inl proof => return proof
+      | .inr problem =>
+        let text ← problem.toMessageData.toString
+        let many := ["too many rounds", "number of heartbeats"].any fun reason => (text.splitOn reason).length > 1
+        saved.restore
+        first rest (some (if byRounds then ((before.map (·.1)).getD false, problem) else (many, problem)))
+    let proof ← first ways none
     -- As a theorem of its own the long proof is read once and not once more by everything that comes after a tactic.
-    let proof ← instantiateMVars own
-    if proof.hasExprMVar then throwError "the proof is not whole"
-    g.assign (← mkAuxTheorem (← g.getType) proof)
+    g.assign (← mkAuxTheorem type proof)
     show_ fun _ => return m!"checked"
     replaceMainGoal []

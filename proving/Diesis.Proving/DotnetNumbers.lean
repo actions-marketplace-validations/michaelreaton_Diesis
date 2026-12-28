@@ -261,6 +261,8 @@ theorem small_trunc {a b : Int} (h : -a < b ∧ a < b) : 0 = a.tdiv b ∧ a = a.
   have := Int.mul_tdiv_add_tmod a b; rw [hq] at this; exact ⟨hq.symm, by omega⟩
 theorem small_floor {a b : Int} (h : 0 ≤ a ∧ a < b) : 0 = a / b ∧ a = a % b :=
   ⟨(Int.ediv_eq_zero_of_lt h.1 h.2).symm, (Int.emod_eq_of_lt h.1 h.2).symm⟩
+theorem one_more {b p q q' : Int} (hp : p = b * q) (hq : q' = q + 1) : p + b = b * q' := by subst hp hq; rw [Int.mul_add, Int.mul_one]
+theorem as_sum {a p : Int} (h : a = p) : a = p + 0 := by rw [Int.add_zero]; exact h
 theorem back_exact {a b q p : Int} (hp : p = b * q) (h : a = p) (n : b ≠ 0) : q = a.tdiv b ∧ 0 = a.tmod b := by
   subst hp h; exact ⟨(Int.mul_tdiv_cancel_left q n).symm, (Int.mul_tmod_right b q).symm⟩
 theorem trunc_size {a b : Int} (A : Int) (l : -A ≤ a) (h : a ≤ A) : -A ≤ a.tdiv b ∧ a.tdiv b ≤ A := by

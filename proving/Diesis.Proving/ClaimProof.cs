@@ -263,7 +263,7 @@ internal sealed partial class ClaimProof(MethodClaim claim, ProofFolder folder, 
         yield return Walk;
     }
 
-    /// <summary>In the order in which the method runs, with a name and limits for every number. Loops are followed when it is known how many rounds they make.</summary>
+    /// <summary>In the order in which the method runs, with a name and limits for every number. A loop is followed when it is known how many rounds it makes, and proved by induction otherwise.</summary>
     private static ProofWay Walk { get; } = new("step by step as it runs", "by_its_walk", Unlimited, IsWalk: true);
 
     /// <summary>Two methods are followed round by round. And when every loop goes through an array and builds something up, a claim about two of them is one about one step of each.</summary>
