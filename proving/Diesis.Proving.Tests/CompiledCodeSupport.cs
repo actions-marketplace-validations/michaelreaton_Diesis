@@ -363,7 +363,7 @@ internal static class CompiledCodeSupport
     private static object Empty(Type type)
         => RuntimeHelpers.GetUninitializedObject(type.IsAbstract ? type.Assembly.GetTypes().First(t => !t.IsAbstract && !t.ContainsGenericParameters && t.IsSubclassOf(type)) : type);
 
-    private static ModelValue ValueOf(ModelValues values, ModelType model, object? value)
+    internal static ModelValue ValueOf(ModelValues values, ModelType model, object? value)
     {
         if (IsNullable(model)) return model.Parts.Count == 1 ? values.Whole(model, [values.Bool(value is not null)]) : values.Whole(model, [values.Bool(value is not null), value is null ? values.Zero(model.Parts[1].Type) : ValueOf(values, model.Parts[1].Type, value)]);
         if (model.IsOptional) return value is null ? values.None(model) : values.Some(ValueOf(values, model.Element!, value));

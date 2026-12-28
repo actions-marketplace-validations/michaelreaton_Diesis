@@ -513,7 +513,7 @@ Also assumed:
 - Every `BigInteger` parameter (and any `BigInteger` in a field, array, list or span handed in) has at most 2147483584 bits. This is a limit of what a proof says about parameters: in .NET 10 and 11 a caller can construct a larger one from more than 268435448 bytes, and in .NET 11.0.0 by shifting, and a theorem speaks about no such call.
 - Texts of exception messages are made with cultures as .NET ships them; a class of one's own derived from `CultureInfo` is not looked at.
 - No other thread changes them during the call.
-- Nobody writes to a `static readonly` field, or into an array in one, by reflection or `unsafe` code. Diesis looks for every ordinary write in the assembly, and refuses the field if there is one.
+- Nobody writes to a `static readonly` field, or into an array in one, by reflection, by `unsafe` code or through the class `Unsafe`. Diesis looks for every ordinary write in the assembly, and refuses the field if there is one.
 - Nobody makes a `ref` to a private field of your program by reflection or `[UnsafeAccessor]`. Diesis looks for every ordinary `ref` to it in the assembly.
 
 **4. The checker.** It is the kernel of Diesis with its known limits, as for every other proof: see [the design](https://github.com/michaelreaton/Diesis/blob/main/docs/design.md). The proof may rest on
@@ -581,8 +581,14 @@ did what [your first proof](first-proof.md) says on both, word for word. The cal
   or put a limit for the number into the method and prove what it does with that.
 - **Time and memory.** That a method ends says nothing about how long it takes. An end of the memory that the method itself catches is not in the model either. A new array of any length is refused there, since .NET has a limit for that.
 - **Other threads.** What has a model today reads no shared state that can change.
-- **Static constructors.** One that only calculates is followed to its end, also with `BigInteger` and `decimal`. Beside that it may do what cannot fail for what it is given: make an empty collection or one with texts, an object to lock, or a
-  delegate of a lambda, of a static method or of an object that is there. Every other is refused, since .NET ends every use of the type with a `TypeInitializationException` when one of its static fields fails, and so is a constant of more than 8,192 bits.
+- **Static constructors.** One is followed to its end, as the runtime would run it: with loops, tables that it fills, objects of the program and calls of its own methods, up to 1,000,000 steps. What a
+  `static readonly` field has then is its value, for each choice of type arguments its own. For the .NET side Diesis has written down what cannot fail for what it is given: an empty collection or one with
+  texts, an object to lock, a delegate, calculations with `BigInteger` and `decimal`. Every other call into .NET is followed like the program's own. The field has no value, and the method is refused,
+  - when the constructor fails or might fail, since .NET ends every use of the type with a `TypeInitializationException` then, also the second one,
+  - when it asks for the time, a thread or a hash code, writes to a field or object of another type, makes an object with a finalizer, or reads something that can change,
+  - when its type and another one need each other: what they find depends on which of them the program uses first,
+  - when an array that it has made is known by a second name, so that somebody else could write to it,
+  - and when the number has more than 8,192 bits.
 - **Module initializers.** Code that a `[ModuleInitializer]` runs when the assembly is loaded is not looked at. When it throws, .NET ends every use of the assembly.
 - **An object after an exception.** The model of a call that throws says which exception, and nothing about what the call had changed before.
 - **Fields without a model.** A theorem about an object says nothing about the fields that the comment of its structure names, and nothing about those of a class derived from it.

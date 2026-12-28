@@ -212,28 +212,19 @@ internal static class RefusedConstructors
 {
     internal static class Parses { private static readonly int Limit = 3; private static readonly int Parsed = int.Parse("7", null); public static int Of(int x) => x + Limit; public static int OfParsed() => Parsed; }
     internal static class Divides { private static readonly int Zero = Math.Abs(0); private static readonly int Quotient = 7 / Zero; public static int Of(int x) => x + Zero + Quotient; }
-    internal static class HandedOut { private static readonly int First = 1; private static readonly int Second = Raise(ref First); private static int Raise(ref int a) => ++a; public static int Of(int x) => x + First + Second; }
-    internal static class HandedOutBig { private static readonly BigInteger First = 5; private static readonly bool IsDone = Clear(out First); private static bool Clear(out BigInteger a) { a = 7; return true; } public static BigInteger Of(int x) => IsDone ? First : x; }
     internal static class DividesBig { private static readonly BigInteger Quotient = BigInteger.One / BigInteger.Zero; public static BigInteger Of(int x) => x + Quotient; }
     internal static class LongNumber { private static readonly BigInteger Long = BigInteger.Pow(10, 100_000); public static BigInteger Of(int x) => x + Long; }
     internal static class FarShift { private static readonly BigInteger Long = BigInteger.One << 2_000_000_000; public static BigInteger Of(int x) => x + Long; }
     internal static class ThirdOf { private static readonly decimal Third = Math.Round(1m) / 3m; public static decimal Of(int x) => x + Third; }
     internal static class Overflows { private static readonly decimal Most = Math.Round(decimal.MaxValue) + decimal.MaxValue; public static decimal Of(int x) => x + Most; }
     internal static class Digits { private static readonly BigInteger Number = BigInteger.Parse("123", NumberStyles.Integer); public static BigInteger Of(int x) => x + Number; }
-    internal static class Early { private static readonly int First = Second + 1; private static readonly int Second = 4; public static int Of(int x) => x + First + Second; }
     internal static class Here { internal static readonly int Number = There.Number + 1; public static int Of(int x) => x + Number; }
     internal static class There { internal static readonly int Number = Here.Of(1); }
-    internal static class Asks { private static readonly int Number = Own(1); private static int Own(int x) => x + Other; private static readonly int Other = 3; public static int Of(int x) => x + Number; }
     internal static class Shares { private static readonly int[] One = [1, 2, 3]; private static readonly int[] Same = One; public static int Of(int i) => One[i] + Same[i]; }
     internal static class Capacity { private static readonly int Limit = 3; private static readonly List<int> Items = new(-1); public static int Of(int x) => x + Limit; public static int Count() => Items.Count; }
     internal static class Endless { private static readonly int Number = Count(); private static int Count() { int n = 0; while (n >= 0) n = (n + 1) & 7; return n; } public static int Of() => Number; }
-    internal static class Again { private static readonly int Number; static Again() { Number = 1; Number = 2; } public static int Of() => Number; }
-    internal static class Variable { private static readonly int First; private static readonly int Second; static Variable() { int n = Math.Abs(-2); First = n; Second = First + n; } public static int Of() => First * Second; }
-    internal static class Jumps { private static readonly int First; private static readonly int Second; private static readonly int Third; static Jumps() { First = 3; if (First > 5) Second = 2; Third = 4; } public static int Of() => Second + Third; }
     internal static class OfAThread { [ThreadStatic] private static readonly int s_own; static OfAThread() => s_own = 5; internal static int Own => s_own; }
     internal static class Thread { public static int Of() => OfAThread.Own; }
-    internal static class Setter { internal static void Set(out int number) => number = 7; }
-    internal static class ByPlace { private static readonly int Number; private static readonly int Other; static ByPlace() { Setter.Set(out Number); Other = 4; } public static int Of() => Number + Other; }
     internal static class Of<T> { private static readonly int Number = 3; public static int Get() => Number; }
     internal static class Reads { public static int OfGeneric() => Of<int>.Get(); }
 }

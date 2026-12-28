@@ -18,19 +18,23 @@ public class InitializerTests
     /// <summary>The harmless ones. What stands beside the field in them does not fail, and is no reason to refuse the method.</summary>
     private static readonly string[] Modeled =
     [
-        "DelegateOfAnExtensionOfNull.Of", "DelegateOfAnExtension.Of", "DelegateOfAText.Of", "DelegateOfANewObject.Of", "DelegateOfAStaticMethod.Of",
-        "DelegateOfAGenericMethod.Of", "DelegateOfAMethodOfAFailingType.Of", "Lambda.Of", "LambdaThatWouldFail.Of", "LambdaInAConstructor.Of",
-        "TwoLambdas.Of", "WritesAHarmlessType.Pure", "WritesATypeWithoutAConstructor.Pure", "WritesTwoOwnFields.Of", "AsksForAFailingType.Of",
-        "ReadsAConstantOfAFailingType.Of", "UsesOthers.OfAStaticMethodBesideAFailingBase", "UsesOthers.OfAStructThatIsNotAsked", "UsesOthers.OfAConstant", "UsesOthers.OfAnInterfaceThatIsFine", "UsesOthers.OfTheType",
-        "Wraps.Of", "Wraps.Other", "TextAsAnObject.Of", "TextAsAnObject.Is", "Texts.Of",
-        "Texts.Other", "NoTexts.Of", "Collections.Of", "NullComparers.Of", "Objects.Of",
-        "DoesNothing.Of", "DoesNothing.Pure", "FailsOnlyInAField.Pure", "DelegatesInMethods.OfWhatMayBeNull", "DelegatesInMethods.OfWhatIsNotNull",
-        "DelegatesInMethods.OfWhatIsAskedFor", "DelegatesInMethods.OfAConstantText", "DelegatesInMethods.OfATextInALoop", "DelegatesInMethods.OfAnObject",
+        "AsksForAFailingType.Of", "AsksWithAs.Of", "Boxed.Of", "CastsNull.Of", "Collections.Of", "DelegateOfAGenericMethod.Of", "DelegateOfAMethodOfAFailingType.Of", "DelegateOfANewObject.Of",
+        "DelegateOfAStaticMethod.Of", "DelegateOfAStruct.Of", "DelegateOfAText.Of", "DelegateOfAnExtension.Of", "DelegateOfAnExtensionOfNull.Of", "DelegatesInMethods.OfAConstantText",
+        "DelegatesInMethods.OfATextInALoop", "DelegatesInMethods.OfAnObject", "DelegatesInMethods.OfWhatIsAskedFor", "DelegatesInMethods.OfWhatIsNotNull", "DelegatesInMethods.OfWhatMayBeNull",
+        "DoesNothing.Of", "DoesNothing.Pure", "FailsOnlyInAField.Pure", "GivesOneArrayTwice.Of", "GivesOneArrayTwice.Other", "KeysWritten.Of", "Lambda.Of", "LambdaInAConstructor.Of",
+        "LambdaThatWouldFail.Of", "NoTexts.Of", "NullComparers.Of", "NullsTogether.Is", "NullsTogether.Of", "Objects.Of", "ReadsAConstantOfAFailingType.Of", "TextAsAnObject.Is", "TextAsAnObject.Of",
+        "Texts.Of", "Texts.Other", "TextsOfAnotherString.Of", "TwoLambdas.Of", "UsesOthers.OfAConstant", "UsesOthers.OfAStaticMethodBesideAFailingBase", "UsesOthers.OfAStructThatIsNotAsked",
+        "UsesOthers.OfAnInterfaceThatIsFine", "UsesOthers.OfTheType", "Wraps.Of", "Wraps.Other", "WritesAHarmlessType.Pure", "WritesATypeWithoutAConstructor.Pure", "WritesTwoOwnFields.Of",
     ];
 
     /// <summary>Of <c>WholeConstructors</c>, those with a model.</summary>
     private static readonly string[] Whole =
     [
+        "ATable.Of", "Again.Of", "AnObjectThatStays.Of", "Asks.Of", "AsksForTypes.Of", "ByPlace.Of", "CallsThroughAnInterface.Of", "CallsVirtually.Of", "Checksums.At", "Checksums.Next",
+        "ComparesTexts.Of", "Doubles.At", "Doubles.Of", "Early.Of", "FilledAfterwards.At", "FilledByAMethod.At", "HandedOut.Of", "HandedOutBig.Of", "Jumps.Of", "KeysInTwoCases.Of",
+        "KeysOfADictionary.Of", "LambdaWithAVariable.Of", "LeastAndMost.Of", "LeavesATry.Of", "LeavesATryInALoop.Of", "LongNumbers.At", "MakesObjects.Of", "OfAStruct.Of", "OfThoseOfTheRuntime.Of",
+        "OfTwoTypeArguments.Of", "ReadTooEarly.Of", "ReadsAnother.Of", "SmallNumbers.At", "StructsInAnArray.At", "Variable.Of", "WithARoot.Of", "WrittenByPlace.Of", "WrittenByPlace.Other",
+        "WrittenInALoop.Of", "WrittenTwice.Of",
     ];
 
     [Theory]
@@ -52,7 +56,7 @@ public class InitializerTests
         using CodeLibrary library = CodeLibrary.Beside(path);
         CodeAssembly samples = library.Open(path);
         var random = new Random(5);
-        List<string> wrong = [], modeled = [], failing = [];
+        List<string> wrong = [], modeled = [], refused = [], failing = [];
         MetadataReader metadata = samples.Metadata;
         TypeDefinitionHandle all = metadata.TypeDefinitions.Single(t => metadata.GetString(metadata.GetTypeDefinition(t).Name) == within);
         foreach (TypeDefinitionHandle type in metadata.GetTypeDefinition(all).GetNestedTypes().Where(t => IsAsked(metadata.GetTypeDefinition(t))))
@@ -67,6 +71,7 @@ public class InitializerTests
                 }
                 catch (NotModeledException problem)
                 {
+                    refused.Add($"{name}: {problem.Construct}");
                     // One that is refused has to be asked, too, or this test would say nothing about what fails.
                     if (method.Signature.ParameterTypes.Length == 0 && !method.Name.StartsWith("Never", StringComparison.Ordinal) && Fails(CompiledCodeSupport.Loaded(loaded, method))) failing.Add($"{name}: {problem.Construct}");
                     continue;
@@ -84,7 +89,8 @@ public class InitializerTests
             }
         context.Unload();
         Assert.True(wrong.Count == 0, $"{wrong.Count} wrong: {string.Join("\n", wrong)}");
-        Assert.Equal(expected.Order(StringComparer.Ordinal), modeled.Order(StringComparer.Ordinal));
+        string[] missing = [.. expected.Except(modeled).Order(StringComparer.Ordinal)], more = [.. modeled.Except(expected).Order(StringComparer.Ordinal)];
+        Assert.True(missing.Length == 0 && more.Length == 0, $"no model any more: {string.Join(" ", missing)}\na model now: {string.Join(" ", more)}\n{string.Join("\n", refused.Where(r => missing.Any(m => r.StartsWith(m + ":", StringComparison.Ordinal))))}");
         Assert.True(failing.Count >= leastFailing, $"only {failing.Count} fail in .NET: {string.Join("\n", failing)}");
 
         // Those behind them are only used by the others.

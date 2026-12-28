@@ -175,6 +175,7 @@ internal sealed partial class StaticFields
                     // What another part has changed since then, or somebody else who was given the place, is not what the field has.
                     else if (!value.Type.CanBeNull && !value.Type.HasReferences && !home.ReferredFields.Contains(field)) fields.OfParts!.Add(field, (value, initializer));
                 }
+                else if (!isKnownToEnd) fields.Problems.TryAdd(field, Unknown);
             }
             catch (NotModeledException problem)
             {

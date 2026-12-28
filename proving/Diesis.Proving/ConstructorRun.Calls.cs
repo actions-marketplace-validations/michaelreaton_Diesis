@@ -164,6 +164,16 @@ internal sealed partial class ConstructorRun
             case "System.String.get_Chars" when given is [string letters, int at] && at >= 0 && at < letters.Length:
                 answer = (int)letters[at];
                 return true;
+            case "System.String.op_Equality" or "System.String.op_Inequality" when given is [null or string, null or string]:
+                answer = ((string?)given[0] == (string?)given[1]) == (called.Name == "op_Equality") ? 1 : 0;
+                return true;
+            // Two texts, letter by letter. With a third thing given it is another question.
+            case "System.String.Equals" when given is [null or string, null or string] && called.Signature.ParameterTypes[^1].Is(PrimitiveTypeCode.String):
+                answer = (string?)given[0] == (string?)given[1] ? 1 : 0;
+                return true;
+            case "System.Math.Min" or "System.Math.Max":
+                answer = LeastOrMost(called, given);
+                return answer is not null;
             case "System.Type.GetTypeFromHandle" when given is [OfType one]:
                 answer = one;
                 return true;
@@ -211,6 +221,20 @@ internal sealed partial class ConstructorRun
         if (!StaticFields.NeverFails(from, called, AsForNet(given))) return false;
         answer = called.Signature.ReturnType.Is(PrimitiveTypeCode.Boolean) ? new SomeNumber(NumberKind.Int) : new Other(null);
         return true;
+    }
+
+    /// <summary>The smaller or the larger one of two whole numbers. A number without a sign has the same bits here as one with it.</summary>
+    private static object? LeastOrMost(CilMethod called, object?[] given)
+    {
+        bool isLeast = called.Name == "Min";
+        switch (called.Signature.ParameterTypes[0].Primitive, given)
+        {
+            case (PrimitiveTypeCode.UInt32, [int a, int b]): return (uint)a < (uint)b == isLeast ? a : b;
+            case (PrimitiveTypeCode.UInt64, [long a, long b]): return (ulong)a < (ulong)b == isLeast ? a : b;
+            case (>= PrimitiveTypeCode.SByte and <= PrimitiveTypeCode.Int32, [int a, int b]): return a < b == isLeast ? a : b;
+            case (PrimitiveTypeCode.Int64, [long a, long b]): return a < b == isLeast ? a : b;
+            default: return null;
+        }
     }
 
     private static object? OfBits(string name, object?[] given) => (name, given) switch
