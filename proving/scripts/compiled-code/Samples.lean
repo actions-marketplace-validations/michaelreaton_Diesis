@@ -545,6 +545,23 @@ structure Compiled.Diesis.Samples.Jar where
   Coins : Array (BitVec 32)
   Notes : Option (Array (BitVec 32))
 
+/-- `class Diesis.Samples.Keepsake` -/
+structure Compiled.Diesis.Samples.Keepsake where
+  _items : Array (BitVec 32)
+  Extra : BitVec 32
+
+/-- Variables that a lambda or a local function shares with `Diesis.Samples.Keepers.WithAnArrayOfTheCaller` -/
+structure Compiled.Diesis.Samples.Keepers.WithAnArrayOfTheCaller_variables where
+  values : Array (BitVec 32)
+
+/-- Variables that a lambda or a local function shares with `Diesis.Samples.Keepers.CapturesAnArray` -/
+structure Compiled.Diesis.Samples.Keepers.CapturesAnArray_variables where
+  table : Array (BitVec 32)
+
+/-- Variables that a lambda or a local function shares with `Diesis.Samples.Keepers.SumOfThose` -/
+structure Compiled.Diesis.Samples.Keepers.SumOfThose_variables where
+  table : Array (BitVec 32)
+
 /-- `int Diesis.Samples.Integers.Clamp(int x, int lo, int hi)` -/
 def Compiled.Diesis.Samples.Integers.Clamp (x lo hi : BitVec 32) : Dotnet.Outcome (BitVec 32) :=
   if hi.slt lo then .throws .argument
@@ -14514,6 +14531,11 @@ def Compiled.Diesis.Samples.TestedLater.CompareTo (x : BitVec 32) (obj : Option 
               else if v2.slt x then 1#32
               else 0#32)
 
+/-- `bool Diesis.Samples.TestedLater.OfBadge(Diesis.Samples.Badge a, Diesis.Samples.Badge b)` -/
+def Compiled.Diesis.Samples.TestedLater.OfBadge (a : Compiled.Diesis.Samples.Badge) (b : Option Compiled.Diesis.Samples.Badge) : Dotnet.Outcome Bool :=
+  if b.isNone then Compiled.Diesis.Samples.Badge.Equals a Option.none
+  else Compiled.Diesis.Samples.Badge.Equals a (Option.some (b.getD { Number := 0#32, IsPaid := false }))
+
 /-- `int Diesis.Samples.TestedLater.OfAnother(int number)` -/
 def Compiled.Diesis.Samples.TestedLater.OfAnother (number : BitVec 32) : Dotnet.Outcome (BitVec 32) :=
   (Compiled.Diesis.Samples.Badge.new number true).bind fun (r1 : Compiled.Diesis.Samples.Badge) =>
@@ -14677,6 +14699,167 @@ def Compiled.Diesis.Samples.HandedBack.PayFirst (account : Compiled.Diesis.Sampl
 def Compiled.Diesis.Samples.HandedBack.OfNull : Dotnet.Outcome (BitVec 32) :=
   (Compiled.Diesis.Samples.HandedBack.WhenFilled Option.none).bind fun (_ : Option (Array (BitVec 32))) =>
     .value 4294967295#32
+
+/-- `new Diesis.Samples.Keepsake(int[] items)` -/
+def Compiled.Diesis.Samples.Keepsake.new_intArray (items : Array (BitVec 32)) : Dotnet.Outcome Compiled.Diesis.Samples.Keepsake :=
+  .value { _items := items, Extra := 0#32 }
+
+/-- `new Diesis.Samples.Keepsake(int[] items, int extra)` -/
+def Compiled.Diesis.Samples.Keepsake.new_intArray_int (items : Array (BitVec 32)) (extra : BitVec 32) : Dotnet.Outcome Compiled.Diesis.Samples.Keepsake :=
+  (Compiled.Diesis.Samples.Keepsake.new_intArray items).bind fun (_ : Compiled.Diesis.Samples.Keepsake) =>
+    .value { _items := items, Extra := extra }
+
+/-- `int Diesis.Samples.Keepsake.get_First()` -/
+def Compiled.Diesis.Samples.Keepsake.get_First (self : Compiled.Diesis.Samples.Keepsake) : Dotnet.Outcome (BitVec 32) :=
+  if BitVec.ofNat 32 self._items.size = 0#32 then .value 4294967295#32
+  else if (0#32).toNat < self._items.size then .value (self._items.getD (0#32).toNat 0#32)
+  else .throws .indexOutOfRange
+
+/-- `void Diesis.Samples.Keepsake.Exchange(int[] items)` -/
+def Compiled.Diesis.Samples.Keepsake.Exchange (self : Compiled.Diesis.Samples.Keepsake) (items : Array (BitVec 32)) : Dotnet.Outcome Compiled.Diesis.Samples.Keepsake :=
+  .value { self with _items := items }
+
+/-- `Diesis.Samples.Keepsake Diesis.Samples.Keepsake.With(int[] items)` -/
+def Compiled.Diesis.Samples.Keepsake.With (self : Compiled.Diesis.Samples.Keepsake) (items : Array (BitVec 32)) : Dotnet.Outcome (Compiled.Diesis.Samples.Keepsake × Compiled.Diesis.Samples.Keepsake) :=
+  let v1 : Compiled.Diesis.Samples.Keepsake := { self with _items := items }
+  .value (v1, v1)
+
+/-- One round of loop 1 in `int Diesis.Samples.Keepsake.Sum()` -/
+def Compiled.Diesis.Samples.Keepsake.Sum.loop1 (_items : Array (BitVec 32)) (x1 x2 : BitVec 32) : Dotnet.Outcome (Dotnet.Step (BitVec 32 × BitVec 32) (BitVec 32)) :=
+  if x1.slt (BitVec.ofNat 32 _items.size) then
+    if x1.toNat < _items.size then .value (.next (x1 + 1#32, x2 + _items.getD x1.toNat 0#32))
+    else .throws .indexOutOfRange
+  else .value (.done x2)
+
+/-- `int Diesis.Samples.Keepsake.Sum()` -/
+def Compiled.Diesis.Samples.Keepsake.Sum (self : Compiled.Diesis.Samples.Keepsake) : Dotnet.Outcome (BitVec 32) :=
+  Dotnet.loop (fun (s : BitVec 32 × BitVec 32) =>
+     Compiled.Diesis.Samples.Keepsake.Sum.loop1 self._items s.1 s.2) (0#32, self.Extra)
+
+/-- `void Diesis.Samples.Keepers.KeepsAnother(Diesis.Samples.Holder holder, Diesis.Samples.Counter counter)` -/
+def Compiled.Diesis.Samples.Keepers.KeepsAnother (holder : Compiled.Diesis.Samples.Holder) (counter : Compiled.Diesis.Samples.Counter) : Dotnet.Outcome Compiled.Diesis.Samples.Holder :=
+  .value { holder with Inner := counter }
+
+/-- `void Diesis.Samples.Keepers.OfTheCaller(Diesis.Samples.Drawer drawer, int[] row)` -/
+def Compiled.Diesis.Samples.Keepers.OfTheCaller (drawer : Compiled.Diesis.Samples.Drawer) (row : Array (BitVec 32)) : Dotnet.Outcome Compiled.Diesis.Samples.Drawer :=
+  .value { drawer with Row := row }
+
+/-- Lambda 1 in `Diesis.Samples.Keepers.WithAnArrayOfTheCaller` -/
+def Compiled.Diesis.Samples.Keepers.WithAnArrayOfTheCaller_lambda1 (self : Compiled.Diesis.Samples.Keepers.WithAnArrayOfTheCaller_variables) (y : BitVec 32) : Dotnet.Outcome (BitVec 32) :=
+  if y.toNat < self.values.size then .value (self.values.getD y.toNat 0#32)
+  else .throws .indexOutOfRange
+
+/-- `int Diesis.Samples.Keepers.WithAnArrayOfTheCaller(int[] values, int x)` -/
+def Compiled.Diesis.Samples.Keepers.WithAnArrayOfTheCaller (values : Array (BitVec 32)) (x : BitVec 32) : Dotnet.Outcome (BitVec 32) :=
+  Compiled.Diesis.Samples.Keepers.WithAnArrayOfTheCaller_lambda1 { values := values } x
+
+/-- Lambda 1 in `Diesis.Samples.Keepers.CapturesAnArray` -/
+def Compiled.Diesis.Samples.Keepers.CapturesAnArray_lambda1 (self : Compiled.Diesis.Samples.Keepers.CapturesAnArray_variables) (x : BitVec 32) : Dotnet.Outcome (BitVec 32) :=
+  let v1 : BitVec 32 := x &&& 3#32
+  if v1.toNat < self.table.size then .value (self.table.getD v1.toNat 0#32)
+  else .throws .indexOutOfRange
+
+/-- One round of loop 1 in `int Linq.Pipeline.Select_Count(System.Collections.Generic.IReadOnlyList<int> source, System.Func<int, int> step1)` where step1 is lambda 1 in `Diesis.Samples.Keepers.CapturesAnArray` -/
+def Compiled.Linq.Pipeline.Select_Count_of_int_int_with_Diesis_Samples_Keepers_CapturesAnArray_lambda1.loop1 (source table : Array (BitVec 32)) (x1 x2 : BitVec 32) : Dotnet.Outcome (Dotnet.Step (BitVec 32 × BitVec 32) (BitVec 32)) :=
+  if x1.slt (BitVec.ofNat 32 source.size) then
+    if x1.toNat < source.size then
+      (Compiled.Diesis.Samples.Keepers.CapturesAnArray_lambda1 { table := table } (source.getD x1.toNat 0#32)).bind fun (_ : BitVec 32) =>
+        .value (.next (x1 + 1#32, x2 + 1#32))
+    else .throws .argumentOutOfRange
+  else .value (.done x2)
+
+/-- `int Linq.Pipeline.Select_Count(System.Collections.Generic.IReadOnlyList<int> source, System.Func<int, int> step1)` where step1 is lambda 1 in `Diesis.Samples.Keepers.CapturesAnArray` -/
+def Compiled.Linq.Pipeline.Select_Count_of_int_int_with_Diesis_Samples_Keepers_CapturesAnArray_lambda1 (source : Array (BitVec 32)) (step1 : Compiled.Diesis.Samples.Keepers.CapturesAnArray_variables) : Dotnet.Outcome (BitVec 32) :=
+  Dotnet.loop (fun (s : BitVec 32 × BitVec 32) =>
+     Compiled.Linq.Pipeline.Select_Count_of_int_int_with_Diesis_Samples_Keepers_CapturesAnArray_lambda1.loop1 source step1.table s.1 s.2) (0#32, 0#32)
+
+/-- `int Diesis.Samples.Keepers.CapturesAnArray(int[] values, int[] table)` -/
+def Compiled.Diesis.Samples.Keepers.CapturesAnArray (values table : Array (BitVec 32)) : Dotnet.Outcome (BitVec 32) :=
+  if (BitVec.ofNat 32 table.size).slt 4#32 then .value 4294967295#32
+  else Compiled.Linq.Pipeline.Select_Count_of_int_int_with_Diesis_Samples_Keepers_CapturesAnArray_lambda1 values { table := table }
+
+/-- Lambda 1 in `Diesis.Samples.Keepers.SumOfThose` -/
+def Compiled.Diesis.Samples.Keepers.SumOfThose_lambda1 (self : Compiled.Diesis.Samples.Keepers.SumOfThose_variables) (x : BitVec 32) : Dotnet.Outcome Bool :=
+  let v1 : BitVec 32 := x &&& 3#32
+  if v1.toNat < self.table.size then .value ((0#32).slt (self.table.getD v1.toNat 0#32))
+  else .throws .indexOutOfRange
+
+/-- One round of loop 1 in `int Linq.Pipeline.Where_Count(System.Collections.Generic.IReadOnlyList<int> source, System.Func<int, bool> step1)` where step1 is lambda 1 in `Diesis.Samples.Keepers.SumOfThose` -/
+def Compiled.Linq.Pipeline.Where_Count_of_int_with_Diesis_Samples_Keepers_SumOfThose_lambda1.loop1 (source table : Array (BitVec 32)) (x1 x2 : BitVec 32) : Dotnet.Outcome (Dotnet.Step (BitVec 32 × BitVec 32) (BitVec 32)) :=
+  if x1.slt (BitVec.ofNat 32 source.size) then
+    if x1.toNat < source.size then
+      (Compiled.Diesis.Samples.Keepers.SumOfThose_lambda1 { table := table } (source.getD x1.toNat 0#32)).bind fun (r1 : Bool) =>
+        .value (.next (x1 + 1#32, if r1 then x2 + 1#32
+                                  else x2))
+    else .throws .argumentOutOfRange
+  else .value (.done x2)
+
+/-- `int Linq.Pipeline.Where_Count(System.Collections.Generic.IReadOnlyList<int> source, System.Func<int, bool> step1)` where step1 is lambda 1 in `Diesis.Samples.Keepers.SumOfThose` -/
+def Compiled.Linq.Pipeline.Where_Count_of_int_with_Diesis_Samples_Keepers_SumOfThose_lambda1 (source : Array (BitVec 32)) (step1 : Compiled.Diesis.Samples.Keepers.SumOfThose_variables) : Dotnet.Outcome (BitVec 32) :=
+  Dotnet.loop (fun (s : BitVec 32 × BitVec 32) =>
+     Compiled.Linq.Pipeline.Where_Count_of_int_with_Diesis_Samples_Keepers_SumOfThose_lambda1.loop1 source step1.table s.1 s.2) (0#32, 0#32)
+
+/-- `int Diesis.Samples.Keepers.SumOfThose(int[] values, int[] table)` -/
+def Compiled.Diesis.Samples.Keepers.SumOfThose (values table : Array (BitVec 32)) : Dotnet.Outcome (BitVec 32) :=
+  if (BitVec.ofNat 32 table.size).slt 4#32 then .value 4294967295#32
+  else Compiled.Linq.Pipeline.Where_Count_of_int_with_Diesis_Samples_Keepers_SumOfThose_lambda1 values { table := table }
+
+/-- `int Diesis.Samples.Keepers.SumOf(int[] items)` -/
+def Compiled.Diesis.Samples.Keepers.SumOf (items : Array (BitVec 32)) : Dotnet.Outcome (BitVec 32) :=
+  (Compiled.Diesis.Samples.Keepsake.new_intArray items).bind fun (r1 : Compiled.Diesis.Samples.Keepsake) =>
+    Compiled.Diesis.Samples.Keepsake.Sum { r1 with _items := items }
+
+/-- `int Diesis.Samples.Keepers.SumWith(int[] items, int extra)` -/
+def Compiled.Diesis.Samples.Keepers.SumWith (items : Array (BitVec 32)) (extra : BitVec 32) : Dotnet.Outcome (BitVec 32) :=
+  (Compiled.Diesis.Samples.Keepsake.new_intArray_int items extra).bind fun (r1 : Compiled.Diesis.Samples.Keepsake) =>
+    Compiled.Diesis.Samples.Keepsake.Sum { r1 with _items := items }
+
+/-- `int Diesis.Samples.Keepers.SumOfBoth(int[] items)` -/
+def Compiled.Diesis.Samples.Keepers.SumOfBoth (items : Array (BitVec 32)) : Dotnet.Outcome (BitVec 32) :=
+  (Compiled.Diesis.Samples.Keepsake.new_intArray items).bind fun (r1 : Compiled.Diesis.Samples.Keepsake) =>
+    (Compiled.Diesis.Samples.Keepsake.Sum { r1 with _items := items }).bind fun (r2 : BitVec 32) =>
+      .value (r2 + BitVec.ofNat 32 items.size)
+
+/-- `int Diesis.Samples.Keepers.WrittenLater(int first, int then)` -/
+def Compiled.Diesis.Samples.Keepers.WrittenLater (first «then» : BitVec 32) : Dotnet.Outcome (BitVec 32) :=
+  let v1 : Array (BitVec 32) := Array.replicate (2#32).toNat 0#32
+  if (0#32).toNat < v1.size then
+    if (1#32).toNat < v1.size then
+      (Compiled.Diesis.Samples.Keepsake.new_intArray ((v1.setIfInBounds (0#32).toNat first).setIfInBounds (1#32).toNat 2#32)).bind fun (r1 : Compiled.Diesis.Samples.Keepsake) =>
+        if (0#32).toNat < r1._items.size then Compiled.Diesis.Samples.Keepsake.get_First { r1 with _items := r1._items.setIfInBounds (0#32).toNat «then» }
+        else .throws .indexOutOfRange
+    else .throws .indexOutOfRange
+  else .throws .indexOutOfRange
+
+/-- `int Diesis.Samples.Keepers.WrittenAfterAnExchange(int first, int then)` -/
+def Compiled.Diesis.Samples.Keepers.WrittenAfterAnExchange (first «then» : BitVec 32) : Dotnet.Outcome (BitVec 32) :=
+  let v1 : Array (BitVec 32) := Array.replicate (2#32).toNat 0#32
+  if (0#32).toNat < v1.size then
+    if (1#32).toNat < v1.size then
+      let v2 : Array (BitVec 32) := Array.replicate (1#32).toNat 0#32
+      if (0#32).toNat < v2.size then
+        (Compiled.Diesis.Samples.Keepsake.new_intArray (v2.setIfInBounds (0#32).toNat 7#32)).bind fun (r1 : Compiled.Diesis.Samples.Keepsake) =>
+          (Compiled.Diesis.Samples.Keepsake.Exchange r1 ((v1.setIfInBounds (0#32).toNat first).setIfInBounds (1#32).toNat 2#32)).bind fun (r2 : Compiled.Diesis.Samples.Keepsake) =>
+            if (0#32).toNat < r2._items.size then Compiled.Diesis.Samples.Keepsake.Sum { r2 with _items := r2._items.setIfInBounds (0#32).toNat «then» }
+            else .throws .indexOutOfRange
+      else .throws .indexOutOfRange
+    else .throws .indexOutOfRange
+  else .throws .indexOutOfRange
+
+/-- `int Diesis.Samples.Keepers.WrittenAfterACall(int first, int then)` -/
+def Compiled.Diesis.Samples.Keepers.WrittenAfterACall (first «then» : BitVec 32) : Dotnet.Outcome (BitVec 32) :=
+  let v1 : Array (BitVec 32) := Array.replicate (2#32).toNat 0#32
+  if (0#32).toNat < v1.size then
+    if (1#32).toNat < v1.size then
+      let v2 : Array (BitVec 32) := Array.replicate (1#32).toNat 0#32
+      if (0#32).toNat < v2.size then
+        (Compiled.Diesis.Samples.Keepsake.new_intArray (v2.setIfInBounds (0#32).toNat 7#32)).bind fun (r1 : Compiled.Diesis.Samples.Keepsake) =>
+          (Compiled.Diesis.Samples.Keepsake.With r1 ((v1.setIfInBounds (0#32).toNat first).setIfInBounds (1#32).toNat 2#32)).bind fun (r2 : Compiled.Diesis.Samples.Keepsake × Compiled.Diesis.Samples.Keepsake) =>
+            if (1#32).toNat < r2.2._items.size then Compiled.Diesis.Samples.Keepsake.Sum { _items := r2.2._items.setIfInBounds (1#32).toNat «then», Extra := r2.2.Extra }
+            else .throws .indexOutOfRange
+      else .throws .indexOutOfRange
+    else .throws .indexOutOfRange
+  else .throws .indexOutOfRange
 
 /-- `System.Numerics.BigInteger Diesis.Samples.BigIntegers.Add(System.Numerics.BigInteger a, System.Numerics.BigInteger b)` -/
 def Compiled.Diesis.Samples.BigIntegers.Add (a b : Dotnet.BigInteger) : Dotnet.Outcome Dotnet.BigInteger :=
