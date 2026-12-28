@@ -190,13 +190,16 @@ Without help it proves claims about:
 
 - arithmetic, comparisons, bits and masks without loops;
 - two methods that write the same to the same places of an array or a list, one after the other, with values that are calculated in two ways, as `all[0] += x` and `all[0] = x + all[0]`;
+- code with many conditions, divisions and calls one after the other, also many about `DateTime` and `TimeSpan`, but not all. The tactic `by_its_walk` goes through the method in the order in which it runs, gives every number a name and limits, and
+  leaves out each way that the limits exclude. A loop is followed when it is known how many rounds it makes;
 - the first part of the input and the output of a calculation with loops over arrays and lists: running values, windows, a growing list, a result that is one shorter or longer, several loops one after the
   other, in one method or in methods that it calls. It follows both runs at once and finds out what holds of the variables of both before each round;
 - two methods that do the same in loops of the same number of rounds, also when one of them has another kind of loop, other names, another order of the lines, or a method of its own for a part;
 - steps on an object, when the questions of the test, or simple limits of its numbers, stay true from one step to the next.
 
 For everything else it still looks for values that break the claim, and otherwise says `OPEN`. It never says `PROVED` for something that Lean has not accepted. For the bits it asks Lean's SAT solver, and the answer
-is checked again in the kernel by a checker that is proved in Lean, so no further axiom is needed. A claim about a calculation with several loops can take a minute or two. Give it more with `--seconds`.
+is checked again in the kernel by a checker that is proved in Lean, so no further axiom is needed. A claim about a calculation with several loops can take a minute or two. Give it more with `--seconds`. In a new folder Lean needs
+a minute or two more before it can use `by_its_walk`, and a claim that is proved without it does not wait for that.
 
 What a test asks beyond the claim, such as a question after the last round of a loop, is listed in the answer. That part of the test stays a test.
 
