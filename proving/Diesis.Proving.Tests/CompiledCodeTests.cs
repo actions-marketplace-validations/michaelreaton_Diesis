@@ -857,6 +857,8 @@ public class CompiledCodeTests
     [InlineData("RefusedConstructors.ByPlace.Of", "a type with a static constructor")]
     [InlineData("RefusedConstructors.LateProperty.Gets", "a type with a static constructor")]
     [InlineData("RefusedConstructors.LateProperty.Sets", "a type with a static constructor")]
+    [InlineData("RefusedConstructors.LateProperty.IsNull", "a type with a static constructor")]
+    [InlineData("RefusedConstructors.LateProperty.IsThere", "a type with a static constructor")]
     [InlineData("RefusedConstructors.Reads.OfGeneric", "a static field of a generic type")]
     public void A_static_field_whose_value_is_not_known_is_refused_by_name(string method, string construct)
     {

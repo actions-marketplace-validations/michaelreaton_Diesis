@@ -250,6 +250,16 @@ internal static class RefusedConstructors
     {
         public static int Gets(ref Late late) => late.Items.Length;
         public static void Sets(ref Late late) => late.Items = new int[3];
+        public static bool IsNull(LateRecord? late) => late == null;
+        public static bool IsThere(LateRecord? late) => null != late;
+    }
+
+    /// <summary>The operator of a record is a static method, so it runs the static constructor also when both sides are null.</summary>
+    internal sealed record LateRecord(int Number)
+    {
+        private static readonly int s_quotient;
+        static LateRecord() => s_quotient = 7 / int.Parse("0", null);
+        internal static int Quotient => s_quotient;
     }
     internal static class Reads { public static int OfGeneric() => Of<int>.Get(); }
 }
