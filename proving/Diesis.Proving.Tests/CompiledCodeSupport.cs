@@ -224,7 +224,12 @@ internal static class CompiledCodeSupport
 
     private static Assembly HomeOf(CilMethod method, MethodBase caller) => method.Assembly.Name == caller.Module.Assembly.GetName().Name ? caller.Module.Assembly : Assembly.Load(method.Assembly.Name);
 
-    private static FieldInfo Field(Type type, ModelField field) => FieldsOf(type).Single(f => f.MetadataToken == MetadataTokens.GetToken(field.Handle));
+    private static FieldInfo Field(Type type, ModelField field)
+        // A field of a base class in another assembly can have the number of one here.
+        => KnownFields.GetValue(type, static _ => []).GetOrAdd((MetadataTokens.GetToken(field.Handle), field.Home?.Name), static (asked, of) => FieldsOf(of).Single(f => f.MetadataToken == asked.Token && (asked.Home is null || f.Module.Assembly.GetName().Name == asked.Home)), type);
+
+    /// <summary>The fields that were asked for already. A type of an assembly that is unloaded takes its own with it.</summary>
+    private static readonly ConditionalWeakTable<Type, System.Collections.Concurrent.ConcurrentDictionary<(int Token, string? Home), FieldInfo>> KnownFields = [];
 
     /// <summary>The method of an interface that gives a property, for the interface itself or for a class behind it.</summary>
     private static MethodInfo GetterOf(Type type, ModelField field)
@@ -372,7 +377,8 @@ internal static class CompiledCodeSupport
     /// <summary>An object with nothing in it. Of an abstract class there is none, but one of a class that is derived from it.</summary>
     private static object Empty(Type type)
     {
-        object made = RuntimeHelpers.GetUninitializedObject(type.IsAbstract ? type.Assembly.GetTypes().First(t => !t.IsAbstract && !t.ContainsGenericParameters && t.IsSubclassOf(type)) : type);
+        Type? of = type.IsAbstract ? type.Assembly.GetTypes().FirstOrDefault(t => !t.IsAbstract && !t.ContainsGenericParameters && t.IsSubclassOf(type)) : type;
+        object made = RuntimeHelpers.GetUninitializedObject(of ?? throw new NotSupportedException($"no class is derived from the abstract {type}"));
         if (made.GetType().GetMethod("Finalize", BindingFlags.Instance | BindingFlags.NonPublic, [])?.DeclaringType != typeof(object)) NeverEnded.Add(made);
         return made;
     }
@@ -429,7 +435,7 @@ internal static class CompiledCodeSupport
     // ---- inputs --------------------------------------------------------------------------------
 
     /// <summary>The types of the numbers, bools and texts that the parameters of a method are made of.</summary>
-    public static IReadOnlyList<Type> LeavesOf(MethodModel model, MethodBase compiled)
+    public static IReadOnlyList<Type> LeavesOf(MethodModel model, MethodBase compiled, List<(int Leaf, ModelType Element)>? objects = null)
     {
         var leaves = new List<Type>();
         for (int i = 0; i < model.Inputs.Count; i++)
@@ -437,29 +443,71 @@ internal static class CompiledCodeSupport
             if (model.Inputs[i] is { } tested && model.Method.Parameters[i].IsTested)
             {
                 leaves.AddRange([typeof(bool), typeof(bool)]);
-                AddLeaves(leaves, ContentOf(tested.Type), TypeOfPlace(model, compiled, i));
+                AddLeaves(leaves, ContentOf(tested.Type), TypeOfPlace(model, compiled, i), objects);
             }
-            else if (model.Inputs[i] is { } input) AddLeaves(leaves, input.Type, TypeOfPlace(model, compiled, i));
+            else if (model.Inputs[i] is { } input) AddLeaves(leaves, input.Type, TypeOfPlace(model, compiled, i), objects);
             else if (!model.Method.Parameters[i].IsPlace && !HasNothing(model.Method.Parameters[i], null)) leaves.Add(TypeOfPlace(model, compiled, i));
         }
         return leaves;
     }
 
-    private static void AddLeaves(List<Type> leaves, ModelType part, Type type)
+    private static void AddLeaves(List<Type> leaves, ModelType part, Type type, List<(int Leaf, ModelType Element)>? objects = null)
     {
         if (part.IsOptional)
         {
             leaves.Add(typeof(bool));
-            AddLeaves(leaves, part.Element!, type);
+            AddLeaves(leaves, part.Element!, type, objects);
         }
-        else if (part.Kind == ModelTypeKind.Array) leaves.Add(LeafOf(type).MakeArrayType());
+        else if (part.Kind == ModelTypeKind.Array)
+        {
+            if (!IsDictionary(type) && ContentOf(part.Element!) is { Kind: ModelTypeKind.Record } element && !IsNullable(element)) objects?.Add((leaves.Count, part.Element!));
+            leaves.Add(LeafOf(type).MakeArrayType());
+        }
         else if (part.Kind != ModelTypeKind.Record) leaves.Add(type);
         else if (IsNullable(part))
         {
             leaves.Add(typeof(bool));
-            if (part.Parts.Count > 1) AddLeaves(leaves, part.Parts[1].Type, Nullable.GetUnderlyingType(type)!);
+            if (part.Parts.Count > 1) AddLeaves(leaves, part.Parts[1].Type, Nullable.GetUnderlyingType(type)!, objects);
         }
-        else foreach (ModelField field in part.Parts) AddLeaves(leaves, field.Type, part.Record!.IsInterface ? GetterOf(type, field).ReturnType : Field(type, field).FieldType);
+        else foreach (ModelField field in part.Parts) AddLeaves(leaves, field.Type, part.Record!.IsInterface ? GetterOf(type, field).ReturnType : Field(type, field).FieldType, objects);
+    }
+
+    /// <summary>As <see cref="Inputs"/>, and the arrays of objects have objects as the model describes them, also behind an interface or an abstract class.</summary>
+    public static IEnumerable<object?[]> InputsFor(MethodModel model, MethodBase compiled, Random random, int most)
+    {
+        var objects = new List<(int Leaf, ModelType Element)>();
+        return WithObjects(LeavesOf(model, compiled, objects), objects, random, most);
+    }
+
+    private static IEnumerable<object?[]> WithObjects(IReadOnlyList<Type> leaves, List<(int Leaf, ModelType Element)> objects, Random random, int most)
+    {
+        if (objects.Count == 0) return Inputs(leaves, random, most);
+        // A number stands there until the array is made.
+        Type[] plain = [.. leaves];
+        var contents = new object?[objects.Count][][];
+        for (int i = 0; i < contents.Length; i++)
+        {
+            plain[objects[i].Leaf] = typeof(int);
+            var within = new List<Type>();
+            var further = new List<(int Leaf, ModelType Element)>();
+            AddLeaves(within, objects[i].Element, leaves[objects[i].Leaf].GetElementType()!, further);
+            contents[i] = [.. WithObjects(within, further, random, 40)];
+        }
+        return Inputs(plain, random, most).Select(input =>
+        {
+            for (int i = 0; i < contents.Length; i++)
+            {
+                Type type = leaves[objects[i].Leaf].GetElementType()!;
+                Array all = Array.CreateInstance(type, random.Next(5));
+                for (int k = 0; k < all.Length; k++)
+                {
+                    int next = 0;
+                    all.SetValue(Make(objects[i].Element, type, contents[i][random.Next(contents[i].Length)], ref next), k);
+                }
+                input[objects[i].Leaf] = all;
+            }
+            return input;
+        });
     }
 
     /// <summary>An array of objects behind an interface, each with other properties.</summary>

@@ -17,6 +17,8 @@ internal sealed class UnseenWrites
 {
     private const int MostObjects = 2000;
 
+    private const BindingFlags OwnFields = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
+
     private readonly List<(string Place, Func<object?> Get, object? Was)> _places = [];
 
     /// <param name="given">What the method is given.</param>
@@ -34,8 +36,20 @@ internal sealed class UnseenWrites
     public string? Find()
     {
         foreach ((string place, Func<object?> get, object? was) in _places)
-            if (get() is var now && !(was is ValueType ? was.Equals(now) : ReferenceEquals(was, now))) return place;
+            if (!IsSame(was, get())) return place;
         return null;
+    }
+
+    /// <summary>Whether two values are the same, bit by bit, and the same objects. Nothing of the library runs for it: a struct can have an <c>Equals</c> of its own.</summary>
+    private static bool IsSame(object? was, object? now)
+    {
+        if (was is not ValueType || now is not ValueType) return ReferenceEquals(was, now);
+        if (was is double number) return now is double other && BitConverter.DoubleToInt64Bits(number) == BitConverter.DoubleToInt64Bits(other);
+        if (was is float small) return now is float another && BitConverter.SingleToInt32Bits(small) == BitConverter.SingleToInt32Bits(another);
+        Type type = was.GetType();
+        if (type != now.GetType()) return false;
+        if (type.IsPrimitive || type.IsEnum) return was.Equals(now);
+        return type.GetFields(OwnFields).Where(static f => !f.FieldType.IsPointer && !f.FieldType.IsFunctionPointer).All(f => IsSame(f.GetValue(was), f.GetValue(now)));
     }
 
     private void Look(object? root, string name, HashSet<object> seen, bool keeps)
@@ -56,9 +70,9 @@ internal sealed class UnseenWrites
             }
             for (Type? type = next.Owner.GetType(); type is not null; type = type.BaseType)
             {
-                foreach (FieldInfo field in type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
+                foreach (FieldInfo field in type.GetFields(OwnFields))
                 {
-                    if (field.FieldType.IsPointer || field.FieldType.IsByRefLike) continue;
+                    if (field.FieldType.IsPointer || field.FieldType.IsFunctionPointer || field.FieldType.IsByRefLike) continue;
                     object owner = next.Owner;
                     Keep($"{next.Name}.{field.Name}", () => field.GetValue(owner));
                 }
@@ -77,7 +91,11 @@ internal sealed class UnseenWrites
             // What .NET's own classes have inside is theirs, but for arrays. A list or a dictionary is compared by what the model says is in it.
             if (there is null or string or Delegate or Type || seen.Count >= MostObjects || (there is not Array && there.GetType() is { IsPrimitive: true } or { IsEnum: true })) return;
             if (there is not Array && there.GetType().Assembly == typeof(object).Assembly) return;
-            if (there is ValueType) return;
+            if (there is ValueType)
+            {
+                foreach (FieldInfo field in there.GetType().GetFields(OwnFields).Where(static f => !f.FieldType.IsPrimitive && !f.FieldType.IsPointer && !f.FieldType.IsFunctionPointer)) Meet(field.GetValue(there), $"{place}.{field.Name}");
+                return;
+            }
             if (seen.Add(there)) open.Enqueue((there, place));
         }
     }

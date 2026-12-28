@@ -23,6 +23,9 @@ internal sealed class LibraryCheck(string path, string report, int inputs)
     /// <summary>A model that needs more steps than this has no end here, and the method does not run on that input: nothing is decided by the clock.</summary>
     private const long MaxSteps = 200_000;
 
+    /// <summary>An object with more numbers and texts in it, counted through all its fields, is not made.</summary>
+    private const int MostLeaves = 2000;
+
     /// <summary>A part of the name of the only methods to run, each of whose calls is told before it is made. That shows with what a method has ended the process.</summary>
     private static readonly string? Only = Environment.GetEnvironmentVariable("AGREEMENT_ONLY");
 
@@ -32,12 +35,14 @@ internal sealed class LibraryCheck(string path, string report, int inputs)
     /// <summary>The libraries of an assembly are beside it. What .NET has itself comes from the .NET that runs here, whose code the models are made of.</summary>
     private sealed class Libraries(string folder) : AssemblyLoadContext("checked")
     {
-        protected override Assembly? Load(AssemblyName name)
-        {
-            string own = Path.Combine(Path.GetDirectoryName(typeof(object).Assembly.Location)!, name.Name + ".dll"), beside = Path.Combine(folder, name.Name + ".dll");
-            return !File.Exists(own) && File.Exists(beside) ? LoadFromAssemblyPath(beside) : null;
-        }
+        protected override Assembly? Load(AssemblyName name) => Find(folder, name.Name!) is { } found && Path.GetDirectoryName(found) != Dotnet ? LoadFromAssemblyPath(found) : null;
     }
+
+    private static readonly string Dotnet = Path.GetDirectoryName(typeof(object).Assembly.Location)!;
+
+    /// <summary>Where an assembly is, for the models and for the runs alike. A library may have a copy of one that .NET has itself, of another version.</summary>
+    private static string? Find(string folder, string name)
+        => ((string[])[Dotnet, folder]).Select(f => Path.Combine(f, name + ".dll")).FirstOrDefault(File.Exists);
 
     /// <summary>After so much work the process ends between two methods, and the next one goes on. A single method that never ends is ended from outside then, and no other one with it.</summary>
     private static readonly TimeSpan MostWork = TimeSpan.FromMinutes(10);
@@ -46,7 +51,7 @@ internal sealed class LibraryCheck(string path, string report, int inputs)
     public bool Run(int part, int parts)
     {
         using var found = new Report(report);
-        using CodeLibrary library = CodeLibrary.Beside(path, Path.GetDirectoryName(typeof(object).Assembly.Location));
+        using var library = new CodeLibrary(name => Find(Path.GetDirectoryName(path)!, name));
         CodeAssembly assembly = library.Open(path);
         // The core library is there already, and there is only one.
         Assembly loaded = assembly.Name == typeof(object).Assembly.GetName().Name ? typeof(object).Assembly : new Libraries(Path.GetDirectoryName(path)!).LoadFromAssemblyPath(path);
@@ -112,7 +117,7 @@ internal sealed class LibraryCheck(string path, string report, int inputs)
             throw new NotRunnable("a library that it needs is not there: " + problem.Message);
         }
         if (compiled.ContainsGenericParameters || compiled.DeclaringType!.ContainsGenericParameters) throw new NotRunnable("a type parameter stands for no type");
-        if (!compiled.IsStatic && compiled.DeclaringType.IsAbstract && model.Method.On is null) throw new NotRunnable("there is no object of an abstract class");
+        if (compiled.GetParameters().Select(static p => p.ParameterType).Any(static p => p.IsByRefLike && !SameObjects.IsSpan(p)) || (!compiled.IsStatic && compiled.DeclaringType.IsByRefLike)) throw new NotRunnable("a struct that is only on the stack");
         if (compiled is MethodInfo { ReturnType: { IsByRefLike: true } or { IsByRef: true } or { IsPointer: true } }) throw new NotRunnable("the result is a reference to a place");
         if (compiled.GetParameters().Any(static p => p.ParameterType.IsPointer)) throw new NotRunnable("a parameter is a pointer");
         return compiled;
@@ -121,7 +126,8 @@ internal sealed class LibraryCheck(string path, string report, int inputs)
     private string? Compare(CodeAssembly assembly, Assembly loaded, CodeModels models, MethodModel model, ref int runs, ref int shared)
     {
         MethodBase compiled = CompiledOf(loaded, model);
-        IReadOnlyList<Type> leaves = CompiledCodeSupport.LeavesOf(model, compiled);
+        int leaves = CompiledCodeSupport.LeavesOf(model, compiled).Count;
+        if (leaves > MostLeaves) throw new NotRunnable("too many numbers and texts in what it is given");
         var runner = new ModelRunner(models);
         var random = new Random(1);
         // A model with the condition of two different places is silent about a call where they are one.
@@ -132,7 +138,7 @@ internal sealed class LibraryCheck(string path, string report, int inputs)
             OnlyOfTheVeryType = model.ExactClasses.Count > 0,
         };
         int skipped = 0;
-        foreach (object?[] input in CompiledCodeSupport.Inputs(leaves, random, inputs))
+        foreach (object?[] input in CompiledCodeSupport.InputsFor(model, compiled, random, inputs))
         {
             foreach (bool shares in mayShare ? (bool[])[false, true] : [false])
             {
@@ -152,6 +158,7 @@ internal sealed class LibraryCheck(string path, string report, int inputs)
                         return false;
                     }
                     before = new UnseenWrites(objects, model.Written);
+                    if (Only is not null) Console.Error.WriteLine($"{leaves} values");
                     if (Only is not null) Console.Error.WriteLine($"({string.Join(", ", values.Select(static v => ModelRunner.Text(ModelRunner.OfConstant(v))))}){(shares ? " with one object in two places" : "")}: the model ends with {end.Exception ?? ModelRunner.Text(end.Result)}");
                     return end.Ended;
                 });
