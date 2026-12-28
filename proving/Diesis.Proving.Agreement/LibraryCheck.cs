@@ -171,13 +171,16 @@ internal sealed class LibraryCheck(string path, string report, int inputs)
                     continue;
                 }
                 if (exception is "System.OutOfMemoryException" or "System.InsufficientExecutionStackException") continue;
-                runs++;
-                if (shares) shared++;
                 string call = $"on ({string.Join(", ", given.Select(static g => ModelRunner.Text(ModelRunner.OfConstant(g))))}){(shares ? " with one object in two places" : "")}";
                 if (call.Length > 600) call = call[..600] + "...";
                 if (exception is "System.IO.FileNotFoundException" or "System.IO.FileLoadException" && end.Exception != exception) throw new NotRunnable("a library that it needs is not there");
                 if (end.Exception != exception) return $"{call}: the model {(end.Exception is null ? "gives " + ModelRunner.Text(end.Result) : "throws " + end.Exception)}, the method {(exception is null ? "ends" : "throws " + exception)}";
-                if (exception is not null) continue;
+                if (exception is not null)
+                {
+                    runs++;
+                    if (shares) shared++;
+                    continue;
+                }
                 if (changed is not null) return $"{call}: the method changes {changed}, and the model does not say so";
                 if (before!.Find() is { } place) return $"{call}: the method writes to {place}, and the model does not say so";
                 if (shares && sharing.FieldIsAlso(model) is { } two) return $"{call}: one object is left in {two}, and the model does not say so";
@@ -185,6 +188,8 @@ internal sealed class LibraryCheck(string path, string report, int inputs)
                 object? there = result is null ? null : ModelRunner.OfConstant(result);
                 string wanted = ModelRunner.Text(end.Result), got = ModelRunner.Text(there);
                 if (wanted != got && !AreSameByKeys(end.Result, there, model.Result)) return $"{call}: the model gives {wanted}, the method {got}";
+                runs++;
+                if (shares) shared++;
             }
         }
         return null;

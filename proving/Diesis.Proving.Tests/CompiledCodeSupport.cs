@@ -159,9 +159,9 @@ internal static class CompiledCodeSupport
         object?[] arguments = [.. given.Select((g, i) => delegates.GetValueOrDefault(i) ?? g).Skip(hasThis ? 1 : 0)];
         List<ModelValue> results = [];
         ModelType[] parts = model.Result.Kind == ModelTypeKind.Tuple ? [.. model.Result.Parts.Select(static p => p.Type)] : [model.Result];
+        object? result;
         try
         {
-            object? result;
             if (sharing is null)
             {
                 result = compiled.Invoke(hasThis ? given[0] : null, arguments);
@@ -173,12 +173,12 @@ internal static class CompiledCodeSupport
                 if (hasThis) given[0] = all[0];
                 all[(hasThis ? 1 : 0)..].CopyTo(arguments, 0);
             }
-            if (compiled is MethodInfo method && method.ReturnType != typeof(void)) results.Add(ValueOf(values, parts[0], result));
         }
         catch (TargetInvocationException thrown)
         {
             return (inputs, null, thrown.InnerException!.GetType().FullName!);
         }
+        if (compiled is MethodInfo method && method.ReturnType != typeof(void)) results.Add(ValueOf(values, parts[0], result));
         // What a call leaves in a place given by reference is in the array of the arguments.
         for (int i = 0; i < arguments.Length; i++)
             if (!delegates.ContainsKey(i + (hasThis ? 1 : 0))) given[i + (hasThis ? 1 : 0)] = arguments[i];
