@@ -32,10 +32,18 @@ public class InterfaceCallTests
         + "OfLeavesTheCodeAndLooksAlike OfLeavesTheCodeStruct OfTheCodeOfMakesOne OfHashForAnotherAsObject HashForAnotherIsNotThatOfTheObject StructHashIsNotThatOfTheObject OfSquare OfCircle "
         + "OfOwnEquals OfHasGenericMethod DirectlyThroughTheInterface";
 
+    /// <summary>The same for methods that only the type arguments make alike.</summary>
+    private const string ModeledAlike =
+        "IntStructInt IntStructOfLong AnyStructAny AnyForIntAny IntClassInt AnyClassAny RightHas RightInt RightClassHas RightClassInt NotGenericHas";
+
+    private const string RefusedAlike = "IntStructHas AnyStructHas AnyForIntHas IntClassHas AnyClassHas OfLists OfListsInt OfLeaf OfLeafOfOther OfLeafAlike";
+
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void Each_way_to_fill_a_place_in_an_interface_is_as_in_NET(bool optimized)
+    [InlineData("InterfaceCalls", Modeled, Refused, true)]
+    [InlineData("InterfaceCalls", Modeled, Refused, false)]
+    [InlineData("AlikeByArgument", ModeledAlike, RefusedAlike, true)]
+    [InlineData("AlikeByArgument", ModeledAlike, RefusedAlike, false)]
+    public void Each_way_to_fill_a_place_in_an_interface_is_as_in_NET(string of, string expected, string without, bool optimized)
     {
         string path = CompiledCodeSupport.Samples(optimized);
         var context = new System.Runtime.Loader.AssemblyLoadContext("interfaces", isCollectible: true);
@@ -44,7 +52,7 @@ public class InterfaceCallTests
         CodeAssembly samples = library.Open(path);
         var random = new Random(5);
         List<string> wrong = [], modeled = [], refused = [];
-        Assert.True(samples.TryFindType("Diesis.Samples.InterfaceCalls", out System.Reflection.Metadata.TypeDefinitionHandle type));
+        Assert.True(samples.TryFindType("Diesis.Samples." + of, out System.Reflection.Metadata.TypeDefinitionHandle type));
         foreach (CilMethod method in CilMethod.OfType(samples, type).Where(m => (samples.Metadata.GetMethodDefinition(m.Handle).Attributes & MethodAttributes.Public) == MethodAttributes.Public))
         {
             var models = new CodeModels();
@@ -71,7 +79,55 @@ public class InterfaceCallTests
         }
         context.Unload();
         Assert.True(wrong.Count == 0, $"{wrong.Count} wrong: {string.Join("\n", wrong.DistinctBy(static w => w[..w.IndexOf(" on (", StringComparison.Ordinal)]))}");
-        Assert.Equal(Modeled.Split(' ').Order(StringComparer.Ordinal), modeled.Order(StringComparer.Ordinal));
-        Assert.Equal(Refused.Split(' ').Order(StringComparer.Ordinal), refused.Order(StringComparer.Ordinal));
+        Assert.Equal(expected.Split(' ').Order(StringComparer.Ordinal), modeled.Order(StringComparer.Ordinal));
+        Assert.Equal(without.Split(' ').Order(StringComparer.Ordinal), refused.Order(StringComparer.Ordinal));
+    }
+
+    /// <summary>
+    /// The runtime itself says which method fills each place of each type (<see cref="Type.GetInterfaceMap"/>). The search has the same one, or says that it does not know. There must be no difference: a model
+    /// would be of the wrong method.
+    /// </summary>
+    [Theory]
+    [InlineData("Diesis.Samples", 500)]
+    [InlineData("System.Private.CoreLib", 15000)]
+    [InlineData("System.Collections", 3000)]
+    [InlineData("System.Linq", 1000)]
+    [InlineData("System.Collections.Immutable", 3000)]
+    [InlineData("System.Text.Json", 1000)]
+    public void The_runtime_fills_each_place_with_the_same_method(string name, int atLeast)
+    {
+        string core = typeof(object).Assembly.Location, path = name == "Diesis.Samples" ? CompiledCodeSupport.Samples(true) : System.IO.Path.Combine(System.IO.Path.GetDirectoryName(core)!, name + ".dll");
+        var context = new System.Runtime.Loader.AssemblyLoadContext("places", isCollectible: true);
+        Assembly loaded = name == "Diesis.Samples" ? context.LoadFromAssemblyPath(path) : Assembly.Load(name);
+        using CodeLibrary library = CodeLibrary.Beside(path, System.IO.Path.GetDirectoryName(core));
+        var types = new RuntimeTypes(library, library.Load(name), loaded);
+        int same = 0;
+        var wrong = new List<string>();
+        foreach (Type type in types.All().Where(static t => !t.IsAbstract))
+        {
+            (CodeAssembly assembly, System.Reflection.Metadata.TypeDefinitionHandle definition, IReadOnlyList<CilType> arguments) = types.Read(type);
+            foreach (InterfaceMapping map in type.GetInterfaces().Select(type.GetInterfaceMap))
+            {
+                foreach ((MethodInfo wanted, MethodInfo? truth) in map.InterfaceMethods.Zip(map.TargetMethods))
+                {
+                    if (wanted.IsStatic || wanted.IsGenericMethodDefinition) continue;
+                    CilMethod? found;
+                    try
+                    {
+                        found = CilMethod.InsteadOf(assembly, definition, arguments, types.Read(wanted));
+                    }
+                    catch (NotModeledException)
+                    {
+                        continue;
+                    }
+                    // Nobody fills it, or the code stands in the interface, or it is what a struct has from its base class. The caller makes no model then.
+                    if (found is null ? truth is null || truth.DeclaringType!.IsInterface || (type.IsValueType && truth.DeclaringType != type) : types.IsSame(found, truth)) same++;
+                    else wrong.Add($"{type} for {wanted.DeclaringType} {wanted}: {found?.Display ?? "nothing"}, and .NET runs {truth?.DeclaringType} {truth}");
+                }
+            }
+        }
+        context.Unload();
+        Assert.True(wrong.Count == 0, $"{wrong.Count} wrong, {same} the same: {string.Join("\n", wrong.Take(20))}");
+        Assert.True(same >= atLeast, $"only {same} places");
     }
 }

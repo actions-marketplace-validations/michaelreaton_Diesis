@@ -59,6 +59,9 @@ internal sealed record CilType(CilTypeKind Kind, string Text)
 
     public ImmutableArray<CilType> Arguments { get; init; } = [];
 
+    /// <summary>The type that a signature marks this one with, as for <c>in</c>, and whether a caller has to know the mark.</summary>
+    public (CilType Type, bool IsRequired)? Modifier { get; init; }
+
     public bool Is(PrimitiveTypeCode code) => Kind == CilTypeKind.Primitive && Primitive == code;
 
     public bool SameAs(CilType other) => Text == other.Text;
@@ -129,7 +132,10 @@ internal sealed class CilTypeReader(CodeAssembly assembly) : ISignatureTypeProvi
 
     public CilType GetPinnedType(CilType elementType) => Other("pinned " + elementType.Text, elementType);
 
-    public CilType GetFunctionPointerType(MethodSignature<CilType> signature) => Other("function pointer", null);
+    /// <summary>The text of every type of a function pointer.</summary>
+    public const string FunctionPointer = "function pointer";
+
+    public CilType GetFunctionPointerType(MethodSignature<CilType> signature) => Other(FunctionPointer, null);
 
     public CilType GetGenericMethodParameter(CilContext genericContext, int index)
         => index < genericContext.OfMethod.Count ? genericContext.OfMethod[index] : Other($"!!{index}", null);
@@ -140,9 +146,9 @@ internal sealed class CilTypeReader(CodeAssembly assembly) : ISignatureTypeProvi
     // A modifier such as `in` or `volatile` changes what a caller may do. It is not dropped in silence.
     public CilType GetModifiedType(CilType modifier, CilType unmodifiedType, bool isRequired)
     {
-        CilType modified = Other($"{unmodifiedType.Text} modified by {modifier.Text}", unmodifiedType);
+        CilType modified = Other($"{unmodifiedType.Text} modified by {modifier.Text}", unmodifiedType) with { Modifier = (modifier, isRequired) };
         // The mark of `init`, which says who may call.
-        if (unmodifiedType.Is(PrimitiveTypeCode.Void)) return unmodifiedType with { Text = modified.Text };
+        if (unmodifiedType.Is(PrimitiveTypeCode.Void)) return unmodifiedType with { Text = modified.Text, Modifier = modified.Modifier };
         // The mark of `in`, which forbids to write there. That can only be less than what a model allows for.
         return unmodifiedType.IsPlace && modifier.Text == "System.Runtime.InteropServices.InAttribute" ? modified with { Element = unmodifiedType.Element, IsPlace = true } : modified;
     }
