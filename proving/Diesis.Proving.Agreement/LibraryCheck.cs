@@ -99,6 +99,10 @@ internal sealed class LibraryCheck(string path, string report, int inputs)
             if (different is not null) return (Outcome.Different, runs, shared, different);
             return runs > 0 ? (Outcome.Same, runs, shared, "") : (Outcome.NotRun, 0, 0, "no input was possible");
         }
+        catch (CompiledCodeSupport.NullLeft what)
+        {
+            return (Outcome.Different, runs, shared, what.Message);
+        }
         catch (NotRunnable why)
         {
             return (runs > 0 ? Outcome.Same : Outcome.NotRun, runs, shared, why.Message);

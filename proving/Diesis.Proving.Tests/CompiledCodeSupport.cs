@@ -144,8 +144,16 @@ internal static class CompiledCodeSupport
             if (made is not null) given[0] = made;
             if (!sharing.HasShared && !sharing.RunsAnyway) return ([], null, null);
         }
-        for (int i = 0; i < given.Length; i++)
-            if (model.Inputs[i] is { } input && !HasNothing(parameters[i], input)) before[i] = ValueOf(values, input.Type, given[i], parameters[i].IsTested ? TypeOfPlace(model, compiled, i) : null);
+        try
+        {
+            for (int i = 0; i < given.Length; i++)
+                if (model.Inputs[i] is { } input && !HasNothing(parameters[i], input)) before[i] = ValueOf(values, input.Type, given[i], parameters[i].IsTested ? TypeOfPlace(model, compiled, i) : null);
+        }
+        catch (ArgumentNullException) when (mayRun is not null)
+        {
+            // An object without its constructor has null in some place, where the model has no null. This is no call that it speaks about.
+            return ([], null, null);
+        }
         ModelValue[] inputs = [.. before.OfType<ModelValue>()];
         if (mayRun is not null && !mayRun(given, inputs)) return (inputs, null, null);
         for (int i = 0; i < given.Length; i++)
@@ -178,7 +186,7 @@ internal static class CompiledCodeSupport
         {
             return (inputs, null, thrown.InnerException!.GetType().FullName!);
         }
-        if (compiled is MethodInfo method && method.ReturnType != typeof(void)) results.Add(ValueOf(values, parts[0], result));
+        if (compiled is MethodInfo method && method.ReturnType != typeof(void)) results.Add(Left(parts[0], result, null, "its result"));
         // What a call leaves in a place given by reference is in the array of the arguments.
         for (int i = 0; i < arguments.Length; i++)
             if (!delegates.ContainsKey(i + (hasThis ? 1 : 0))) given[i + (hasThis ? 1 : 0)] = arguments[i];
@@ -186,11 +194,26 @@ internal static class CompiledCodeSupport
         for (int i = 0; i < given.Length; i++)
         {
             Type? tested = parameters[i].IsTested ? TypeOfPlace(model, compiled, i) : null;
-            if (model.Written.Contains(i)) results.Add(ValueOf(values, parts[results.Count], given[i]!, tested));
-            else if (before[i] is { } was && ValueOf(values, was.Type, given[i], tested) != was) changed(parameters[i].Name!);
+            if (model.Written.Contains(i)) results.Add(Left(parts[results.Count], given[i], tested, parameters[i].Name!));
+            else if (before[i] is { } was && Left(was.Type, given[i], tested, parameters[i].Name!) != was) changed(parameters[i].Name!);
         }
         return (inputs, values.Tuple(results), null);
+
+        ModelValue Left(ModelType type, object? value, Type? tested, string where)
+        {
+            try
+            {
+                return ValueOf(values, type, value, tested);
+            }
+            catch (ArgumentNullException)
+            {
+                throw new NullLeft(where);
+            }
+        }
     }
+
+    /// <summary>A method has left null where its model has a value that is never null.</summary>
+    public sealed class NullLeft(string where) : Exception($"there is null in {where}, and the model has an object there");
 
     public static MethodBase Loaded(Assembly assembly, CilMethod method)
     {
