@@ -25,15 +25,18 @@ internal sealed class ModelRunner(CodeModels models)
     private sealed class OutOfSteps : Exception;
 
     private long _left = long.MaxValue;
+
+    /// <summary>How many elements of arrays may still be written, and how many one array may have.</summary>
+    private long _elements = long.MaxValue, _longest = long.MaxValue;
     private int _depth;
 
     /// <summary>Is told each call that the model itself makes, and not those that these make, with what they are given.</summary>
     public Action<CilMethod, object[]>? Called { get; set; }
 
-    /// <summary>Follows a model for at most so many steps.</summary>
-    public ModelEnd Follow(MethodModel model, object[] given, long steps)
+    /// <summary>Follows a model for at most so many steps. A single step can make an array of any length, so whoever cannot know the lengths also says how many elements may be written in all, and how many one array may have.</summary>
+    public ModelEnd Follow(MethodModel model, object[] given, long steps, long elements = long.MaxValue, long longest = long.MaxValue)
     {
-        _left = steps;
+        (_left, _elements, _longest) = (steps, elements, longest);
         _depth = 0;
         try
         {
@@ -49,7 +52,7 @@ internal sealed class ModelRunner(CodeModels models)
         }
         finally
         {
-            _left = long.MaxValue;
+            _left = _elements = _longest = long.MaxValue;
         }
     }
 
@@ -84,7 +87,7 @@ internal sealed class ModelRunner(CodeModels models)
         return exception is null && ends == Text(result is null ? null : constants.Of(result));
     }
 
-    private object? Run(MethodModel model, object[] given) => Run(model.Root, new(model.Parameters.Zip(given).ToDictionary(static p => p.First, static p => p.Second))) is Left left
+    private object? Run(MethodModel model, object[] given) => Run(model.Root, new(model.Parameters.Zip(given).ToDictionary(static p => p.First, static p => p.Second), this)) is Left left
         ? left.Result : throw new InvalidOperationException("The round of a loop ended outside of it.");
 
     private sealed record Left(object? Result);
@@ -137,7 +140,7 @@ internal sealed class ModelRunner(CodeModels models)
                     object[] state = [.. loop.State.Select(v => values.Of(v.Value))];
                     while (true)
                     {
-                        var inside = new Values(kept.ToDictionary());
+                        var inside = new Values(kept.ToDictionary(), this);
                         for (int i = 0; i < state.Length; i++) inside.Set(loop.State[i].Variable, state[i]);
                         object end = Run(loop.Round, inside);
                         if (end is not Next next || next.Loop != loop) return end;
@@ -329,7 +332,7 @@ internal sealed class ModelRunner(CodeModels models)
     /// <summary>
     /// The values of one run of a method, or of one round of a loop. A number is a <see cref="UInt128"/> with the bits above its own zero, and what has parts or elements is an array.
     /// </summary>
-    private sealed class Values(Dictionary<ModelValue, object> known)
+    private sealed class Values(Dictionary<ModelValue, object> known, ModelRunner? runner = null)
     {
         public void Set(ModelValue variable, object value) => known[variable] = value;
 
@@ -347,10 +350,26 @@ internal sealed class ModelRunner(CodeModels models)
                 ModelOperation.Real => value.Type == ModelType.Double ? BitConverter.UInt64BitsToDouble((ulong)value.Arguments[0].Literal) : DecimalOf((ulong)value.Arguments[0].Literal, (ulong)value.Arguments[1].Literal),
                 ModelOperation.Constant => Of(value.Content!),
                 ModelOperation.Calculate => Calculate(RealFunction.All[(int)value.Literal].Name, [.. value.Arguments.Select(Of)]),
-                _ => Calculated(value, [.. value.Arguments.Select(Of)]),
+                _ => Calculated(value, Counted(value, [.. value.Arguments.Select(Of)])),
             };
             known.Add(value, got);
             return got;
+        }
+
+        private object[] Counted(ModelValue value, object[] a)
+        {
+            if (runner is null) return a;
+            ulong elements = value.Operation switch
+            {
+                ModelOperation.NewArray => Low(a[0]),
+                ModelOperation.Fill or ModelOperation.Push or ModelOperation.SetElement => (ulong)((object[])a[0]).Length,
+                ModelOperation.Append => (ulong)((object[])a[0]).Length + (ulong)((object[])a[1]).Length,
+                ModelOperation.Copy => (ulong)((object[])a[2]).Length,
+                _ => 0,
+            };
+            if (elements > (ulong)Math.Min(runner._elements, runner._longest)) throw new OutOfSteps();
+            runner._elements -= (long)elements;
+            return a;
         }
 
         private static decimal DecimalOf(ulong low, ulong high) => new([(int)low, (int)(low >> 32), (int)high, (int)(high >> 32)]);

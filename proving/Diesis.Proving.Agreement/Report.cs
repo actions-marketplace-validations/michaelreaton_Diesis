@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text;
 
 namespace Diesis.Proving.Agreement;
 
@@ -48,7 +49,8 @@ internal sealed class Report : IDisposable
                 if (parts.Length > 1) _done.Add(parts[1]);
             }
         }
-        _file = new StreamWriter(path, append: true) { AutoFlush = true };
+        // A text that a method gives can have half of a character. The ordinary writer throws then, and the difference would be lost.
+        _file = new StreamWriter(path, append: true, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: false)) { AutoFlush = true };
         if (begun is not null) End(begun, Outcome.Died, 0, 0, "the process ended while the method ran");
     }
 

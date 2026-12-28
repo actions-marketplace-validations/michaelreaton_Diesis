@@ -23,6 +23,9 @@ internal sealed class LibraryCheck(string path, string report, int inputs)
     /// <summary>A model that needs more steps than this has no end here, and the method does not run on that input: nothing is decided by the clock.</summary>
     private const long MaxSteps = 200_000;
 
+    /// <summary>The same for a model that writes more elements of arrays in all, or has a longer array. One can be as long as a number that the method is given.</summary>
+    private const long MaxElements = 4_000_000, LongestArray = 3000;
+
     /// <summary>An object with more numbers and texts in it, counted through all its fields, is not made.</summary>
     private const int MostLeaves = 2000;
 
@@ -151,7 +154,7 @@ internal sealed class LibraryCheck(string path, string report, int inputs)
                     if (shares && !sharing.HasShared) return false;
                     try
                     {
-                        end = runner.Follow(model, [.. values.Select(ModelRunner.OfConstant)], MaxSteps);
+                        end = runner.Follow(model, [.. values.Select(ModelRunner.OfConstant)], MaxSteps, MaxElements, LongestArray);
                     }
                     catch (OutOfMemoryException)
                     {
