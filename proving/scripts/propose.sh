@@ -125,8 +125,8 @@ group() ( # NAME
             ;;
         tables)
             # A static constructor fills the table in a loop.
-            try PROVED ProposedTables.NextFour ProposedTables.NextFourByBits --claim same
-            theorems=(NextFour_same_as_NextFourByBits)
+            try PROVED ProposedTables.NextFourIsByBits
+            theorems=(NextFourIsByBits_holds)
             ;;
         interfaces)
             # Only for objects whose properties give the same each time: a class can count how often it is asked.
