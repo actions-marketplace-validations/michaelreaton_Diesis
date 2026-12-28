@@ -10,6 +10,7 @@
 [![Lean 4.35 to 4.38](docs/images/badge-lean.svg)](docs/lean-versions.md)
 [![Licence: Apache-2.0](docs/images/badge-licence.svg)](LICENSE)
 [![AI and agents welcome](docs/images/badge-agents.svg)](#ai-is-welcome-here)
+[![Sponsor Diesis](docs/images/badge-sponsor.svg)](https://github.com/sponsors/michaelreaton)
 
 **[Prove a C# method](#prove-a-c-method)** ·
 **[Bugs it found](#bugs-found-with-diesis)** ·
@@ -275,6 +276,8 @@ Ask, show what you proved, or suggest something in the [Discussions](https://git
 that Diesis cannot read, or a right proof that it refuses? [Open an issue](https://github.com/michaelreaton/Diesis/issues/new/choose), and if it
 *accepts* something wrong, please [tell us in private](SECURITY.md). To change something yourself, begin with
 [CONTRIBUTING.md](CONTRIBUTING.md) and the [good first issues](https://github.com/michaelreaton/Diesis/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22).
+
+If Diesis is useful to you, you can also [sponsor the work on it](https://github.com/sponsors/michaelreaton).
 
 ## How this was written
 
