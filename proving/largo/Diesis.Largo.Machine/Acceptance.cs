@@ -12,9 +12,9 @@ public sealed class Acceptance
     public int Declarations { get; }
 
     /// <summary>Throws if one of the declarations is not stored.</summary>
-    public static Acceptance Of(Machine machine, int[] declarations, int[] facts)
+    public static Acceptance Of(Machine machine, int[] declarations)
     {
-        machine.RequireStored(declarations, facts);
+        machine.RequireStored(declarations);
         return new Acceptance(declarations.Length);
     }
 }

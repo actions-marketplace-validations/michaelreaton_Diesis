@@ -13,11 +13,13 @@ using Xunit;
 
 namespace Diesis.Largo.Tests;
 
-/// <summary>The program in the assembly. Lean proves that its numbers are the right ones (Proofs/Numbers.lean). These tests need no Lean: they show how much one number matters, and notice a change of the file.</summary>
+/// <summary>The program in the assembly. Lean proves that its numbers are the right ones (Proofs/Assembled.lean). These tests need no Lean: they show how much one number matters, and notice a change of the file.</summary>
 public class ProgramTests
 {
-    /// <summary>A place in the function that compares two terms. With a 3 in the place of the 4 it compares the first one with itself, and then everything is equal to everything.</summary>
-    internal const int ComparisonWithItself = 37035;
+    /// <summary>A place in the function that compares two terms. With the number before this one it compares the first one with itself, and then everything is equal to everything.</summary>
+    internal const int ComparisonWithItself = 28229;
+
+    private static readonly string[] s_tables = ["Code", "Starts", "Counts", "Remembered", "Constants"];
 
     /// <summary>A theorem that says <c>∀ (p : Prop), p</c>, and its proof is <c>Prop</c>.</summary>
     internal static readonly string[] WrongTheorem =
@@ -33,10 +35,10 @@ public class ProgramTests
     [Fact]
     public void TheNumbersAreTheOnesThatLeanHasSeen()
     {
-        int[] numbers = Machines.Numbers();
-        Assert.Equal(261_332, numbers.Length);
+        int[] numbers = [.. s_tables.SelectMany(Machines.Numbers)];
+        Assert.Equal(158_880, numbers.Length);
         // After a wanted change: bash proving/largo/check.sh remake, and then the new fingerprint.
-        Assert.Equal("accaa7f8c2bb8d4783384eda6ea40bddd05ec55fc8f225f8624a43415e846efa", Convert.ToHexStringLower(SHA256.HashData(MemoryMarshal.AsBytes<int>(numbers))));
+        Assert.Equal("f931d55eb5831a05a3cd419ad27ff1eb04ade6788243010b74f18f42067a909a", Convert.ToHexStringLower(SHA256.HashData(MemoryMarshal.AsBytes<int>(numbers))));
     }
 
     [Fact]
@@ -52,10 +54,10 @@ public class ProgramTests
     [Fact]
     public void OneOtherNumberIsEnoughForAWrongTheorem()
     {
-        int[] numbers = Machines.Numbers();
+        int[] numbers = Machines.Numbers("Code");
         Assert.False(Accepts(Machines.With(numbers)));
-        Assert.Equal(4, numbers[ComparisonWithItself]);
-        numbers[ComparisonWithItself] = 3;
+        Assert.NotEqual(numbers[ComparisonWithItself - 1], numbers[ComparisonWithItself]);
+        numbers[ComparisonWithItself] = numbers[ComparisonWithItself - 1];
         Assert.True(Accepts(Machines.With(numbers)));
     }
 
@@ -63,21 +65,12 @@ public class ProgramTests
     private static bool Accepts(Machine machine)
     {
         var trees = new Trees(machine);
-        var search = new Interpreter(machine);
         (int? pins, List<int> declarations) = TreeFile.Read(trees, Path.Combine(AppContext.BaseDirectory, "prelude.trees"));
         string path = Path.GetTempFileName();
         File.WriteAllLines(path, WrongTheorem);
         declarations.AddRange(ExportFile.Read(trees, path));
         File.Delete(path);
-        machine.UsePins(search.Evaluate(machine.Listed(pins!.Value, machine.Nothing()), machine.Function(1)));
-        foreach (int declaration in declarations)
-        {
-            search.Forget();
-            int locals = machine.Listed(machine.Pins(), machine.Listed(machine.Environment(), machine.Listed(declaration, machine.Nothing())));
-            int fact = search.Evaluate(locals, machine.Function(0));
-            if (trees.Tag(machine.Fact(fact).Value) != 1) return false;
-            machine.Declare(fact);
-        }
-        return true;
+        machine.UsePins(pins!.Value);
+        return declarations.TrueForAll(declaration => machine.Declare(declaration) == 0);
     }
 }

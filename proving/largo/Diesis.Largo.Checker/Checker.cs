@@ -18,10 +18,13 @@ public enum Verdict
 /// <param name="folder">Where <c>prelude.trees</c> is: what comes before every file, and the values that some checks compare with. It is checked like any other data.</param>
 public sealed class Checker(string folder)
 {
-    /// <summary>A file that needs more facts in all is declined, and so is one that has more values.</summary>
-    public long MostFacts { get; init; } = long.MaxValue;
+    /// <summary>The machine forgets what its functions have given when it remembers more than this after a declaration. That changes no answer, only the time and the memory.</summary>
+    public int MostAnswers { get; init; } = 8_000_000;
 
     public int MostDeclarations { get; init; } = int.MaxValue;
+
+    /// <summary>A file whose values need more cells than this is declined.</summary>
+    public int MostCells { get; init; } = Trees.MostCells;
 
     /// <summary>How many declarations the file has. The basic ones that come before every file are not counted.</summary>
     public int Declarations { get; private set; }
@@ -29,8 +32,8 @@ public sealed class Checker(string folder)
     /// <summary>How many declarations the check has accepted, with the basic ones. An accepted <c>sorryAx</c> is counted here, but the machine does not store it.</summary>
     public int Accepted { get; private set; }
 
-    /// <summary>How many facts the machine has made. If it has refused a step, those for the last declaration are missing, because it is not asked anything after that.</summary>
-    public long Facts { get; private set; }
+    /// <summary>How many cells the values of the machine take, with those of the file.</summary>
+    public int Cells { get; private set; }
 
     public string Reason { get; private set; } = "";
 
@@ -40,108 +43,68 @@ public sealed class Checker(string folder)
     /// <summary>Checks one file. Every file gets a machine and counts of its own.</summary>
     public Verdict Check(string path, bool holdsTrees = false)
     {
-        (Declarations, Accepted, Facts, Reason, Acceptance) = (0, 0, 0, "", null);
+        (Declarations, Accepted, Cells, Reason, Acceptance) = (0, 0, 0, "", null);
         Verdict refusal = Verdict.Declined;
+        Machine machine = Machine.Checked();
         try
         {
-            Acceptance = CheckAll(path, holdsTrees);
+            Acceptance = CheckAll(machine, path, holdsTrees);
             if (Declarations == 0) Reason = "The file has no declaration.";
         }
         catch (RejectedException error)
         {
             (refusal, Reason) = (Verdict.Rejected, error.Message);
         }
-        catch (Exception error) when (error is DeclinedException or NoRuleException or InvalidOperationException or OutOfMemoryException or ArgumentException or OverflowException)
+        catch (Exception error) when (error is DeclinedException or OutOfMemoryException || IsRefusal(error))
         {
             Reason = error.Message;
         }
+        Cells = machine.Cells();
         // The one place that says "accepted".
         return Acceptance?.Declarations == Declarations ? Verdict.Accepted : refusal;
     }
 
+    /// <summary>What the machine throws if something does not fit. A tree that has another shape than the program expects can also lead to a place that is not there.</summary>
+    private static bool IsRefusal(Exception error) => error is InvalidOperationException or ArgumentException or OverflowException or IndexOutOfRangeException;
+
     /// <summary>What the machine says about the declarations of the file. Every other answer is an exception.</summary>
-    private Acceptance CheckAll(string path, bool holdsTrees)
+    private Acceptance CheckAll(Machine machine, string path, bool holdsTrees)
     {
-        Machine machine = Machine.Checked();
-        var trees = new Trees(machine) { MostValues = MostFacts };
-        var search = new Interpreter(machine) { MostFacts = MostFacts };
+        var trees = new Trees(machine, MostCells);
         var order = new DeclarationOrder(trees);
         (int? pins, List<int> declarations) = TreeFile.Read(trees, holdsTrees ? path : Path.Combine(folder, "prelude.trees"));
         // These, as they were read, are what the answer is about. The order is only for the check.
         int[] file = holdsTrees ? [.. declarations] : [.. ExportFile.Read(trees, path)];
         Declarations = file.Length;
         if (!holdsTrees) declarations = order.Prepare(declarations, file);
-        // The first function reads the pins, and it gives them back as they are.
-        int read = Evaluate(Locals(machine, pins ?? trees.List([])), 1);
-        Count(machine);
-        machine.UsePins(read);
-        Forget(search);
+        machine.UsePins(pins ?? trees.List([]));
         for (int i = 0; i < declarations.Count; i++)
         {
             if (Accepted >= MostDeclarations) throw new DeclinedException("stopped after as many declarations as asked for");
-            int fact;
+            int refusal;
             try
             {
-                fact = Evaluate(Locals(machine, machine.Pins(), machine.Environment(), declarations[i]), 0);
+                refusal = machine.Declare(declarations[i]);
             }
-            catch (NoRuleException stop)
+            catch (Exception stop) when (IsRefusal(stop) && machine.HasNoRule())
             {
-                // The one function of con-leche without a program. It asks whether a term with an unknown constant has a text in it.
-                Count(machine);
-                throw Refused($"an unknown constant in declaration {i + 1} of {declarations.Count}, with the basic ones", order.IsUnknownDeclined(stop.Locals));
+                // Two questions of con-leche have no program, because their answer only chooses between two refusals. What they are about is in the first values.
+                string place = $"declaration {i + 1} of {declarations.Count}, with the basic ones";
+                bool isProjection = machine.ValueAtWork(0) == Trees.SmallNumber(0);
+                throw isProjection
+                    ? Refused($"a projection in {place}", order.IsProjectionDeclined(machine.ValueAtWork(4), machine.ValueAtWork(3), machine.ValueAtWork(2), machine.ValueAtWork(1)))
+                    : Refused($"an unknown constant in {place}", order.IsUnknownDeclined(machine.ValueAtWork(0), machine.ValueAtWork(1)));
             }
-            Count(machine);
-            int answer = machine.Fact(fact).Value;
-            if (trees.Tag(answer) != 1)
-            {
-                throw Refused($"declaration {i + 1} of {declarations.Count}, with the basic ones", trees.Tag(trees.Part(answer, 0)) != 1);
-            }
-            machine.Declare(fact);
+            if (refusal != 0) throw Refused($"declaration {i + 1} of {declarations.Count}, with the basic ones", trees.Tag(refusal) != 1);
             Accepted++;
-            Forget(search);
+            if (machine.Answers() > MostAnswers) machine.Forget();
 
-            Exception Refused(string reason, bool isDeclined) => isDeclined && !order.UsesUndeclaredSorry(declarations, i) ? new DeclinedException(reason) : new RejectedException(reason);
+            Exception Refused(string reason, bool isDeclined) => isDeclined && !order.UsesUndeclaredSorry(declarations, i) && !order.DeclaresQuotientsTwice(file) ? new DeclinedException(reason) : new RejectedException(reason);
         }
-        int[] stored = new int[file.Length];
         for (int i = 0; i < file.Length; i++)
         {
-            stored[i] = Evaluate(Locals(machine, machine.Environment(), file[i]), 2);
-            if (trees.Tag(machine.Fact(stored[i]).Value) != 1) throw new DeclinedException($"declaration {i + 1} of the file is not stored as the file has it");
+            if (!machine.Stores(file[i])) throw new DeclinedException($"declaration {i + 1} of the file is not stored as the file has it");
         }
-        Count(machine);
-        return Acceptance.Of(machine, file, stored);
-
-        int Evaluate(int locals, int function)
-        {
-            try
-            {
-                return search.Evaluate(locals, machine.Function(function));
-            }
-            catch (DeclinedException)
-            {
-                Facts += machine.FactCount();
-                throw;
-            }
-        }
-    }
-
-    /// <summary>Adds the facts for one declaration. The search stops soon after the limit, and this makes the limit exact.</summary>
-    private void Count(Machine machine)
-    {
-        Facts += machine.FactCount();
-        if (Facts > MostFacts) throw new DeclinedException(Interpreter.TooManyFacts);
-    }
-
-    private void Forget(Interpreter search)
-    {
-        search.MostFacts = MostFacts - Facts;
-        search.Forget();
-    }
-
-    private static int Locals(Machine machine, params int[] values)
-    {
-        int list = machine.Nothing();
-        for (int i = values.Length - 1; i >= 0; i--) list = machine.Listed(values[i], list);
-        return list;
+        return Acceptance.Of(machine, file);
     }
 }

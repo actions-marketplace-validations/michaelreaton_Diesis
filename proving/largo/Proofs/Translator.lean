@@ -32,6 +32,11 @@ theorem distinct_iff [DecidableEq α] (l : List α) : distinct l = true ↔ l.No
   | nil => simp [distinct]
   | cons a as ih => simp [distinct, ih]
 
+/-- What the machine knows of the tree of a value. -/
+def looseOf [Enc α] (a : α) : Nat := (enc a).loose
+def freeOf [Enc α] (a : α) : Nat := (enc a).free
+def paramOf [Enc α] (a : α) : Nat := (enc a).param
+
 namespace Den
 variable {T : Nat → Option Code} {O : Oracle} {n : Nat} {ρ : List Val}
 theorem ite [Enc α] {p : Prop} [i : Decidable p] {j : Decidable p} {a b : α} {c ca cb : Code}
@@ -137,6 +142,9 @@ theorem asNumber {v : Val} {x : Code} (h : Den T O n ρ x (enc v)) : Den T O n �
     show w = .num (Val.asNumber v)
     generalize hv : enc v = u at h
     cases h; have : v = _ := hv; subst this; rfl
+theorem loose [Enc α] {a : α} {x : Code} (h : Den T O n ρ x (enc a)) : Den T O n ρ (.prim .loose [x]) (enc (looseOf a)) := prim1 h fun w h => by cases h; rfl
+theorem free [Enc α] {a : α} {x : Code} (h : Den T O n ρ x (enc a)) : Den T O n ρ (.prim .free [x]) (enc (freeOf a)) := prim1 h fun w h => by cases h; rfl
+theorem param [Enc α] {a : α} {x : Code} (h : Den T O n ρ x (enc a)) : Den T O n ρ (.prim .param [x]) (enc (paramOf a)) := prim1 h fun w h => by cases h; rfl
 theorem part {v : Val} {i : Nat} {x y : Code} (h : Den T O n ρ x (enc v)) (h' : Den T O n ρ y (enc i)) : Den T O n ρ (.prim .part [x, y]) (enc (Val.part v i)) :=
   prim2 h h' fun w h => by cases h; rfl
 theorem log {a : Nat} {x : Code} (ha : Den T O n ρ x (enc a)) :
@@ -348,8 +356,20 @@ def unfoldProjInst (e : Expr) : MetaM (Option Expr) := do
     return some (mkAppN args[c.numParams + i]! e'.getAppArgs).headBeta
   | _ => return none
 
+/-- Functions that go through a whole term, and the equations by which they stop where nothing changes. Cutoffs.lean proves them. -/
+def cutoffs : List (Name × Name) := [(`ConLeche.Expr.instantiate1, `Machine.instantiate1_cutoff), (`ConLeche.Expr.instantiateList, `Machine.instantiateList_cutoff), (`ConLeche.Expr.abstract1, `Machine.abstract1_cutoff),
+  (`ConLeche.Expr.instantiateLevelParams, `Machine.instantiateLevelParams_cutoff), (`ConLeche.Expr.looseBVarsBounded, `Machine.looseBVarsBounded_cutoff), (`ConLeche.Expr.hasFvar, `Machine.hasFvar_cutoff),
+  (`ConLeche.Expr.bvarBound, `Machine.bvarBound_cutoff), (`ConLeche.Expr.fvarRange, `Machine.fvarRange_cutoff), (`ConLeche.Expr.hasLevelParam, `Machine.hasLevelParam_cutoff)]
 /-- Recursive, or by a fixed point: the equation is needed. -/
 def unfoldEq (e : Expr) : MetaM (Option (Expr × Expr)) := do
+  let some (r, pf) ← go e | return none
+  -- a function that can answer sooner: `f … = if … then … else r`, for any proof of `f … = r`
+  let some cutoff := cutoffs.lookup (e.getAppFn.constName?.getD .anonymous) | return some (r, pf)
+  let pf := mkAppN (mkConst cutoff) (e.getAppArgs ++ #[r, pf])
+  let some (_, _, r) := (← inferType pf).eq? | throwError "no equation: {cutoff}"
+  return some (r.headBeta, pf)
+where
+ go (e : Expr) : MetaM (Option (Expr × Expr)) := do
   let .const f us := e.getAppFn | return none
   let some eq ← (try getUnfoldEqnFor? f catch _ => pure none) | return none
   let pf := mkAppN (.const eq us) e.getAppArgs
@@ -436,6 +456,21 @@ def errorKind? (e : Expr) : MetaM (Option Nat) := do
     | _ => return none
   | _ => return none
 
+/-- con-leche's error for a projection that the environment has no entry for -/
+def isMissed (e : Expr) : Bool := e matches .app (.const `ConLeche.CheckError.notImplemented _) (.lit (.strVal "projection without a native entry"))
+/-- The same error, said by `missedProjection` with everything that decides what is wrong. It has no program, so that the machine stops there and who has asked it can look.
+con-leche's fast program finds the exact reason at this place (`projMissError`), and the program that its theorem is about does not. -/
+def missed? (c : Ctx) : MetaM (Option Expr) := do
+  let mut all := #[]
+  for d in ← getLCtx do if c.pos.contains d.fvarId then all := all.push d
+  let some env := (all.filter (·.type.isConstOf `ConLeche.Env)).back? | return none
+  -- The projection is the first one that has been taken apart (the type can be one as well): its name, its number, and what it takes the field from. Then come the type of that, and its normal form.
+  let some at' := all.zipIdx.find? fun (d, _) => d.userName == `structName && d.type.isConstOf `ConLeche.Name | return none
+  let after := all.extract (at'.2 + 1) all.size
+  let some index := after.find? (·.type.isConstOf ``Nat) | return none
+  let #[_, _, type] := (after.filter (·.type.isConstOf `ConLeche.Expr)).extract 0 3 | return none
+  return some (mkAppN (mkConst `Machine.missedProjection) #[mkRawNatLit 0, index.toExpr, at'.1.toExpr, type.toExpr, env.toExpr])
+
 mutual
 /-- a use of a named function: a function of the program, with the variables it needs as arguments -/
 partial def callNamed (c : Ctx) (x : FVarId) (v : Expr) (e : Expr) : M (Expr × Expr) := do
@@ -463,6 +498,11 @@ partial def callNamed (c : Ctx) (x : FVarId) (v : Expr) (e : Expr) : M (Expr × 
 /-- code for `e`, and a proof of `Den … code (enc e)` -/
 partial def comp (c : Ctx) (e : Expr) : M (Expr × Expr) := do
   let e := (← instantiateMVars e).headBeta
+  if isMissed e then
+    if let some e' ← missed? c then return ← call c e'
+    let r ← hole "a projection without an entry"
+    if (← read).prove then return (r.1, ← stuckProof c (← encOf e))
+    return r
   if let some k ← errorKind? e then
     let r ← read
     let v := mkApp2 (mkConst ``Val.con) (nat k) (mkList valTy #[])
@@ -803,6 +843,11 @@ partial def compApp (c : Ctx) (e : Expr) : M (Expr × Expr) := do
   for (g, p, l) in [(``Nat.log2, ``Prim.log, ``Den.log), (``Val.tag, ``Prim.tag, ``Den.tag), (``Val.asNumber, ``Prim.asNumber, ``Den.asNumber)] do
    if fn == g && args.size == 1 then
     let (ca, pa) ← comp c args[0]!
+    let code := mkApp2 (mkConst ``Code.prim) (mkConst p) (codes #[ca])
+    return (code, ← rule (← den c code (← encOf e)) l #[pa])
+  for (g, p, l) in [(``looseOf, ``Prim.loose, ``Den.loose), (``freeOf, ``Prim.free, ``Den.free), (``paramOf, ``Prim.param, ``Den.param)] do
+   if fn == g && args.size == 3 then
+    let (ca, pa) ← comp c args[2]!
     let code := mkApp2 (mkConst ``Code.prim) (mkConst p) (codes #[ca])
     return (code, ← rule (← den c code (← encOf e)) l #[pa])
   -- constructors
