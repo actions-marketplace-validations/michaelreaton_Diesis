@@ -107,6 +107,9 @@ internal sealed class LibraryCheck(string path, string report, int inputs)
         }
     }
 
+    /// <summary>Whether a library is one of .NET's own. No program gets a reference to a private field of these.</summary>
+    private static bool IsOfNet(Assembly library) => Path.GetDirectoryName(library.Location) == Path.GetDirectoryName(typeof(object).Assembly.Location);
+
     private static MethodBase CompiledOf(Assembly loaded, MethodModel model)
     {
         MethodBase compiled;
@@ -135,7 +138,7 @@ internal sealed class LibraryCheck(string path, string report, int inputs)
         var random = new Random(1);
         // A model with the condition of two different places is silent about a call where they are one.
         bool mayShare = model.Apart.Count == 0;
-        var sharing = new SameObjects(random, f => HandleOf(f) is not { } field || CodeTypes.MayBeReferredTo(assembly, field), f => HandleOf(f) is { } field && assembly.OwnFields.IsOwn(field))
+        var sharing = new SameObjects(random, f => HandleOf(f) is { } field ? CodeTypes.MayBeReferredTo(assembly, field) : f.IsPublic || !IsOfNet(f.Module.Assembly), f => HandleOf(f) is { } field && assembly.OwnFields.IsOwn(field))
         {
             RunsAnyway = true,
             OnlyOfTheVeryType = model.ExactClasses.Count > 0,
