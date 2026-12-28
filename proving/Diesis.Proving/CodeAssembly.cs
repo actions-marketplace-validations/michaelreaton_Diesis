@@ -691,6 +691,9 @@ internal sealed partial class CilMethod : IEquatable<CilMethod>
 
     public bool IsConstructor => Name == ".ctor";
 
+    /// <summary>Whether it can write the <c>readonly</c> fields of its object: a constructor, or a setter that C# writes with <c>init</c>, whose result has a mark that says so.</summary>
+    public bool WritesReadOnlyFields => IsConstructor || Signature.ReturnType.Modifier is { IsRequired: true, Type.Text: "System.Runtime.CompilerServices.IsExternalInit" };
+
     public bool IsMadeByCompiler => Assembly.HasAttribute(_definition.GetCustomAttributes(), "System.Runtime.CompilerServices.CompilerGeneratedAttribute");
 
     /// <summary>Whether it is <c>==</c>, <c>!=</c> or <c>Equals</c> as the compiler writes them for a record. Whoever calls one of these with null gets the answer without a model of it.</summary>
