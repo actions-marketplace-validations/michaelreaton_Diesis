@@ -365,12 +365,14 @@ public class CodeProofsTests
         const string Earlier = "The second one, which is slow, did so on ";
         string? before = Environment.GetEnvironmentVariable("CI"), folderBefore = Environment.GetEnvironmentVariable(CodeProofs.RecordsVariable);
         string folder = Directory.CreateTempSubdirectory("diesis-records-").FullName;
+        // Made before the folder is named: the first claim of all has the same file checked, and that would leave the record already.
+        CodeClaim claim = Sign();
         try
         {
             string records = Path.Combine(folder, "records");
             Environment.SetEnvironmentVariable("CI", "true");
             Environment.SetEnvironmentVariable(CodeProofs.RecordsVariable, records);
-            ClaimResult first = CodeProofs.Open(ProofPath).Check(Sign()), second = CodeProofs.Open(ProofPath).Check(Sign());
+            ClaimResult first = CodeProofs.Open(ProofPath).Check(claim), second = CodeProofs.Open(ProofPath).Check(claim);
             Assert.Equal((ClaimStatus.Proved, 2), (first.Status, first.Kernels));
             Assert.DoesNotContain(Earlier, first.Message, StringComparison.Ordinal);
             Assert.Equal((ClaimStatus.Proved, 2), (second.Status, second.Kernels));
@@ -381,12 +383,12 @@ public class CodeProofsTests
             WithChanged(OtherProof, wrong =>
             {
                 File.Copy(record, Path.Combine(records, new SecondOpinions(records, File.ReadAllBytes(wrong)).Name));
-                Assert.Equal(ClaimStatus.NotProved, CodeProofs.Open(wrong).Check(Sign()).Status);
+                Assert.Equal(ClaimStatus.NotProved, CodeProofs.Open(wrong).Check(claim).Status);
             });
 
             // A path that begins somewhere else in each run would keep nothing, and nobody would notice.
             Environment.SetEnvironmentVariable(CodeProofs.RecordsVariable, "records");
-            Assert.Contains(CodeProofs.RecordsVariable, Assert.Throws<CodeProofException>(() => CodeProofs.Open(ProofPath).Check(Sign())).Message, StringComparison.Ordinal);
+            Assert.Contains(CodeProofs.RecordsVariable, Assert.Throws<CodeProofException>(() => CodeProofs.Open(ProofPath).Check(claim)).Message, StringComparison.Ordinal);
         }
         finally
         {
