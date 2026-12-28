@@ -78,7 +78,7 @@ internal sealed class SameObjects(Random random, Func<FieldInfo, bool> mayBeRefe
         (string From, string To)[] kept = [.. model.Keeps.Select(k => (WayTo(model, k.From), WayTo(model, k.To)))];
         foreach ((string from, string to) in kept)
             // What is in an object that has two names is listed under the first one.
-            if (_after.TryGetValue(from, out object? given) && _after.TryGetValue(to, out object? there) && given != there) return $"{from} only and not in {to}, where the model says it is";
+            if (_after.TryGetValue(from, out object? given) && _after.TryGetValue(to, out object? there) && Behind(given) != Behind(there)) return $"{from} only and not in {to}, where the model says it is";
         foreach ((Slot At, bool IsNew)[] same in _twice)
             if (same.Any(p => p.IsNew && !kept.Any(k => p.At.Way == k.To ? same.Any(o => o.At.Way == k.From) : p.At.Way.StartsWith(k.To + ".", StringComparison.Ordinal) || p.At.Way.StartsWith(k.To + "[", StringComparison.Ordinal))))
                 return string.Join(" and ", same.Select(static p => p.At.Name));
@@ -186,12 +186,12 @@ internal sealed class SameObjects(Random random, Func<FieldInfo, bool> mayBeRefe
     {
         List<Slot> slots = SlotsOf(given, types);
         _after = slots.ToDictionary(static s => s.Way, static s => s.Get());
-        (Slot At, object There)[] places = [.. slots.Where(static s => s.Get() is { } there && CanChange(there)).Select(static s => (s, s.Get()!))];
+        (Slot At, object There)[] places = [.. slots.Select(static s => (s, Behind(s.Get(), isWhole: true)!)).Where(static p => p.Item2 is not null && CanChange(p.Item2))];
         foreach (IGrouping<object, (Slot At, object There)> same in places.GroupBy(static p => p.There, ReferenceEqualityComparer.Instance))
-            if (same.Count() > 1) _twice.Add([.. same.Select(p => (p.At, !_before.Exists(b => b.Owner == p.At.Owner && b.Member == p.At.Member && b.There == p.There)))]);
+            if (same.Count() > 1) _twice.Add([.. same.Select(p => (p.At, !_before.Exists(b => b.Owner == p.At.Owner && b.Member == p.At.Member && Behind(b.There, isWhole: true) == p.There)))]);
         if (result is null) return;
         foreach (Slot slot in SlotsOf([result], [result.GetType()]))
-            if (slot.Get() is { } inside && CanChange(inside) && places.FirstOrDefault(p => p.There == inside) is { At: { } at }) ResultIsAlso = at.Name;
+            if (Behind(slot.Get(), isWhole: true) is { } inside && CanChange(inside) && places.FirstOrDefault(p => p.There == inside) is { At: { } at }) ResultIsAlso = at.Name;
     }
 
     private static bool CanChange(object there)
@@ -200,13 +200,16 @@ internal sealed class SameObjects(Random random, Func<FieldInfo, bool> mayBeRefe
     private static object? ValueAt(Place place, object?[] given)
         => place.Field is { } field ? field.GetValue(given[place.Same]) : given[place.Same] is Array array ? array.GetValue(0) : given[place.Same];
 
-    /// <summary>Runs the method. Reflection gives each <c>ref</c> parameter a variable of its own, so a call with such parameters is written here.</summary>
+    /// <summary>
+    /// Runs the method. Reflection gives each <c>ref</c> parameter a variable of its own, so a call with such parameters is written here. So is the call of a virtual method, for which reflection takes the one
+    /// of the object's own class.
+    /// </summary>
     /// <param name="compiled">The method, which is the same each time.</param>
     /// <param name="given">What it is given, <c>this</c> first. Afterwards it has what the method has left there.</param>
     /// <param name="types">The type of each, as the method declares it.</param>
     public object? Invoke(MethodBase compiled, object?[] given, Type[] types)
     {
-        if (!_hasPlaces || compiled is not MethodInfo method)
+        if (compiled is not MethodInfo method || !(_hasPlaces || (method is { IsVirtual: true, IsAbstract: false, IsStatic: false } && !method.DeclaringType!.IsValueType)))
         {
             object?[] arguments = [.. given.Skip(compiled.IsStatic ? 0 : 1)];
             object? result = compiled.Invoke(compiled.IsStatic ? null : given[0], arguments);
@@ -233,6 +236,15 @@ internal sealed class SameObjects(Random random, Func<FieldInfo, bool> mayBeRefe
     {
         var caller = new DynamicMethod("call", typeof(object), [typeof(object?[])], typeof(SameObjects).Module, skipVisibility: true);
         ILGenerator il = caller.GetILGenerator();
+        bool isOfAnObject = !method.IsStatic && !method.DeclaringType!.IsValueType;
+        if (isOfAnObject && method is { IsVirtual: true, IsAbstract: false })
+        {
+            // The object can be of a derived class with a method of its own in this place, and this one is asked for. What is left of the ordinary call is that there is none on null.
+            Load(0);
+            il.Emit(OpCodes.Callvirt, typeof(object).GetMethod(nameof(GetType))!);
+            il.Emit(OpCodes.Pop);
+            isOfAnObject = false;
+        }
         var locals = new LocalBuilder?[types.Length];
         for (int i = 0; i < types.Length; i++)
         {
@@ -283,7 +295,7 @@ internal sealed class SameObjects(Random random, Func<FieldInfo, bool> mayBeRefe
                 il.Emit(OpCodes.Unbox, element);
             }
         }
-        il.Emit(method.IsStatic || method.DeclaringType!.IsValueType ? OpCodes.Call : OpCodes.Callvirt, method);
+        il.Emit(isOfAnObject ? OpCodes.Callvirt : OpCodes.Call, method);
         LocalBuilder? given0 = null;
         if (method.ReturnType == typeof(void))
         {
@@ -325,6 +337,17 @@ internal sealed class SameObjects(Random random, Func<FieldInfo, bool> mayBeRefe
             : IsMemory(type) && shared.GetType() is { IsArray: true } array && array.GetElementType() == type.GetGenericArguments()[0] ? Activator.CreateInstance(type, shared) : null;
 
     private static bool IsMemory(Type type) => type.IsGenericType && (type.GetGenericTypeDefinition() == typeof(Memory<>) || type.GetGenericTypeDefinition() == typeof(ReadOnlyMemory<>));
+
+    /// <summary>The array behind a <c>Memory</c>, which is another box each time that it is read, or the object itself.</summary>
+    /// <param name="there">What is in a place.</param>
+    /// <param name="isWhole">Whether only a <c>Memory</c> of all of an array counts. A part of one that can change is a copy in a model, which refuses whatever could tell.</param>
+    private static object? Behind(object? there, bool isWhole = false)
+    {
+        if (there is null || !IsMemory(there.GetType())) return there;
+        const BindingFlags inside = BindingFlags.Instance | BindingFlags.NonPublic;
+        object? array = there.GetType().GetField("_object", inside)!.GetValue(there);
+        return !isWhole || array is not Array { Length: var length } || (int)there.GetType().GetField("_length", inside)!.GetValue(there)! == length ? array : there;
+    }
 
     /// <summary>A span is given as an array, since reflection cannot hand one over.</summary>
     public static bool IsSpan(Type type) => type.IsGenericType && (type.GetGenericTypeDefinition() == typeof(Span<>) || type.GetGenericTypeDefinition() == typeof(ReadOnlySpan<>));
