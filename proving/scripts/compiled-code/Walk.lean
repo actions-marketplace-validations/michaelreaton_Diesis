@@ -345,3 +345,33 @@ example (n : BitVec 8) : stays n = .value true := by by_its_walk
 #guard_msgs (error, substring := true) in
 example (n : BitVec 8) : throws_once n = .value true := by by_its_walk
 end Compiled
+
+/-! ### Every input between limits that are given -/
+
+def Compiled.factorial.loop1 (n : BitVec 32) (r : BitVec 64) : Outcome (Step (BitVec 32 × BitVec 64) (BitVec 64)) :=
+  if (1#32).slt n then .value (.next (n - 1#32, r * n.signExtend 64)) else .value (.done r)
+def Compiled.factorial (n : BitVec 32) : Outcome (BitVec 64) := loop (fun (s : BitVec 32 × BitVec 64) => Compiled.factorial.loop1 s.1 s.2) (n, 1#64)
+/-- n! is n times the one before. From 21 on the numbers are too large. -/
+def Compiled.grows (n : BitVec 32) : Outcome Bool :=
+  (Compiled.factorial n).bind fun a => (Compiled.factorial (n - 1#32)).bind fun b => if b = 0#64 then .throws .divideByZero else .value (decide (a.sdiv b = n.signExtend 64) && decide (a.srem b = 0#64))
+/-- k! divides n! for k up to n. -/
+def Compiled.divides (n k : BitVec 32) : Outcome Bool :=
+  (Compiled.factorial n).bind fun a => (Compiled.factorial k).bind fun b => if b = 0#64 then .throws .divideByZero else .value (decide (a.srem b = 0#64))
+
+namespace Compiled
+theorem grows_holds (n : BitVec 32) (given1 : 1 ≤ n.toInt) (given2 : n.toInt ≤ 20) : grows n = .value true := by by_its_walk
+theorem grows_unsigned (n : BitVec 32) (given1 : 1 ≤ n.toNat) (given2 : n.toNat < 21) : grows n = .value true := by by_its_walk
+theorem grows_from_below (n : BitVec 32) (given1 : -5 ≤ n.toInt) (given2 : n.toInt ≤ 20) (given3 : n.toInt ≠ 0) (given4 : 0 ≤ n.toInt) : grows n = .value true := by by_its_walk
+theorem divides_holds (n k : BitVec 32) (given1 : 0 ≤ k.toInt) (given2 : k.toInt ≤ n.toInt) (given3 : n.toInt ≤ 20) (given4 : 0 ≤ n.toInt) (given5 : k.toInt ≤ 20) :
+    divides n k = .value true := by by_its_walk
+#only_usual_axioms grows_holds grows_unsigned grows_from_below divides_holds
+/-- error: -/
+#guard_msgs (error, substring := true) in
+example (n : BitVec 32) (given1 : 1 ≤ n.toInt) (given2 : n.toInt ≤ 21) : grows n = .value true := by by_its_walk
+/-- error: -/
+#guard_msgs (error, substring := true) in
+example (n : BitVec 32) (given1 : 0 ≤ n.toInt) (given2 : n.toInt ≤ 20) : grows n = .value true := by by_its_walk
+/-- error: -/
+#guard_msgs (error, substring := true) in
+example (n k : BitVec 32) (given1 : 0 ≤ k.toInt) (given2 : n.toInt ≤ 20) (given3 : 0 ≤ n.toInt) (given4 : k.toInt ≤ 20) : divides n k = .value true := by by_its_walk
+end Compiled

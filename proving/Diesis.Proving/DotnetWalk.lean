@@ -109,6 +109,47 @@ theorem small_srem {v w : Nat} (x : BitVec v) (c : BitVec w) {n : Nat} (h : c.to
   simp only [BitVec.toNat_umod, h]
   exact Nat.mod_lt _ some
 
+/-- Works a value out before it is used. The kernel puts a term that is not worked out into every place where the value is asked for, and in a loop these terms get longer with each round. -/
+class Force (α : Type) where
+  first {β : Type} : α → (α → β) → β
+  same {β : Type} (x : α) (k : α → β) : first x k = k x
+
+instance (priority := low) {α : Type} : Force α := ⟨fun x k => k x, fun _ _ => rfl⟩
+
+instance {w : Nat} : Force (BitVec w) where
+  first x k := Nat.casesOn x.toNat (k (.ofNat w 0)) fun n => k (.ofNat w (n + 1))
+  same x k := by
+    have e : BitVec.ofNat w x.toNat = x := by simp
+    generalize x.toNat = n at e
+    cases n with
+    | zero => exact congrArg k e
+    | succ n => exact congrArg k e
+
+instance : Force Bool where
+  first x k := Bool.casesOn x (k false) (k true)
+  same x k := by cases x <;> rfl
+
+instance {α β : Type} [a : Force α] [b : Force β] : Force (α × β) where
+  first x k := a.first x.1 fun u => b.first x.2 fun v => k (u, v)
+  same x k := by rw [a.same, b.same]
+
+/-- Between two limits. The value is worked out once and then used. -/
+theorem between {w : Nat} {p : BitVec w → Bool} {n : Nat} {low : Int} (h : allBelow (fun i => Force.first (BitVec.ofInt w (low + i)) p) n = true) (x : BitVec w)
+    (limits : low ≤ x.toInt ∧ x.toInt < low + n) : p x = true := by
+  have := allBelow_holds h (x.toInt - low).toNat (by omega)
+  rw [Force.same, show low + ((x.toInt - low).toNat : Int) = x.toInt by omega, BitVec.ofInt_toInt] at this
+  exact this
+
+theorem between' {w : Nat} {p : BitVec w → Bool} {n low : Nat} (h : allBelow (fun i => Force.first (BitVec.ofNat w (low + i)) p) n = true) (x : BitVec w)
+    (limits : low ≤ x.toNat ∧ x.toNat < low + n) : p x = true := by
+  have := allBelow_holds h (x.toNat - low) (by omega)
+  rw [Force.same, show low + (x.toNat - low) = x.toNat by omega, BitVec.ofNat_toNat, BitVec.setWidth_eq] at this
+  exact this
+
+/-- Only asked for where the limits hold. -/
+def where_ (limit : Prop) [Decidable limit] (b : Bool) : Bool := if limit then b else true
+theorem where_holds {limit : Prop} [Decidable limit] {b : Bool} (h : where_ limit b = true) (k : limit) : b = true := by simpa [where_, k] using h
+
 /-- Whether the claim came out. -/
 def isTrue : Outcome Bool → Bool
   | .value b => b
@@ -155,30 +196,6 @@ theorem below_loop {σ α : Type} {r s : σ → Outcome (Step σ α)} (h : ∀ x
     · rw [loop_of_rounds n k]; exact .inr e
     · refine .inl (e.trans ?_)
       cases o : rounds n s x <;> simp_all [Outcome.ended]
-
-/-- Works a value out before it is used. The kernel puts a term that is not worked out into every place where the value is asked for, and in a loop these terms get longer with each round. -/
-class Force (α : Type) where
-  first {β : Type} : α → (α → β) → β
-  same {β : Type} (x : α) (k : α → β) : first x k = k x
-
-instance (priority := low) {α : Type} : Force α := ⟨fun x k => k x, fun _ _ => rfl⟩
-
-instance {w : Nat} : Force (BitVec w) where
-  first x k := Nat.casesOn x.toNat (k (.ofNat w 0)) fun n => k (.ofNat w (n + 1))
-  same x k := by
-    have e : BitVec.ofNat w x.toNat = x := by simp
-    generalize x.toNat = n at e
-    cases n with
-    | zero => exact congrArg k e
-    | succ n => exact congrArg k e
-
-instance : Force Bool where
-  first x k := Bool.casesOn x (k false) (k true)
-  same x k := by cases x <;> rfl
-
-instance {α β : Type} [a : Force α] [b : Force β] : Force (α × β) where
-  first x k := a.first x.1 fun u => b.first x.2 fun v => k (u, v)
-  same x k := by rw [a.same, b.same]
 
 theorem below_first {α β : Type} [i : Force α] {f g : α → Outcome β} (h : ∀ x, Below (f x) (g x)) (x : α) : Below (i.first x f) (g x) := by
   rw [i.same]; exact h x
@@ -253,8 +270,51 @@ structure Few where
   value : Expr
   count : Nat
   proof : Expr
+  /-- The first one, and whether it is read with a sign, when limits are given. -/
+  low : Option (Int × Bool) := none
+
+/-- The value with this number. -/
+def Few.nth (f : Few) (w i : Expr) : MetaM Expr := match f.low with
+  | none => mkAppM ``BitVec.ofNat #[w, i]
+  | some (low, false) => do mkAppM ``BitVec.ofNat #[w, ← mkAppM ``HAdd.hAdd #[mkNatLit low.toNat, i]]
+  | some (low, true) => do mkAppM ``BitVec.ofInt #[w, ← mkAppM ``HAdd.hAdd #[toExpr low, ← mkAppOptM ``Nat.cast #[mkConst ``Int, none, i]]]
 
 def literal? (e : Expr) : MetaM (Option Nat) := do return (← getBitVecValue? e).map (·.2.toNat)
+
+/-- The values between the limits that are given for `x`. -/
+def limited (known : Array Expr) (x : Expr) (limit : Nat) : MetaM (Option Few) := do
+  let .app (.const ``BitVec _) w ← whnfR (← inferType x) | return none
+  let some w' ← getNatValue? w | return none
+  if w' == 0 then return none
+  let mut sign := false
+  let mut (low, high) : Option Int × Option Int := (none, none)
+  for h in known do
+    let some (a, b, strict) := comparison? (← instantiateMVars (← inferType h)) | continue
+    let d : Int := if strict then 1 else 0
+    if let (some n, some s) := (← number? a, reading? x b) then sign := s; low := some (max (n + d) (low.getD (n + d)))
+    if let (some s, some n) := (reading? x a, ← number? b) then sign := s; high := some (min (n - d) (high.getD (n - d)))
+  if low.isNone && high.isNone then return none
+  let (least, most) : Int × Int := if sign then (-2 ^ (w' - 1), 2 ^ (w' - 1) - 1) else (0, 2 ^ w' - 1)
+  let start := max least (low.getD least); let count := (min most (high.getD most) - start + 1).toNat
+  if count > limit then return none
+  let (y, first) ← if sign then pure (← mkAppM ``BitVec.toInt #[x], toExpr start) else pure (← mkAppM ``BitVec.toNat #[x], mkNatLit start.toNat)
+  let n ← if sign then mkAppOptM ``Nat.cast #[mkConst ``Int, none, mkNatLit count] else pure (mkNatLit count)
+  let goal ← mkFreshExprSyntheticOpaqueMVar (mkAnd (← mkLE first y) (← mkLt y (← mkAppM ``HAdd.hAdd #[first, n])))
+  let range ← if sign then pure [← mkAppOptM ``BitVec.le_toInt #[none, x], ← mkAppOptM ``BitVec.toInt_lt #[none, x]] else pure [← mkAppM ``BitVec.isLt #[x]]
+  for g in ← goal.mvarId!.apply (mkConst ``And.intro) do
+    let some g ← g.falseOrByContra | continue
+    g.withContext do Lean.Elab.Tactic.Omega.omega (range ++ (← getLocalHyps).toList) g
+  return some { value := x, count, proof := ← instantiateMVars goal, low := some (start, sign) }
+where
+  comparison? (t : Expr) : Option (Expr × Expr × Bool) :=
+    if t.isAppOfArity ``LE.le 4 then some (t.getArg! 2, t.getArg! 3, false) else if t.isAppOfArity ``LT.lt 4 then some (t.getArg! 2, t.getArg! 3, true)
+    else if t.isAppOfArity ``GE.ge 4 then some (t.getArg! 3, t.getArg! 2, false) else if t.isAppOfArity ``GT.gt 4 then some (t.getArg! 3, t.getArg! 2, true) else none
+  number? (e : Expr) : MetaM (Option Int) := do
+    if let some n ← getIntValue? e then return some n
+    return (← getNatValue? e).map Int.ofNat
+  reading? (x e : Expr) : Option Bool :=
+    let e := if e.isAppOfArity ``Nat.cast 3 then e.appArg! else e
+    if e.isAppOfArity ``BitVec.toInt 2 && e.appArg! == x then some true else if e.isAppOfArity ``BitVec.toNat 2 && e.appArg! == x then some false else none
 
 /-- The rest of `x` after a division by a small number, where the claim asks for nothing else of `x`. -/
 def few (claim x : Expr) (limit : Nat) : MetaM (Option Few) := do
@@ -300,11 +360,13 @@ partial def ofAll (values : Array (Expr × Option Few)) (p : Expr) (i : Nat) (ar
   | none => mkAppM ``Bool.and #[← ofAll values p (i + 1) (args.push (mkConst ``false)), ← ofAll values p (i + 1) (args.push (mkConst ``true))]
   | some f =>
     let w := (← inferType x).appArg!
-    let q ← withLocalDeclD `i (mkConst ``Nat) fun n => do mkLambdaFVars #[n] (← ofAll values p (i + 1) (args.push (← mkAppM ``BitVec.ofNat #[w, n])))
+    let q ← withLocalDeclD `x (← inferType x) fun y => do mkLambdaFVars #[y] (← ofAll values p (i + 1) (args.push y))
+    let q ← if f.low.isNone then withLocalDeclD `i (mkConst ``Nat) fun n => do mkLambdaFVars #[n] (q.beta #[← f.nth w n])
+      else withLocalDeclD `i (mkConst ``Nat) fun n => do mkLambdaFVars #[n] (← mkAppM ``Force.first #[← f.nth w n, q])
     return mkApp2 (mkConst ``allBelow) q (mkNatLit f.count)
 
 /-- Runs the method for every input when there are at most so many, and the first runs say that all of them take at most so much work. -/
-def allInputs (type : Expr) (limit work : Nat) : MetaM Expr := do
+def allInputs (type : Expr) (known : Array Expr) (limit work : Nat) : MetaM Expr := do
   let some (_, left, right) := type.eq? | throwError "not an equation"
   if !right.isAppOfArity ``Outcome.value 2 || !right.appArg!.isConstOf ``true then throwError "not a claim that something is true"
   let .const c _ := left.getAppFn | throwError "not a method"
@@ -316,7 +378,10 @@ def allInputs (type : Expr) (limit work : Nat) : MetaM Expr := do
   for x in (← getLCtx).getFVars do
     if !claim.containsFVar x.fvarId! then continue
     if (← inferType x).isConstOf ``Bool then values := values.push (x, none); count := 2 * count; continue
-    let some f ← few claim x (limit / count) | throwError "too many values of {x}"
+    let f ← match ← limited known x (limit / count), ← few claim x (limit / count) with
+      | some f, some g => pure (if g.count < f.count then g else f)
+      | some f, none | none, some f => pure f
+      | none, none => throwError "too many values of {x}"
     values := values.push (f.value, some f); count := count * f.count
   if count > limit then throwError "{count} inputs"
   let ((copy, below), _) ← (ending claim).run {}
@@ -325,7 +390,13 @@ def allInputs (type : Expr) (limit work : Nat) : MetaM Expr := do
   let decls := (types.mapIdx fun i t => (Name.mkSimple s!"x{i}", fun (_ : Array Expr) => pure t))
   withLocalDeclsD decls fun xs => do
     let over (e : Expr) : Expr := e.replace fun t => (values.findIdx? (·.1 == t)).map (xs[·]!)
-    let p ← mkLambdaFVars xs (over copy)
+    let mut asked := over copy
+    let mut conditions := #[]
+    for h in known do
+      let t := over (← instantiateMVars (← inferType h))
+      if (← isProp t) && !(← mkLambdaFVars xs t).hasFVar then if (← synthInstance? (mkApp (mkConst ``Decidable) t)).isSome then
+        asked ← mkAppM ``where_ #[t, asked]; conditions := conditions.push h
+    let p ← mkLambdaFVars xs asked
     if p.hasFVar then throwError "not about these values alone"
     -- A few of them first, and then more, which says what one more costs.
     let some_ (from_ to : Nat) : MetaM Nat := do
@@ -336,7 +407,7 @@ def allInputs (type : Expr) (limit work : Nat) : MetaM Expr := do
         for (x, f) in values do
           match f with
           | none => args := args.push (mkConst (if n % 2 == 0 then ``false else ``true)); n := n / 2
-          | some f => args := args.push (← mkAppM ``BitVec.ofNat #[(← inferType x).appArg!, mkNatLit (n % f.count)]); n := n / f.count
+          | some f => args := args.push (← f.nth (← inferType x).appArg! (mkNatLit (n % f.count))); n := n / f.count
         all := mkApp2 (mkConst ``and) (p.beta args) all
       match Kernel.whnf (← getEnv) {} all with
       | .ok r => if !r.isConstOf ``true then throwError "one of the runs gives {r}"
@@ -354,8 +425,12 @@ def allInputs (type : Expr) (limit work : Nat) : MetaM Expr := do
       let q ← withLocalDeclD `x (← inferType x) fun y => do mkLambdaFVars #[y] (← ofAll values p (i + 1) (args.push y))
       proof ← match f with
         | none => mkAppOptM ``both_values #[q, proof, x]
-        | some f => mkAppOptM ``all_values #[none, q, mkNatLit f.count, proof, x, f.proof]
+        | some f => match f.low with
+          | none => mkAppOptM ``all_values #[none, q, mkNatLit f.count, proof, x, f.proof]
+          | some (low, true) => mkAppOptM ``between #[none, q, mkNatLit f.count, toExpr low, proof, x, f.proof]
+          | some (low, false) => mkAppOptM ``between' #[none, q, mkNatLit f.count, mkNatLit low.toNat, proof, x, f.proof]
       args := args.push x
+    for h in conditions.reverse do proof ← mkAppM ``where_holds #[proof, h]
     mkExpectedTypeHint (← mkAppM ``of_below #[below, proof]) type
 end Dotnet.Runs
 
@@ -4560,7 +4635,7 @@ elab "by_its_walk" : tactic => do
     let limit := Dotnet.walk.limit.get (← getOptions)
     -- A claim about few inputs is run for each of them.
     let saved ← saveState
-    match ← tryCatchRuntimeEx (Sum.inl <$> Dotnet.Runs.allInputs type 8192 (limit / 6)) fun problem => return .inr problem with
+    match ← tryCatchRuntimeEx (Sum.inl <$> Dotnet.Runs.allInputs type given 8192 (limit / 6)) fun problem => return .inr problem with
     | .inl proof =>
       g.assign (← mkAuxTheorem type proof)
       show_ fun _ => return m!"every input was run"
