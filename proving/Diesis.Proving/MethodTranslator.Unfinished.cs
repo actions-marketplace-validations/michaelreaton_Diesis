@@ -15,8 +15,8 @@ namespace Diesis.Proving;
 /// </remarks>
 internal sealed partial class MethodTranslator
 {
-    /// <summary>For each object that is made here, the first call after which others may have it, and the last one of an <c>init</c> setter. Braces are one expression, so its code stands in the order in which it runs.</summary>
-    private readonly Dictionary<int, int> _firstSeen = [], _lastSet = [];
+    /// <summary>For the place of each object that is made here, the calls after which others may have the object, and those of an <c>init</c> setter.</summary>
+    private readonly Dictionary<int, HashSet<int>> _seenAt = [], _setAt = [];
 
     /// <summary>
     /// No call may give an object away that is not finished: neither an object of which a constructor or setter runs here, nor one that is made here and gets another value from an <c>init</c>
@@ -39,22 +39,41 @@ internal sealed partial class MethodTranslator
                 && (own.IsFixed || (CodeTypes.OfThis(callee).Record is { } known && known.IsOrDerivesFrom(part)));
             if (asksItself || !MayGiveAway(callee, model, given, variable, own, state)) continue;
             if (variable < FirstMade) throw Refuse("an object that is given away before it is ready", instruction);
-            _firstSeen[variable] = Math.Min(instruction.Offset, _firstSeen.GetValueOrDefault(variable, int.MaxValue));
-            RequireSetBeforeSeen(variable, instruction);
+            RequireSetBeforeSeen(_seenAt, variable, instruction);
         }
     }
 
-    /// <summary>Notes where an <c>init</c> setter of an object that is made here is called. That has to come before every short way of a call: a setter that only sets its field has no call in a model.</summary>
+    /// <summary>
+    /// Notes where an <c>init</c> setter of an object that is made here is called. That has to come before every short way of a call: a setter that only sets its field has no call in a model.
+    /// Of any other object but <c>this</c>, only code that is not from the C# compiler calls one. Whoever has that object may have it as a value.
+    /// </summary>
     private void NoteSetter(CilMethod callee, ModelValue?[] given, CilInstruction instruction)
     {
-        if (!callee.WritesReadOnlyFields || callee.IsConstructor || given is not [{ Place: { Path.IsEmpty: true } place }, ..] || place.Variable < FirstMade) return;
-        _lastSet[place.Variable] = Math.Max(instruction.Offset, _lastSet.GetValueOrDefault(place.Variable));
-        RequireSetBeforeSeen(place.Variable, instruction);
+        if (!callee.WritesReadOnlyFields || callee.IsConstructor || CodeTypes.IsStruct(callee.Assembly, callee.DeclaringType)) return;
+        ModelPlace? place = given is [{ Place: { Path.IsEmpty: true } whole }, ..] ? whole : null;
+        if (place is not null && IsUnfinishedThis(place)) return;
+        if (place is null || place.Variable < FirstMade || _aside.Contains(place.Variable)) throw Refuse(FinishedObject, instruction);
+        RequireSetBeforeSeen(_setAt, place.Variable, instruction);
     }
 
-    private void RequireSetBeforeSeen(int variable, CilInstruction instruction)
+    private const string FinishedObject = "a readonly field of an object that is finished";
+
+    /// <summary>The runtime lets any code write a <c>readonly</c> field. C# writes only those of <c>this</c>, in a constructor or an <c>init</c> setter.</summary>
+    private void RequireNotFinished(ModelPlace place, ModelType type, ModelField field, CilInstruction instruction)
     {
-        if (_firstSeen.TryGetValue(variable, out int seen) && _lastSet.TryGetValue(variable, out int set) && seen < set) throw Refuse("an object that is given away before it is ready", instruction);
+        if (field.IsReadOnly && type.Record is { IsObject: true } && !IsUnfinishedThis(place)) throw Refuse(FinishedObject, instruction);
+    }
+
+    private bool IsUnfinishedThis(ModelPlace place)
+        => _method.WritesReadOnlyFields && _parameters is [{ IsThis: true }, ..] && place.Path.IsEmpty && place.Variable == _parameters.Count + _localTypes.Length;
+
+    /// <summary>Notes a call, and asks whether a setter can still run after somebody has got the object. Where the two stand in the code does not say which one runs first.</summary>
+    private void RequireSetBeforeSeen(Dictionary<int, HashSet<int>> calls, int variable, CilInstruction instruction)
+    {
+        if (!calls.TryGetValue(variable, out HashSet<int>? those)) calls.Add(variable, those = []);
+        if (!those.Add(instruction.Offset) || !_seenAt.TryGetValue(variable, out HashSet<int>? seen) || !_setAt.TryGetValue(variable, out HashSet<int>? set)) return;
+        int made = _madeAt.Single(m => _parameters.Count + _localTypes.Length + m.Value == variable).Key;
+        if (seen.Any(s => set.Any(t => _blocks.LeadsTo(s, t, made)))) throw Refuse("an object that is given away before it is ready", instruction);
     }
 
     /// <summary>Whether the fields of <c>this</c> can still get other values when the method has ended. Any setter counts, as long as its name says so.</summary>

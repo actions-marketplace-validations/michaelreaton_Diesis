@@ -2085,7 +2085,9 @@ internal sealed partial class MethodTranslator
                 ModelValue into = Pop(state, instruction);
                 ModelPlace whole = PlaceOf(into, instruction);
                 if (_readOnly.Contains(whole.Variable)) throw Refuse("a change in an object that does not change", instruction);
-                (int number, ModelField field) = FieldAt(Read(state, into, instruction).Type, instruction);
+                ModelType changed = Read(state, into, instruction).Type;
+                (int number, ModelField field) = FieldAt(changed, instruction);
+                RequireNotFinished(whole, changed, field, instruction);
                 if (field.Type.LeadsToReference) SetReference(whole.Below(number), field.Type, field.Name, value, instruction, state);
                 else if (field.Type.IsOptional && value == _null) Write(state, _values.Address(whole.Below(number)), _values.None(field.Type), instruction);
                 else if (field.Type.IsOptional && value.Type == field.Type) Write(state, _values.Address(whole.Below(number)), value, instruction);

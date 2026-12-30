@@ -159,6 +159,35 @@ internal sealed class CodeBlocks
         return next;
     }
 
+    /// <summary>Whether the code can get from one instruction to another without running a third one again. An exception of the third one counts as a way.</summary>
+    public bool LeadsTo(int from, int to, int without)
+    {
+        var seen = new HashSet<int>();
+        var open = new Stack<int>(NextAt(_indexAt[from]));
+        while (open.TryPop(out int index))
+        {
+            if (_code[index].Offset == to) return true;
+            if (!seen.Add(index)) continue;
+            foreach (int next in _code[index].Offset == without ? HandlersAt(index) : NextAt(index)) open.Push(next);
+        }
+        return false;
+    }
+
+    private IEnumerable<int> NextAt(int index)
+    {
+        CilInstruction instruction = _code[index];
+        if (instruction.IsBranch) yield return _indexAt[(int)instruction.Operand];
+        foreach (int target in instruction.Targets) yield return _indexAt[target];
+        if (instruction.FallsThrough) yield return index + 1;
+        foreach (int handler in HandlersAt(index)) yield return handler;
+    }
+
+    private int[] HandlersAt(int index)
+    {
+        while (!_starts.Contains(index)) index--;
+        return _handlers.GetValueOrDefault(index, []);
+    }
+
     // Depth first, and numbered backwards when a block is left. Only a way back in a loop leads to a lower number.
     private void Order()
     {

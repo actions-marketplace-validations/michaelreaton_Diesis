@@ -3,8 +3,10 @@
 
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Reflection.Emit;
 using Diesis.Cli;
 using Xunit;
 
@@ -144,6 +146,7 @@ internal static class Unfinished
     }
 
     internal sealed class Other { public Still Item = new(); public int N; public Other(Between one) => Item = Between.Of(one); public Other(Between one, Shelf shelf) { shelf.Item = Between.Of(one); N = 1; } }
+    internal sealed class Room { public Below One = new(); }
     internal sealed class Shell(Still item) { public Still Item = item; public Shelf Out { set => value.Item = Item; } }
 
     /// <summary>A property that makes something new with the object in it. In braces it can run before the last setter.</summary>
@@ -300,6 +303,135 @@ public class UnfinishedObjectTests
     [InlineData(nameof(Unfinished.SetToNullAfterItIsShown))]
     [InlineData(nameof(Unfinished.FieldSetToNullAfterItIsShown))]
     public void An_object_is_not_given_away_between_two_setters_in_braces(string method) => IsRefused(method, "an object that is given away before it is ready");
+
+    /// <summary>The C# compiler writes the code of braces in the order in which it runs. Another tool need not, so jumps decide here what runs first: the setter, or the property that shows the object.</summary>
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public void What_runs_first_counts_and_not_what_stands_first(bool setterStandsFirst, bool setterRunsFirst)
+    {
+        string? refused = RefusalOf([typeof(int)], code =>
+        {
+            LocalBuilder shelf = New<Unfinished.Shelf>(code), one = New<Unfinished.Below>(code);
+            Label set = code.DefineLabel(), show = code.DefineLabel(), end = code.DefineLabel();
+            code.Emit(OpCodes.Br, setterRunsFirst ? set : show);
+            if (setterStandsFirst) Set();
+            code.MarkLabel(show);
+            Show(code, one, shelf);
+            code.Emit(OpCodes.Br, setterRunsFirst ? end : set);
+            if (!setterStandsFirst) Set();
+            code.MarkLabel(end);
+            Shown(code, shelf);
+
+            void Set()
+            {
+                code.MarkLabel(set);
+                code.Emit(OpCodes.Ldloc, one);
+                code.Emit(OpCodes.Ldarg_0);
+                code.Emit(OpCodes.Callvirt, s_set);
+                code.Emit(OpCodes.Br, setterRunsFirst ? show : end);
+            }
+        });
+        Assert.Equal(setterRunsFirst ? null : "an object that is given away before it is ready", refused);
+    }
+
+    /// <summary>In C# only braces call an <c>init</c> setter, and only a constructor or such a setter writes a <c>readonly</c> field. Another tool can do both with any object that it finds.</summary>
+    [Theory]
+    [InlineData("a setter of an argument")]
+    [InlineData("a setter of what a field has")]
+    [InlineData("a setter of what a field had")]
+    [InlineData("the field itself")]
+    public void A_finished_object_is_not_changed(string by)
+    {
+        string? refused = RefusalOf([typeof(int), typeof(Unfinished.Below)], code =>
+        {
+            LocalBuilder shelf = New<Unfinished.Shelf>(code), one = New<Unfinished.Below>(code), room = New<Unfinished.Room>(code);
+            Show(code, one, shelf);
+            if (by == "a setter of an argument") code.Emit(OpCodes.Ldarg_1);
+            else if (by == "the field itself") code.Emit(OpCodes.Ldloc, one);
+            else
+            {
+                Put(() => code.Emit(OpCodes.Ldloc, one));
+                code.Emit(OpCodes.Ldloc, room);
+                code.Emit(OpCodes.Ldfld, s_one);
+                if (by == "a setter of what a field had")
+                {
+                    code.Emit(OpCodes.Stloc, one);
+                    Put(() => code.Emit(OpCodes.Newobj, typeof(Unfinished.Below).GetConstructor([])!));
+                    code.Emit(OpCodes.Ldloc, one);
+                }
+            }
+            code.Emit(OpCodes.Ldarg_0);
+            if (by == "the field itself") code.Emit(OpCodes.Stfld, s_x);
+            else code.Emit(OpCodes.Callvirt, s_set);
+            Shown(code, shelf);
+
+            void Put(Action value)
+            {
+                code.Emit(OpCodes.Ldloc, room);
+                value();
+                code.Emit(OpCodes.Stfld, s_one);
+            }
+        });
+        Assert.Equal("a readonly field of an object that is finished", refused);
+    }
+
+    private static readonly MethodInfo s_set = typeof(Unfinished.Still).GetProperty(nameof(Unfinished.Still.Set))!.SetMethod!;
+    private static readonly FieldInfo s_x = typeof(Unfinished.Still).GetField(nameof(Unfinished.Still.X))!, s_one = typeof(Unfinished.Room).GetField(nameof(Unfinished.Room.One))!;
+
+    private static LocalBuilder New<T>(ILGenerator code)
+    {
+        LocalBuilder local = code.DeclareLocal(typeof(T));
+        code.Emit(OpCodes.Newobj, typeof(T).GetConstructor([])!);
+        code.Emit(OpCodes.Stloc, local);
+        return local;
+    }
+
+    /// <summary>Puts an object on a shelf by a property of its own.</summary>
+    private static void Show(ILGenerator code, LocalBuilder one, LocalBuilder shelf)
+    {
+        code.Emit(OpCodes.Ldloc, one);
+        code.Emit(OpCodes.Callvirt, typeof(Unfinished.Below).GetProperty(nameof(Unfinished.Below.Inner))!.GetMethod!);
+        code.Emit(OpCodes.Ldloc, shelf);
+        code.Emit(OpCodes.Callvirt, typeof(Unfinished.Shell).GetProperty(nameof(Unfinished.Shell.Out))!.SetMethod!);
+    }
+
+    /// <summary>Gives back the number of the object on the shelf.</summary>
+    private static void Shown(ILGenerator code, LocalBuilder shelf)
+    {
+        code.Emit(OpCodes.Ldloc, shelf);
+        code.Emit(OpCodes.Ldfld, typeof(Unfinished.Shelf).GetField(nameof(Unfinished.Shelf.Item))!);
+        code.Emit(OpCodes.Ldfld, s_x);
+        code.Emit(OpCodes.Ret);
+    }
+
+    /// <summary>Why a method that is written here has no model, or null when it has one.</summary>
+    private static string? RefusalOf(Type[] parameters, Action<ILGenerator> write)
+    {
+        string folder = Directory.CreateTempSubdirectory("diesis-written-").FullName;
+        try
+        {
+            string path = Path.Combine(folder, "Written.dll");
+            var assembly = new PersistedAssemblyBuilder(new AssemblyName("Written"), typeof(object).Assembly);
+            TypeBuilder user = assembly.DefineDynamicModule("Written").DefineType("Written.User", TypeAttributes.Public);
+            write(user.DefineMethod("Use", MethodAttributes.Public | MethodAttributes.Static, typeof(int), parameters).GetILGenerator());
+            user.CreateType();
+            assembly.Save(path);
+            using CodeLibrary library = CodeLibrary.Beside(Here);
+            new CodeModels().Add(Assert.Single(CodeModels.Find(library.Open(path), "Written.User.Use")));
+            return null;
+        }
+        catch (NotModeledException problem)
+        {
+            return problem.Construct;
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
 
     private static void IsRefused(string method, string construct)
     {
