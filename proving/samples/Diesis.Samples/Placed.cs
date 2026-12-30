@@ -92,6 +92,26 @@ internal struct KeyOverlaid
     public uint Get(LongKey key) { Key = key; return High; }
 }
 
+/// <summary>A <c>ReadOnlyMemory</c> is a reference, a start and a length, so the number lies over the length.</summary>
+[StructLayout(LayoutKind.Explicit)]
+internal sealed class MemoryOverlaid
+{
+    [FieldOffset(0)] public ReadOnlyMemory<int> Numbers;
+    [FieldOffset(12)] public int Length;
+
+    public static int Get() { var both = new MemoryOverlaid { Numbers = new int[3] }; return both.Length; }
+}
+
+/// <summary>The same with a <c>Memory</c>, and a write to the number.</summary>
+[StructLayout(LayoutKind.Explicit)]
+internal sealed class ChangeableMemoryOverlaid
+{
+    [FieldOffset(0)] public Memory<int> Numbers;
+    [FieldOffset(12)] public int Length;
+
+    public static int Get() { var both = new ChangeableMemoryOverlaid { Numbers = new int[3] }; both.Length = 0; return both.Numbers.Length; }
+}
+
 /// <summary>How many bytes a <c>TimeSpan?</c> has is nothing that its fields say here.</summary>
 [StructLayout(LayoutKind.Explicit)]
 internal struct UnknownSize

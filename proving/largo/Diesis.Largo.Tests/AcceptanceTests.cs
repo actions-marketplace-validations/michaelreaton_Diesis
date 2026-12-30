@@ -10,7 +10,7 @@ using Xunit;
 
 namespace Diesis.Largo.Tests;
 
-/// <summary>What a machine says after the check: whether the declarations of a file are stored as the file has them. That it never says so wrongly is proved (Proofs/Stored.lean). These tests declare one thing and ask for another, as a wrong search or a wrong order would.</summary>
+/// <summary>What a machine says after the check: whether the declarations of a file are stored as the file has them. That it never says so wrongly is proved (Proofs/Stored.lean). These tests declare one thing and ask for another, as a wrong reader or a wrong order would.</summary>
 public sealed class AcceptanceTests : IDisposable
 {
     private readonly string _folder = Directory.CreateTempSubdirectory().FullName;
@@ -84,8 +84,7 @@ public sealed class AcceptanceTests : IDisposable
         lines = lines[..(Array.FindIndex(lines, l => l.StartsWith("{\"inductive\"", StringComparison.Ordinal)) + 1)];
         (Machine machine, int[] file) = Declared(lines, lines);
         var trees = new Trees(machine);
-        var search = new Interpreter(machine);
-        Assert.True(IsStored(machine, search, file));
+        Assert.True(IsStored(machine, file));
         int block = file[^1];
         List<int> members = trees.Items(trees.Part(block, 0));
         // A type, two constructors and a recursor. The reader refuses most such changes in a file, so these are made after it.
@@ -99,7 +98,7 @@ public sealed class AcceptanceTests : IDisposable
                 Assert.NotEqual(trees.Part(constant, field), other);
                 int changed = With(trees, members[member], 0, With(trees, constant, field, other));
                 int wrong = With(trees, block, 0, trees.List([.. members.Select((m, i) => i == member ? changed : m)]));
-                Assert.False(IsStored(machine, search, [wrong]));
+                Assert.False(IsStored(machine, [wrong]));
             }
         }
     }
@@ -113,26 +112,19 @@ public sealed class AcceptanceTests : IDisposable
     }
 
     [Fact]
-    public void EveryDeclarationNeedsItsOwnFact()
+    public void EveryDeclarationIsAskedFor()
     {
         (Machine machine, int[] file) = Declared([.. s_terms, One], [.. s_terms, One, Two]);
-        var search = new Interpreter(machine);
-        int one = Ask(machine, search, file[0]);
-        int two = Ask(machine, search, file[1]);
-        Assert.Equal(1, Acceptance.Of(machine, [file[0]], [one]).Declarations);
-        Assert.Equal(2, Acceptance.Of(machine, [file[0], file[0]], [one, one]).Declarations);
-        // The second one is not stored: its own answer says so, and no other fact is for it.
-        Assert.Throws<InvalidOperationException>(() => Acceptance.Of(machine, file, [one, two]));
-        Assert.Throws<InvalidOperationException>(() => Acceptance.Of(machine, file, [one, one]));
-        Assert.Throws<IndexOutOfRangeException>(() => Acceptance.Of(machine, file, [one]));
-        Assert.Throws<ArgumentOutOfRangeException>(() => Acceptance.Of(machine, [file[0]], [machine.FactCount()]));
-        // The fact of another function with the same answer does not count.
-        int check = search.Evaluate(Locals(machine, machine.Pins(), machine.Environment(), file[1]), machine.Function(0));
-        Assert.Throws<InvalidOperationException>(() => Acceptance.Of(machine, [file[1]], [check]));
-        // After the next declaration the old facts are about another environment.
-        machine.Declare(check);
-        Assert.Throws<InvalidOperationException>(() => Acceptance.Of(machine, [file[0]], [one]));
-        Assert.Equal(2, Acceptance.Of(machine, file, [Ask(machine, search, file[0]), Ask(machine, search, file[1])]).Declarations);
+        Assert.Equal(0, Acceptance.Of(machine, []).Declarations);
+        Assert.Equal(1, Acceptance.Of(machine, [file[0]]).Declarations);
+        Assert.Equal(2, Acceptance.Of(machine, [file[0], file[0]]).Declarations);
+        // The second one is not stored.
+        Assert.Throws<InvalidOperationException>(() => Acceptance.Of(machine, file));
+        Assert.Equal(0, machine.Declare(file[1]));
+        Assert.Equal(2, Acceptance.Of(machine, file).Declarations);
+        // This is no declaration, and that no value.
+        Assert.Throws<InvalidOperationException>(() => Acceptance.Of(machine, [machine.Tree(99, [])]));
+        Assert.Throws<ArgumentException>(() => Acceptance.Of(machine, [int.MinValue]));
     }
 
     [Fact]
@@ -151,39 +143,32 @@ public sealed class AcceptanceTests : IDisposable
     private bool IsStored(string[] declared, string[] asked)
     {
         (Machine machine, int[] file) = Declared(declared, asked);
-        return IsStored(machine, new Interpreter(machine), file);
+        return IsStored(machine, file);
     }
 
-    private static bool IsStored(Machine machine, Interpreter search, int[] file)
+    private static bool IsStored(Machine machine, int[] file)
     {
-        int[] facts = [.. file.Select(d => Ask(machine, search, d))];
+        bool all = file.All(machine.Stores);
         try
         {
-            return Acceptance.Of(machine, file, facts).Declarations == file.Length;
+            Assert.Equal(file.Length, Acceptance.Of(machine, file).Declarations);
+            return all;
         }
         catch (InvalidOperationException)
         {
+            Assert.False(all);
             return false;
         }
     }
-
-    private static int Ask(Machine machine, Interpreter search, int declaration) =>
-        search.Evaluate(Locals(machine, machine.Environment(), declaration), machine.Function(2));
 
     /// <summary>A machine that has declared the first file, and the declarations of the second one.</summary>
     private (Machine Machine, int[] Asked) Declared(string[] declared, string[] asked)
     {
         Machine machine = Machine.Checked();
         var trees = new Trees(machine);
-        var search = new Interpreter(machine);
-        machine.UsePins(search.Evaluate(Locals(machine, trees.List([])), machine.Function(1)));
+        machine.UsePins(trees.List([]));
         int[] file = Read(trees, asked);
-        foreach (int declaration in Read(trees, declared))
-        {
-            search.Forget();
-            machine.Declare(search.Evaluate(Locals(machine, machine.Pins(), machine.Environment(), declaration), machine.Function(0)));
-        }
-        search.Forget();
+        Assert.All(Read(trees, declared), declaration => Assert.Equal(0, machine.Declare(declaration)));
         return (machine, file);
     }
 
@@ -192,12 +177,5 @@ public sealed class AcceptanceTests : IDisposable
         string path = Path.Combine(_folder, "file.ndjson");
         File.WriteAllLines(path, lines.Where(l => l != ""));
         return [.. ExportFile.Read(trees, path)];
-    }
-
-    private static int Locals(Machine machine, params int[] values)
-    {
-        int list = machine.Nothing();
-        foreach (int value in values.Reverse()) list = machine.Listed(value, list);
-        return list;
     }
 }

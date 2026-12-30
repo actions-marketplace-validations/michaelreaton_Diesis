@@ -920,6 +920,11 @@ public class CompiledCodeTests
     [InlineData("RefusedConstructors.Shares.Of", "a static constructor with a static field for an array that other code can change")]
     [InlineData("RefusedConstructors.Capacity.Of", "a static field whose value takes more than a calculation")]
     [InlineData("RefusedConstructors.Endless.Of", "a static field whose value takes more than a calculation")]
+    [InlineData("RefusedConstructors.LateProperty.Gets", "a type with a static constructor")]
+    [InlineData("RefusedConstructors.LateProperty.Sets", "a type with a static constructor")]
+    [InlineData("RefusedConstructors.LateProperty.IsNull", "a type with a static constructor")]
+    [InlineData("RefusedConstructors.LateProperty.IsThere", "a type with a static constructor")]
+    [InlineData("RefusedConstructors.LateProperty.MadeByCompiler", "a type with a static constructor")]
     [InlineData("RefusedConstructors.Reads.OfGeneric", "a static field of a generic type")]
     public void A_static_field_whose_value_is_not_known_is_refused_by_name(string method, string construct)
     {
@@ -957,12 +962,26 @@ public class CompiledCodeTests
     [InlineData("Diesis.Samples.Overlaid.Get", "a type with a layout of its own")]
     [InlineData("Diesis.Samples.HalfOverlaid.Get", "a type with a layout of its own")]
     [InlineData("Diesis.Samples.KeyOverlaid.Get", "a type with a layout of its own")]
+    [InlineData("Diesis.Samples.MemoryOverlaid.Get", "a type with a layout of its own")]
+    [InlineData("Diesis.Samples.ChangeableMemoryOverlaid.Get", "a type with a layout of its own")]
     [InlineData("Diesis.Samples.UnknownSize.Get", "a type with a layout of its own")]
     [InlineData("Diesis.Samples.FourNumbers.Get", "a type with a layout of its own")]
     [InlineData("Diesis.Samples.MoreRoom.Get", "a type with a layout of its own")]
     [InlineData("Diesis.Samples.BesideNumbers.Get", "a type with a layout of its own")]
     public void What_no_model_speaks_of_in_an_object_is_refused_by_name(string method, string construct)
         => Assert.Equal(construct, Assert.Throws<NotModeledException>(() => ModelsOf(CompiledCodeSupport.Samples(true), method)).Construct);
+
+    /// <summary>A reference to a field sees the <c>Memory</c> that the field is given later. A copy keeps the old one, and has a model.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_reference_to_a_Memory_in_a_field_is_refused_and_a_copy_is_not(bool optimized)
+    {
+        const string Of = "Diesis.Samples.ReferencesToMemories.";
+        foreach (string method in new[] { "GivenAnother", "Emptied", "ReadOnlyGivenAnother", "OfTheCaller", "InAStruct", "Twice" })
+            Assert.Equal((method, "a reference to a Memory"), (method, Assert.Throws<NotModeledException>(() => ModelsOf(CompiledCodeSupport.Samples(optimized), Of + method)).Construct));
+        Assert.Equal(3, ModelsOf(CompiledCodeSupport.Samples(optimized), $"{Of}Copied {Of}OfAVariable {Of}Part").Methods.Count(m => m.Name.Contains("ReferencesToMemories", StringComparison.Ordinal)));
+    }
 
     /// <summary>
     /// A model says which pairs a method writes, and not what a dictionary makes of them. So it is right for one that takes "n" and "N" for the same key, too.

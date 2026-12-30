@@ -56,9 +56,10 @@ internal static class FieldPlaces
     private static (int Bytes, int Multiple)? SizeOf(CilType declared, bool mayRefer, int deep)
     {
         CilType type = CodeTypes.Underlying(declared);
-        // A span is a reference and a length.
-        if (CodeTypes.ElementOfSpan(type) is not null) return null;
-        if (type.IsReference || type.Is(PrimitiveTypeCode.String) || type.Is(PrimitiveTypeCode.Object)) return mayRefer ? (8, 8) : null;
+        // Not CilType.IsReference: that counts a Span<T> and a Memory<T> too, and they are a reference with one or two numbers behind it.
+        bool isOneReference = type.Kind == CilTypeKind.Array || (type.Kind == CilTypeKind.Named && !type.IsValueType) || (type.Kind == CilTypeKind.Generic && !type.Element!.IsValueType)
+            || type.Is(PrimitiveTypeCode.String) || type.Is(PrimitiveTypeCode.Object);
+        if (isOneReference) return mayRefer ? (8, 8) : null;
         if (type.Kind == CilTypeKind.Primitive)
         {
             int bytes = type.Primitive switch

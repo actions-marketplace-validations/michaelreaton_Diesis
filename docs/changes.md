@@ -2,6 +2,34 @@
 
 The newest come first. Lines about speed are explained in [performance](performance.md).
 
+## Changes in 2.1.1
+
+This version repairs [models of C# methods](../proving/docs/compiled-code.md) that did not say what .NET does, and updates [Diesis Largo](../proving/largo/README.md).
+
+**Please update if you prove C# methods with 2.1.0 or older.** In these cases a proof could say something false about the method. We found them by
+attacking our own models; no user has reported one. Each has a test now that fails without its repair:
+
+- **A span over a field, or over the bytes of an array.** `new Span<int>(ref box.Count)` shows a field of an object, and `MemoryMarshal.AsBytes(values)`
+  shows the numbers of an array as bytes. The model of a method that is given such a span and also what it lies in, and writes to one of them, was right
+  for two different places only and did not say so ([211](https://github.com/michaelreaton/Diesis/issues/211)). Its theorem now asks that they are different
+  places. The same holds for `Memory<T>`, and for `ref`, `in` and `out` to a number of another type. A method that you proved and that has the condition now
+  is named by the test `CodeProofs`: write `(apart : DifferentPlaces "box" "shown")` into its theorem.
+- **A method of an interface with a body of its own**, asked through a generic struct or a generic `sealed` class. When a method of the type looked like
+  the one of the interface only for this type argument, the model took it, and .NET does not ([210](https://github.com/michaelreaton/Diesis/issues/210)).
+  The choice is compared with the one of the .NET runtime now, for all types of five assemblies of .NET.
+- **A static constructor that fails**, in a struct with a property that only gives or sets an array or object, in a record that is compared with `null`,
+  and in a `[CompilerGenerated]` class with a trivial constructor. .NET throws a `TypeInitializationException`, and the model gave a value
+  ([212](https://github.com/michaelreaton/Diesis/issues/212)).
+- **A field that lies over the length of a `Memory<T>`** in a type with `LayoutKind.Explicit` ([213](https://github.com/michaelreaton/Diesis/issues/213)).
+  Such a type is refused now.
+- **A `ref Memory<T>` or `ref ReadOnlyMemory<T>` to a field** that is later reassigned or cleared with `default`
+  ([214](https://github.com/michaelreaton/Diesis/issues/214)). The model kept seeing the old value instead of the field; such a reference is refused now.
+  By-value copies and references to a local `Memory<T>` variable still have a model.
+
+**Diesis Largo** now runs compiled con-leche functions in one proved loop with verified cut-offs and memoization (542 right of 564 Arena tests with 0 wrong, up from 487).
+
+The verdicts of the kernel are not affected by any of this, and its code is the same as in 2.1.0.
+
 ## Changes in 2.1.0
 
 This version is mainly about [proofs of C# methods](../proving/docs/compiled-code.md): many more methods have a model, and some models of 2.0.0 that

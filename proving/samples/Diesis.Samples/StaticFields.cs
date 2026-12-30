@@ -226,5 +226,42 @@ internal static class RefusedConstructors
     internal static class OfAThread { [ThreadStatic] private static readonly int s_own; static OfAThread() => s_own = 5; internal static int Own => s_own; }
     internal static class Thread { public static int Of() => OfAThread.Own; }
     internal static class Of<T> { private static readonly int Number = 3; public static int Get() => Number; }
+
+    /// <summary>`default` and a write to a field do not run the static constructor of a struct. The first call of a property does, and it fails.</summary>
+    internal struct Late
+    {
+        internal int[] Kept;
+        private static readonly int s_quotient;
+        static Late() => s_quotient = 7 / int.Parse("0", null);
+        internal int[] Items { readonly get => Kept; set => Kept = value; }
+        internal static int Quotient => s_quotient;
+    }
+
+    internal static class LateProperty
+    {
+        public static int Gets(ref Late late) => late.Items.Length;
+        public static void Sets(ref Late late) => late.Items = new int[3];
+        public static bool IsNull(LateRecord? late) => late == null;
+        public static bool IsThere(LateRecord? late) => null != late;
+        public static int MadeByCompiler() { var made = new LateObject(); made.Number = 1; return made.Number; }
+    }
+
+    /// <summary>With this mark it looks like the object that the compiler makes for the variables of a lambda. That one has no static constructor.</summary>
+    [System.Runtime.CompilerServices.CompilerGenerated]
+    internal sealed class LateObject
+    {
+        internal int Number;
+        private static readonly int s_quotient;
+        static LateObject() => s_quotient = 7 / int.Parse("0", null);
+        internal static int Quotient => s_quotient;
+    }
+
+    /// <summary>The operator of a record is a static method, so it runs the static constructor also when both sides are null.</summary>
+    internal sealed record LateRecord(int Number)
+    {
+        private static readonly int s_quotient;
+        static LateRecord() => s_quotient = 7 / int.Parse("0", null);
+        internal static int Quotient => s_quotient;
+    }
     internal static class Reads { public static int OfGeneric() => Of<int>.Get(); }
 }

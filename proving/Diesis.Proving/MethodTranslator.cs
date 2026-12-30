@@ -260,9 +260,7 @@ internal sealed partial class MethodTranslator
         if (IsSignedLogarithm(method)) throw Refuse("a logarithm of a signed number, which .NET 10 and 11 do not always calculate as its code says");
         // For these the runtime has its own code on some processors. In the integer functions of Math and in rotations and counts of bits that code does the same.
         if (method.IsIntrinsic && !IsIntegerMath(method) && !IsRotationOrCount(method)) throw Refuse("a method that the runtime replaces");
-        // Without this mark, a call runs the static constructor first. With an object, it has run before.
-        if (method.Initializer is null && (method.IsStatic || method.IsConstructor || CodeTypes.IsStruct(_assembly, method.DeclaringType)) && (type.Attributes & TypeAttributes.BeforeFieldInit) == 0 && HasStaticConstructor(type))
-            RequireNoEffect(method.DeclaringType);
+        if (method.Initializer is null && MayRunStaticConstructor(method)) RequireNoEffect(method.DeclaringType);
 
         MethodBodyBlock body = _assembly.BodyAt(method.Address);
         _localTypes = body.LocalSignature.IsNil ? []
@@ -585,6 +583,10 @@ internal sealed partial class MethodTranslator
         }
         return same;
     }
+
+    /// <summary>Whether two values are the same in all their parts. Objects of a class without fields have one value, so a round has nothing for them.</summary>
+    private bool IsSame(ModelValue one, ModelValue other)
+        => one == other || (one.Type == other.Type && one.Type.HasParts && Enumerable.Range(0, one.Type.Parts.Count).All(i => IsSame(_values.Part(one, i), _values.Part(other, i))));
 
     private ModelValue Resolve(ModelValue value, Dictionary<ModelValue, ModelValue> same)
     {
@@ -921,6 +923,7 @@ internal sealed partial class MethodTranslator
         if (made is not null && wholeType.IsOptional) RequireThere(value, state, instruction);
         ModelValue content = made is not null ? Read(state, value, instruction) : wholeType.IsOptional ? _values.None(wholeType) : NullOf(type, name);
         if (content.Type != (made is null ? wholeType : type)) throw Refuse("a value of another type than its place", instruction);
+        RequireNoMemoryOnStack(field, state, instruction);
         _fieldsSet.Add((field, instruction.Offset));
         bool isKept = made is not null && IsOfOthers(made);
         if (isKept) NoteShared(made!, field, instruction, state);
@@ -2396,6 +2399,7 @@ internal sealed partial class MethodTranslator
         {
             Variable(number, state.Locals);
             ModelValue value = Pop(state, instruction);
+            if (_localTypes[number].IsPlace && value.Place is { Path.IsEmpty: false } && IsMemoryAt(value, instruction)) throw Refuse("a reference to a Memory", instruction);
             state.LocalHasEffect[number] = _instructionHasEffect;
             if (TryStoreMessageHandler(number, value, state)) return true;
             // What is put together for a text is nowhere read as a value.
@@ -2903,7 +2907,7 @@ internal sealed partial class MethodTranslator
     /// <returns>False when the method is anything else.</returns>
     private bool GivesOwnField(CilMethod callee, ModelValue? self, CilInstruction instruction, CodeState state)
     {
-        if (callee.IsStatic || !callee.Name.StartsWith("get_", StringComparison.Ordinal) || !callee.Signature.ReturnType.IsReference || callee.Address == 0 || self is null) return false;
+        if (callee.IsStatic || !callee.Name.StartsWith("get_", StringComparison.Ordinal) || !callee.Signature.ReturnType.IsReference || callee.Address == 0 || self is null || MayRunStaticConstructor(callee)) return false;
         CilInstruction[] code = [.. CilCode.Read(callee.Assembly.BodyAt(callee.Address).GetILReader(), callee.Display).Where(static i => i.Operation != ILOpCode.Nop)];
         // Without optimization the result goes through a variable.
         bool isField = code is [{ Operation: ILOpCode.Ldarg_0 }, { Operation: ILOpCode.Ldfld }, { Operation: ILOpCode.Ret }]
@@ -2921,7 +2925,7 @@ internal sealed partial class MethodTranslator
     /// <returns>False when the method is anything else.</returns>
     private bool SetsOwnField(CilMethod callee, ModelValue?[] given, CilInstruction instruction, CodeState state)
     {
-        if (callee.IsStatic || !callee.Name.StartsWith("set_", StringComparison.Ordinal) || callee.Address == 0 || given is not [{ Place: { } place } self, { } value]) return false;
+        if (callee.IsStatic || !callee.Name.StartsWith("set_", StringComparison.Ordinal) || callee.Address == 0 || given is not [{ Place: { } place } self, { } value] || MayRunStaticConstructor(callee)) return false;
         CilInstruction[] code = [.. CilCode.Read(callee.Assembly.BodyAt(callee.Address).GetILReader(), callee.Display).Where(static i => i.Operation != ILOpCode.Nop)];
         if (code is not [{ Operation: ILOpCode.Ldarg_0 }, { Operation: ILOpCode.Ldarg_1 }, { Operation: ILOpCode.Stfld }, { Operation: ILOpCode.Ret }]) return false;
         ModelValue content = Read(state, self, instruction);
@@ -3071,8 +3075,13 @@ internal sealed partial class MethodTranslator
         }
     }
 
-    private bool HasStaticConstructor(TypeDefinition type)
-        => type.GetMethods().Any(m => _assembly.Metadata.GetString(_assembly.Metadata.GetMethodDefinition(m).Name) == ".cctor");
+    /// <summary>Whether a call of the method can be what runs the static constructor of its type. In a type without the mark for "any time before the first field" it can, except on an object of a class: it has run before that was made.</summary>
+    private static bool MayRunStaticConstructor(CilMethod method)
+    {
+        if (!method.IsStatic && !method.IsConstructor && !CodeTypes.IsStruct(method.Assembly, method.DeclaringType)) return false;
+        TypeDefinition type = method.Assembly.Metadata.GetTypeDefinition(method.DeclaringType);
+        return (type.Attributes & TypeAttributes.BeforeFieldInit) == 0 && HasStaticConstructor(method.Assembly, type);
+    }
 
     private NotModeledException Refuse(string construct, CilInstruction? instruction = null)
         => new(construct, _method.Display, instruction is { } at ? OriginOf(at.Offset) : null);

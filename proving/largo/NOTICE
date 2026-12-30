@@ -1,8 +1,8 @@
 This folder builds on con-leche (https://github.com/leanprover/con-leche), revision ee811aeff335ada2bad4725111e9693034ed49d8, Apache License 2.0.
 
 - The proofs depend on it. Nothing of it is copied into them.
-- Diesis.Largo.Machine/CheckedProgram.cs is made from its definitions by Proofs/Steps.lean: it is con-leche's check of a declaration, in another form.
+- Diesis.Largo.Machine/CheckedProgram.cs is made from its definitions by Proofs/Compiling.lean: it is con-leche's check of a declaration, in another form.
 - prelude.trees is made from its files pins/leanprover-lean4-v4.37.0.prelude.ndjson and pins/*.json by Proofs/WriteTrees.lean. The declarations in them are those of Lean 4 (https://github.com/leanprover/lean4), Apache License 2.0.
-- ExportFile.cs and DeclarationOrder.cs were written for this folder. They follow the rules of its reader (ConLeche/Frontend).
+- ExportFile.cs and DeclarationOrder.cs were written for this folder. They follow the rules of its reader (ConLeche/Frontend) and, for projections, of its cached check (ConLeche/Kernel/Core.lean and ConLeche/Cached/CoreC.lean).
 
 The text of the licence is in the file LICENSE of this repository.

@@ -10,6 +10,7 @@
 [![Lean 4.35 to 4.38](docs/images/badge-lean.svg)](docs/lean-versions.md)
 [![Licence: Apache-2.0](docs/images/badge-licence.svg)](LICENSE)
 [![AI and agents welcome](docs/images/badge-agents.svg)](#ai-is-welcome-here)
+[![Sponsor Diesis](docs/images/badge-sponsor.svg)](https://github.com/sponsors/michaelreaton)
 
 **[Prove a C# method](#prove-a-c-method)** ·
 **[Bugs it found](#bugs-found-with-diesis)** ·
@@ -39,7 +40,7 @@ Diesis is two things in one tool: **a prover for C# methods**, and the **indepen
 [Lean 4](https://lean-lang.org/)** that it stands on, which checks all of Mathlib in 16 seconds.
 
 > [!IMPORTANT]
-> Please update to 2.1.0 if you prove C# methods with 2.0.0. Some of its models [did not say what .NET does](docs/changes.md#changes-in-210).
+> Please update to 2.1.1 if you prove C# methods. Some models of earlier versions [did not say what .NET does](docs/changes.md#changes-in-211).
 > Versions before 1.7.4 accept some invalid files made by hand, those before 1.7.1 even [proofs of `False`](docs/changes.md#changes-in-171).
 
 <a id="is-your-c-method-right-for-every-input"></a>
@@ -183,7 +184,7 @@ A wrong proof, a `sorry` or a new axiom fails the run and is marked at its line:
 ```yaml
     steps:
       - uses: actions/checkout@v7
-      - uses: michaelreaton/Diesis@v2.1.0
+      - uses: michaelreaton/Diesis@v2.1.1
 ```
 
 <a id="give-it-to-an-ai-agent"></a>**From an AI agent** such as Claude Code, through a
@@ -275,6 +276,8 @@ Ask, show what you proved, or suggest something in the [Discussions](https://git
 that Diesis cannot read, or a right proof that it refuses? [Open an issue](https://github.com/michaelreaton/Diesis/issues/new/choose), and if it
 *accepts* something wrong, please [tell us in private](SECURITY.md). To change something yourself, begin with
 [CONTRIBUTING.md](CONTRIBUTING.md) and the [good first issues](https://github.com/michaelreaton/Diesis/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22).
+
+If Diesis is useful to you, you can also [sponsor the work on it](https://github.com/sponsors/michaelreaton).
 
 ## How this was written
 

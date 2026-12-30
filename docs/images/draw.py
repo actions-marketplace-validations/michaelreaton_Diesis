@@ -29,6 +29,7 @@ BADGES = [  # file, words on the left and on the right with their widths, colour
     ("lean", "Lean", 26, "4.35 to 4.38", 70, "#6d4aff"),
     ("licence", "licence", 39, "Apache-2.0", 62, "#6d4aff"),
     ("agents", "\U0001f916 AI & agents", 79, "welcome", 51, "#1a7f37"),
+    ("sponsor", "\U0001f49c sponsor", 60, "Diesis", 35, "#bf3989"),
 ]
 
 

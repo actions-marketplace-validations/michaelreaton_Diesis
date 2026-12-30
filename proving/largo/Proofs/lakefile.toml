@@ -10,10 +10,12 @@ rev = "ee811aeff335ada2bad4725111e9693034ed49d8"
 [[lean_lib]]
 name = "Machine"
 roots = [
-  "Dotnet", "DotnetProofs", "DotnetPatterns", "DotnetDecimal", "DotnetBits", "Compiled",
-  "ValueNodes", "Facts", "Rules", "Operations", "Loading", "Lists",
-  "LevelsAsLists", "Language", "Translator", "Translation", "Trees", "CheckedFunctions", "Program",
-  "Steps", "Words", "Numbers", "Declaring", "Consistency", "Stored",
+  "Dotnet", "DotnetProofs", "DotnetPatterns", "DotnetDecimal", "DotnetBits", "Compiled", "LevelsAsLists", "Language", "Translator", "Translation",
+  "Trees", "Cutoffs", "CheckedFunctions", "Program", "Gives", "Cells", "TreeTables", "MakingTrees", "OneBranch", "TwoBranches", "BranchesInArrays",
+  "AnyTree", "LargeNumbers", "SameValues", "Answers", "LearntAnswers", "RecentAnswers", "Bytecode", "Comparing", "ComparedNumbers", "Frames",
+  "StepsInFrame", "Calls", "Returns", "Operations", "Calculations", "OperationsOnValues", "Instructions", "LoopRight", "Constants",
+  "MakingConstants", "NewRunner", "Functions", "Given", "Checking", "Reachable", "AssemblyTables", "ReadTables", "Compiling", "Matching", "Matches0",
+  "Matches1", "Matches2", "Matches3", "Placing", "Assembled", "Loaded", "Stored",
 ]
 
 # Only for a new prelude.trees.

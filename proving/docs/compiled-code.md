@@ -586,7 +586,7 @@ did what [your first proof](first-proof.md) says on both, word for word. The cal
 - **The end of the stack.** A method that calls itself has as many calls inside each other in its model as it needs. .NET ends the whole program when the stack of the thread is full, often after some ten thousand calls
   (one megabyte is a common size), and no `catch` stops that. So a proof about `SumTo(int n)` can hold for every `n`, and `SumTo(1_000_000)` still ends the program. If callers can give large numbers, write a loop,
   or put a limit for the number into the method and prove what it does with that.
-- **Time and memory.** That a method ends says nothing about how long it takes. An end of the memory that the method itself catches is not in the model either. A new array of any length is refused there, since .NET has a limit for that.
+- **Time and memory.** That a method ends says nothing about how long it takes. An end of the memory that the method itself catches is not in the model either. A new array of any length is refused there, since .NET has a limit for that. It has one for a `string` too, 1,073,741,791 characters, and a method that joins texts beyond it and catches the end of the memory gives something else than its model.
 - **Other threads.** What has a model today reads no shared state that can change.
 - **Static constructors.** One is followed to its end, as the runtime would run it: with loops, tables that it fills, objects of the program and calls of its own methods, up to 1,000,000 steps. What a
   `static readonly` field has then is its value, for each choice of type arguments its own. For the .NET side Diesis has written down what cannot fail for what it is given: an empty collection or one with

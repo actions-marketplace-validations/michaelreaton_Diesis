@@ -5,7 +5,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Reflection;
 using System.Text;
 using System.Text.Json.Nodes;
 using Xunit;
@@ -31,11 +30,11 @@ public sealed class CheckerTests : IDisposable
     [Fact]
     public void AProgramInAFileChangesNothing()
     {
-        // The program is in the assembly. These files are what an older version would have read.
-        int[] numbers = Machines.Numbers();
+        // The program is in the assembly. This is what an older version would have read.
+        int[] numbers = Machines.Numbers("Code");
         int[] changed = [.. numbers];
-        changed[ProgramTests.ComparisonWithItself] = 3;
-        foreach (int[] program in new[] { changed, numbers[..^2], [.. numbers, 10, 0, 16, 0] })
+        changed[ProgramTests.ComparisonWithItself] = numbers[ProgramTests.ComparisonWithItself - 1];
+        foreach (int[] program in new[] { changed, numbers[..^2] })
         {
             File.Copy(Path.Combine(AppContext.BaseDirectory, "prelude.trees"), Path.Combine(_folder, "prelude.trees"), true);
             File.WriteAllText(Path.Combine(_folder, "program.words"), string.Join(' ', program));
@@ -43,6 +42,22 @@ public sealed class CheckerTests : IDisposable
             File.WriteAllLines(path, ProgramTests.WrongTheorem);
             Assert.Equal(Verdict.Rejected, new Checker(_folder).Check(path));
         }
+    }
+
+    [Fact]
+    public void AFileThatIsTooLargeIsDeclinedAndNotRejected()
+    {
+        // The machine throws the same exception for "full" as for "wrong", so the reader must stop before.
+        string path = Path.Combine(_folder, "file.ndjson");
+        File.WriteAllLines(path, Sample());
+        var machine = Machine.Checked();
+        int cells = machine.Cells();
+        Assert.Equal(34, ExportFile.Read(new Trees(machine), path).Count);
+        int needed = machine.Cells() - cells;
+        machine = Machine.Checked();
+        Assert.Equal(34, ExportFile.Read(new Trees(machine, cells + needed), path).Count);
+        Assert.Throws<DeclinedException>(() => ExportFile.Read(new Trees(Machine.Checked(), cells + needed / 2), path));
+        Assert.Equal(Verdict.Declined, new Checker(AppContext.BaseDirectory) { MostCells = cells + needed }.Check(path));
     }
 
     [Fact]
@@ -119,6 +134,28 @@ public sealed class CheckerTests : IDisposable
         string[] lines = Sample();
         int first = Array.FindIndex(lines, l => l.StartsWith("{\"inductive\"", StringComparison.Ordinal) && l.Contains("\"numParams\":0"));
         Assert.Equal(Verdict.Rejected, Check([.. lines[..first], .. lines[(first + 1)..]]).Verdict);
+    }
+
+    /// <summary>The projection in <c>And.right</c> goes to a field that is not there, or names another structure, something that is no structure, or a structure without this field. The check only says that it has no entry for it, and the checker finds out what that means.</summary>
+    [Theory]
+    [InlineData("\"idx\":2", "And")]
+    [InlineData("\"idx\":1073741824", "And")]
+    [InlineData("\"idx\":1", "PProd")]
+    [InlineData("\"idx\":0", "Eq")]
+    [InlineData("\"idx\":0", "And.intro")]
+    [InlineData("\"idx\":0", "Sample.mirror")]
+    public void RejectsAProjectionThatIsNotThere(string index, string structure)
+    {
+        string[] lines = Sample();
+        int theorem = Theorem(lines, "And.right");
+        int place = Array.FindLastIndex(lines, theorem, l => l.Contains("\"proj\"", StringComparison.Ordinal));
+        JsonNode line = JsonNode.Parse(lines[place])!;
+        line["proj"]!["idx"] = JsonNode.Parse("{" + index + "}")!["idx"]!.DeepClone();
+        line["proj"]!["typeName"] = NumberOfName(lines, structure);
+        lines[place] = line.ToJsonString();
+        (Verdict verdict, Checker checker) = Check(lines);
+        Assert.Equal(Verdict.Rejected, verdict);
+        Assert.StartsWith("a projection in declaration ", checker.Reason);
     }
 
     /// <summary>An unknown constant is rejected, and a text before the declarations for texts, or a declared <c>sorryAx</c>, is declined. If a block has more than one, the first one that the check comes to decides. The answers are those of con-leche's program.</summary>
@@ -218,33 +255,24 @@ public sealed class CheckerTests : IDisposable
         Assert.Equal(Verdict.Rejected, new Checker(AppContext.BaseDirectory).Check(path));
     }
 
-    /// <summary>A file that is too large is not a wrong one. The machine has a limit of its own, and what it throws there would mean "rejected" if the reader ran into it.</summary>
+    /// <summary>What was remembered is only for speed.</summary>
     [Fact]
-    public void AFileWithTooManyValuesIsDeclined()
-    {
-        Assert.Equal(Trees.MachineLimit, typeof(Machine).Assembly.GetType("Diesis.Largo.ValueTable")!.GetField("SizeLimit", BindingFlags.NonPublic | BindingFlags.Static)!.GetRawConstantValue());
-        Machine machine = Machine.Checked();
-        // Names that nothing uses, so only the reader can notice them.
-        string[] lines = [Sample()[0], .. Enumerable.Range(1, 200_000).Select(i => $$$"""{"in":{{{i}}},"num":{"pre":0,"i":{{{i}}} } }""")];
-        string path = Path.Combine(_folder, "file.ndjson");
-        File.WriteAllLines(path, lines);
-        var error = Assert.Throws<DeclinedException>(() => ExportFile.Read(new Trees(machine) { MostValues = 200_000 }, path));
-        Assert.Equal("The file has more values than allowed.", error.Message);
-        Assert.Empty(ExportFile.Read(new Trees(Machine.Checked()), path));
-        // Counted by the machine, which has some values of its own from the start.
-        int count = machine.Number(12_345_678);
-        Assert.Equal(200_000, count);
-    }
-
-    [Fact]
-    public void TheLimitOfFactsIsExact()
+    public void ForgettingChangesNoAnswer()
     {
         string path = Path.Combine(AppContext.BaseDirectory, "sample.ndjson");
         var free = new Checker(AppContext.BaseDirectory);
-        Assert.Equal(Verdict.Accepted, free.Check(path));
-        Assert.Equal(Verdict.Accepted, new Checker(AppContext.BaseDirectory) { MostFacts = free.Facts }.Check(path));
-        Assert.Equal(Verdict.Declined, new Checker(AppContext.BaseDirectory) { MostFacts = free.Facts - 1 }.Check(path));
-        Assert.Equal(Verdict.Declined, new Checker(AppContext.BaseDirectory) { MostFacts = 1000 }.Check(path));
+        var forgetful = new Checker(AppContext.BaseDirectory) { MostAnswers = 0 };
+        Assert.Equal((Verdict.Accepted, Verdict.Accepted), (free.Check(path), forgetful.Check(path)));
+        // Every value is there once, so the same values take the same room.
+        Assert.Equal((free.Declarations, free.Accepted, free.Cells), (forgetful.Declarations, forgetful.Accepted, forgetful.Cells));
+    }
+
+    [Fact]
+    public void ACheckThatStopsEarlySaysSo()
+    {
+        var checker = new Checker(AppContext.BaseDirectory) { MostDeclarations = 7 };
+        Assert.Equal((Verdict.Declined, 7), (checker.Check(Path.Combine(AppContext.BaseDirectory, "sample.ndjson")), checker.Accepted));
+        Assert.Null(checker.Acceptance);
     }
 
     [Theory]
@@ -282,9 +310,16 @@ public sealed class CheckerTests : IDisposable
     /// <summary>The line of this theorem.</summary>
     private static int Theorem(string[] lines, string name)
     {
-        string last = name.Split('.')[1];
-        string index = lines.Single(l => l.Contains($"\"str\":\"{last}\"")).Split("\"in\":")[1].Split(',', '}')[0];
-        return Array.FindIndex(lines, l => l.StartsWith("{\"thm\"", StringComparison.Ordinal) && l.Contains($"\"name\":{index},"));
+        int number = NumberOfName(lines, name);
+        return Array.FindIndex(lines, l => l.StartsWith("{\"thm\"", StringComparison.Ordinal) && l.Contains($"\"name\":{number},"));
+    }
+
+    /// <summary>The number that the file gives this name.</summary>
+    private static int NumberOfName(string[] lines, string name)
+    {
+        int number = 0;
+        foreach (string part in name.Split('.')) number = JsonNode.Parse(lines.Single(l => l.Contains($"\"str\":{{\"pre\":{number},\"str\":\"{part}\"}}")))!["in"]!.GetValue<int>();
+        return number;
     }
 
     [Theory]
@@ -332,6 +367,61 @@ public sealed class CheckerTests : IDisposable
         Assert.Equal(expected, Check(lines).Verdict);
     }
 
+    /// <summary>A declaration that is not safe is not supported. But a safe one that uses it is wrong, wherever it stands.</summary>
+    [Theory]
+    [InlineData("partial", 2, Verdict.Rejected)]
+    [InlineData("unsafe", 2, Verdict.Rejected)]
+    [InlineData("unsafe", 0, Verdict.Declined)]
+    [InlineData("safe", 2, Verdict.Rejected)]
+    public void ASafeDeclarationMayNotUseAnUnsafeOne(string safety, int value, Verdict expected)
+    {
+        string[] lines =
+        [
+            .. s_types,
+            """{"in":2,"str":{"pre":0,"str":"User"}}""",
+            """{"const":{"name":1,"us":[]},"ie":2}""",
+            $$$"""{"def":{"levelParams":[],"name":1,"type":1,"safety":"{{{safety}}}","value":2}}""",
+        ];
+        string user = $$$"""{"def":{"levelParams":[],"name":2,"type":1,"safety":"safe","value":{{{value}}}}}""";
+        Assert.Equal(expected, Check([.. lines, user]).Verdict);
+        Assert.Equal(expected, Check([.. lines[..^1], user, lines[^1]]).Verdict);
+    }
+
+    /// <summary>A number has the type <c>Nat</c> and a text the type <c>String</c>, also where nobody writes the name.</summary>
+    [Theory]
+    [InlineData("Nat", """{"ie":3,"natVal":"0"}""", Verdict.Rejected)]
+    [InlineData("Nat", """{"ie":3,"strVal":"a"}""", Verdict.Declined)]
+    [InlineData("String", """{"ie":3,"strVal":"a"}""", Verdict.Rejected)]
+    [InlineData("String", """{"ie":3,"natVal":"0"}""", Verdict.Declined)]
+    [InlineData("Other", """{"ie":3,"natVal":"0"}""", Verdict.Declined)]
+    public void ALiteralUsesItsType(string name, string literal, Verdict expected)
+    {
+        string[] lines =
+        [
+            .. s_types,
+            $$$"""{"in":2,"str":{"pre":0,"str":"{{{name}}}"}}""",
+            literal,
+            """{"def":{"levelParams":[],"name":2,"type":1,"safety":"unsafe","value":0}}""",
+            """{"def":{"levelParams":[],"name":1,"type":1,"safety":"safe","value":3}}""",
+        ];
+        Assert.Equal(expected, Check(lines).Verdict);
+    }
+
+    /// <summary>Lean's quotient types bring all four names. The check declines an axiom with such a name, and with the quotient types in the same file it is wrong.</summary>
+    [Fact]
+    public void RejectsAnAxiomWithANameOfTheQuotientTypes()
+    {
+        string[] lines =
+        [
+            .. s_types,
+            """{"in":2,"str":{"pre":0,"str":"Quot"}}""",
+            """{"in":3,"str":{"pre":2,"str":"mk"}}""",
+            """{"axiom":{"isUnsafe":false,"levelParams":[],"name":3,"type":0}}""",
+        ];
+        Assert.Equal(Verdict.Declined, Check(lines).Verdict);
+        Assert.Equal(Verdict.Rejected, Check([.. lines, """{"quot":{"kind":"type","levelParams":[],"name":2,"type":0}}"""]).Verdict);
+    }
+
     /// <summary>What con-leche looks up before it asks whether the declaration is safe makes the file wrong, and what it looks up later does not.</summary>
     [Theory]
     [InlineData("""{"axiom":{"levelParams":[],"name":1,"type":0,"isUnsafe":true}}""", Verdict.Declined)]
@@ -362,16 +452,13 @@ public sealed class CheckerTests : IDisposable
         File.WriteAllText(path, """{"meta":{}}""");
         var once = new Checker(AppContext.BaseDirectory);
         Assert.Equal(Verdict.Accepted, once.Check(path));
-        var twice = new Checker(AppContext.BaseDirectory) { MostFacts = once.Facts };
+        var twice = new Checker(AppContext.BaseDirectory);
         for (int i = 0; i < 2; i++)
         {
-            Assert.Equal((Verdict.Accepted, once.Facts, once.Accepted), (twice.Check(path), twice.Facts, twice.Accepted));
+            Assert.Equal((Verdict.Accepted, once.Cells, once.Accepted), (twice.Check(path), twice.Cells, twice.Accepted));
         }
-        var less = new Checker(AppContext.BaseDirectory) { MostFacts = once.Facts - 1 };
-        Assert.Equal(Verdict.Declined, less.Check(path));
-        Assert.True(less.Facts >= once.Facts);
         File.WriteAllText(path, "no file");
-        Assert.Equal((Verdict.Rejected, 0L, 0, 0), (twice.Check(path), twice.Facts, twice.Accepted, twice.Declarations));
+        Assert.Equal((Verdict.Rejected, 0, 0), (twice.Check(path), twice.Accepted, twice.Declarations));
     }
 
     private (Verdict Verdict, Checker Checker) Check(string[] lines) => CheckText(string.Join('\n', lines) + "\n");
