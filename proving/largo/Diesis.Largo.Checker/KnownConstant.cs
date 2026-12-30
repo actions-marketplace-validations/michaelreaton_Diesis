@@ -50,7 +50,7 @@ public sealed class KnownConstant
     public ConstantKind Kind { get; set; }
 
     /// <summary>Of two definitions the one with the larger number is unfolded first. An abbreviation has the largest one, an opaque definition -1.</summary>
-    public int Height { get; set; }
+    public long Height { get; set; }
 
     // A family of inductive types.
     public bool HasEta { get; set; }

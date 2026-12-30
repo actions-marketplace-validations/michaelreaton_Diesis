@@ -157,8 +157,8 @@ public sealed partial class Search
             bool unfoldLeft = leftDefinition is not null, unfoldRight = rightDefinition is not null;
             if (unfoldLeft && unfoldRight)
             {
-                int leftHeight = leftDefinition!.Height, rightHeight = rightDefinition!.Height;
-                if (leftDefinition == rightDefinition && leftHeight is >= 0 and < int.MaxValue)
+                long leftHeight = leftDefinition!.Height, rightHeight = rightDefinition!.Height;
+                if (leftDefinition == rightDefinition && leftHeight is >= 0 and < long.MaxValue)
                 {
                     // Equal arguments are enough, but not needed.
                     int same = CompareApplications(left.Now, right.Now, false);

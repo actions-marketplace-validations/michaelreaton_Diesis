@@ -51,7 +51,7 @@ public sealed class Checker(string folder)
     /// <summary>Checks one file. Every file gets a machine and counts of its own.</summary>
     public Verdict Check(string path, bool holdsTrees = false)
     {
-        (Declarations, Accepted, Cells, Reason, Acceptance) = (0, 0, 0, "", null);
+        (Declarations, Accepted, Cells, Reason, Acceptance, Answers) = (0, 0, 0, "", null, null);
         Verdict refusal = Verdict.Declined;
         var machine = new Diesis.Rules.Rules();
         try

@@ -2,7 +2,9 @@
 
 A checker for Lean 4 proofs, in C#, with a proof of consistency in Lean. It is fast enough for whole libraries.
 
-> **The claim:** every theorem that the reader, which has no proof, hands over in a file that Largo accepts has passed a check by the rules of [con-leche](https://github.com/leanprover/con-leche) and is stored with the same name, universe parameters and type, and nothing stored has the type `∀ (p : Prop), p`.
+> **The claim:** for every theorem that the reader, which has no proof, hands over in a file that Largo accepts, one with the same name, universe parameters and type has passed a check by the rules of [con-leche](https://github.com/leanprover/con-leche) and is stored, and nothing stored has the type `∀ (p : Prop), p`.
+
+The claim is about what a theorem says. That the proof in the file is the one that was checked is tested, and not part of the claim.
 
 **The proof does not cover** the reader of the file, a few lines that hand its declarations over and print the answer, and the step from the compiled C# to the Lean model that the proof is about. All of these are tested, not proved. The proof is about `accepted` only: `rejected` and `declined` say why Largo doesn't accept a file, and nothing is proved about them.
 

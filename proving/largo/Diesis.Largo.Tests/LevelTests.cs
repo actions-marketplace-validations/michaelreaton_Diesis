@@ -70,4 +70,34 @@ public sealed class LevelTests
         Assert.True(steps.AreSameLevels(left, right));
         Assert.False(steps.AreSameLevels(left, steps.Successor(right)));
     }
+
+    /// <summary>Two hundred maxima, each with the one before it on both sides. Going to every place where one stands would never end.</summary>
+    [Fact]
+    public void ALevelInManyPlacesIsLookedAtOnce()
+    {
+        var steps = new Steps(new Core());
+        int one = steps.Parameter(1), other = steps.Parameter(2), many = other, least = steps.Zero;
+        for (int i = 0; i < 200; i++) (many, least) = (steps.Maximum(Kinds.Maximum, many, many), steps.Maximum(Kinds.Maximum, least, least));
+        int all = steps.Maximum(Kinds.ImpredicativeMaximum, one, many);
+        Assert.True(steps.AreSameLevels(all, steps.Maximum(Kinds.ImpredicativeMaximum, one, other)));
+        Assert.False(steps.AreSameLevels(all, steps.Successor(steps.Maximum(Kinds.ImpredicativeMaximum, one, other))));
+        Assert.True(steps.AreSameLevels(steps.Maximum(Kinds.ImpredicativeMaximum, one, least), steps.Zero));
+    }
+
+    /// <summary>A search that would go too deep stops with an exception, which leaves the question to the numbers. A stack that overflows ends the process.</summary>
+    [Fact]
+    public void ManySuccessorsDoNotOverflowTheStack()
+    {
+        Exception? end = null;
+        var small = new System.Threading.Thread(() =>
+        {
+            var steps = new Steps(new Core());
+            int left = steps.Zero, right = steps.Maximum(Kinds.ImpredicativeMaximum, steps.Zero, steps.Zero);
+            for (int i = 0; i < 100_000; i++) (left, right) = (steps.Successor(left), steps.Successor(right));
+            end = Record.Exception(() => steps.AreSameLevels(steps.Successor(left), right));
+        }, 1 << 20);
+        small.Start();
+        small.Join();
+        Assert.IsType<InsufficientExecutionStackException>(end);
+    }
 }

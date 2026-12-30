@@ -16,6 +16,10 @@ public sealed partial class Steps
     // The questions that were asked before, with the facts that answer them, or 0. Without them nested maxima take exponential time.
     private readonly Dictionary<AtMost, int> _byCases = [], _direct = [];
 
+    // What is asked about a maximum on the left, by the level and the assumptions. One level can stand in another in many places.
+    private readonly Dictionary<(int Level, int Assumptions), bool> _positive = [];
+    private readonly Dictionary<(int Level, int Assumptions), int> _undecided = [];
+
     /// <summary>For two levels the facts that say that they are equal, or -1 if they are not.</summary>
     private readonly Dictionary<long, (int AtMost, int AtLeast)> _sameLevels = [];
 
@@ -24,6 +28,8 @@ public sealed partial class Steps
         _sameLevels.Clear();
         _direct.Clear();
         _byCases.Clear();
+        _positive.Clear();
+        _undecided.Clear();
     }
 
     private int Zeroth()
@@ -173,11 +179,18 @@ public sealed partial class Steps
         return node.Kind switch
         {
             Kinds.Successor => true,
-            Kinds.Maximum => IsPositive(node.First, assumptions) || IsPositive(node.Second, assumptions),
+            Kinds.Maximum => Either(),
             Kinds.ImpredicativeMaximum => IsPositive(node.Second, assumptions),
             Kinds.Parameter => Assumed(level, assumptions, out _) == Kinds.IsPositive,
             _ => false,
         };
+
+        bool Either()
+        {
+            if (_positive.TryGetValue((level, assumptions), out bool known)) return known;
+            RuntimeHelpers.EnsureSufficientExecutionStack();
+            return _positive[(level, assumptions)] = IsPositive(node.First, assumptions) || IsPositive(node.Second, assumptions);
+        }
     }
 
     /// <summary>A parameter that decides whether this level is zero, or zero if there is none.</summary>
@@ -189,8 +202,10 @@ public sealed partial class Steps
             case Kinds.Parameter:
                 return Assumed(level, assumptions, out _) == 0 ? level : 0;
             case Kinds.Maximum:
+                if (_undecided.TryGetValue((level, assumptions), out int known)) return known;
+                RuntimeHelpers.EnsureSufficientExecutionStack();
                 int first = Undecided(node.First, assumptions);
-                return first != 0 ? first : Undecided(node.Second, assumptions);
+                return _undecided[(level, assumptions)] = first != 0 ? first : Undecided(node.Second, assumptions);
             case Kinds.ImpredicativeMaximum:
                 return Undecided(node.Second, assumptions);
             default:
@@ -213,9 +228,9 @@ public sealed partial class Steps
     /// <summary>Without cases.</summary>
     private int Direct(AtMost asked)
     {
+        RuntimeHelpers.EnsureSufficientExecutionStack();
         if (!IsMaximum(asked.Left) && !IsMaximum(asked.Right)) return TryDirect(asked);
         if (_direct.TryGetValue(asked, out int known)) return known;
-        RuntimeHelpers.EnsureSufficientExecutionStack();
         return _direct[asked] = TryDirect(asked);
     }
 

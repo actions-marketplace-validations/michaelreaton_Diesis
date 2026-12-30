@@ -470,6 +470,34 @@ public sealed class CheckerTests : IDisposable
         """{"ie":1,"sort":1}""",
     ];
 
+    /// <summary>Lean has 32 bits for how late a definition is unfolded, and uses all of them.</summary>
+    [Theory]
+    [InlineData("2147483648")]
+    [InlineData("4294967295")]
+    [InlineData("99999999999999999999")]
+    public void ADefinitionMayBeUnfoldedVeryLate(string height)
+    {
+        (Verdict verdict, Checker checker) = Check([
+            .. s_types,
+            """{"in":2,"str":{"pre":0,"str":"User"}}""",
+            """{"const":{"name":1,"us":[]},"ie":2}""",
+            """{"def":{"hints":{"regular":""" + height + """},"levelParams":[],"name":1,"type":1,"safety":"safe","value":0}}""",
+            """{"def":{"hints":{"regular":1},"levelParams":[],"name":2,"type":1,"safety":"safe","value":2}}"""]);
+        Assert.Equal((Verdict.Accepted, 2), (verdict, checker.Answers!.Answered));
+    }
+
+    [Fact]
+    public void AFileThatIsNotSearchedHasNoSearchOfTheOneBefore()
+    {
+        var checker = new Checker(AppContext.BaseDirectory);
+        Assert.Equal(Verdict.Accepted, checker.Check(Path.Combine(AppContext.BaseDirectory, "sample.ndjson")));
+        Assert.NotNull(checker.Answers);
+        string path = Path.Combine(_folder, "empty.ndjson");
+        File.WriteAllText(path, "");
+        Assert.Equal(Verdict.Declined, checker.Check(path));
+        Assert.Null(checker.Answers);
+    }
+
     [Fact]
     public void EveryFileHasItsOwnCount()
     {

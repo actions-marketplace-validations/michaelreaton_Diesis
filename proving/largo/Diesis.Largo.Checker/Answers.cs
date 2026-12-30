@@ -334,11 +334,12 @@ public sealed class Answers
         Keep();
     }
 
-    private int Height(int constant)
+    /// <summary>How late a definition is unfolded, as Lean says it with at most 32 bits. It only says where to look first.</summary>
+    private long Height(int constant)
     {
         if (_trees.Tag(constant) != 1) return 0;
         int hint = _trees.Part(constant, 2);
-        return _trees.Tag(hint) switch { 0 => -1, 1 => int.MaxValue, _ => (int)_core.GetNumber(_trees.Part(hint, 0)) };
+        return _trees.Tag(hint) switch { 0 => -1, 1 => long.MaxValue, _ => (long)BigInteger.Min(_core.GetNumber(_trees.Part(hint, 0)), uint.MaxValue) };
     }
 
     private int Name(int value)

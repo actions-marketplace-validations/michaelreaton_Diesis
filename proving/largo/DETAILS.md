@@ -74,7 +74,7 @@ It speaks of the declarations that are handed over, not of the file they were re
 - **A few lines of [Checker.cs](Diesis.Largo.Checker/Checker.cs) and [Program.cs](Diesis.Largo.Checker/Program.cs).** They hand the list of the reader to `Acceptance.Of` as it is, say `accepted` if there is an `Acceptance` for as many declarations as were read, and print it.
 
 The search needs no trust. We made one that lies: it hands over wrong terms and facts, takes refusals for facts, calls methods that nobody asked for, and offers for wrong declarations every fact that there is. In 1,584 runs over 294 files, 234 of them wrong, it told 7,595 lies and offered 110 million facts for wrong declarations. No wrong declaration was accepted.
-The order of the declarations needs no trust. If it leaves out a declaration, or gives the machine another one, there is no `Acceptance`.
+The order of the declarations needs no trust. If it leaves out a declaration, or gives the machine one that says something else, there is no `Acceptance`. With another proof of the same statement there would be one: that statement has been proved all the same.
 
 ### One condition without a proof
 
@@ -113,6 +113,7 @@ The checker says `accepted`, `rejected` or `declined`, like con-leche, and how m
   - a safe declaration uses one that is marked unsafe or partial. A number uses `Nat`, and a text uses `String`,
   - the file has Lean's quotient types and also a declaration of its own with one of their names.
 - `declined` means that Largo can't tell. That is so for everything it doesn't support, and for a file that is too large for the machine.
+- What the header says is not used, not even the version of the format, and names of variables are not looked up. A line is judged by what it says.
 - A file with a header and no declarations is accepted, and the answer says that it has none.
 - A file of 0 bytes is declined, because it may have been cut off. con-leche accepts it.
 - con-leche declines a file at the first declaration that says it is unsafe or partial. Largo reads on, and rejects the file if the rest is broken or if a safe declaration uses that one. Apart from the empty file and from the limits below, this is the only difference in the answers that we know of.
