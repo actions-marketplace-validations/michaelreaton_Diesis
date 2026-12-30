@@ -39,12 +39,6 @@ public class InterfaceCallTests
 
     private const string RefusedAlike = "IntStructHas AnyStructHas AnyForIntHas IntClassHas AnyClassHas";
 
-    /// <summary>The same for methods that only the type arguments make alike.</summary>
-    private const string ModeledAlike =
-        "IntStructInt IntStructOfLong AnyStructAny AnyForIntAny IntClassInt AnyClassAny RightHas RightInt RightClassHas RightClassInt NotGenericHas";
-
-    private const string RefusedAlike = "IntStructHas AnyStructHas AnyForIntHas IntClassHas AnyClassHas OfLists OfListsInt OfLeaf OfLeafOfOther OfLeafAlike";
-
     [Theory]
     [InlineData("InterfaceCalls", Modeled, Refused, true)]
     [InlineData("InterfaceCalls", Modeled, Refused, false)]

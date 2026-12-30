@@ -584,10 +584,6 @@ internal sealed partial class MethodTranslator
         return same;
     }
 
-    /// <summary>Whether two values are the same in all their parts. Objects of a class without fields have one value, so a round has nothing for them.</summary>
-    private bool IsSame(ModelValue one, ModelValue other)
-        => one == other || (one.Type == other.Type && one.Type.HasParts && Enumerable.Range(0, one.Type.Parts.Count).All(i => IsSame(_values.Part(one, i), _values.Part(other, i))));
-
     private ModelValue Resolve(ModelValue value, Dictionary<ModelValue, ModelValue> same)
     {
         while (same.TryGetValue(value, out ModelValue? known)) value = known;
