@@ -1333,4 +1333,13 @@ Nothing can prove it, so it stands in every theorem that uses the name.
 /-- In every call that a theorem speaks about, every `BigInteger` made from bytes or by a shift in this method and those it calls has at most 2147483584 bits. -/
 opaque BigIntegersFit : Prop
 
+/-! ### Objects of a derived class
+
+A call of a virtual method runs the method that the class of the object has. For an object that a method is given, the code says only from which class it is derived. The model speaks about
+the class that the code names, and that stands in every theorem about such a method.
+-/
+
+/-- In every call that a theorem speaks about, each object that the method is given as one of this class is of exactly this class, and not of one derived from it. This holds for its parameters, for the object that it is called on, for all that is in them, and for what properties of an interface give. The class goes by its name in the code. -/
+opaque ExactClass (type : String) : Prop
+
 end Dotnet
