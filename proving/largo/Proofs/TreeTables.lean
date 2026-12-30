@@ -134,8 +134,8 @@ theorem remember_ok (t : TreeTable) (s : Hints t t._slots) (hash made : BitVec 3
   refine loop_ifReturns (fun _ => True) trivial ?_
   rintro ⟨slot, tries⟩ -
   have done : Hints t (t._slots.setIfInBounds slot.toNat ((hash.setWidth 64 <<< 32#32) ||| made.setWidth 64)) := s.set (.inr (by rw [low_of]; exact h))
-  have last (claim : Step (BitVec 32 × BitVec 32) TreeTable → Prop) (ok : ∀ u, SameCells t u ∧ Hints t u._slots → claim (.done u)) :
-      (if (BitVec.ofNat 32 t._slots.size).slt ((t._count + 1#32) * 2#32) then
+  have last {full : Prop} [Decidable full] (claim : Step (BitVec 32 × BitVec 32) TreeTable → Prop) (ok : ∀ u, SameCells t u ∧ Hints t u._slots → claim (.done u)) :
+      (if full then
         (TreeTable.MakeRoom { t with _slots := t._slots.setIfInBounds slot.toNat ((hash.setWidth 64 <<< 32#32) ||| made.setWidth 64), _count := t._count + 1#32 }).bind fun (r1 : TreeTable) => .value (.done r1)
       else .value (.done { t with _slots := t._slots.setIfInBounds slot.toNat ((hash.setWidth 64 <<< 32#32) ||| made.setWidth 64), _count := t._count + 1#32 }) : Outcome (Step (BitVec 32 × BitVec 32) TreeTable)).ifReturns claim := by
     split

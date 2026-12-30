@@ -17,7 +17,7 @@ namespace Diesis.Largo.Tests;
 public class ProgramTests
 {
     /// <summary>A place in the function that compares two terms. With the number before this one it compares the first one with itself, and then everything is equal to everything.</summary>
-    internal const int ComparisonWithItself = 28229;
+    internal const int ComparisonWithItself = 34254;
 
     private static readonly string[] s_tables = ["Code", "Starts", "Counts", "Remembered", "Constants"];
 
@@ -36,9 +36,9 @@ public class ProgramTests
     public void TheNumbersAreTheOnesThatLeanHasSeen()
     {
         int[] numbers = [.. s_tables.SelectMany(Machines.Numbers)];
-        Assert.Equal(158_880, numbers.Length);
+        Assert.Equal(160_067, numbers.Length);
         // After a wanted change: bash proving/largo/check.sh remake, and then the new fingerprint.
-        Assert.Equal("f931d55eb5831a05a3cd419ad27ff1eb04ade6788243010b74f18f42067a909a", Convert.ToHexStringLower(SHA256.HashData(MemoryMarshal.AsBytes<int>(numbers))));
+        Assert.Equal("f26ac1555ce168ec22b0b63fd4804ab0eb1b87350e0620c294f5a92ec86e34ff", Convert.ToHexStringLower(SHA256.HashData(MemoryMarshal.AsBytes<int>(numbers))));
     }
 
     [Fact]
@@ -62,7 +62,7 @@ public class ProgramTests
     }
 
     /// <summary>Whether a machine declares the wrong theorem.</summary>
-    private static bool Accepts(Machine machine)
+    private static bool Accepts(Diesis.Rules.Rules machine)
     {
         var trees = new Trees(machine);
         (int? pins, List<int> declarations) = TreeFile.Read(trees, Path.Combine(AppContext.BaseDirectory, "prelude.trees"));

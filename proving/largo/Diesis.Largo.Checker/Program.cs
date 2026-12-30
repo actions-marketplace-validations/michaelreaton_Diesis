@@ -12,9 +12,12 @@ namespace Diesis.Largo;
 public static class Program
 {
     private const string Usage = """
-        usage: Diesis.Largo.Checker [--declarations N] [--trees] FILE...
+        usage: Diesis.Largo.Checker [--declarations N] [--without-rules] [--why] [--trace] [--trees] FILE...
 
           --declarations N   stop after so many declarations, the basic ones counted
+          --without-rules    let the interpreter check every declaration alone
+          --why              tell how many declarations the rules answered for, and why not the others
+          --trace            tell on the way how far it is, and which declarations the rules did not answer for
           --trees            the files hold trees, not what lean4export writes
         """;
 
@@ -32,19 +35,27 @@ public static class Program
     {
         int status = 0;
         int declarations = int.MaxValue;
-        bool trees = false;
+        bool trees = false, rules = true, why = false, trace = false;
         int files = 0;
         for (int i = 0; i < arguments.Length; i++)
         {
             if (arguments[i] == "--declarations" && i + 1 < arguments.Length) declarations = int.Parse(arguments[++i]);
             else if (arguments[i] == "--trees") trees = true;
+            else if (arguments[i] == "--without-rules") rules = false;
+            else if (arguments[i] == "--why") why = true;
+            else if (arguments[i] == "--trace") trace = true;
             else
             {
                 files++;
                 long begin = Stopwatch.GetTimestamp();
-                var checker = new Checker(AppContext.BaseDirectory) { MostDeclarations = declarations };
+                var checker = new Checker(AppContext.BaseDirectory) { MostDeclarations = declarations, UseRules = rules, Trace = trace };
                 Verdict verdict = checker.Check(arguments[i], trees);
                 Console.WriteLine($"{Path.GetFileName(arguments[i])}\t{verdict.ToString().ToLowerInvariant()}\t{checker.Declarations} declarations\t{checker.Cells} cells\t{Stopwatch.GetElapsedTime(begin).TotalMilliseconds:F0} ms\t{checker.Reason}");
+                if (why && checker.Answers != null)
+                {
+                    Console.WriteLine($"  {checker.Answers.Answered} of {checker.Accepted} declarations with answers of the rules, {Environment.CpuUsage.TotalTime.TotalSeconds:F2} s of processor time, {Process.GetCurrentProcess().PeakWorkingSet64 >> 20} MB");
+                    foreach (var (reason, times) in checker.Answers.Refused) Console.WriteLine($"  {times} without: {reason}");
+                }
                 status = Math.Max(status, (int)verdict);
             }
         }

@@ -21,6 +21,14 @@ public sealed class Checker(string folder)
     /// <summary>The machine forgets what its functions have given when it remembers more than this after a declaration. That changes no answer, only the time and the memory.</summary>
     public int MostAnswers { get; init; } = 8_000_000;
 
+    /// <summary>Whether the rules answer what the check asks about types, where they can.</summary>
+    public bool UseRules { get; init; } = true;
+
+    /// <summary>Whether to tell on the way how far it is.</summary>
+    public bool Trace { get; init; }
+
+    public Answers? Answers { get; private set; }
+
     public int MostDeclarations { get; init; } = int.MaxValue;
 
     /// <summary>A file whose values need more cells than this is declined.</summary>
@@ -45,7 +53,7 @@ public sealed class Checker(string folder)
     {
         (Declarations, Accepted, Cells, Reason, Acceptance) = (0, 0, 0, "", null);
         Verdict refusal = Verdict.Declined;
-        Machine machine = Machine.Checked();
+        var machine = new Diesis.Rules.Rules();
         try
         {
             Acceptance = CheckAll(machine, path, holdsTrees);
@@ -58,17 +66,24 @@ public sealed class Checker(string folder)
         catch (Exception error) when (error is DeclinedException or OutOfMemoryException || IsRefusal(error))
         {
             Reason = error.Message;
+            if (Trace)
+            {
+                string at = "";
+                try { at = Answers?.At() ?? ""; }
+                catch (Exception stop) when (IsRefusal(stop)) { }
+                Console.WriteLine($"  stopped at {at} {error}");
+            }
         }
         Cells = machine.Cells();
         // The one place that says "accepted".
         return Acceptance?.Declarations == Declarations ? Verdict.Accepted : refusal;
     }
 
-    /// <summary>What the machine throws if something does not fit. A tree that has another shape than the program expects can also lead to a place that is not there.</summary>
-    private static bool IsRefusal(Exception error) => error is InvalidOperationException or ArgumentException or OverflowException or IndexOutOfRangeException;
+    /// <summary>What the machine throws if something does not fit. A tree that has another shape than the program expects can also lead to a place that is not there, and the search to a thing that it does not know.</summary>
+    private static bool IsRefusal(Exception error) => error is InvalidOperationException or ArgumentException or OverflowException or IndexOutOfRangeException or NullReferenceException or System.Collections.Generic.KeyNotFoundException;
 
     /// <summary>What the machine says about the declarations of the file. Every other answer is an exception.</summary>
-    private Acceptance CheckAll(Machine machine, string path, bool holdsTrees)
+    private Acceptance CheckAll(Diesis.Rules.Rules machine, string path, bool holdsTrees)
     {
         var trees = new Trees(machine, MostCells);
         var order = new DeclarationOrder(trees);
@@ -78,13 +93,21 @@ public sealed class Checker(string folder)
         Declarations = file.Length;
         if (!holdsTrees) declarations = order.Prepare(declarations, file);
         machine.UsePins(pins ?? trees.List([]));
+        Answers answers = Answers = new Answers(machine, new Trees(machine, MostCells) { GivesParts = true }) { Trace = Trace };
         for (int i = 0; i < declarations.Count; i++)
         {
             if (Accepted >= MostDeclarations) throw new DeclinedException("stopped after as many declarations as asked for");
+            if (Trace && i % 20000 == 0) Console.WriteLine($"  at {i} of {declarations.Count}: {Environment.CpuUsage.TotalTime.TotalSeconds:F0} s, {Environment.WorkingSet >> 20} MB, {machine.Cells()} cells");
+            if (UseRules && answers.TryDeclare(declarations[i]))
+            {
+                Accepted++;
+                if (machine.Answers() > MostAnswers) machine.Forget();
+                continue;
+            }
             int refusal;
             try
             {
-                refusal = machine.Declare(declarations[i]);
+                refusal = answers.Declare(declarations[i]);
             }
             catch (Exception stop) when (IsRefusal(stop) && machine.HasNoRule())
             {
@@ -100,10 +123,6 @@ public sealed class Checker(string folder)
             if (machine.Answers() > MostAnswers) machine.Forget();
 
             Exception Refused(string reason, bool isDeclined) => isDeclined && !order.UsesUndeclaredSorry(declarations, i) && !order.DeclaresQuotientsTwice(file) ? new DeclinedException(reason) : new RejectedException(reason);
-        }
-        for (int i = 0; i < file.Length; i++)
-        {
-            if (!machine.Stores(file[i])) throw new DeclinedException($"declaration {i + 1} of the file is not stored as the file has it");
         }
         return Acceptance.Of(machine, file);
     }

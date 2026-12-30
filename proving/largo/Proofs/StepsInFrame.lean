@@ -67,7 +67,7 @@ theorem push_ok {r r0 : Runner} (fixed : Fixed C K D r0) (tables : Tables T0 K D
   have b := h.bottom
   have old : Listed r._trees r._stack r0._frame.toNat l := (h.values.keep (Nat.le_refl _) fun p k => same p (by omega)).more grows
   rw [top] at i ⊢
-  refine go_on fixed ⟨tables.constants, tables.trees, tables.old, tables.answers, by simpa using st⟩ h rest code starts counts frame grows (l' := l ++ [v]) ?_ ?_ ?_ (take_append h.enough) (by have := h.enough; simp; omega) step
+  refine go_on fixed ⟨tables.constants, tables.trees, tables.old, tables.answers, by simpa using st, tables.index⟩ h rest code starts counts frame grows (l' := l ++ [v]) ?_ ?_ ?_ (take_append h.enough) (by have := h.enough; simp; omega) step
   · intro p k; dsimp only; rw [Array.getElem?_setIfInBounds_ne (by omega)]; exact same p (by omega)
   · dsimp only; rw [add_small _ 1 (by omega) (by decide)]; simp; omega
   · refine old.push (a := r._stack) (c := c) (fun p k => ?_) ?_ is
@@ -114,7 +114,7 @@ theorem make_ok (s : State T0 C K D W0 r) {g n : BitVec 32} {l : List Val} {W : 
   rintro ⟨c, t⟩ ⟨_, _, made⟩
   have p4 : (r._at + 3#32 + count).toNat = r._at.toNat + 3 + vs.length := by rw [BitVec.toNat_add, p3]; omega
   rw [p3] at opds
-  refine push_ok (r := { r with _stack := a, _trees := t }) s.fixed ⟨fun k c e => ?_, made.good, s.tables.old.trans made.grows, s.tables.answers.more made.grows, by dsimp only; rw [size]; exact s.tables.stack⟩ h rest rfl rfl rfl rfl rfl made.grows same made.is fun w a => ?_
+  refine push_ok (r := { r with _stack := a, _trees := t }) s.fixed ⟨fun k c e => ?_, made.good, s.tables.old.trans made.grows, s.tables.answers.more made.grows, by dsimp only; rw [size]; exact s.tables.stack, s.tables.index.more made.grows⟩ h rest rfl rfl rfl rfl rfl made.grows same made.is fun w a => ?_
   · obtain ⟨v, a, b⟩ := s.tables.constants k c e; exact ⟨v, a, made.grows.is b⟩
   · rw [p4] at a; exact .make op c1 (by rw [len]; exact c2) opds a
 
@@ -173,7 +173,7 @@ theorem join_ok (s : State T0 C K D W0 r) {g n : BitVec 32} {l : List Val} {W : 
   rw [slt_of ps (by omega), decide_eq_false_iff_not] at f2
   have p4 : (r._frame + place).toNat = r._frame.toNat + place.toNat := by rw [BitVec.toNat_add]; omega
   rw [p4] at f3 i0
-  refine go_on (l' := l.take place.toNat ++ [v]) s.fixed ⟨s.tables.constants, s.tables.trees, s.tables.old, s.tables.answers, by simpa using st⟩ h rest rfl rfl rfl rfl (.refl _) ?_ ?_ ?_ ?_ ?_ fun w a => ?_
+  refine go_on (l' := l.take place.toNat ++ [v]) s.fixed ⟨s.tables.constants, s.tables.trees, s.tables.old, s.tables.answers, by simpa using st, s.tables.index⟩ h rest rfl rfl rfl rfl (.refl _) ?_ ?_ ?_ ?_ ?_ fun w a => ?_
   · intro p k; dsimp only; rw [p4, Array.getElem?_setIfInBounds_ne (by omega)]
   · dsimp only; rw [add_small _ 1 (by omega) (by decide), p4]; simp; omega
   · have : Listed r._trees r._stack r._frame.toNat (l.take place.toNat) := fun j k => by
@@ -298,7 +298,7 @@ theorem match_ok (s : State T0 C K D W0 r) {g n : BitVec 32} {l : List Val} {W :
     rename_i i3
     have c3 := s.fixed.read i3
     rw [q2] at c3 ⊢
-    refine go_on (l' := l ++ vs) s.fixed ⟨s.tables.constants, s.tables.trees, s.tables.old, s.tables.answers, by dsimp only; rw [size]; exact st⟩ h rest rfl rfl rfl rfl (.refl _) ?_ ?_ ?_ (take_append h.enough) ?_ fun w x => ?_
+    refine go_on (l' := l ++ vs) s.fixed ⟨s.tables.constants, s.tables.trees, s.tables.old, s.tables.answers, by dsimp only; rw [size]; exact st, s.tables.index⟩ h rest rfl rfl rfl rfl (.refl _) ?_ ?_ ?_ (take_append h.enough) ?_ fun w x => ?_
     · intro p k; exact same p (by omega)
     · dsimp only; rw [BitVec.toNat_add, cn]; simp; omega
     · exact h.values.append (a := r._stack) (fun p k => same p (by omega)) (by rw [← t]; exact listed)

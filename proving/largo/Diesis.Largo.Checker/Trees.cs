@@ -11,7 +11,7 @@ namespace Diesis.Largo;
 /// <summary>Makes the trees that stand for the data of the checked program.</summary>
 /// <param name="machine">The machine that keeps them.</param>
 /// <param name="mostCells">A file that needs more cells is declined. The machine itself would throw at some point, and that would look like a fault of the file.</param>
-public sealed class Trees(Machine machine, int mostCells = Trees.MostCells)
+public sealed class Trees(Diesis.Rules.Rules machine, int mostCells = Trees.MostCells)
 {
     /// <summary>A little less than the machine has room for.</summary>
     public const int MostCells = (1 << 30) - (1 << 20);
@@ -75,7 +75,22 @@ public sealed class Trees(Machine machine, int mostCells = Trees.MostCells)
 
     public int Tag(int tree) => machine.Tag(tree);
 
-    public int Part(int tree, int place) => machine.Branch(tree, place);
+    /// <summary>Whether the parts of a tree may be given to the machine again. It has to note them for that.</summary>
+    public bool GivesParts { get; init; }
+
+    public int Part(int tree, int place) => GivesParts ? machine.Part(tree, place) : machine.Branch(tree, place);
+
+    public string TextOf(int list)
+    {
+        StringBuilder text = new();
+        foreach (int character in Items(list))
+        {
+            int inner = character;
+            while (!machine.IsNumber(inner)) inner = Part(inner, 0);
+            text.Append(new Rune((int)machine.GetNumber(inner)));
+        }
+        return text.ToString();
+    }
 
     public List<int> Parts(int tree)
     {

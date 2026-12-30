@@ -62,13 +62,14 @@ theorem new_ok {code starts counts remembered constants : Array (BitVec 32)} (s1
   simp only [Outcome.bind_ifReturns]
   refine Outcome.ifReturns_mono newTrees_ok fun t good => ?_
   refine Outcome.ifReturns_mono (answers_all D) fun a answers => ?_
+  refine Outcome.ifReturns_mono new_index fun x index => ?_
   refine Outcome.ifReturns_mono (copyNumbers_ok code s1) fun _ e => ?_; subst e
   refine Outcome.ifReturns_mono (copyNumbers_ok starts s0) fun _ e => ?_; subst e
   refine Outcome.ifReturns_mono (copyNumbers_ok counts (by omega)) fun _ e => ?_; subst e
   refine Outcome.ifReturns_mono (copyNumbers_ok remembered s4) fun _ e => ?_; subst e
   refine Outcome.ifReturns_mono (makeConstants_ok (by exact good) s3 made) ?_
   rintro _ ⟨t', cs, rfl, good', consts⟩
-  refine ⟨⟨fun q c e => by rw [natsOf_at]; show Option.map _ _ = _; rw [e]; rfl, s1, fun f s n e1 e2 vs w l h => ?_, fun f n e => ?_, s2⟩, consts, good', .refl _, answers t', by show (Array.replicate (65536#32).toNat 0#32).size ≤ _; simp⟩
+  refine ⟨⟨fun q c e => by rw [natsOf_at]; show Option.map _ _ = _; rw [e]; rfl, s1, fun f s n e1 e2 vs w l h => ?_, fun f n e => ?_, s2⟩, consts, good', .refl _, answers t', by show (Array.replicate (65536#32).toNat 0#32).size ≤ _; simp, index _⟩
   · exact program f _ _ (by rw [natsOf_at]; exact congrArg _ e1) (by rw [natsOf_at]; exact congrArg _ e2) vs w l h
   · exact small f _ (by rw [natsOf_at]; exact congrArg _ e)
 end Loop
