@@ -32,6 +32,8 @@ internal static class Unfinished
 
     internal class Low { protected readonly int[] _items = new int[2]; public int Seen; public virtual int Size { get => _items.Length; init => _items = new int[value & 7]; } }
     internal sealed class High : Low { public override int Size { get => Seen; init { int[] old = _items; base.Size = value; Seen = (old.Length * 10) + _items.Length; } } }
+    internal class Under { protected readonly int[] _items = new int[2]; public int Size { get => _items.Length; init => _items = new int[value & 7]; } }
+    internal sealed class Over : Under { public int Seen; public int Length { get => Seen; init { int[] old = _items; Size = value; Seen = (old.Length * 10) + _items.Length; } } }
     internal sealed class Of<T> { private readonly T[] _items = new T[2]; public int Seen; public int Size { get => _items.Length; init => _items = new T[value & 7]; } public int Length { get => Seen; init { T[] old = _items; Size = 3; Seen = (old.Length * 10) + _items.Length; } } }
     internal sealed class Number(int x) { public int X = x; }
 
@@ -70,6 +72,7 @@ internal static class Unfinished
     public static int ReplacedAndWritten(int n) => new Held { Written = n }.Seen;
     public static int ReplacedObject(int n) => new Held { InAnObject = n }.Seen;
     public static int ReplacedByABase(int n) => new High { Size = n }.Seen;
+    public static int ReplacedInABase(int n) => new Over { Length = n }.Seen;
     public static int ReplacedInAGenericClass(int n) => new Of<int> { Length = n }.Seen;
 
     public static int Registered(int n) { var p = new Place(); _ = new Early(p, n); return p.Item.A; }
@@ -113,6 +116,7 @@ public class UnfinishedObjectTests
     [InlineData(nameof(Unfinished.ReplacedAndWritten))]
     [InlineData(nameof(Unfinished.ReplacedObject))]
     [InlineData(nameof(Unfinished.ReplacedByABase))]
+    [InlineData(nameof(Unfinished.ReplacedInABase))]
     [InlineData(nameof(Unfinished.ReplacedInAGenericClass))]
     public void A_setter_with_init_can_replace_what_a_readonly_field_has(string method) => IsRefused(method, "an array or object that a call may have replaced");
 
