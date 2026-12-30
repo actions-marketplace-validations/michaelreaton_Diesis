@@ -358,8 +358,8 @@ internal sealed partial class MethodTranslator
     }
 
     /// <summary>
-    /// A call of a method of a dictionary. A model has the pairs that were written, in their order. That is exact whatever compares the keys, since a dictionary is what these writes
-    /// have made of an empty one. What is found for a key depends on the comparer, and behind the interface on a class that can do anything. Null when it is a call of something else.
+    /// A call of a method of a dictionary. A model has the pairs that were written, in their order: a dictionary is what these writes have made of an empty one. What is found for a key
+    /// depends on the comparer, and behind the interface on a class that can do anything. Null when it is a call of something else.
     /// </summary>
     private bool? CallOfDictionary(CilMethod callee, CilInstruction instruction, CodeState state, ref StepPlace? place)
     {
@@ -381,13 +381,14 @@ internal sealed partial class MethodTranslator
         Pop(state, instruction);
         ModelValue content = Read(state, dictionary, instruction);
         if (content.Type != ModelType.ArrayOf(pair)) throw Refuse("a value of another type than its place", instruction);
+        // To write a pair, .NET asks the comparer as well, and one of a project can fail or change something.
+        AskKeysOf(dictionary);
         if (callee.Name == "set_Item")
         {
             Put();
             return true;
         }
 
-        AskKeysOf(dictionary);
         ModelValue found = _values.Lookup(content, key), isMissing = _values.IsNone(found);
         switch (callee.Name)
         {

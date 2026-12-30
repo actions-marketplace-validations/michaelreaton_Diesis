@@ -168,7 +168,7 @@ internal sealed record ModelCondition(ConditionKind Kind, string? First = null, 
         ConditionKind.DifferentPlaces => $"{quote}{First}{quote} and {quote}{Second}{quote} are different places",
         ConditionKind.SteadyProperties => $"the properties of every {quote}{First}{quote} give the same each time, throw nothing and change nothing",
         ConditionKind.ExactClass => $"every {quote}{First}{quote} is of exactly this class and not of one derived from it",
-        ConditionKind.UsualKeys => "every dictionary that is asked for a key was made without a comparer of its own",
+        ConditionKind.UsualKeys => "every dictionary that is written to or asked for a key was made without a comparer of its own",
         _ => "every BigInteger made from bytes or by a shift has at most 2147483584 bits",
     };
 }
@@ -741,6 +741,7 @@ internal sealed partial class MethodTranslator
         => model.Apart.Count > 0 ? OnePlace
             : model.SteadyInterfaces.Count > 0 ? "properties of an interface that may not give the same each time"
             : model.ExactClasses.Count > 0 ? AnotherMethod
+            : model.NeedsUsualKeys ? OwnComparer
             : BigIntegerMayExceedLimit;
 
     /// <summary>Looks at a call of a method whose model is right for different places only. What this method cannot know itself, its own callers have to see.</summary>

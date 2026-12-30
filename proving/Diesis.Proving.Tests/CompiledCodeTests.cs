@@ -98,6 +98,8 @@ public class CompiledCodeTests
     /// <summary>What a dictionary has for a key. The model of a method that is given the dictionary has a condition.</summary>
     private const string Lookups = "Diesis.Samples.Lookups Diesis.Samples.Prices";
 
+    private static bool HasConditions(string type) => type is BigIntegers or Lookups or Written;
+
     /// <summary>Counts of bits. The kernel can calculate them, and so it can what a <c>double</c> is made of.</summary>
     private const string Bits = "Diesis.Samples.Bits Diesis.Samples.DoublesOfBits";
 
@@ -167,7 +169,7 @@ public class CompiledCodeTests
     public void A_model_gives_what_the_compiled_method_gives(string type, bool optimized, int inputs, int atLeast)
     {
         string path = CompiledCodeSupport.Samples(optimized);
-        CodeModels models = type is BigIntegers or Lookups ? ModelsWithConditionsOf(path, type) : ModelsOf(path, type);
+        CodeModels models = HasConditions(type) ? ModelsWithConditionsOf(path, type) : ModelsOf(path, type);
         // Both builds have one name, so each is loaded on its own.
         var context = new System.Runtime.Loader.AssemblyLoadContext("samples", isCollectible: true);
         Assembly loaded = context.LoadFromAssemblyPath(path);
@@ -265,7 +267,7 @@ public class CompiledCodeTests
     public void Following_a_model_with_the_numbers_of_dotnet_gives_what_the_compiled_method_gives(string type, bool optimized, int inputs, int atLeast)
     {
         string path = CompiledCodeSupport.Samples(optimized);
-        CodeModels models = type is BigIntegers or Lookups ? ModelsWithConditionsOf(path, type) : ModelsOf(path, type);
+        CodeModels models = HasConditions(type) ? ModelsWithConditionsOf(path, type) : ModelsOf(path, type);
         var runner = new ModelRunner(models);
         var context = new System.Runtime.Loader.AssemblyLoadContext("samples", isCollectible: true);
         Assembly loaded = context.LoadFromAssemblyPath(path);
@@ -312,7 +314,7 @@ public class CompiledCodeTests
     [Fact]
     public void Lean_reads_the_text_of_each_model_as_the_term_that_is_compared()
     {
-        CodeModels models = ModelsOf(CompiledCodeSupport.Samples(true), $"{Integers} {Corners} {Wide} {Bits} {Loops} {LoopNests} Diesis.Samples.Endless {Arrays} {Places} {Lists} {Generics} {Derived} {Written} {Functions} {Attempts} {Records} Diesis.Samples.RecordsOfReals {Recursions} Diesis.Samples.DeepRecursions {ArrayMethods} {Statics} {Reals} {Processors} {Spans} {Texts} {Words} {Placed} {LongSwitch} {Nulls} {Equality} {OfOneType} {InTwoWays} {Handed}", $"{BigIntegers} {Lookups}");
+        CodeModels models = ModelsOf(CompiledCodeSupport.Samples(true), $"{Integers} {Corners} {Wide} {Bits} {Loops} {LoopNests} Diesis.Samples.Endless {Arrays} {Places} {Lists} {Generics} {Derived} {Functions} {Attempts} {Records} Diesis.Samples.RecordsOfReals {Recursions} Diesis.Samples.DeepRecursions {ArrayMethods} {Statics} {Reals} {Processors} {Spans} {Texts} {Words} {Placed} {LongSwitch} {Nulls} {Equality} {OfOneType} {InTwoWays} {Handed}", $"{BigIntegers} {Written} {Lookups}");
         if (Environment.GetEnvironmentVariable("DIESIS_SAMPLE_MODELS") is { Length: > 0 } write)
         {
             File.WriteAllText(write, models.Write());
@@ -355,8 +357,8 @@ public class CompiledCodeTests
     [InlineData(Queries)]
     [InlineData(QueriesOfReals)]
     public void A_method_has_one_model_however_the_compiler_wrote_it(string type)
-        => Assert.Equal((type is BigIntegers or Lookups ? ModelsWithConditionsOf(CompiledCodeSupport.Samples(true), type) : ModelsOf(CompiledCodeSupport.Samples(true), type)).Write(),
-            (type is BigIntegers or Lookups ? ModelsWithConditionsOf(CompiledCodeSupport.Samples(false), type) : ModelsOf(CompiledCodeSupport.Samples(false), type)).Write());
+        => Assert.Equal((HasConditions(type) ? ModelsWithConditionsOf(CompiledCodeSupport.Samples(true), type) : ModelsOf(CompiledCodeSupport.Samples(true), type)).Write(),
+            (HasConditions(type) ? ModelsWithConditionsOf(CompiledCodeSupport.Samples(false), type) : ModelsOf(CompiledCodeSupport.Samples(false), type)).Write());
 
     /// <summary>What a person or an agent begins with. Hours of work may be in the file later, so it is written once.</summary>
     [Fact]

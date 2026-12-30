@@ -243,16 +243,6 @@ structure Compiled.Diesis.Samples.Drawer where
   Items : Array (BitVec 32)
   Width : BitVec 32
 
-/-- `class Diesis.Samples.Results` -/
-structure Compiled.Diesis.Samples.Results where
-  _lines : Array (String × Array (BitVec 32))
-  _writes : BitVec 32
-
-/-- `class Diesis.Samples.Report` -/
-structure Compiled.Diesis.Samples.Report where
-  _series : Array (String × Array (BitVec 32))
-  _values : Array (BitVec 32)
-
 /-- Variables that a lambda or a local function shares with `Diesis.Samples.Functions.Sums` -/
 structure Compiled.Diesis.Samples.Functions.Sums_variables where
   period : BitVec 32
@@ -561,6 +551,16 @@ structure Compiled.Diesis.Samples.Keepers.CapturesAnArray_variables where
 /-- Variables that a lambda or a local function shares with `Diesis.Samples.Keepers.SumOfThose` -/
 structure Compiled.Diesis.Samples.Keepers.SumOfThose_variables where
   table : Array (BitVec 32)
+
+/-- `class Diesis.Samples.Results` -/
+structure Compiled.Diesis.Samples.Results where
+  _lines : Array (String × Array (BitVec 32))
+  _writes : BitVec 32
+
+/-- `class Diesis.Samples.Report` -/
+structure Compiled.Diesis.Samples.Report where
+  _series : Array (String × Array (BitVec 32))
+  _values : Array (BitVec 32)
 
 /-- `struct System.ValueTuple<int, short>` -/
 structure Compiled.System.ValueTuple_of_int_short where
@@ -9377,265 +9377,6 @@ def Compiled.Diesis.Samples.Drawers.Made (n : BitVec 32) : Dotnet.Outcome Compil
         Width := n }
     else .throws .indexOutOfRange
 
-/-- `System.Collections.Generic.Dictionary<string, int> Diesis.Samples.Dictionaries.WithoutAName(int x)` -/
-def Compiled.Diesis.Samples.Dictionaries.WithoutAName (x : BitVec 32) : Dotnet.Outcome (Array (String × BitVec 32)) :=
-  .value (((#[] : Array (String × BitVec 32)).push ("", x)).push ("a", 2#32))
-
-/-- One round of loop 1 in `void Diesis.Samples.Dictionaries.Put(System.Collections.Generic.IDictionary<string, long[]> lines, long[] values)` -/
-def Compiled.Diesis.Samples.Dictionaries.Put.loop1 (values : Array (BitVec 64)) (lines : Array (String × Array (BitVec 64))) (x1 : BitVec 32) (x2 : Array (BitVec 64)) (x3 : BitVec 64) : Dotnet.Outcome (Dotnet.Step (BitVec 32 × Array (BitVec 64) × BitVec 64) (Array (String × Array (BitVec 64)))) :=
-  if x1.slt (BitVec.ofNat 32 values.size) then
-    if x1.toNat < values.size then
-      if x1.toNat < x2.size then
-        let v1 : BitVec 64 := x3 + values.getD x1.toNat 0#64
-        .value (.next (x1 + 1#32, x2.setIfInBounds x1.toNat v1, v1))
-      else .throws .indexOutOfRange
-    else .throws .indexOutOfRange
-  else .value (.done (lines.push ("sums", x2)))
-
-/-- `void Diesis.Samples.Dictionaries.Put(System.Collections.Generic.IDictionary<string, long[]> lines, long[] values)` -/
-def Compiled.Diesis.Samples.Dictionaries.Put (lines : Array (String × Array (BitVec 64))) (values : Array (BitVec 64)) : Dotnet.Outcome (Array (String × Array (BitVec 64))) :=
-  let v1 : BitVec 32 := BitVec.ofNat 32 values.size
-  if v1.slt 0#32 then .throws .overflow
-  else
-    Dotnet.loop (fun (s : BitVec 32 × Array (BitVec 64) × BitVec 64) =>
-       Compiled.Diesis.Samples.Dictionaries.Put.loop1 values lines s.1 s.2.1 s.2.2) (0#32, Array.replicate v1.toNat 0#64, 0#64)
-
-/-- `void Diesis.Samples.Dictionaries.Halves(System.Collections.Generic.IDictionary<string, double[]> lines, double[] values, bool both)` -/
-def Compiled.Diesis.Samples.Dictionaries.Halves (lines : Array (String × Array Dotnet.Double)) (values : Array Dotnet.Double) (both : Bool) : Dotnet.Outcome (Array (String × Array Dotnet.Double)) :=
-  let v1 : BitVec 32 := BitVec.ofNat 32 values.size
-  if v1.slt 0#32 then .throws .overflow
-  else
-    .value ((if both then lines.push ("first", Array.replicate v1.toNat (Dotnet.Double.mk 0#64 /- 0 -/))
-             else lines).push ("zero", Array.replicate (2#32).toNat (Dotnet.Double.mk 0#64 /- 0 -/)))
-
-/-- `void Diesis.Samples.Dictionaries.Letters(System.Collections.Generic.IDictionary<string, int> numbers, int value)` -/
-def Compiled.Diesis.Samples.Dictionaries.Letters (numbers : Array (String × BitVec 32)) (value : BitVec 32) : Dotnet.Outcome (Array (String × BitVec 32)) :=
-  .value ((((numbers.push ("", value)).push ("a \"quoted\" \\ text", value + 1#32)).push ("line\u000aand\u0009tab\u0000", value + 2#32)).push ("{0} größer als ≤ 😀", value + 3#32))
-
-/-- `void Diesis.Samples.Dictionaries.SameKey(System.Collections.Generic.IDictionary<string, int> numbers, int value)` -/
-def Compiled.Diesis.Samples.Dictionaries.SameKey (numbers : Array (String × BitVec 32)) (value : BitVec 32) : Dotnet.Outcome (Array (String × BitVec 32)) :=
-  .value (((numbers.push ("n", value)).push ("N", 1#32)).push ("n", value * 2#32))
-
-/-- One round of loop 1.1 in `int[] Diesis.Samples.Dictionaries.ReadsWhatItPut(System.Collections.Generic.IDictionary<string, int[]> lines, int[] values)` -/
-def Compiled.Diesis.Samples.Dictionaries.ReadsWhatItPut.loop1.loop1 (x1 : Array (BitVec 32)) (lines : Array (String × Array (BitVec 32))) (x2 x3 : BitVec 32) : Dotnet.Outcome (Dotnet.Step (BitVec 32 × BitVec 32) (Dotnet.Step (BitVec 32 × Array (BitVec 32)) (Array (BitVec 32) × Array (String × Array (BitVec 32))))) :=
-  let v1 : BitVec 32 := BitVec.ofNat 32 x1.size
-  if x2.slt v1 then
-    if x2.toNat < x1.size then .value (.next (x2 + 1#32, x3 + x1.getD x2.toNat 0#32))
-    else .throws .indexOutOfRange
-  else
-    let v2 : Array (BitVec 32) := Array.replicate (2#32).toNat 0#32
-    if (0#32).toNat < v2.size then
-      if (1#32).toNat < v2.size then .value (.done (.done ((v2.setIfInBounds (0#32).toNat x3).setIfInBounds (1#32).toNat v1, lines)))
-      else .throws .indexOutOfRange
-    else .throws .indexOutOfRange
-
-/-- One round of loop 1 in `int[] Diesis.Samples.Dictionaries.ReadsWhatItPut(System.Collections.Generic.IDictionary<string, int[]> lines, int[] values)` -/
-def Compiled.Diesis.Samples.Dictionaries.ReadsWhatItPut.loop1 (values : Array (BitVec 32)) (lines : Array (String × Array (BitVec 32))) (x1 : BitVec 32) (x2 : Array (BitVec 32)) : Dotnet.Outcome (Dotnet.Step (BitVec 32 × Array (BitVec 32)) (Array (BitVec 32) × Array (String × Array (BitVec 32)))) :=
-  if x1.slt (BitVec.ofNat 32 x2.size) then
-    if x1.toNat < values.size then
-      if x1.toNat < x2.size then .value (.next (x1 + 1#32, x2.setIfInBounds x1.toNat (values.getD x1.toNat 0#32 ^^^ x1)))
-      else .throws .indexOutOfRange
-    else .throws .indexOutOfRange
-  else
-    Dotnet.loop (fun (s : BitVec 32 × BitVec 32) =>
-       Compiled.Diesis.Samples.Dictionaries.ReadsWhatItPut.loop1.loop1 x2 (lines.push ("copy", x2)) s.1 s.2) (0#32, 0#32)
-
-/-- `int[] Diesis.Samples.Dictionaries.ReadsWhatItPut(System.Collections.Generic.IDictionary<string, int[]> lines, int[] values)` -/
-def Compiled.Diesis.Samples.Dictionaries.ReadsWhatItPut (lines : Array (String × Array (BitVec 32))) (values : Array (BitVec 32)) : Dotnet.Outcome (Array (BitVec 32) × Array (String × Array (BitVec 32))) :=
-  let v1 : BitVec 32 := BitVec.ofNat 32 values.size
-  if v1.slt 0#32 then .throws .overflow
-  else
-    Dotnet.loop (fun (s : BitVec 32 × Array (BitVec 32)) =>
-       Compiled.Diesis.Samples.Dictionaries.ReadsWhatItPut.loop1 values lines s.1 s.2) (0#32, Array.replicate v1.toNat 0#32)
-
-/-- One round of loop 1 in `void Diesis.Samples.Dictionaries.EachRound(System.Collections.Generic.IDictionary<string, int[]> lines, int rounds)` -/
-def Compiled.Diesis.Samples.Dictionaries.EachRound.loop1 (rounds x1 : BitVec 32) (lines : Array (String × Array (BitVec 32))) : Dotnet.Outcome (Dotnet.Step (BitVec 32 × Array (String × Array (BitVec 32))) (Array (String × Array (BitVec 32)))) :=
-  if x1.slt (rounds &&& 3#32) then
-    let v1 : BitVec 32 := x1 + 1#32
-    if v1.slt 0#32 then .throws .overflow
-    else
-      let v2 : Array (BitVec 32) := Array.replicate v1.toNat 0#32
-      if x1.toNat < v2.size then .value (.next (v1, lines.push ("round", v2.setIfInBounds x1.toNat rounds)))
-      else .throws .indexOutOfRange
-  else .value (.done lines)
-
-/-- `void Diesis.Samples.Dictionaries.EachRound(System.Collections.Generic.IDictionary<string, int[]> lines, int rounds)` -/
-def Compiled.Diesis.Samples.Dictionaries.EachRound (lines : Array (String × Array (BitVec 32))) (rounds : BitVec 32) : Dotnet.Outcome (Array (String × Array (BitVec 32))) :=
-  Dotnet.loop (fun (s : BitVec 32 × Array (String × Array (BitVec 32))) =>
-     Compiled.Diesis.Samples.Dictionaries.EachRound.loop1 rounds s.1 s.2) (0#32, lines)
-
-/-- `void Diesis.Samples.Dictionaries.StopsBetween(System.Collections.Generic.IDictionary<string, int> numbers, int a, int b)` -/
-def Compiled.Diesis.Samples.Dictionaries.StopsBetween (numbers : Array (String × BitVec 32)) (a b : BitVec 32) : Dotnet.Outcome (Array (String × BitVec 32)) :=
-  if b = 0#32 then .throws .divideByZero
-  else if a.sdivOverflow b then .throws .overflow
-  else .value (((numbers.push ("before", a)).push ("ratio", a.sdiv b)).push ("after", b))
-
-/-- `void Diesis.Samples.Dictionaries.StopsBefore(System.Collections.Generic.IDictionary<string, int[]> lines, int length)` -/
-def Compiled.Diesis.Samples.Dictionaries.StopsBefore (lines : Array (String × Array (BitVec 32))) (length : BitVec 32) : Dotnet.Outcome (Array (String × Array (BitVec 32))) :=
-  let v1 : BitVec 32 := length.srem 5#32
-  if v1.slt 0#32 then .throws .overflow
-  else .value (lines.push ("empty", Array.replicate v1.toNat 0#32))
-
-/-- One round of loop 1 in `long[] Diesis.Samples.Dictionaries.Twice(long[] values)` -/
-def Compiled.Diesis.Samples.Dictionaries.Twice.loop1 (values : Array (BitVec 64)) (x1 : BitVec 32) (x2 : Array (BitVec 64)) : Dotnet.Outcome (Dotnet.Step (BitVec 32 × Array (BitVec 64)) (Array (BitVec 64))) :=
-  if x1.slt (BitVec.ofNat 32 x2.size) then
-    if x1.toNat < values.size then
-      if x1.toNat < x2.size then .value (.next (x1 + 1#32, x2.setIfInBounds x1.toNat (values.getD x1.toNat 0#64 * 2#64)))
-      else .throws .indexOutOfRange
-    else .throws .indexOutOfRange
-  else .value (.done x2)
-
-/-- `long[] Diesis.Samples.Dictionaries.Twice(long[] values)` -/
-def Compiled.Diesis.Samples.Dictionaries.Twice (values : Array (BitVec 64)) : Dotnet.Outcome (Array (BitVec 64)) :=
-  let v1 : BitVec 32 := BitVec.ofNat 32 values.size
-  if v1.slt 0#32 then .throws .overflow
-  else
-    Dotnet.loop (fun (s : BitVec 32 × Array (BitVec 64)) =>
-       Compiled.Diesis.Samples.Dictionaries.Twice.loop1 values s.1 s.2) (0#32, Array.replicate v1.toNat 0#64)
-
-/-- `int Diesis.Samples.Dictionaries.Through(System.Collections.Generic.IDictionary<string, long[]> lines, long[] values)` -/
-def Compiled.Diesis.Samples.Dictionaries.Through (lines : Array (String × Array (BitVec 64))) (values : Array (BitVec 64)) : Dotnet.Outcome (BitVec 32 × Array (String × Array (BitVec 64))) :=
-  (Compiled.Diesis.Samples.Dictionaries.Put lines values).bind fun (r1 : Array (String × Array (BitVec 64))) =>
-    (Compiled.Diesis.Samples.Dictionaries.Twice values).bind fun (r2 : Array (BitVec 64)) =>
-      (Compiled.Diesis.Samples.Dictionaries.Put (r1.push ("more", r2)) values).bind fun (r3 : Array (String × Array (BitVec 64))) =>
-        .value (BitVec.ofNat 32 values.size, r3)
-
-/-- `System.Collections.Generic.Dictionary<string, int> Diesis.Samples.Dictionaries.Made(int x)` -/
-def Compiled.Diesis.Samples.Dictionaries.Made (x : BitVec 32) : Dotnet.Outcome (Array (String × BitVec 32)) :=
-  let v1 : Array (String × BitVec 32) := (#[] : Array (String × BitVec 32)).push ("x", x)
-  .value (if (3#32).slt x then v1.push ("large", x - 3#32)
-          else v1)
-
-/-- `System.Collections.Generic.Dictionary<int, long> Diesis.Samples.Dictionaries.WithRoom(int room, long value)` -/
-def Compiled.Diesis.Samples.Dictionaries.WithRoom (room : BitVec 32) (value : BitVec 64) : Dotnet.Outcome (Array (BitVec 32 × BitVec 64)) :=
-  if (room.srem 16#32).slt 0#32 then .throws .argumentOutOfRange
-  else .value (((#[] : Array (BitVec 32 × BitVec 64)).push (room, value)).push (~~~room, 2#64))
-
-/-- One round of loop 1 in `void Diesis.Samples.Dictionaries.ByNumber(System.Collections.Generic.IDictionary<int, long> squares, int count)` -/
-def Compiled.Diesis.Samples.Dictionaries.ByNumber.loop1 (count x1 : BitVec 32) (squares : Array (BitVec 32 × BitVec 64)) : Dotnet.Outcome (Dotnet.Step (BitVec 32 × Array (BitVec 32 × BitVec 64)) (Array (BitVec 32 × BitVec 64))) :=
-  if x1.slt (count &&& 7#32) then
-    let v1 : BitVec 64 := x1.signExtend 64
-    .value (.next (x1 + 1#32, squares.push (x1 * count, v1 * v1)))
-  else .value (.done squares)
-
-/-- `void Diesis.Samples.Dictionaries.ByNumber(System.Collections.Generic.IDictionary<int, long> squares, int count)` -/
-def Compiled.Diesis.Samples.Dictionaries.ByNumber (squares : Array (BitVec 32 × BitVec 64)) (count : BitVec 32) : Dotnet.Outcome (Array (BitVec 32 × BitVec 64)) :=
-  Dotnet.loop (fun (s : BitVec 32 × Array (BitVec 32 × BitVec 64)) =>
-     Compiled.Diesis.Samples.Dictionaries.ByNumber.loop1 count s.1 s.2) (0#32, squares)
-
-/-- `void Diesis.Samples.Dictionaries.ByGrade(System.Collections.Generic.IDictionary<Diesis.Samples.Grade, bool> passed, Diesis.Samples.Grade grade, bool isGood)` -/
-def Compiled.Diesis.Samples.Dictionaries.ByGrade (passed : Array (BitVec 32 × Bool)) (grade : BitVec 32) (isGood : Bool) : Dotnet.Outcome (Array (BitVec 32 × Bool)) :=
-  .value (passed.push (grade, isGood))
-
-/-- `void Diesis.Samples.Dictionaries.ByLetter(System.Collections.Generic.IDictionary<char, sbyte> values, char letter, sbyte value)` -/
-def Compiled.Diesis.Samples.Dictionaries.ByLetter (values : Array (BitVec 16 × BitVec 8)) (letter : BitVec 16) (value : BitVec 8) : Dotnet.Outcome (Array (BitVec 16 × BitVec 8)) :=
-  .value ((values.push (letter, value)).push (120#16, 255#8))
-
-/-- `void Diesis.Samples.Dictionaries.ByAnswer(System.Collections.Generic.IDictionary<bool, byte> votes, byte yes, byte no)` -/
-def Compiled.Diesis.Samples.Dictionaries.ByAnswer (votes : Array (Bool × BitVec 8)) (yes no : BitVec 8) : Dotnet.Outcome (Array (Bool × BitVec 8)) :=
-  .value ((votes.push (true, yes)).push (false, no))
-
-/-- `void Diesis.Samples.Dictionaries.Spots(System.Collections.Generic.IDictionary<string, Diesis.Samples.Spot> spots, int x, int y)` -/
-def Compiled.Diesis.Samples.Dictionaries.Spots (spots : Array (String × Compiled.Diesis.Samples.Spot)) (x y : BitVec 32) : Dotnet.Outcome (Array (String × Compiled.Diesis.Samples.Spot)) :=
-  (Compiled.Diesis.Samples.Spot.new_int_int x y).bind fun (r1 : Compiled.Diesis.Samples.Spot) =>
-    (Compiled.Diesis.Samples.Spot.new_int_int y x).bind fun (r2 : Compiled.Diesis.Samples.Spot) =>
-      .value ((spots.push ("here", r1)).push ("there", r2))
-
-/-- One round of loop 1 in `void Diesis.Samples.Dictionaries.Rows(System.Collections.Generic.IDictionary<string, System.Collections.Generic.List<int>> rows, int n)` -/
-def Compiled.Diesis.Samples.Dictionaries.Rows.loop1 (n : BitVec 32) (rows : Array (String × Array (BitVec 32))) (x1 : BitVec 32) (x2 : Array (BitVec 32)) : Dotnet.Outcome (Dotnet.Step (BitVec 32 × Array (BitVec 32)) (Array (String × Array (BitVec 32)))) :=
-  if x1.slt (n &&& 7#32) then .value (.next (x1 + 1#32, x2.push (x1 * n)))
-  else .value (.done ((rows.push ("row", x2)).push ("none", #[])))
-
-/-- `void Diesis.Samples.Dictionaries.Rows(System.Collections.Generic.IDictionary<string, System.Collections.Generic.List<int>> rows, int n)` -/
-def Compiled.Diesis.Samples.Dictionaries.Rows (rows : Array (String × Array (BitVec 32))) (n : BitVec 32) : Dotnet.Outcome (Array (String × Array (BitVec 32))) :=
-  Dotnet.loop (fun (s : BitVec 32 × Array (BitVec 32)) =>
-     Compiled.Diesis.Samples.Dictionaries.Rows.loop1 n rows s.1 s.2) (0#32, #[])
-
-/-- `void Diesis.Samples.Dictionaries.Reals(System.Collections.Generic.Dictionary<string, System.Decimal> prices, System.Decimal price)` -/
-def Compiled.Diesis.Samples.Dictionaries.Reals (prices : Array (String × Dotnet.Decimal)) (price : Dotnet.Decimal) : Dotnet.Outcome (Array (String × Dotnet.Decimal)) :=
-  .value ((prices.push ("net", price)).push ("fixed", Dotnet.Decimal.of 150 2))
-
-/-- One round of loop 1 in `void Diesis.Samples.Dictionaries.TableOf(System.Collections.Generic.IDictionary<string, System.Collections.Generic.List<int[]>> tables, int n)` -/
-def Compiled.Diesis.Samples.Dictionaries.TableOf.loop1 (n : BitVec 32) (tables : Array (String × Array (Array (BitVec 32)))) (x1 : BitVec 32) (x2 : Array (Array (BitVec 32))) : Dotnet.Outcome (Dotnet.Step (BitVec 32 × Array (Array (BitVec 32))) (Array (String × Array (Array (BitVec 32))))) :=
-  if x1.slt (n &&& 3#32) then
-    let v1 : Array (BitVec 32) := Array.replicate (2#32).toNat 0#32
-    if (1#32).toNat < v1.size then .value (.next (x1 + 1#32, x2.push (v1.setIfInBounds (1#32).toNat (n + x1))))
-    else .throws .indexOutOfRange
-  else .value (.done (tables.push ("table", x2)))
-
-/-- `void Diesis.Samples.Dictionaries.TableOf(System.Collections.Generic.IDictionary<string, System.Collections.Generic.List<int[]>> tables, int n)` -/
-def Compiled.Diesis.Samples.Dictionaries.TableOf (tables : Array (String × Array (Array (BitVec 32)))) (n : BitVec 32) : Dotnet.Outcome (Array (String × Array (Array (BitVec 32)))) :=
-  Dotnet.loop (fun (s : BitVec 32 × Array (Array (BitVec 32))) =>
-     Compiled.Diesis.Samples.Dictionaries.TableOf.loop1 n tables s.1 s.2) (0#32, #[])
-
-/-- `int Diesis.Samples.Dictionaries.Append(System.Collections.Generic.List<int[]> rows, int n)` -/
-def Compiled.Diesis.Samples.Dictionaries.Append (rows : Array (Array (BitVec 32))) (n : BitVec 32) : Dotnet.Outcome (BitVec 32 × Array (Array (BitVec 32))) :=
-  let v1 : Array (BitVec 32) := Array.replicate (3#32).toNat 0#32
-  if (0#32).toNat < v1.size then
-    let v2 : Array (BitVec 32) := v1.setIfInBounds (0#32).toNat n
-    .value (v2.getD (0#32).toNat 0#32 + BitVec.ofNat 32 v1.size, (rows.push v2).push (Array.replicate (1#32).toNat 0#32))
-  else .throws .indexOutOfRange
-
-/-- `new Diesis.Samples.Results(int n)` -/
-def Compiled.Diesis.Samples.Results.new (n : BitVec 32) : Dotnet.Outcome Compiled.Diesis.Samples.Results :=
-  let v1 : BitVec 32 := n &&& 3#32
-  if v1.slt 0#32 then .throws .overflow
-  else
-    .value {
-      _lines := (#[] : Array (String × Array (BitVec 32))).push ("n", Array.replicate v1.toNat 0#32),
-      _writes := 1#32 }
-
-/-- One round of loop 1 in `int Diesis.Samples.Results.Keep(int[] values)` -/
-def Compiled.Diesis.Samples.Results.Keep.loop1 (values : Array (BitVec 32)) (_writes : BitVec 32) (_lines : Array (String × Array (BitVec 32))) (x1 : BitVec 32) (x2 : Array (BitVec 32)) : Dotnet.Outcome (Dotnet.Step (BitVec 32 × Array (BitVec 32)) (BitVec 32 × Compiled.Diesis.Samples.Results)) :=
-  if x1.slt (BitVec.ofNat 32 x2.size) then
-    if x1.toNat < values.size then
-      if x1.toNat < x2.size then .value (.next (x1 + 1#32, x2.setIfInBounds x1.toNat (values.getD x1.toNat 0#32)))
-      else .throws .indexOutOfRange
-    else .throws .indexOutOfRange
-  else
-    let v1 : BitVec 32 := _writes + 1#32
-    .value (.done (v1, { _lines := _lines.push ("values", x2), _writes := v1 }))
-
-/-- `int Diesis.Samples.Results.Keep(int[] values)` -/
-def Compiled.Diesis.Samples.Results.Keep (self : Compiled.Diesis.Samples.Results) (values : Array (BitVec 32)) : Dotnet.Outcome (BitVec 32 × Compiled.Diesis.Samples.Results) :=
-  let v1 : BitVec 32 := BitVec.ofNat 32 values.size
-  if v1.slt 0#32 then .throws .overflow
-  else
-    Dotnet.loop (fun (s : BitVec 32 × Array (BitVec 32)) =>
-       Compiled.Diesis.Samples.Results.Keep.loop1 values self._writes self._lines s.1 s.2) (0#32, Array.replicate v1.toNat 0#32)
-
-/-- `new Diesis.Samples.Report(int first)` -/
-def Compiled.Diesis.Samples.Report.new (first : BitVec 32) : Dotnet.Outcome Compiled.Diesis.Samples.Report :=
-  let v1 : Array (BitVec 32) := Array.replicate (2#32).toNat 0#32
-  if (0#32).toNat < v1.size then
-    if (1#32).toNat < v1.size then
-      .value {
-        _series := (#[] : Array (String × Array (BitVec 32))).push ("first", (#[] : Array (BitVec 32)).push first),
-        _values := (v1.setIfInBounds (0#32).toNat first).setIfInBounds (1#32).toNat (first + 1#32) }
-    else .throws .indexOutOfRange
-  else .throws .indexOutOfRange
-
-/-- One round of loop 1 in `void Diesis.Samples.Report.Write(System.Collections.Generic.IDictionary<string, int[]> lines, int by)` -/
-def Compiled.Diesis.Samples.Report.Write.loop1 (_values : Array (BitVec 32)) (lines : Array (String × Array (BitVec 32))) («by» x1 : BitVec 32) (x2 : Array (BitVec 32)) : Dotnet.Outcome (Dotnet.Step (BitVec 32 × Array (BitVec 32)) (Array (String × Array (BitVec 32)))) :=
-  if x1.slt (BitVec.ofNat 32 x2.size) then
-    if x1.toNat < _values.size then
-      if x1.toNat < x2.size then .value (.next (x1 + 1#32, x2.setIfInBounds x1.toNat (_values.getD x1.toNat 0#32 * «by»)))
-      else .throws .indexOutOfRange
-    else .throws .indexOutOfRange
-  else .value (.done (lines.push ("value", x2)))
-
-/-- `void Diesis.Samples.Report.Write(System.Collections.Generic.IDictionary<string, int[]> lines, int by)` -/
-def Compiled.Diesis.Samples.Report.Write (self : Compiled.Diesis.Samples.Report) (lines : Array (String × Array (BitVec 32))) («by» : BitVec 32) : Dotnet.Outcome (Array (String × Array (BitVec 32))) :=
-  let v1 : BitVec 32 := BitVec.ofNat 32 self._values.size
-  if v1.slt 0#32 then .throws .overflow
-  else
-    Dotnet.loop (fun (s : BitVec 32 × Array (BitVec 32)) =>
-       Compiled.Diesis.Samples.Report.Write.loop1 self._values lines «by» s.1 s.2) (0#32, Array.replicate v1.toNat 0#32)
-
-/-- `void Diesis.Samples.Report.WriteOwn(int value)` -/
-def Compiled.Diesis.Samples.Report.WriteOwn (self : Compiled.Diesis.Samples.Report) (value : BitVec 32) : Dotnet.Outcome Compiled.Diesis.Samples.Report :=
-  .value { self with _series := self._series.push ("own", (#[] : Array (BitVec 32)).push value) }
-
 /-- Lambda 1 in `Diesis.Samples.Functions.Heights` -/
 def Compiled.Diesis.Samples.Functions.Heights_lambda1 (s : Compiled.Diesis.Samples.Spot) : Dotnet.Outcome (BitVec 32) :=
   .value (s.Across + s.Height.signExtend 32)
@@ -15351,11 +15092,358 @@ def Compiled.Diesis.Samples.BigIntegers.Share (amount : Dotnet.BigInteger) (perc
   (Dotnet.BigInteger.mul amount (Dotnet.BigInteger.ofInt64 (percent.signExtend 64))).bind fun (r1 : Dotnet.BigInteger) =>
     Dotnet.BigInteger.div r1 (Dotnet.BigInteger.of 100)
 
+/-- `System.Collections.Generic.Dictionary<string, int> Diesis.Samples.Dictionaries.WithoutAName(int x)` -/
+def Compiled.Diesis.Samples.Dictionaries.WithoutAName (x : BitVec 32) : Dotnet.Outcome (Array (String × BitVec 32)) :=
+  .value (((#[] : Array (String × BitVec 32)).push ("", x)).push ("a", 2#32))
+
+/-- One round of loop 1 in `void Diesis.Samples.Dictionaries.Put(System.Collections.Generic.IDictionary<string, long[]> lines, long[] values)` -/
+def Compiled.Diesis.Samples.Dictionaries.Put.loop1 (values : Array (BitVec 64)) (lines : Array (String × Array (BitVec 64))) (x1 : BitVec 32) (x2 : Array (BitVec 64)) (x3 : BitVec 64) : Dotnet.Outcome (Dotnet.Step (BitVec 32 × Array (BitVec 64) × BitVec 64) (Array (String × Array (BitVec 64)))) :=
+  if x1.slt (BitVec.ofNat 32 values.size) then
+    if x1.toNat < values.size then
+      if x1.toNat < x2.size then
+        let v1 : BitVec 64 := x3 + values.getD x1.toNat 0#64
+        .value (.next (x1 + 1#32, x2.setIfInBounds x1.toNat v1, v1))
+      else .throws .indexOutOfRange
+    else .throws .indexOutOfRange
+  else .value (.done (lines.push ("sums", x2)))
+
+/-- `void Diesis.Samples.Dictionaries.Put(System.Collections.Generic.IDictionary<string, long[]> lines, long[] values)` -/
+def Compiled.Diesis.Samples.Dictionaries.Put (lines : Array (String × Array (BitVec 64))) (values : Array (BitVec 64)) : Dotnet.Outcome (Array (String × Array (BitVec 64))) :=
+  let v1 : BitVec 32 := BitVec.ofNat 32 values.size
+  if v1.slt 0#32 then .throws .overflow
+  else
+    Dotnet.loop (fun (s : BitVec 32 × Array (BitVec 64) × BitVec 64) =>
+       Compiled.Diesis.Samples.Dictionaries.Put.loop1 values lines s.1 s.2.1 s.2.2) (0#32, Array.replicate v1.toNat 0#64, 0#64)
+
+/-- `void Diesis.Samples.Dictionaries.Put(System.Collections.Generic.IDictionary<string, long[]> lines, long[] values)` for calls in which every dictionary that is written to or asked for a key was made without a comparer of its own -/
+def Compiled.Diesis.Samples.Dictionaries.Put.when (lines : Array (String × Array (BitVec 64))) (values : Array (BitVec 64)) (_keys : Dotnet.UsualKeys) : Dotnet.Outcome (Array (String × Array (BitVec 64))) :=
+  Compiled.Diesis.Samples.Dictionaries.Put lines values
+
+/-- `void Diesis.Samples.Dictionaries.Halves(System.Collections.Generic.IDictionary<string, double[]> lines, double[] values, bool both)` -/
+def Compiled.Diesis.Samples.Dictionaries.Halves (lines : Array (String × Array Dotnet.Double)) (values : Array Dotnet.Double) (both : Bool) : Dotnet.Outcome (Array (String × Array Dotnet.Double)) :=
+  let v1 : BitVec 32 := BitVec.ofNat 32 values.size
+  if v1.slt 0#32 then .throws .overflow
+  else
+    .value ((if both then lines.push ("first", Array.replicate v1.toNat (Dotnet.Double.mk 0#64 /- 0 -/))
+             else lines).push ("zero", Array.replicate (2#32).toNat (Dotnet.Double.mk 0#64 /- 0 -/)))
+
+/-- `void Diesis.Samples.Dictionaries.Halves(System.Collections.Generic.IDictionary<string, double[]> lines, double[] values, bool both)` for calls in which every dictionary that is written to or asked for a key was made without a comparer of its own -/
+def Compiled.Diesis.Samples.Dictionaries.Halves.when (lines : Array (String × Array Dotnet.Double)) (values : Array Dotnet.Double) (both : Bool) (_keys : Dotnet.UsualKeys) : Dotnet.Outcome (Array (String × Array Dotnet.Double)) :=
+  Compiled.Diesis.Samples.Dictionaries.Halves lines values both
+
+/-- `void Diesis.Samples.Dictionaries.Letters(System.Collections.Generic.IDictionary<string, int> numbers, int value)` -/
+def Compiled.Diesis.Samples.Dictionaries.Letters (numbers : Array (String × BitVec 32)) (value : BitVec 32) : Dotnet.Outcome (Array (String × BitVec 32)) :=
+  .value ((((numbers.push ("", value)).push ("a \"quoted\" \\ text", value + 1#32)).push ("line\u000aand\u0009tab\u0000", value + 2#32)).push ("{0} größer als ≤ 😀", value + 3#32))
+
+/-- `void Diesis.Samples.Dictionaries.Letters(System.Collections.Generic.IDictionary<string, int> numbers, int value)` for calls in which every dictionary that is written to or asked for a key was made without a comparer of its own -/
+def Compiled.Diesis.Samples.Dictionaries.Letters.when (numbers : Array (String × BitVec 32)) (value : BitVec 32) (_keys : Dotnet.UsualKeys) : Dotnet.Outcome (Array (String × BitVec 32)) :=
+  Compiled.Diesis.Samples.Dictionaries.Letters numbers value
+
+/-- `void Diesis.Samples.Dictionaries.SameKey(System.Collections.Generic.IDictionary<string, int> numbers, int value)` -/
+def Compiled.Diesis.Samples.Dictionaries.SameKey (numbers : Array (String × BitVec 32)) (value : BitVec 32) : Dotnet.Outcome (Array (String × BitVec 32)) :=
+  .value (((numbers.push ("n", value)).push ("N", 1#32)).push ("n", value * 2#32))
+
+/-- `void Diesis.Samples.Dictionaries.SameKey(System.Collections.Generic.IDictionary<string, int> numbers, int value)` for calls in which every dictionary that is written to or asked for a key was made without a comparer of its own -/
+def Compiled.Diesis.Samples.Dictionaries.SameKey.when (numbers : Array (String × BitVec 32)) (value : BitVec 32) (_keys : Dotnet.UsualKeys) : Dotnet.Outcome (Array (String × BitVec 32)) :=
+  Compiled.Diesis.Samples.Dictionaries.SameKey numbers value
+
+/-- One round of loop 1.1 in `int[] Diesis.Samples.Dictionaries.ReadsWhatItPut(System.Collections.Generic.IDictionary<string, int[]> lines, int[] values)` -/
+def Compiled.Diesis.Samples.Dictionaries.ReadsWhatItPut.loop1.loop1 (x1 : Array (BitVec 32)) (lines : Array (String × Array (BitVec 32))) (x2 x3 : BitVec 32) : Dotnet.Outcome (Dotnet.Step (BitVec 32 × BitVec 32) (Dotnet.Step (BitVec 32 × Array (BitVec 32)) (Array (BitVec 32) × Array (String × Array (BitVec 32))))) :=
+  let v1 : BitVec 32 := BitVec.ofNat 32 x1.size
+  if x2.slt v1 then
+    if x2.toNat < x1.size then .value (.next (x2 + 1#32, x3 + x1.getD x2.toNat 0#32))
+    else .throws .indexOutOfRange
+  else
+    let v2 : Array (BitVec 32) := Array.replicate (2#32).toNat 0#32
+    if (0#32).toNat < v2.size then
+      if (1#32).toNat < v2.size then .value (.done (.done ((v2.setIfInBounds (0#32).toNat x3).setIfInBounds (1#32).toNat v1, lines)))
+      else .throws .indexOutOfRange
+    else .throws .indexOutOfRange
+
+/-- One round of loop 1 in `int[] Diesis.Samples.Dictionaries.ReadsWhatItPut(System.Collections.Generic.IDictionary<string, int[]> lines, int[] values)` -/
+def Compiled.Diesis.Samples.Dictionaries.ReadsWhatItPut.loop1 (values : Array (BitVec 32)) (lines : Array (String × Array (BitVec 32))) (x1 : BitVec 32) (x2 : Array (BitVec 32)) : Dotnet.Outcome (Dotnet.Step (BitVec 32 × Array (BitVec 32)) (Array (BitVec 32) × Array (String × Array (BitVec 32)))) :=
+  if x1.slt (BitVec.ofNat 32 x2.size) then
+    if x1.toNat < values.size then
+      if x1.toNat < x2.size then .value (.next (x1 + 1#32, x2.setIfInBounds x1.toNat (values.getD x1.toNat 0#32 ^^^ x1)))
+      else .throws .indexOutOfRange
+    else .throws .indexOutOfRange
+  else
+    Dotnet.loop (fun (s : BitVec 32 × BitVec 32) =>
+       Compiled.Diesis.Samples.Dictionaries.ReadsWhatItPut.loop1.loop1 x2 (lines.push ("copy", x2)) s.1 s.2) (0#32, 0#32)
+
+/-- `int[] Diesis.Samples.Dictionaries.ReadsWhatItPut(System.Collections.Generic.IDictionary<string, int[]> lines, int[] values)` -/
+def Compiled.Diesis.Samples.Dictionaries.ReadsWhatItPut (lines : Array (String × Array (BitVec 32))) (values : Array (BitVec 32)) : Dotnet.Outcome (Array (BitVec 32) × Array (String × Array (BitVec 32))) :=
+  let v1 : BitVec 32 := BitVec.ofNat 32 values.size
+  if v1.slt 0#32 then .throws .overflow
+  else
+    Dotnet.loop (fun (s : BitVec 32 × Array (BitVec 32)) =>
+       Compiled.Diesis.Samples.Dictionaries.ReadsWhatItPut.loop1 values lines s.1 s.2) (0#32, Array.replicate v1.toNat 0#32)
+
+/-- `int[] Diesis.Samples.Dictionaries.ReadsWhatItPut(System.Collections.Generic.IDictionary<string, int[]> lines, int[] values)` for calls in which every dictionary that is written to or asked for a key was made without a comparer of its own -/
+def Compiled.Diesis.Samples.Dictionaries.ReadsWhatItPut.when (lines : Array (String × Array (BitVec 32))) (values : Array (BitVec 32)) (_keys : Dotnet.UsualKeys) : Dotnet.Outcome (Array (BitVec 32) × Array (String × Array (BitVec 32))) :=
+  Compiled.Diesis.Samples.Dictionaries.ReadsWhatItPut lines values
+
+/-- One round of loop 1 in `void Diesis.Samples.Dictionaries.EachRound(System.Collections.Generic.IDictionary<string, int[]> lines, int rounds)` -/
+def Compiled.Diesis.Samples.Dictionaries.EachRound.loop1 (rounds x1 : BitVec 32) (lines : Array (String × Array (BitVec 32))) : Dotnet.Outcome (Dotnet.Step (BitVec 32 × Array (String × Array (BitVec 32))) (Array (String × Array (BitVec 32)))) :=
+  if x1.slt (rounds &&& 3#32) then
+    let v1 : BitVec 32 := x1 + 1#32
+    if v1.slt 0#32 then .throws .overflow
+    else
+      let v2 : Array (BitVec 32) := Array.replicate v1.toNat 0#32
+      if x1.toNat < v2.size then .value (.next (v1, lines.push ("round", v2.setIfInBounds x1.toNat rounds)))
+      else .throws .indexOutOfRange
+  else .value (.done lines)
+
+/-- `void Diesis.Samples.Dictionaries.EachRound(System.Collections.Generic.IDictionary<string, int[]> lines, int rounds)` -/
+def Compiled.Diesis.Samples.Dictionaries.EachRound (lines : Array (String × Array (BitVec 32))) (rounds : BitVec 32) : Dotnet.Outcome (Array (String × Array (BitVec 32))) :=
+  Dotnet.loop (fun (s : BitVec 32 × Array (String × Array (BitVec 32))) =>
+     Compiled.Diesis.Samples.Dictionaries.EachRound.loop1 rounds s.1 s.2) (0#32, lines)
+
+/-- `void Diesis.Samples.Dictionaries.EachRound(System.Collections.Generic.IDictionary<string, int[]> lines, int rounds)` for calls in which every dictionary that is written to or asked for a key was made without a comparer of its own -/
+def Compiled.Diesis.Samples.Dictionaries.EachRound.when (lines : Array (String × Array (BitVec 32))) (rounds : BitVec 32) (_keys : Dotnet.UsualKeys) : Dotnet.Outcome (Array (String × Array (BitVec 32))) :=
+  Compiled.Diesis.Samples.Dictionaries.EachRound lines rounds
+
+/-- `void Diesis.Samples.Dictionaries.StopsBetween(System.Collections.Generic.IDictionary<string, int> numbers, int a, int b)` -/
+def Compiled.Diesis.Samples.Dictionaries.StopsBetween (numbers : Array (String × BitVec 32)) (a b : BitVec 32) : Dotnet.Outcome (Array (String × BitVec 32)) :=
+  if b = 0#32 then .throws .divideByZero
+  else if a.sdivOverflow b then .throws .overflow
+  else .value (((numbers.push ("before", a)).push ("ratio", a.sdiv b)).push ("after", b))
+
+/-- `void Diesis.Samples.Dictionaries.StopsBetween(System.Collections.Generic.IDictionary<string, int> numbers, int a, int b)` for calls in which every dictionary that is written to or asked for a key was made without a comparer of its own -/
+def Compiled.Diesis.Samples.Dictionaries.StopsBetween.when (numbers : Array (String × BitVec 32)) (a b : BitVec 32) (_keys : Dotnet.UsualKeys) : Dotnet.Outcome (Array (String × BitVec 32)) :=
+  Compiled.Diesis.Samples.Dictionaries.StopsBetween numbers a b
+
+/-- `void Diesis.Samples.Dictionaries.StopsBefore(System.Collections.Generic.IDictionary<string, int[]> lines, int length)` -/
+def Compiled.Diesis.Samples.Dictionaries.StopsBefore (lines : Array (String × Array (BitVec 32))) (length : BitVec 32) : Dotnet.Outcome (Array (String × Array (BitVec 32))) :=
+  let v1 : BitVec 32 := length.srem 5#32
+  if v1.slt 0#32 then .throws .overflow
+  else .value (lines.push ("empty", Array.replicate v1.toNat 0#32))
+
+/-- `void Diesis.Samples.Dictionaries.StopsBefore(System.Collections.Generic.IDictionary<string, int[]> lines, int length)` for calls in which every dictionary that is written to or asked for a key was made without a comparer of its own -/
+def Compiled.Diesis.Samples.Dictionaries.StopsBefore.when (lines : Array (String × Array (BitVec 32))) (length : BitVec 32) (_keys : Dotnet.UsualKeys) : Dotnet.Outcome (Array (String × Array (BitVec 32))) :=
+  Compiled.Diesis.Samples.Dictionaries.StopsBefore lines length
+
+/-- One round of loop 1 in `long[] Diesis.Samples.Dictionaries.Twice(long[] values)` -/
+def Compiled.Diesis.Samples.Dictionaries.Twice.loop1 (values : Array (BitVec 64)) (x1 : BitVec 32) (x2 : Array (BitVec 64)) : Dotnet.Outcome (Dotnet.Step (BitVec 32 × Array (BitVec 64)) (Array (BitVec 64))) :=
+  if x1.slt (BitVec.ofNat 32 x2.size) then
+    if x1.toNat < values.size then
+      if x1.toNat < x2.size then .value (.next (x1 + 1#32, x2.setIfInBounds x1.toNat (values.getD x1.toNat 0#64 * 2#64)))
+      else .throws .indexOutOfRange
+    else .throws .indexOutOfRange
+  else .value (.done x2)
+
+/-- `long[] Diesis.Samples.Dictionaries.Twice(long[] values)` -/
+def Compiled.Diesis.Samples.Dictionaries.Twice (values : Array (BitVec 64)) : Dotnet.Outcome (Array (BitVec 64)) :=
+  let v1 : BitVec 32 := BitVec.ofNat 32 values.size
+  if v1.slt 0#32 then .throws .overflow
+  else
+    Dotnet.loop (fun (s : BitVec 32 × Array (BitVec 64)) =>
+       Compiled.Diesis.Samples.Dictionaries.Twice.loop1 values s.1 s.2) (0#32, Array.replicate v1.toNat 0#64)
+
+/-- `int Diesis.Samples.Dictionaries.Through(System.Collections.Generic.IDictionary<string, long[]> lines, long[] values)` -/
+def Compiled.Diesis.Samples.Dictionaries.Through (lines : Array (String × Array (BitVec 64))) (values : Array (BitVec 64)) : Dotnet.Outcome (BitVec 32 × Array (String × Array (BitVec 64))) :=
+  (Compiled.Diesis.Samples.Dictionaries.Put lines values).bind fun (r1 : Array (String × Array (BitVec 64))) =>
+    (Compiled.Diesis.Samples.Dictionaries.Twice values).bind fun (r2 : Array (BitVec 64)) =>
+      (Compiled.Diesis.Samples.Dictionaries.Put (r1.push ("more", r2)) values).bind fun (r3 : Array (String × Array (BitVec 64))) =>
+        .value (BitVec.ofNat 32 values.size, r3)
+
+/-- `int Diesis.Samples.Dictionaries.Through(System.Collections.Generic.IDictionary<string, long[]> lines, long[] values)` for calls in which every dictionary that is written to or asked for a key was made without a comparer of its own -/
+def Compiled.Diesis.Samples.Dictionaries.Through.when (lines : Array (String × Array (BitVec 64))) (values : Array (BitVec 64)) (_keys : Dotnet.UsualKeys) : Dotnet.Outcome (BitVec 32 × Array (String × Array (BitVec 64))) :=
+  Compiled.Diesis.Samples.Dictionaries.Through lines values
+
+/-- `System.Collections.Generic.Dictionary<string, int> Diesis.Samples.Dictionaries.Made(int x)` -/
+def Compiled.Diesis.Samples.Dictionaries.Made (x : BitVec 32) : Dotnet.Outcome (Array (String × BitVec 32)) :=
+  let v1 : Array (String × BitVec 32) := (#[] : Array (String × BitVec 32)).push ("x", x)
+  .value (if (3#32).slt x then v1.push ("large", x - 3#32)
+          else v1)
+
+/-- `System.Collections.Generic.Dictionary<int, long> Diesis.Samples.Dictionaries.WithRoom(int room, long value)` -/
+def Compiled.Diesis.Samples.Dictionaries.WithRoom (room : BitVec 32) (value : BitVec 64) : Dotnet.Outcome (Array (BitVec 32 × BitVec 64)) :=
+  if (room.srem 16#32).slt 0#32 then .throws .argumentOutOfRange
+  else .value (((#[] : Array (BitVec 32 × BitVec 64)).push (room, value)).push (~~~room, 2#64))
+
+/-- One round of loop 1 in `void Diesis.Samples.Dictionaries.ByNumber(System.Collections.Generic.IDictionary<int, long> squares, int count)` -/
+def Compiled.Diesis.Samples.Dictionaries.ByNumber.loop1 (count x1 : BitVec 32) (squares : Array (BitVec 32 × BitVec 64)) : Dotnet.Outcome (Dotnet.Step (BitVec 32 × Array (BitVec 32 × BitVec 64)) (Array (BitVec 32 × BitVec 64))) :=
+  if x1.slt (count &&& 7#32) then
+    let v1 : BitVec 64 := x1.signExtend 64
+    .value (.next (x1 + 1#32, squares.push (x1 * count, v1 * v1)))
+  else .value (.done squares)
+
+/-- `void Diesis.Samples.Dictionaries.ByNumber(System.Collections.Generic.IDictionary<int, long> squares, int count)` -/
+def Compiled.Diesis.Samples.Dictionaries.ByNumber (squares : Array (BitVec 32 × BitVec 64)) (count : BitVec 32) : Dotnet.Outcome (Array (BitVec 32 × BitVec 64)) :=
+  Dotnet.loop (fun (s : BitVec 32 × Array (BitVec 32 × BitVec 64)) =>
+     Compiled.Diesis.Samples.Dictionaries.ByNumber.loop1 count s.1 s.2) (0#32, squares)
+
+/-- `void Diesis.Samples.Dictionaries.ByNumber(System.Collections.Generic.IDictionary<int, long> squares, int count)` for calls in which every dictionary that is written to or asked for a key was made without a comparer of its own -/
+def Compiled.Diesis.Samples.Dictionaries.ByNumber.when (squares : Array (BitVec 32 × BitVec 64)) (count : BitVec 32) (_keys : Dotnet.UsualKeys) : Dotnet.Outcome (Array (BitVec 32 × BitVec 64)) :=
+  Compiled.Diesis.Samples.Dictionaries.ByNumber squares count
+
+/-- `void Diesis.Samples.Dictionaries.ByGrade(System.Collections.Generic.IDictionary<Diesis.Samples.Grade, bool> passed, Diesis.Samples.Grade grade, bool isGood)` -/
+def Compiled.Diesis.Samples.Dictionaries.ByGrade (passed : Array (BitVec 32 × Bool)) (grade : BitVec 32) (isGood : Bool) : Dotnet.Outcome (Array (BitVec 32 × Bool)) :=
+  .value (passed.push (grade, isGood))
+
+/-- `void Diesis.Samples.Dictionaries.ByGrade(System.Collections.Generic.IDictionary<Diesis.Samples.Grade, bool> passed, Diesis.Samples.Grade grade, bool isGood)` for calls in which every dictionary that is written to or asked for a key was made without a comparer of its own -/
+def Compiled.Diesis.Samples.Dictionaries.ByGrade.when (passed : Array (BitVec 32 × Bool)) (grade : BitVec 32) (isGood : Bool) (_keys : Dotnet.UsualKeys) : Dotnet.Outcome (Array (BitVec 32 × Bool)) :=
+  Compiled.Diesis.Samples.Dictionaries.ByGrade passed grade isGood
+
+/-- `void Diesis.Samples.Dictionaries.ByLetter(System.Collections.Generic.IDictionary<char, sbyte> values, char letter, sbyte value)` -/
+def Compiled.Diesis.Samples.Dictionaries.ByLetter (values : Array (BitVec 16 × BitVec 8)) (letter : BitVec 16) (value : BitVec 8) : Dotnet.Outcome (Array (BitVec 16 × BitVec 8)) :=
+  .value ((values.push (letter, value)).push (120#16, 255#8))
+
+/-- `void Diesis.Samples.Dictionaries.ByLetter(System.Collections.Generic.IDictionary<char, sbyte> values, char letter, sbyte value)` for calls in which every dictionary that is written to or asked for a key was made without a comparer of its own -/
+def Compiled.Diesis.Samples.Dictionaries.ByLetter.when (values : Array (BitVec 16 × BitVec 8)) (letter : BitVec 16) (value : BitVec 8) (_keys : Dotnet.UsualKeys) : Dotnet.Outcome (Array (BitVec 16 × BitVec 8)) :=
+  Compiled.Diesis.Samples.Dictionaries.ByLetter values letter value
+
+/-- `void Diesis.Samples.Dictionaries.ByAnswer(System.Collections.Generic.IDictionary<bool, byte> votes, byte yes, byte no)` -/
+def Compiled.Diesis.Samples.Dictionaries.ByAnswer (votes : Array (Bool × BitVec 8)) (yes no : BitVec 8) : Dotnet.Outcome (Array (Bool × BitVec 8)) :=
+  .value ((votes.push (true, yes)).push (false, no))
+
+/-- `void Diesis.Samples.Dictionaries.ByAnswer(System.Collections.Generic.IDictionary<bool, byte> votes, byte yes, byte no)` for calls in which every dictionary that is written to or asked for a key was made without a comparer of its own -/
+def Compiled.Diesis.Samples.Dictionaries.ByAnswer.when (votes : Array (Bool × BitVec 8)) (yes no : BitVec 8) (_keys : Dotnet.UsualKeys) : Dotnet.Outcome (Array (Bool × BitVec 8)) :=
+  Compiled.Diesis.Samples.Dictionaries.ByAnswer votes yes no
+
+/-- `void Diesis.Samples.Dictionaries.Spots(System.Collections.Generic.IDictionary<string, Diesis.Samples.Spot> spots, int x, int y)` -/
+def Compiled.Diesis.Samples.Dictionaries.Spots (spots : Array (String × Compiled.Diesis.Samples.Spot)) (x y : BitVec 32) : Dotnet.Outcome (Array (String × Compiled.Diesis.Samples.Spot)) :=
+  (Compiled.Diesis.Samples.Spot.new_int_int x y).bind fun (r1 : Compiled.Diesis.Samples.Spot) =>
+    (Compiled.Diesis.Samples.Spot.new_int_int y x).bind fun (r2 : Compiled.Diesis.Samples.Spot) =>
+      .value ((spots.push ("here", r1)).push ("there", r2))
+
+/-- `void Diesis.Samples.Dictionaries.Spots(System.Collections.Generic.IDictionary<string, Diesis.Samples.Spot> spots, int x, int y)` for calls in which every dictionary that is written to or asked for a key was made without a comparer of its own -/
+def Compiled.Diesis.Samples.Dictionaries.Spots.when (spots : Array (String × Compiled.Diesis.Samples.Spot)) (x y : BitVec 32) (_keys : Dotnet.UsualKeys) : Dotnet.Outcome (Array (String × Compiled.Diesis.Samples.Spot)) :=
+  Compiled.Diesis.Samples.Dictionaries.Spots spots x y
+
+/-- One round of loop 1 in `void Diesis.Samples.Dictionaries.Rows(System.Collections.Generic.IDictionary<string, System.Collections.Generic.List<int>> rows, int n)` -/
+def Compiled.Diesis.Samples.Dictionaries.Rows.loop1 (n : BitVec 32) (rows : Array (String × Array (BitVec 32))) (x1 : BitVec 32) (x2 : Array (BitVec 32)) : Dotnet.Outcome (Dotnet.Step (BitVec 32 × Array (BitVec 32)) (Array (String × Array (BitVec 32)))) :=
+  if x1.slt (n &&& 7#32) then .value (.next (x1 + 1#32, x2.push (x1 * n)))
+  else .value (.done ((rows.push ("row", x2)).push ("none", #[])))
+
+/-- `void Diesis.Samples.Dictionaries.Rows(System.Collections.Generic.IDictionary<string, System.Collections.Generic.List<int>> rows, int n)` -/
+def Compiled.Diesis.Samples.Dictionaries.Rows (rows : Array (String × Array (BitVec 32))) (n : BitVec 32) : Dotnet.Outcome (Array (String × Array (BitVec 32))) :=
+  Dotnet.loop (fun (s : BitVec 32 × Array (BitVec 32)) =>
+     Compiled.Diesis.Samples.Dictionaries.Rows.loop1 n rows s.1 s.2) (0#32, #[])
+
+/-- `void Diesis.Samples.Dictionaries.Rows(System.Collections.Generic.IDictionary<string, System.Collections.Generic.List<int>> rows, int n)` for calls in which every dictionary that is written to or asked for a key was made without a comparer of its own -/
+def Compiled.Diesis.Samples.Dictionaries.Rows.when (rows : Array (String × Array (BitVec 32))) (n : BitVec 32) (_keys : Dotnet.UsualKeys) : Dotnet.Outcome (Array (String × Array (BitVec 32))) :=
+  Compiled.Diesis.Samples.Dictionaries.Rows rows n
+
+/-- `void Diesis.Samples.Dictionaries.Reals(System.Collections.Generic.Dictionary<string, System.Decimal> prices, System.Decimal price)` -/
+def Compiled.Diesis.Samples.Dictionaries.Reals (prices : Array (String × Dotnet.Decimal)) (price : Dotnet.Decimal) : Dotnet.Outcome (Array (String × Dotnet.Decimal)) :=
+  .value ((prices.push ("net", price)).push ("fixed", Dotnet.Decimal.of 150 2))
+
+/-- `void Diesis.Samples.Dictionaries.Reals(System.Collections.Generic.Dictionary<string, System.Decimal> prices, System.Decimal price)` for calls in which every dictionary that is written to or asked for a key was made without a comparer of its own -/
+def Compiled.Diesis.Samples.Dictionaries.Reals.when (prices : Array (String × Dotnet.Decimal)) (price : Dotnet.Decimal) (_keys : Dotnet.UsualKeys) : Dotnet.Outcome (Array (String × Dotnet.Decimal)) :=
+  Compiled.Diesis.Samples.Dictionaries.Reals prices price
+
+/-- One round of loop 1 in `void Diesis.Samples.Dictionaries.TableOf(System.Collections.Generic.IDictionary<string, System.Collections.Generic.List<int[]>> tables, int n)` -/
+def Compiled.Diesis.Samples.Dictionaries.TableOf.loop1 (n : BitVec 32) (tables : Array (String × Array (Array (BitVec 32)))) (x1 : BitVec 32) (x2 : Array (Array (BitVec 32))) : Dotnet.Outcome (Dotnet.Step (BitVec 32 × Array (Array (BitVec 32))) (Array (String × Array (Array (BitVec 32))))) :=
+  if x1.slt (n &&& 3#32) then
+    let v1 : Array (BitVec 32) := Array.replicate (2#32).toNat 0#32
+    if (1#32).toNat < v1.size then .value (.next (x1 + 1#32, x2.push (v1.setIfInBounds (1#32).toNat (n + x1))))
+    else .throws .indexOutOfRange
+  else .value (.done (tables.push ("table", x2)))
+
+/-- `void Diesis.Samples.Dictionaries.TableOf(System.Collections.Generic.IDictionary<string, System.Collections.Generic.List<int[]>> tables, int n)` -/
+def Compiled.Diesis.Samples.Dictionaries.TableOf (tables : Array (String × Array (Array (BitVec 32)))) (n : BitVec 32) : Dotnet.Outcome (Array (String × Array (Array (BitVec 32)))) :=
+  Dotnet.loop (fun (s : BitVec 32 × Array (Array (BitVec 32))) =>
+     Compiled.Diesis.Samples.Dictionaries.TableOf.loop1 n tables s.1 s.2) (0#32, #[])
+
+/-- `void Diesis.Samples.Dictionaries.TableOf(System.Collections.Generic.IDictionary<string, System.Collections.Generic.List<int[]>> tables, int n)` for calls in which every dictionary that is written to or asked for a key was made without a comparer of its own -/
+def Compiled.Diesis.Samples.Dictionaries.TableOf.when (tables : Array (String × Array (Array (BitVec 32)))) (n : BitVec 32) (_keys : Dotnet.UsualKeys) : Dotnet.Outcome (Array (String × Array (Array (BitVec 32)))) :=
+  Compiled.Diesis.Samples.Dictionaries.TableOf tables n
+
+/-- `int Diesis.Samples.Dictionaries.Append(System.Collections.Generic.List<int[]> rows, int n)` -/
+def Compiled.Diesis.Samples.Dictionaries.Append (rows : Array (Array (BitVec 32))) (n : BitVec 32) : Dotnet.Outcome (BitVec 32 × Array (Array (BitVec 32))) :=
+  let v1 : Array (BitVec 32) := Array.replicate (3#32).toNat 0#32
+  if (0#32).toNat < v1.size then
+    let v2 : Array (BitVec 32) := v1.setIfInBounds (0#32).toNat n
+    .value (v2.getD (0#32).toNat 0#32 + BitVec.ofNat 32 v1.size, (rows.push v2).push (Array.replicate (1#32).toNat 0#32))
+  else .throws .indexOutOfRange
+
+/-- `new Diesis.Samples.Results(int n)` -/
+def Compiled.Diesis.Samples.Results.new (n : BitVec 32) : Dotnet.Outcome Compiled.Diesis.Samples.Results :=
+  let v1 : BitVec 32 := n &&& 3#32
+  if v1.slt 0#32 then .throws .overflow
+  else
+    .value {
+      _lines := (#[] : Array (String × Array (BitVec 32))).push ("n", Array.replicate v1.toNat 0#32),
+      _writes := 1#32 }
+
+/-- `new Diesis.Samples.Results(int n)` for calls in which every dictionary that is written to or asked for a key was made without a comparer of its own -/
+def Compiled.Diesis.Samples.Results.new.when (n : BitVec 32) (_keys : Dotnet.UsualKeys) : Dotnet.Outcome Compiled.Diesis.Samples.Results :=
+  Compiled.Diesis.Samples.Results.new n
+
+/-- One round of loop 1 in `int Diesis.Samples.Results.Keep(int[] values)` -/
+def Compiled.Diesis.Samples.Results.Keep.loop1 (values : Array (BitVec 32)) (_writes : BitVec 32) (_lines : Array (String × Array (BitVec 32))) (x1 : BitVec 32) (x2 : Array (BitVec 32)) : Dotnet.Outcome (Dotnet.Step (BitVec 32 × Array (BitVec 32)) (BitVec 32 × Compiled.Diesis.Samples.Results)) :=
+  if x1.slt (BitVec.ofNat 32 x2.size) then
+    if x1.toNat < values.size then
+      if x1.toNat < x2.size then .value (.next (x1 + 1#32, x2.setIfInBounds x1.toNat (values.getD x1.toNat 0#32)))
+      else .throws .indexOutOfRange
+    else .throws .indexOutOfRange
+  else
+    let v1 : BitVec 32 := _writes + 1#32
+    .value (.done (v1, { _lines := _lines.push ("values", x2), _writes := v1 }))
+
+/-- `int Diesis.Samples.Results.Keep(int[] values)` -/
+def Compiled.Diesis.Samples.Results.Keep (self : Compiled.Diesis.Samples.Results) (values : Array (BitVec 32)) : Dotnet.Outcome (BitVec 32 × Compiled.Diesis.Samples.Results) :=
+  let v1 : BitVec 32 := BitVec.ofNat 32 values.size
+  if v1.slt 0#32 then .throws .overflow
+  else
+    Dotnet.loop (fun (s : BitVec 32 × Array (BitVec 32)) =>
+       Compiled.Diesis.Samples.Results.Keep.loop1 values self._writes self._lines s.1 s.2) (0#32, Array.replicate v1.toNat 0#32)
+
+/-- `int Diesis.Samples.Results.Keep(int[] values)` for calls in which every dictionary that is written to or asked for a key was made without a comparer of its own -/
+def Compiled.Diesis.Samples.Results.Keep.when (self : Compiled.Diesis.Samples.Results) (values : Array (BitVec 32)) (_keys : Dotnet.UsualKeys) : Dotnet.Outcome (BitVec 32 × Compiled.Diesis.Samples.Results) :=
+  Compiled.Diesis.Samples.Results.Keep self values
+
+/-- `new Diesis.Samples.Report(int first)` -/
+def Compiled.Diesis.Samples.Report.new (first : BitVec 32) : Dotnet.Outcome Compiled.Diesis.Samples.Report :=
+  let v1 : Array (BitVec 32) := Array.replicate (2#32).toNat 0#32
+  if (0#32).toNat < v1.size then
+    if (1#32).toNat < v1.size then
+      .value {
+        _series := (#[] : Array (String × Array (BitVec 32))).push ("first", (#[] : Array (BitVec 32)).push first),
+        _values := (v1.setIfInBounds (0#32).toNat first).setIfInBounds (1#32).toNat (first + 1#32) }
+    else .throws .indexOutOfRange
+  else .throws .indexOutOfRange
+
+/-- `new Diesis.Samples.Report(int first)` for calls in which every dictionary that is written to or asked for a key was made without a comparer of its own -/
+def Compiled.Diesis.Samples.Report.new.when (first : BitVec 32) (_keys : Dotnet.UsualKeys) : Dotnet.Outcome Compiled.Diesis.Samples.Report :=
+  Compiled.Diesis.Samples.Report.new first
+
+/-- One round of loop 1 in `void Diesis.Samples.Report.Write(System.Collections.Generic.IDictionary<string, int[]> lines, int by)` -/
+def Compiled.Diesis.Samples.Report.Write.loop1 (_values : Array (BitVec 32)) (lines : Array (String × Array (BitVec 32))) («by» x1 : BitVec 32) (x2 : Array (BitVec 32)) : Dotnet.Outcome (Dotnet.Step (BitVec 32 × Array (BitVec 32)) (Array (String × Array (BitVec 32)))) :=
+  if x1.slt (BitVec.ofNat 32 x2.size) then
+    if x1.toNat < _values.size then
+      if x1.toNat < x2.size then .value (.next (x1 + 1#32, x2.setIfInBounds x1.toNat (_values.getD x1.toNat 0#32 * «by»)))
+      else .throws .indexOutOfRange
+    else .throws .indexOutOfRange
+  else .value (.done (lines.push ("value", x2)))
+
+/-- `void Diesis.Samples.Report.Write(System.Collections.Generic.IDictionary<string, int[]> lines, int by)` -/
+def Compiled.Diesis.Samples.Report.Write (self : Compiled.Diesis.Samples.Report) (lines : Array (String × Array (BitVec 32))) («by» : BitVec 32) : Dotnet.Outcome (Array (String × Array (BitVec 32))) :=
+  let v1 : BitVec 32 := BitVec.ofNat 32 self._values.size
+  if v1.slt 0#32 then .throws .overflow
+  else
+    Dotnet.loop (fun (s : BitVec 32 × Array (BitVec 32)) =>
+       Compiled.Diesis.Samples.Report.Write.loop1 self._values lines «by» s.1 s.2) (0#32, Array.replicate v1.toNat 0#32)
+
+/-- `void Diesis.Samples.Report.Write(System.Collections.Generic.IDictionary<string, int[]> lines, int by)` for calls in which every dictionary that is written to or asked for a key was made without a comparer of its own -/
+def Compiled.Diesis.Samples.Report.Write.when (self : Compiled.Diesis.Samples.Report) (lines : Array (String × Array (BitVec 32))) («by» : BitVec 32) (_keys : Dotnet.UsualKeys) : Dotnet.Outcome (Array (String × Array (BitVec 32))) :=
+  Compiled.Diesis.Samples.Report.Write self lines «by»
+
+/-- `void Diesis.Samples.Report.WriteOwn(int value)` -/
+def Compiled.Diesis.Samples.Report.WriteOwn (self : Compiled.Diesis.Samples.Report) (value : BitVec 32) : Dotnet.Outcome Compiled.Diesis.Samples.Report :=
+  .value { self with _series := self._series.push ("own", (#[] : Array (BitVec 32)).push value) }
+
+/-- `void Diesis.Samples.Report.WriteOwn(int value)` for calls in which every dictionary that is written to or asked for a key was made without a comparer of its own -/
+def Compiled.Diesis.Samples.Report.WriteOwn.when (self : Compiled.Diesis.Samples.Report) (value : BitVec 32) (_keys : Dotnet.UsualKeys) : Dotnet.Outcome Compiled.Diesis.Samples.Report :=
+  Compiled.Diesis.Samples.Report.WriteOwn self value
+
 /-- `bool Diesis.Samples.Lookups.IsThere(System.Collections.Generic.Dictionary<string, int> numbers)` -/
 def Compiled.Diesis.Samples.Lookups.IsThere (numbers : Array (String × BitVec 32)) : Dotnet.Outcome Bool :=
   .value (!(Dotnet.lookup numbers "a").isNone)
 
-/-- `bool Diesis.Samples.Lookups.IsThere(System.Collections.Generic.Dictionary<string, int> numbers)` for calls in which every dictionary that is asked for a key was made without a comparer of its own -/
+/-- `bool Diesis.Samples.Lookups.IsThere(System.Collections.Generic.Dictionary<string, int> numbers)` for calls in which every dictionary that is written to or asked for a key was made without a comparer of its own -/
 def Compiled.Diesis.Samples.Lookups.IsThere.when (numbers : Array (String × BitVec 32)) (_keys : Dotnet.UsualKeys) : Dotnet.Outcome Bool :=
   Compiled.Diesis.Samples.Lookups.IsThere numbers
 
@@ -15365,7 +15453,7 @@ def Compiled.Diesis.Samples.Lookups.Get (numbers : Array (String × BitVec 32)) 
   if v1.isNone then .throws (.other 50187065631821729246981082013072648210783852387718690828960582495283792354815730762668158535361832173380932562798 /- System.Collections.Generic.KeyNotFoundException -/)
   else .value (v1.getD 0#32)
 
-/-- `int Diesis.Samples.Lookups.Get(System.Collections.Generic.Dictionary<string, int> numbers)` for calls in which every dictionary that is asked for a key was made without a comparer of its own -/
+/-- `int Diesis.Samples.Lookups.Get(System.Collections.Generic.Dictionary<string, int> numbers)` for calls in which every dictionary that is written to or asked for a key was made without a comparer of its own -/
 def Compiled.Diesis.Samples.Lookups.Get.when (numbers : Array (String × BitVec 32)) (_keys : Dotnet.UsualKeys) : Dotnet.Outcome (BitVec 32) :=
   Compiled.Diesis.Samples.Lookups.Get numbers
 
@@ -15374,7 +15462,7 @@ def Compiled.Diesis.Samples.Lookups.AddOne (numbers : Array (String × BitVec 32
   if (Dotnet.lookup numbers "a").isNone then .value (numbers.push ("a", 1#32))
   else .throws .argument
 
-/-- `void Diesis.Samples.Lookups.AddOne(System.Collections.Generic.Dictionary<string, int> numbers)` for calls in which every dictionary that is asked for a key was made without a comparer of its own -/
+/-- `void Diesis.Samples.Lookups.AddOne(System.Collections.Generic.Dictionary<string, int> numbers)` for calls in which every dictionary that is written to or asked for a key was made without a comparer of its own -/
 def Compiled.Diesis.Samples.Lookups.AddOne.when (numbers : Array (String × BitVec 32)) (_keys : Dotnet.UsualKeys) : Dotnet.Outcome (Array (String × BitVec 32)) :=
   Compiled.Diesis.Samples.Lookups.AddOne numbers
 
@@ -15384,7 +15472,7 @@ def Compiled.Diesis.Samples.Lookups.GetOr (prices : Array (BitVec 32 × BitVec 3
   .value (if v1.isNone then other
           else v1.getD 0#32)
 
-/-- `int Diesis.Samples.Lookups.GetOr(System.Collections.Generic.Dictionary<int, int> prices, int article, int other)` for calls in which every dictionary that is asked for a key was made without a comparer of its own -/
+/-- `int Diesis.Samples.Lookups.GetOr(System.Collections.Generic.Dictionary<int, int> prices, int article, int other)` for calls in which every dictionary that is written to or asked for a key was made without a comparer of its own -/
 def Compiled.Diesis.Samples.Lookups.GetOr.when (prices : Array (BitVec 32 × BitVec 32)) (article other : BitVec 32) (_keys : Dotnet.UsualKeys) : Dotnet.Outcome (BitVec 32) :=
   Compiled.Diesis.Samples.Lookups.GetOr prices article other
 
@@ -15392,7 +15480,7 @@ def Compiled.Diesis.Samples.Lookups.GetOr.when (prices : Array (BitVec 32 × Bit
 def Compiled.Diesis.Samples.Lookups.GetOrZero (prices : Array (BitVec 32 × BitVec 32)) (article : BitVec 32) : Dotnet.Outcome (BitVec 32) :=
   .value ((Dotnet.lookup prices article).getD 0#32)
 
-/-- `int Diesis.Samples.Lookups.GetOrZero(System.Collections.Generic.Dictionary<int, int> prices, int article)` for calls in which every dictionary that is asked for a key was made without a comparer of its own -/
+/-- `int Diesis.Samples.Lookups.GetOrZero(System.Collections.Generic.Dictionary<int, int> prices, int article)` for calls in which every dictionary that is written to or asked for a key was made without a comparer of its own -/
 def Compiled.Diesis.Samples.Lookups.GetOrZero.when (prices : Array (BitVec 32 × BitVec 32)) (article : BitVec 32) (_keys : Dotnet.UsualKeys) : Dotnet.Outcome (BitVec 32) :=
   Compiled.Diesis.Samples.Lookups.GetOrZero prices article
 
@@ -15401,7 +15489,7 @@ def Compiled.Diesis.Samples.Lookups.Try (prices : Array (BitVec 32 × BitVec 64)
   let v1 : Option (BitVec 64) := Dotnet.lookup prices article
   .value (!v1.isNone, v1.getD 0#64)
 
-/-- `bool Diesis.Samples.Lookups.Try(System.Collections.Generic.Dictionary<int, long> prices, int article, long& price)` for calls in which `prices` and `price` are different places, and every dictionary that is asked for a key was made without a comparer of its own -/
+/-- `bool Diesis.Samples.Lookups.Try(System.Collections.Generic.Dictionary<int, long> prices, int article, long& price)` for calls in which `prices` and `price` are different places, and every dictionary that is written to or asked for a key was made without a comparer of its own -/
 def Compiled.Diesis.Samples.Lookups.Try.when (prices : Array (BitVec 32 × BitVec 64)) (article : BitVec 32) (_apart : Dotnet.DifferentPlaces "prices" "price") (_keys : Dotnet.UsualKeys) : Dotnet.Outcome (Bool × BitVec 64) :=
   Compiled.Diesis.Samples.Lookups.Try prices article
 
@@ -15409,7 +15497,7 @@ def Compiled.Diesis.Samples.Lookups.Try.when (prices : Array (BitVec 32 × BitVe
 def Compiled.Diesis.Samples.Lookups.Twice (prices : Array (BitVec 32 × BitVec 32)) (article price : BitVec 32) : Dotnet.Outcome (BitVec 32 × Array (BitVec 32 × BitVec 32)) :=
   .value (price, prices.push (article, price))
 
-/-- `int Diesis.Samples.Lookups.Twice(System.Collections.Generic.Dictionary<int, int> prices, int article, int price)` for calls in which every dictionary that is asked for a key was made without a comparer of its own -/
+/-- `int Diesis.Samples.Lookups.Twice(System.Collections.Generic.Dictionary<int, int> prices, int article, int price)` for calls in which every dictionary that is written to or asked for a key was made without a comparer of its own -/
 def Compiled.Diesis.Samples.Lookups.Twice.when (prices : Array (BitVec 32 × BitVec 32)) (article price : BitVec 32) (_keys : Dotnet.UsualKeys) : Dotnet.Outcome (BitVec 32 × Array (BitVec 32 × BitVec 32)) :=
   Compiled.Diesis.Samples.Lookups.Twice prices article price
 
@@ -15420,7 +15508,7 @@ def Compiled.Diesis.Samples.Lookups.Other (prices : Array (BitVec 32 × BitVec 3
   if v2.isNone then .throws (.other 50187065631821729246981082013072648210783852387718690828960582495283792354815730762668158535361832173380932562798 /- System.Collections.Generic.KeyNotFoundException -/)
   else .value (v2.getD 0#32, v1)
 
-/-- `int Diesis.Samples.Lookups.Other(System.Collections.Generic.Dictionary<int, int> prices, int article, int other, int price)` for calls in which every dictionary that is asked for a key was made without a comparer of its own -/
+/-- `int Diesis.Samples.Lookups.Other(System.Collections.Generic.Dictionary<int, int> prices, int article, int other, int price)` for calls in which every dictionary that is written to or asked for a key was made without a comparer of its own -/
 def Compiled.Diesis.Samples.Lookups.Other.when (prices : Array (BitVec 32 × BitVec 32)) (article other price : BitVec 32) (_keys : Dotnet.UsualKeys) : Dotnet.Outcome (BitVec 32 × Array (BitVec 32 × BitVec 32)) :=
   Compiled.Diesis.Samples.Lookups.Other prices article other price
 
@@ -15438,7 +15526,7 @@ def Compiled.Diesis.Samples.Lookups.Count_System_Collections_Generic_Dictionary_
   Dotnet.loop (fun (s : BitVec 32 × Array (BitVec 32 × BitVec 32)) =>
      Compiled.Diesis.Samples.Lookups.Count_System_Collections_Generic_Dictionary_int__int__intArray.loop1 of s.1 s.2) (0#32, counts)
 
-/-- `void Diesis.Samples.Lookups.Count(System.Collections.Generic.Dictionary<int, int> counts, int[] of)` for calls in which every dictionary that is asked for a key was made without a comparer of its own -/
+/-- `void Diesis.Samples.Lookups.Count(System.Collections.Generic.Dictionary<int, int> counts, int[] of)` for calls in which every dictionary that is written to or asked for a key was made without a comparer of its own -/
 def Compiled.Diesis.Samples.Lookups.Count_System_Collections_Generic_Dictionary_int__int__intArray.when (counts : Array (BitVec 32 × BitVec 32)) (of : Array (BitVec 32)) (_keys : Dotnet.UsualKeys) : Dotnet.Outcome (Array (BitVec 32 × BitVec 32)) :=
   Compiled.Diesis.Samples.Lookups.Count_System_Collections_Generic_Dictionary_int__int__intArray counts of
 
@@ -15466,7 +15554,7 @@ def Compiled.Diesis.Samples.Lookups.CountOf (of : Array (BitVec 32)) (one : BitV
   Dotnet.loop (fun (s : BitVec 32 × Array (BitVec 32 × BitVec 32)) =>
      Compiled.Diesis.Samples.Lookups.CountOf.loop1 of one s.1 s.2) (0#32, #[])
 
-/-- `int Diesis.Samples.Lookups.GetValueOrZero(System.Collections.Generic.Dictionary<int, int> counts, int one)` for calls in which every dictionary that is asked for a key was made without a comparer of its own -/
+/-- `int Diesis.Samples.Lookups.GetValueOrZero(System.Collections.Generic.Dictionary<int, int> counts, int one)` for calls in which every dictionary that is written to or asked for a key was made without a comparer of its own -/
 def Compiled.Diesis.Samples.Lookups.GetValueOrZero.when (counts : Array (BitVec 32 × BitVec 32)) (one : BitVec 32) (_keys : Dotnet.UsualKeys) : Dotnet.Outcome (BitVec 32) :=
   Compiled.Diesis.Samples.Lookups.GetValueOrZero counts one
 
@@ -15489,7 +15577,7 @@ def Compiled.Diesis.Samples.Lookups.OrCaught (prices : Array (BitVec 32 × BitVe
   .value (if v1.isNone then 4294967295#32
           else v1.getD 0#32)
 
-/-- `int Diesis.Samples.Lookups.OrCaught(System.Collections.Generic.Dictionary<int, int> prices, int article)` for calls in which every dictionary that is asked for a key was made without a comparer of its own -/
+/-- `int Diesis.Samples.Lookups.OrCaught(System.Collections.Generic.Dictionary<int, int> prices, int article)` for calls in which every dictionary that is written to or asked for a key was made without a comparer of its own -/
 def Compiled.Diesis.Samples.Lookups.OrCaught.when (prices : Array (BitVec 32 × BitVec 32)) (article : BitVec 32) (_keys : Dotnet.UsualKeys) : Dotnet.Outcome (BitVec 32) :=
   Compiled.Diesis.Samples.Lookups.OrCaught prices article
 
@@ -15499,7 +15587,7 @@ def Compiled.Diesis.Samples.Lookups.ByLetterAndAnswer (passed : Array (BitVec 16
   if v1.isNone then .throws (.other 50187065631821729246981082013072648210783852387718690828960582495283792354815730762668158535361832173380932562798 /- System.Collections.Generic.KeyNotFoundException -/)
   else .value (v1.getD false && (Dotnet.lookup passed 120#16).isNone)
 
-/-- `bool Diesis.Samples.Lookups.ByLetterAndAnswer(System.Collections.Generic.Dictionary<char, bool> passed, char letter)` for calls in which every dictionary that is asked for a key was made without a comparer of its own -/
+/-- `bool Diesis.Samples.Lookups.ByLetterAndAnswer(System.Collections.Generic.Dictionary<char, bool> passed, char letter)` for calls in which every dictionary that is written to or asked for a key was made without a comparer of its own -/
 def Compiled.Diesis.Samples.Lookups.ByLetterAndAnswer.when (passed : Array (BitVec 16 × Bool)) (letter : BitVec 16) (_keys : Dotnet.UsualKeys) : Dotnet.Outcome Bool :=
   Compiled.Diesis.Samples.Lookups.ByLetterAndAnswer passed letter
 
@@ -15509,7 +15597,7 @@ def Compiled.Diesis.Samples.Lookups.Rate (rates : Array (BitVec 32 × Dotnet.Dou
   .value (if v1.isNone then Dotnet.Double.mk 4607182418800017408#64 /- 1 -/
           else Dotnet.Double.div (v1.getD (Dotnet.Double.mk 0#64 /- 0 -/)) (Dotnet.Double.mk 4611686018427387904#64 /- 2 -/))
 
-/-- `double Diesis.Samples.Lookups.Rate(System.Collections.Generic.Dictionary<Diesis.Samples.Grade, double> rates, Diesis.Samples.Grade grade)` for calls in which every dictionary that is asked for a key was made without a comparer of its own -/
+/-- `double Diesis.Samples.Lookups.Rate(System.Collections.Generic.Dictionary<Diesis.Samples.Grade, double> rates, Diesis.Samples.Grade grade)` for calls in which every dictionary that is written to or asked for a key was made without a comparer of its own -/
 def Compiled.Diesis.Samples.Lookups.Rate.when (rates : Array (BitVec 32 × Dotnet.Double)) (grade : BitVec 32) (_keys : Dotnet.UsualKeys) : Dotnet.Outcome Dotnet.Double :=
   Compiled.Diesis.Samples.Lookups.Rate rates grade
 
@@ -15520,7 +15608,7 @@ def Compiled.Diesis.Samples.Lookups.Where (spots : Array (BitVec 64 × Compiled.
   .value (if v1.isNone then v2.Item1
           else v2.Item1 - v2.Item2.signExtend 32)
 
-/-- `int Diesis.Samples.Lookups.Where(System.Collections.Generic.Dictionary<long, System.ValueTuple<int, short>> spots, long key)` for calls in which every dictionary that is asked for a key was made without a comparer of its own -/
+/-- `int Diesis.Samples.Lookups.Where(System.Collections.Generic.Dictionary<long, System.ValueTuple<int, short>> spots, long key)` for calls in which every dictionary that is written to or asked for a key was made without a comparer of its own -/
 def Compiled.Diesis.Samples.Lookups.Where.when (spots : Array (BitVec 64 × Compiled.System.ValueTuple_of_int_short)) (key : BitVec 64) (_keys : Dotnet.UsualKeys) : Dotnet.Outcome (BitVec 32) :=
   Compiled.Diesis.Samples.Lookups.Where spots key
 
@@ -15530,7 +15618,7 @@ def Compiled.Diesis.Samples.Lookups.Price (prices : Array (Bool × Dotnet.Decima
   if v1.isNone then .throws (.other 50187065631821729246981082013072648210783852387718690828960582495283792354815730762668158535361832173380932562798 /- System.Collections.Generic.KeyNotFoundException -/)
   else .value (v1.getD (Dotnet.Decimal.of 0 0))
 
-/-- `System.Decimal Diesis.Samples.Lookups.Price(System.Collections.Generic.Dictionary<bool, System.Decimal> prices, bool isNet)` for calls in which every dictionary that is asked for a key was made without a comparer of its own -/
+/-- `System.Decimal Diesis.Samples.Lookups.Price(System.Collections.Generic.Dictionary<bool, System.Decimal> prices, bool isNet)` for calls in which every dictionary that is written to or asked for a key was made without a comparer of its own -/
 def Compiled.Diesis.Samples.Lookups.Price.when (prices : Array (Bool × Dotnet.Decimal)) (isNet : Bool) (_keys : Dotnet.UsualKeys) : Dotnet.Outcome Dotnet.Decimal :=
   Compiled.Diesis.Samples.Lookups.Price prices isNet
 
@@ -15540,7 +15628,7 @@ def Compiled.Diesis.Samples.Lookups.Perhaps (prices : Array (BitVec 32 × Compil
   if v1.isNone then Compiled.System.Nullable_of_int.new 4294967295#32
   else .value (v1.getD { hasValue := false, value := 0#32 })
 
-/-- `System.Nullable<int> Diesis.Samples.Lookups.Perhaps(System.Collections.Generic.Dictionary<int, System.Nullable<int>> prices, int article)` for calls in which every dictionary that is asked for a key was made without a comparer of its own -/
+/-- `System.Nullable<int> Diesis.Samples.Lookups.Perhaps(System.Collections.Generic.Dictionary<int, System.Nullable<int>> prices, int article)` for calls in which every dictionary that is written to or asked for a key was made without a comparer of its own -/
 def Compiled.Diesis.Samples.Lookups.Perhaps.when (prices : Array (BitVec 32 × Compiled.System.Nullable_of_int)) (article : BitVec 32) (_keys : Dotnet.UsualKeys) : Dotnet.Outcome Compiled.System.Nullable_of_int :=
   Compiled.Diesis.Samples.Lookups.Perhaps prices article
 
@@ -15550,7 +15638,7 @@ def Compiled.Diesis.Samples.Lookups.At (prices : Array (BitVec 32 × BitVec 32))
   if v1.isNone then .throws (.other 50187065631821729246981082013072648210783852387718690828960582495283792354815730762668158535361832173380932562798 /- System.Collections.Generic.KeyNotFoundException -/)
   else .value (v1.getD 0#32)
 
-/-- `int Diesis.Samples.Lookups.At(System.Collections.Generic.Dictionary<int, int> prices, int article)` for calls in which every dictionary that is asked for a key was made without a comparer of its own -/
+/-- `int Diesis.Samples.Lookups.At(System.Collections.Generic.Dictionary<int, int> prices, int article)` for calls in which every dictionary that is written to or asked for a key was made without a comparer of its own -/
 def Compiled.Diesis.Samples.Lookups.At.when (prices : Array (BitVec 32 × BitVec 32)) (article : BitVec 32) (_keys : Dotnet.UsualKeys) : Dotnet.Outcome (BitVec 32) :=
   Compiled.Diesis.Samples.Lookups.At prices article
 
@@ -15558,7 +15646,7 @@ def Compiled.Diesis.Samples.Lookups.At.when (prices : Array (BitVec 32 × BitVec
 def Compiled.Diesis.Samples.Lookups.Has (prices : Array (BitVec 32 × BitVec 32)) (article : BitVec 32) : Dotnet.Outcome Bool :=
   .value (!(Dotnet.lookup prices article).isNone)
 
-/-- `bool Diesis.Samples.Lookups.Has(System.Collections.Generic.Dictionary<int, int> prices, int article)` for calls in which every dictionary that is asked for a key was made without a comparer of its own -/
+/-- `bool Diesis.Samples.Lookups.Has(System.Collections.Generic.Dictionary<int, int> prices, int article)` for calls in which every dictionary that is written to or asked for a key was made without a comparer of its own -/
 def Compiled.Diesis.Samples.Lookups.Has.when (prices : Array (BitVec 32 × BitVec 32)) (article : BitVec 32) (_keys : Dotnet.UsualKeys) : Dotnet.Outcome Bool :=
   Compiled.Diesis.Samples.Lookups.Has prices article
 
@@ -15587,11 +15675,11 @@ def Compiled.Diesis.Samples.Lookups.FromOneOfTwo («given» : Array (BitVec 32 �
   if isNew then Compiled.Diesis.Samples.Lookups.Count_System_Collections_Generic_Dictionary_int__int__int ((#[] : Array (BitVec 32 × BitVec 32)).push (x, 1#32)) x
   else Compiled.Diesis.Samples.Lookups.Count_System_Collections_Generic_Dictionary_int__int__int «given» x
 
-/-- `int Diesis.Samples.Lookups.FromOneOfTwo(System.Collections.Generic.Dictionary<int, int> given, bool isNew, int x)` for calls in which every dictionary that is asked for a key was made without a comparer of its own -/
+/-- `int Diesis.Samples.Lookups.FromOneOfTwo(System.Collections.Generic.Dictionary<int, int> given, bool isNew, int x)` for calls in which every dictionary that is written to or asked for a key was made without a comparer of its own -/
 def Compiled.Diesis.Samples.Lookups.FromOneOfTwo.when («given» : Array (BitVec 32 × BitVec 32)) (isNew : Bool) (x : BitVec 32) (_keys : Dotnet.UsualKeys) : Dotnet.Outcome (BitVec 32) :=
   Compiled.Diesis.Samples.Lookups.FromOneOfTwo «given» isNew x
 
-/-- `int Diesis.Samples.Lookups.Count(System.Collections.Generic.Dictionary<int, int> one, int x)` for calls in which every dictionary that is asked for a key was made without a comparer of its own -/
+/-- `int Diesis.Samples.Lookups.Count(System.Collections.Generic.Dictionary<int, int> one, int x)` for calls in which every dictionary that is written to or asked for a key was made without a comparer of its own -/
 def Compiled.Diesis.Samples.Lookups.Count_System_Collections_Generic_Dictionary_int__int__int.when (one : Array (BitVec 32 × BitVec 32)) (x : BitVec 32) (_keys : Dotnet.UsualKeys) : Dotnet.Outcome (BitVec 32) :=
   Compiled.Diesis.Samples.Lookups.Count_System_Collections_Generic_Dictionary_int__int__int one x
 
@@ -15606,7 +15694,7 @@ def Compiled.Diesis.Samples.Lookups.GivenBack («given» : Array (BitVec 32 × B
     if v1.isNone then .throws (.other 50187065631821729246981082013072648210783852387718690828960582495283792354815730762668158535361832173380932562798 /- System.Collections.Generic.KeyNotFoundException -/)
     else .value (v1.getD 0#32)
 
-/-- `int Diesis.Samples.Lookups.GivenBack(System.Collections.Generic.Dictionary<int, int> given, int x)` for calls in which every dictionary that is asked for a key was made without a comparer of its own -/
+/-- `int Diesis.Samples.Lookups.GivenBack(System.Collections.Generic.Dictionary<int, int> given, int x)` for calls in which every dictionary that is written to or asked for a key was made without a comparer of its own -/
 def Compiled.Diesis.Samples.Lookups.GivenBack.when («given» : Array (BitVec 32 × BitVec 32)) (x : BitVec 32) (_keys : Dotnet.UsualKeys) : Dotnet.Outcome (BitVec 32) :=
   Compiled.Diesis.Samples.Lookups.GivenBack «given» x
 
@@ -15620,7 +15708,7 @@ def Compiled.Diesis.Samples.Lookups.ByAProperty (prices : Compiled.Diesis.Sample
     .value (if r1 then 1#32
             else 0#32)
 
-/-- `int Diesis.Samples.Lookups.ByAProperty(Diesis.Samples.Prices prices)` for calls in which every dictionary that is asked for a key was made without a comparer of its own -/
+/-- `int Diesis.Samples.Lookups.ByAProperty(Diesis.Samples.Prices prices)` for calls in which every dictionary that is written to or asked for a key was made without a comparer of its own -/
 def Compiled.Diesis.Samples.Lookups.ByAProperty.when (prices : Compiled.Diesis.Samples.Prices) (_keys : Dotnet.UsualKeys) : Dotnet.Outcome (BitVec 32) :=
   Compiled.Diesis.Samples.Lookups.ByAProperty prices
 
@@ -15630,7 +15718,7 @@ def Compiled.Diesis.Samples.Lookups.OfAnException (prices : Array (BitVec 32 × 
   else if (Dotnet.lookup prices article).isNone then .throws (.other 50187065631821729246981082013072648210783852387718690828960582495283792354815730762668158535361832173380932562798 /- System.Collections.Generic.KeyNotFoundException -/)
   else .throws .argument
 
-/-- `int Diesis.Samples.Lookups.OfAnException(System.Collections.Generic.Dictionary<int, int> prices, int article)` for calls in which every dictionary that is asked for a key was made without a comparer of its own -/
+/-- `int Diesis.Samples.Lookups.OfAnException(System.Collections.Generic.Dictionary<int, int> prices, int article)` for calls in which every dictionary that is written to or asked for a key was made without a comparer of its own -/
 def Compiled.Diesis.Samples.Lookups.OfAnException.when (prices : Array (BitVec 32 × BitVec 32)) (article : BitVec 32) (_keys : Dotnet.UsualKeys) : Dotnet.Outcome (BitVec 32) :=
   Compiled.Diesis.Samples.Lookups.OfAnException prices article
 
@@ -15638,7 +15726,7 @@ def Compiled.Diesis.Samples.Lookups.OfAnException.when (prices : Array (BitVec 3
 def Compiled.Diesis.Samples.Prices.new (all : Array (BitVec 32 × BitVec 32)) : Dotnet.Outcome Compiled.Diesis.Samples.Prices :=
   .value { _all := all, _own := #[] }
 
-/-- `bool Diesis.Samples.Prices.get_IsKnown()` for calls in which every dictionary that is asked for a key was made without a comparer of its own -/
+/-- `bool Diesis.Samples.Prices.get_IsKnown()` for calls in which every dictionary that is written to or asked for a key was made without a comparer of its own -/
 def Compiled.Diesis.Samples.Prices.get_IsKnown.when (self : Compiled.Diesis.Samples.Prices) (_keys : Dotnet.UsualKeys) : Dotnet.Outcome Bool :=
   Compiled.Diesis.Samples.Prices.get_IsKnown self
 
@@ -15646,8 +15734,8 @@ def Compiled.Diesis.Samples.Prices.get_IsKnown.when (self : Compiled.Diesis.Samp
 def Compiled.Diesis.Samples.Prices.Set (self : Compiled.Diesis.Samples.Prices) (article price : BitVec 32) : Dotnet.Outcome Compiled.Diesis.Samples.Prices :=
   .value { self with _own := self._own.push (article, price) }
 
-/-- `void Diesis.Samples.Prices.Set(int article, int price)` for calls in which `self._all` and `self._own` are different places -/
-def Compiled.Diesis.Samples.Prices.Set.when (self : Compiled.Diesis.Samples.Prices) (article price : BitVec 32) (_apart : Dotnet.DifferentPlaces "self._all" "self._own") : Dotnet.Outcome Compiled.Diesis.Samples.Prices :=
+/-- `void Diesis.Samples.Prices.Set(int article, int price)` for calls in which `self._all` and `self._own` are different places, and every dictionary that is written to or asked for a key was made without a comparer of its own -/
+def Compiled.Diesis.Samples.Prices.Set.when (self : Compiled.Diesis.Samples.Prices) (article price : BitVec 32) (_apart : Dotnet.DifferentPlaces "self._all" "self._own") (_keys : Dotnet.UsualKeys) : Dotnet.Outcome Compiled.Diesis.Samples.Prices :=
   Compiled.Diesis.Samples.Prices.Set self article price
 
 /-- `int Diesis.Samples.Prices.Get(int article)` -/
@@ -15656,6 +15744,6 @@ def Compiled.Diesis.Samples.Prices.Get (self : Compiled.Diesis.Samples.Prices) (
   if v1.isNone then .throws (.other 50187065631821729246981082013072648210783852387718690828960582495283792354815730762668158535361832173380932562798 /- System.Collections.Generic.KeyNotFoundException -/)
   else .value (v1.getD 0#32)
 
-/-- `int Diesis.Samples.Prices.Get(int article)` for calls in which every dictionary that is asked for a key was made without a comparer of its own -/
+/-- `int Diesis.Samples.Prices.Get(int article)` for calls in which every dictionary that is written to or asked for a key was made without a comparer of its own -/
 def Compiled.Diesis.Samples.Prices.Get.when (self : Compiled.Diesis.Samples.Prices) (article : BitVec 32) (_keys : Dotnet.UsualKeys) : Dotnet.Outcome (BitVec 32) :=
   Compiled.Diesis.Samples.Prices.Get self article

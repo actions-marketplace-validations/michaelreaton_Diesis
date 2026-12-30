@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.Loader;
@@ -98,7 +99,36 @@ public class DictionaryTests
         Assert.Throws<NotModeledException>(() => CompiledCodeTests.ModelsOf(path, Samples + "Get"));
     }
 
+    /// <summary>To write a pair, .NET asks the comparer as well.</summary>
     [Theory]
+    [InlineData("Reals", 1.25)]
+    [InlineData("SameKey", 3)]
+    public void A_write_fails_where_the_comparer_does(string method, object value)
+    {
+        string path = CompiledCodeSupport.Samples(true), name = "Diesis.Samples.Dictionaries." + method;
+        MethodModel model = CompiledCodeTests.ModelsWithConditionsOf(path, name).Methods[^1].Model;
+        MethodBase compiled = CompiledCodeSupport.Loaded(Assembly.LoadFrom(path), model.Method);
+        object numbers = method == "Reals" ? new Dictionary<string, decimal>(new FailingKeys()) : new Dictionary<string, int>(new FailingKeys());
+        object given = Convert.ChangeType(value, compiled.GetParameters()[1].ParameterType, CultureInfo.InvariantCulture);
+        Assert.IsType<NotSupportedException>(Assert.Throws<TargetInvocationException>(() => compiled.Invoke(null, [numbers, given])).InnerException);
+
+        Assert.True(model.NeedsUsualKeys);
+        Assert.Equal("a dictionary that may have a comparer of its own", Assert.Throws<NotModeledException>(() => CompiledCodeTests.ModelsOf(path, name)).Construct);
+    }
+
+    private sealed class FailingKeys : IEqualityComparer<string>
+    {
+        public bool Equals(string? x, string? y) => x == y;
+        public int GetHashCode(string obj) => throw new NotSupportedException();
+    }
+
+    [Theory]
+    [InlineData("Dictionaries.Made", false)]
+    [InlineData("Dictionaries.WithRoom", false)]
+    [InlineData("Dictionaries.Reals", true)]
+    [InlineData("Dictionaries.ByNumber", true)]
+    [InlineData("Dictionaries.Through", true)]
+    [InlineData("Results.Keep", true)]
     [InlineData("Lookups.CountOf", false)]
     [InlineData("Lookups.Fixed", false)]
     [InlineData("Lookups.AddsTwice", false)]

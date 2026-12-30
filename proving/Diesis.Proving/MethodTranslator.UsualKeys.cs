@@ -8,7 +8,7 @@ using System.Linq;
 namespace Diesis.Proving;
 
 /// <summary>
-/// What a dictionary has for a key depends on how it compares its keys, and nothing in its type tells. A method that makes the dictionary itself knows it: one with a comparer of its own has no model. For one that comes from
+/// What a dictionary has for a key depends on how it compares its keys, and nothing in its type tells. To write a pair, .NET asks the comparer too, and one of a project can fail or change something. A method that makes the dictionary itself knows it: one with a comparer of its own has no model. For one that comes from
 /// somebody else, a theorem has to say it.
 /// </summary>
 internal sealed partial class MethodTranslator
@@ -18,7 +18,7 @@ internal sealed partial class MethodTranslator
     /// <summary>The variables of the dictionaries that were made here, or in a method that was called, without a comparer.</summary>
     private readonly HashSet<int> _withUsualKeys = [];
 
-    /// <summary>The parameters that are dictionaries in which the method, or one that it calls, looks for a key.</summary>
+    /// <summary>The parameters that are dictionaries in which the method, or one that it calls, looks for a key or writes one.</summary>
     private readonly SortedSet<int> _asksKeysOf = [];
 
     /// <summary>Whether it does so in one of which nobody here knows where it comes from.</summary>
@@ -36,7 +36,7 @@ internal sealed partial class MethodTranslator
     /// <summary>Whether the comparer of a dictionary is that of .NET.</summary>
     private bool HasUsualKeys(ModelValue? dictionary) => dictionary?.Place is { Path.IsEmpty: true } made && _withUsualKeys.Contains(made.Variable);
 
-    /// <summary>Notes that the answer of the method rests on the comparer of a dictionary.</summary>
+    /// <summary>Notes that the method has a dictionary ask its comparer.</summary>
     private void AskKeysOf(ModelValue? dictionary)
     {
         _asksForKeys = true;

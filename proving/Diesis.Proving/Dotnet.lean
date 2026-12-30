@@ -1359,7 +1359,8 @@ def lookup {K V : Type} [DecidableEq K] (pairs : Array (K × V)) (key : K) : Opt
 @[simp] theorem lookup_push {K V : Type} [DecidableEq K] (pairs : Array (K × V)) (written : K × V) (key : K) :
     lookup (pairs.push written) key = if written.1 = key then some written.2 else lookup pairs key := by simp [lookup]
 
-/-- In every call that a theorem speaks about, each dictionary in which this method or one that it calls looks for a key was made without a comparer of its own, or with one that says the same. -/
+/-- In every call that a theorem speaks about, each dictionary in which this method or one that it calls looks for a key or writes one was made without a comparer of its own, or with one that says the same, never fails and
+changes nothing. -/
 opaque UsualKeys : Prop
 
 end Dotnet

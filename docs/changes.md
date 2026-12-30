@@ -7,7 +7,7 @@ The newest come first. Lines about speed are explained in [performance](performa
 This version is about [proofs of C# methods](../proving/docs/compiled-code.md): more methods have a model, more claims are proved without help, and the
 models that 2.1.1 had wrong are refused.
 
-**Please update if you prove C# methods with 2.1.1 or older.** In two cases a proof could say something false about the method. We found both ourselves, by
+**Please update if you prove C# methods with 2.1.1 or older.** In three cases a proof could say something false about the method. We found them ourselves, by
 attacking our own models; no user has reported one.
 
 **An object that is not finished** ([217](https://github.com/michaelreaton/Diesis/issues/217)). We asked for a model of 161,766 methods of 85 public
@@ -29,6 +29,11 @@ every reference to such a field, to each place where it goes. It does not rely o
 - The array itself is what a search looks for, and a comparer or an object of the program writes to it.
 - A constructor writes to a field of another object of its class, or leaves a span over one of its own behind.
 - Another assembly of the program writes to a field that it can name, or the program to one of .NET, such as `TimeSpan.Zero`.
+
+**A write to a dictionary that has a comparer of its own** ([226](https://github.com/michaelreaton/Diesis/issues/226)). `d[key] = value` asks the comparer,
+and one of your own can throw or change something. The model said nothing of it. A theorem about a method that writes to a dictionary from somewhere else has
+the condition `(keys : UsualKeys)` now, and the test `CodeProofs` names the methods that you have to state again. A dictionary that the method made itself
+needs nothing.
 
 **A tool that ended with an error:** a method that carries a number in an object over a loop, as in `object box = x`, has a model now
 ([223](https://github.com/michaelreaton/Diesis/issues/223)).
