@@ -610,6 +610,18 @@ public sealed class ProposeTests
         foreach (string file in CodeModels.LibraryFiles) Assert.NotEmpty(CodeModels.LibraryFile(file));
     }
 
+    /// <summary>Lean needs a minute for that module, so a proof that can do without it does not name it.</summary>
+    [Fact]
+    public void Only_a_proof_that_walks_imports_the_walk()
+    {
+        Assert.Contains(CodeModels.WalkModule + ".lean", CodeModels.LibraryFiles);
+        var proof = new ClaimProof(Claim(ClaimKind.Holds, "HasRoom", null, null), new ProofFolder(Path.GetTempPath()));
+        Assert.DoesNotContain(CodeModels.WalkModule, proof.Text("by_its_bits"), StringComparison.Ordinal);
+        string walk = proof.Text("by_its_walk", library: CodeModels.WalkModule);
+        Assert.Contains($"import {CodeModels.WalkModule}\n", walk.ReplaceLineEndings("\n"), StringComparison.Ordinal);
+        Assert.DoesNotContain("import DotnetBits", walk, StringComparison.Ordinal);
+    }
+
     // ---- old tests with questions to a test framework ---------------------------------------
 
     public static TheoryData<string, string> OldTests => new()

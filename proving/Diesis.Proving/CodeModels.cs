@@ -258,7 +258,11 @@ internal sealed class CodeModels
     }
 
     /// <summary>What a proof about compiled code needs beside the models: the words they are written with, tactics, and proofs that come back again and again.</summary>
-    public static IReadOnlyList<string> LibraryFiles { get; } = [LibraryModule + ".lean", LibraryModule + "Proofs.lean", LibraryModule + "Patterns.lean", LibraryModule + "Decimal.lean", LibraryModule + "Bits.lean"];
+    public static IReadOnlyList<string> LibraryFiles { get; } = [LibraryModule + ".lean", LibraryModule + "Proofs.lean", LibraryModule + "Patterns.lean", LibraryModule + "Decimal.lean", LibraryModule + "Bits.lean",
+        LibraryModule + "Numbers.lean", WalkModule + ".lean"];
+
+    /// <summary>The module with the tactic <c>by_its_walk</c>. Lean needs a minute for it and the one before it, so only a proof that uses it imports it.</summary>
+    public const string WalkModule = LibraryModule + "Walk";
 
     /// <summary>The text of a file of the library, for a project that has no copy yet.</summary>
     public static string LibraryFile(string name)

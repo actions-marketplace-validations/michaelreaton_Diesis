@@ -8,6 +8,8 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Reflection.Metadata;
+using System.Threading;
+using System.Threading.Tasks;
 using Diesis.Cli;
 using Diesis.Cli.Compare;
 
@@ -115,7 +117,22 @@ internal sealed class ProposeCommand
             lines.ForEach(static l => Console.Error.WriteLine(SafeText.Of(l)));
             return CheckExport.ExitRefused;
         }
+        // Most claims need no more than that, so nobody waits for the rest of the library.
+        using var stop = new CancellationTokenSource();
+        Task<bool> walk = Task.Run(() => ProveCommand.Lean(folder, ["build", CodeModels.WalkModule], static _ => { }, stop.Token) == 0);
+        try
+        {
+            return Prove(claims, folder, options, walk);
+        }
+        finally
+        {
+            stop.Cancel();
+            walk.Wait();
+        }
+    }
 
+    private static int Prove(List<MethodClaim> claims, ProofFolder folder, Options options, Task<bool> walk)
+    {
         var finished = new List<string>();
         int worst = CheckExport.ExitAccepted;
         foreach (MethodClaim claim in claims)
@@ -128,7 +145,7 @@ internal sealed class ProposeCommand
                 continue;
             }
             var clock = Stopwatch.StartNew();
-            var proof = new ClaimProof(claim, folder);
+            var proof = new ClaimProof(claim, folder, walk);
             if (proof.Find(TimeSpan.FromSeconds(options.Seconds)) is { } text)
             {
                 File.WriteAllText(file, text);

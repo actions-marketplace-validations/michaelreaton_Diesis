@@ -190,13 +190,19 @@ Without help it proves claims about:
 
 - arithmetic, comparisons, bits and masks without loops;
 - two methods that write the same to the same places of an array or a list, one after the other, with values that are calculated in two ways, as `all[0] += x` and `all[0] = x + all[0]`;
+- code with many conditions, divisions and calls one after the other, also many about `DateTime` and `TimeSpan`, but not all: months, `DayOfYear`, the order of two dates, and time spans below zero. The tactic `by_its_walk` goes through the method in the order in which it runs, gives every number a name and limits, and
+  leaves out each way that the limits exclude. A loop is followed when it is known how many rounds it makes. For any other
+  loop it runs the method on some numbers, guesses from them what holds before every round, and proves that by induction. It finds limits, places in a cycle such as the days of a week, and sums that keep pace with a
+  counter, and what a loop by Euclid gives as the greatest common divisor of two numbers, but not the same with halves and shifts, and nothing about what stands in an array;
+- anything about few inputs, such as one byte, `n % 200` of a longer number, or numbers with `--given "1 <= n <= 20"`: Lean's kernel runs the method for each of them, with its loops. That goes up to 8,192 inputs, and to fewer when one run takes long;
 - the first part of the input and the output of a calculation with loops over arrays and lists: running values, windows, a growing list, a result that is one shorter or longer, several loops one after the
   other, in one method or in methods that it calls. It follows both runs at once and finds out what holds of the variables of both before each round;
 - two methods that do the same in loops of the same number of rounds, also when one of them has another kind of loop, other names, another order of the lines, or a method of its own for a part;
 - steps on an object, when the questions of the test, or simple limits of its numbers, stay true from one step to the next.
 
 For everything else it still looks for values that break the claim, and otherwise says `OPEN`. It never says `PROVED` for something that Lean has not accepted. For the bits it asks Lean's SAT solver, and the answer
-is checked again in the kernel by a checker that is proved in Lean, so no further axiom is needed. A claim about a calculation with several loops can take a minute or two. Give it more with `--seconds`.
+is checked again in the kernel by a checker that is proved in Lean, so no further axiom is needed. A claim about a calculation with several loops can take a minute or two. Give it more with `--seconds`. In a new folder Lean needs
+a minute or two more before it can use `by_its_walk`, and a claim that is proved without it does not wait for that.
 
 What a test asks beyond the claim, such as a question after the last round of a loop, is listed in the answer. That part of the test stays a test.
 
