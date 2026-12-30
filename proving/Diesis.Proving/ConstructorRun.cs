@@ -404,7 +404,7 @@ internal sealed partial class ConstructorRun(StaticFields fields, CodeAssembly h
             }
             bool isPlace = now.Operation == ILOpCode.Ldsflda;
             // The runtime writes this one itself.
-            if (now.Operation != ILOpCode.Stsfld && owner.Name == "System.Private.CoreLib" && owner.NameOf(declaring) == "System.String" && owner.Metadata.GetString(definition.Name) == "Empty")
+            if (now.Operation != ILOpCode.Stsfld && owner.Library.StaticFields.IsEmptyText(owner, field))
             {
                 if (isPlace) _stack.Push(new Place(definition.DecodeSignature(owner.Types, CilContext.None), static () => "", static _ => throw Refuse("a write to a field of another type"), definition));
                 else Push("");
@@ -426,7 +426,7 @@ internal sealed partial class ConstructorRun(StaticFields fields, CodeAssembly h
                 return;
             }
             if (now.Operation == ILOpCode.Stsfld) throw Refuse("a write to a field of another type");
-            if ((definition.Attributes & FieldAttributes.InitOnly) == 0 || owner.ReadOnlyFieldsHandedOn.Contains(field)) throw Refuse("a static field that can change");
+            if ((definition.Attributes & FieldAttributes.InitOnly) == 0 || owner.Library.StaticFields.MayBeWritten(owner, field)) throw Refuse("a static field that can change");
             Slot there = _run.RunOf(owner, declaring, with).StaticOf(owner, field, with);
             if (there.Value is Items items && with.Count == 0 && _run.IsUnchanged(owner, field, items)) _run.NoteUnchanged(items);
             if (isPlace) _stack.Push(new Place(there.Type, () => there.Value, static _ => throw Refuse("a write to a field of another type"), there));

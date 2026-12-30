@@ -238,7 +238,7 @@ internal static partial class CodeTypes
         {
             FieldDefinition definition = metadata.GetFieldDefinition(field);
             if ((definition.Attributes & FieldAttributes.Static) != 0) continue;
-            bool isReadOnly = (definition.Attributes & FieldAttributes.InitOnly) != 0 && !assembly.ReadOnlyFieldsHandedOn.Contains(field);
+            bool isReadOnly = (definition.Attributes & FieldAttributes.InitOnly) != 0 && !assembly.Library.StaticFields.MayBeWritten(assembly, field);
             isFixed &= isReadOnly;
             hasWritable |= !isReadOnly;
             string name = NameOf(metadata.GetString(definition.Name));

@@ -41,7 +41,10 @@ internal sealed partial class CodeAssembly : IDisposable
     public CilTypeReader Types { get; }
 
     /// <summary>Whether the assembly has one of the keys with which .NET signs its own. Nobody gets such a name by accident; a program that forges one is not what a model protects from.</summary>
-    public bool IsPartOfDotnet => _isPartOfDotnet ??= Metadata.GetAssemblyDefinition().GetAssemblyName().GetPublicKeyToken() is { Length: 8 } token
+    public bool IsPartOfDotnet => _isPartOfDotnet ??= IsKeyOfDotnet(Metadata.GetAssemblyDefinition().GetAssemblyName());
+
+    /// <summary>Whether the name of an assembly has such a key.</summary>
+    public static bool IsKeyOfDotnet(AssemblyName name) => name.GetPublicKeyToken() is { Length: 8 } token
         && Convert.ToHexStringLower(token) is "7cec85d7bea7798e" or "b03f5f7f11d50a3a" or "b77a5c561934e089" or "cc7b13ffcd2ddd51" or "adb9793829ddae60" or "31bf3856ad364e35";
 
     private bool? _isPartOfDotnet;
@@ -128,12 +131,6 @@ internal sealed partial class CodeAssembly : IDisposable
 
     /// <summary>The own fields to which some method of this assembly makes a reference.</summary>
     public HashSet<FieldDefinitionHandle> ReferredFields => field ??= FindReferredFields();
-
-    /// <summary>
-    /// The <c>readonly</c> fields that somebody may write all the same, when their constructors have ended: a method hands on a reference to one of them, as <c>in</c> does, and where that goes it could be written through.
-    /// Of .NET's own fields nobody is asked: it writes to none of them.
-    /// </summary>
-    public HashSet<FieldDefinitionHandle> ReadOnlyFieldsHandedOn => field ??= IsPartOfDotnet ? [] : StaticFields.ReadOnlyFieldsHandedOnIn(this);
 
     /// <summary>Which private fields have an array or object that nobody else has.</summary>
     public OwnFields OwnFields => field ??= new OwnFields(this);
@@ -494,7 +491,18 @@ internal sealed class CodeLibrary(Func<string, string?> find, Action<CodeAssembl
 {
     private readonly Dictionary<string, CodeAssembly> _loaded = [];
 
+    /// <summary>Those that were only read to see what they do to the fields of others, by their paths.</summary>
+    private readonly Dictionary<string, CodeAssembly> _besides = [];
+
+    private readonly List<CodeAssembly> _opened = [];
+    private List<CodeAssembly>? _program;
+
     public IEnumerable<CodeAssembly> All => _loaded.Values;
+
+    /// <summary>
+    /// The program, as far as it is known: the assemblies that were opened, those that they refer to and that lie beside them, and every other one that was loaded. The ones of .NET are left out.
+    /// </summary>
+    public IEnumerable<CodeAssembly> Program => (_program ??= FindProgram()).Concat(_loaded.Values.Where(a => !a.IsPartOfDotnet && !_program!.Contains(a))).ToArray();
 
     /// <summary>Whether ways out of different loops meet in every method that is asked for from now on. Otherwise they do where the model would have many copies without that.</summary>
     public bool RoundsMeet { get; set; }
@@ -526,8 +534,50 @@ internal sealed class CodeLibrary(Func<string, string?> find, Action<CodeAssembl
     /// <summary>Opens an assembly at a path. Others that refer to it by name get this one.</summary>
     public CodeAssembly Open(string path)
     {
-        CodeAssembly assembly = CodeAssembly.Open(this, path);
-        return Keep(assembly.Name, assembly);
+        CodeAssembly assembly = Take(path);
+        Keep(assembly.Name, assembly);
+        // The same file again is read again, and is no other part of the program.
+        _opened.RemoveAll(a => a.Path == assembly.Path);
+        _opened.Add(assembly);
+        _program = null;
+        return assembly;
+    }
+
+    /// <summary>Reads an assembly, or takes the one that was read already to see what it does.</summary>
+    private CodeAssembly Take(string path) => _besides.Remove(Path.GetFullPath(path), out CodeAssembly? read) ? read : CodeAssembly.Open(this, path);
+
+    private List<CodeAssembly> FindProgram()
+    {
+        List<CodeAssembly> found = [.. _opened.Where(static a => !a.IsPartOfDotnet)];
+        var seen = new HashSet<string>(found.Select(static a => a.Name), StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < found.Count; i++)
+        {
+            string folder = Path.GetDirectoryName(Path.GetFullPath(found[i].Path)) ?? ".";
+            MetadataReader metadata = found[i].Metadata;
+            foreach (AssemblyReference reference in metadata.AssemblyReferences.Select(metadata.GetAssemblyReference))
+            {
+                string name = metadata.GetString(reference.Name);
+                if (seen.Add(name) && !CodeAssembly.IsKeyOfDotnet(reference.GetAssemblyName()) && (_loaded.GetValueOrDefault(name) ?? ReadBeside(Path.Combine(folder, name + ".dll"))) is { IsPartOfDotnet: false } other) found.Add(other);
+            }
+        }
+        return found;
+    }
+
+    private CodeAssembly? ReadBeside(string path)
+    {
+        path = Path.GetFullPath(path);
+        if (_besides.TryGetValue(path, out CodeAssembly? known)) return known;
+        try
+        {
+            if (!File.Exists(path)) return null;
+            _besides.Add(path, known = CodeAssembly.Open(this, path));
+            return known;
+        }
+        catch (Exception problem) when (problem is IOException or UnauthorizedAccessException or BadImageFormatException)
+        {
+            // It is there, and is not what its name says.
+            return null;
+        }
     }
 
     // One that is refused must not be there when the next question comes.
@@ -539,6 +589,7 @@ internal sealed class CodeLibrary(Func<string, string?> find, Action<CodeAssembl
         }
         catch
         {
+            _program = null;
             assembly.Dispose();
             throw;
         }
@@ -552,7 +603,7 @@ internal sealed class CodeLibrary(Func<string, string?> find, Action<CodeAssembl
         string path = find(name) ?? throw new NotModeledException($"the missing assembly {name}");
         try
         {
-            return Keep(name, CodeAssembly.Open(this, path));
+            return Keep(name, Take(path));
         }
         catch (Exception problem) when (problem is IOException or UnauthorizedAccessException or BadImageFormatException)
         {
@@ -624,8 +675,9 @@ internal sealed class CodeLibrary(Func<string, string?> find, Action<CodeAssembl
 
     public void Dispose()
     {
-        foreach (CodeAssembly assembly in _loaded.Values.Concat(_pipelines.Values)) assembly.Dispose();
+        foreach (CodeAssembly assembly in _loaded.Values.Concat(_pipelines.Values).Concat(_besides.Values)) assembly.Dispose();
         _loaded.Clear();
+        _besides.Clear();
         _pipelines.Clear();
     }
 }

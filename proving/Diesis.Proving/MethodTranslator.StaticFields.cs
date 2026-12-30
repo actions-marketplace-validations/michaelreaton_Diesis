@@ -43,7 +43,7 @@ internal sealed partial class MethodTranslator
             FieldDefinition definition = home.Metadata.GetFieldDefinition(field);
             bool isPlace = instruction.Operation == ILOpCode.Ldsflda;
             // The runtime writes this one itself.
-            if (!isPlace && home.Name == "System.Private.CoreLib" && home.NameOf(definition.GetDeclaringType()) == "System.String" && home.Metadata.GetString(definition.Name) == "Empty")
+            if (!isPlace && home.Library.StaticFields.IsEmptyText(home, field))
             {
                 Push(state, _values.Characters(""));
                 return;

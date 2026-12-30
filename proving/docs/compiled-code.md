@@ -528,7 +528,9 @@ Also assumed:
 - Every `BigInteger` parameter (and any `BigInteger` in a field, array, list or span handed in) has at most 2147483584 bits. This is a limit of what a proof says about parameters: in .NET 10 and 11 a caller can construct a larger one from more than 268435448 bytes, and in .NET 11.0.0 by shifting, and a theorem speaks about no such call.
 - Texts of exception messages are made with cultures as .NET ships them; a class of one's own derived from `CultureInfo` is not looked at.
 - No other thread changes them during the call.
-- Nobody writes to a `readonly` field whose constructor has ended, or into an array in a `static readonly` one, by reflection, by `unsafe` code or through the class `Unsafe`. Diesis looks for every ordinary write in the assembly, also through a `ref`, an `in`, a `ReadOnlySpan` or an expression tree, and does not rely on the field if there is one.
+- Nobody writes to a `readonly` field whose constructor has ended, or into an array in a `static readonly` one, by reflection, by `unsafe` code or through the class `Unsafe`. Diesis looks for every ordinary write, also through a `ref`, an `in`, a `ReadOnlySpan` or an expression tree, and does not rely on the field if there is one.
+  It looks in the assembly with the field and, where others can name the field, in all that belong to the program: the one that you give to `diesis` or that has the method of your claim, and those beside it that these refer to.
+  An assembly that uses yours and that Diesis does not hear of, such as a program of one of your customers, is not asked.
 - Nobody writes into a `string`. .NET forbids it, and a program can do it all the same, with a reference that `MemoryMarshal` gives or with `unsafe` code.
 - Nobody makes a `ref` to a private field of your program by reflection or `[UnsafeAccessor]`. Diesis looks for every ordinary `ref` to it in the assembly.
 

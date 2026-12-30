@@ -128,10 +128,12 @@ public sealed class KnownByNameTests(Xunit.Abstractions.ITestOutputHelper output
         ["System.Reflection.TypeInfo"] = "only where a class reads the text of an exception from its resources: ThrowMessageTests",
         ["System.Resources.ResourceManager"] = "the same",
         ["System.Runtime.CompilerServices.IsExternalInit"] = "the mark of a setter with init, which has no method: UnfinishedObjectTests",
+        ["System.Runtime.CompilerServices.Unsafe"] = "only that a reference which it is given can be written through: CompiledCodeTests",
         ["System.Runtime.Serialization.SerializationInfo"] = "a constructor that is not looked at",
         ["System.RuntimeTypeHandle"] = "a type as an object: TypeTests",
         ["System.StringComparer"] = "only which comparer a collection of a static field has, and none of its methods: InitializerTests",
         ["System.Type"] = "a type as an object: TypeTests",
+        ["System.ValueTuple"] = "only that one stays as it is when it is compared where it stands: CompiledCodeTests",
         ["System.ValueType"] = "what a struct is",
         ["System.Void"] = "nothing",
     };

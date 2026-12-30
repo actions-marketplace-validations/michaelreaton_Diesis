@@ -27,6 +27,8 @@ every reference to such a field, to each place where it goes. It does not rely o
 - The elements are structs whose own `Equals` or `CompareTo` writes to them, and `Array.IndexOf`, `Contains` or another search compares them where they
   stand. A `readonly struct` can do that, too.
 - The array itself is what a search looks for, and a comparer or an object of the program writes to it.
+- A constructor writes to a field of another object of its class, or leaves a span over one of its own behind.
+- Another assembly of the program writes to a field that it can name, or the program to one of .NET, such as `TimeSpan.Zero`.
 
 **A tool that ended with an error:** a method that carries a number in an object over a loop, as in `object box = x`, has a model now
 ([223](https://github.com/michaelreaton/Diesis/issues/223)).

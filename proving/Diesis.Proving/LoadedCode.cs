@@ -41,8 +41,16 @@ internal sealed class LoadedCode : IDisposable
     [RequiresAssemblyFiles("The code of a method is read from the file of its assembly.")]
     public LoadedCode() => _library = new CodeLibrary(name =>
     {
-        Assembly found = (_context ?? AssemblyLoadContext.Default).LoadFromAssemblyName(new AssemblyName(name));
-        return found.Location.Length == 0 ? null : found.Location;
+        try
+        {
+            Assembly found = (_context ?? AssemblyLoadContext.Default).LoadFromAssemblyName(new AssemblyName(name));
+            return found.Location.Length == 0 ? null : found.Location;
+        }
+        catch (Exception missing) when (missing is FileNotFoundException or FileLoadException or BadImageFormatException)
+        {
+            // A program can run without a part that nothing needs.
+            return null;
+        }
     }, Compare);
 
     [RequiresAssemblyFiles("The code of a method is read from the file of its assembly.")]

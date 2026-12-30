@@ -873,7 +873,7 @@ public class CompiledCodeTests
     public void A_table_that_is_read_through_a_span_has_its_values()
     {
         foreach (bool optimized in new[] { true, false })
-            foreach (string name in new[] { "Whole", "Part", "InPlace", "Handed", "Bytes", "Letters", "Days", "Settled", "Pairs", "Helped", "Most" })
+            foreach (string name in new[] { "Whole", "Part", "InPlace", "Handed", "Bytes", "Letters", "Days", "Settled", "Pairs", "Helped", "Written", "Most" })
                 Assert.Single(ModelsOf(CompiledCodeSupport.Samples(optimized), "Diesis.Samples.TablesInSpans.Of" + name).Methods);
     }
 
@@ -916,41 +916,6 @@ public class CompiledCodeTests
             Assert.Equal(3, read.Invoke(null, [0]));
             compiled.GetMethod("Write" + name)!.Invoke(null, null);
             Assert.NotEqual(3, read.Invoke(null, [0]));
-            context.Unload();
-        }
-    }
-
-    [Fact]
-    public void A_readonly_field_that_is_handed_on_to_somebody_who_reads_it_has_its_value()
-    {
-        foreach (bool optimized in new[] { true, false })
-            foreach (string name in new[] { "Number", "Rate", "Asked", "Marked", "InASpan", "Kept" })
-                Assert.NotEmpty(ModelsOf(CompiledCodeSupport.Samples(optimized), "Diesis.Samples.ReadOnlyFields.Of" + name).Methods);
-    }
-
-    /// <summary>C# keeps everybody from writing to such a field, but a span over it leads to a reference through which anybody can. .NET shows that a model with the first value would be wrong.</summary>
-    [Theory]
-    [InlineData("Number")]
-    [InlineData("Handed")]
-    [InlineData("Made")]
-    [InlineData("Back")]
-    [InlineData("Compared")]
-    [InlineData("Pretended")]
-    [InlineData("Kept")]
-    [InlineData("Inside")]
-    [InlineData("Held")]
-    public void A_readonly_field_that_is_written_through_a_span_can_change(string name)
-    {
-        foreach (bool optimized in new[] { true, false })
-        {
-            string path = CompiledCodeSupport.Samples(optimized);
-            Assert.Throws<NotModeledException>(() => ModelsOf(path, "Diesis.Samples.RefusedReadOnlyFields.Of" + name));
-            var context = new System.Runtime.Loader.AssemblyLoadContext("fields", isCollectible: true);
-            Type compiled = context.LoadFromAssemblyPath(path).GetType("Diesis.Samples.RefusedReadOnlyFields")!;
-            MethodInfo read = compiled.GetMethod("Of" + name)!;
-            Assert.Equal(3, read.Invoke(null, null));
-            compiled.GetMethod("Write" + name)!.Invoke(null, null);
-            Assert.Equal(99, read.Invoke(null, null));
             context.Unload();
         }
     }

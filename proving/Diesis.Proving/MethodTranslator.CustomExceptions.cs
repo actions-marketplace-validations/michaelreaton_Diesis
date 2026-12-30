@@ -367,7 +367,7 @@ internal sealed partial class MethodTranslator
         {
             (CodeAssembly home, FieldDefinitionHandle field) = CodeTypes.FieldOf(from, token);
             FieldDefinition def = home.Metadata.GetFieldDefinition(field);
-            if (home.Name == "System.Private.CoreLib" && home.NameOf(def.GetDeclaringType()) == "System.String" && home.Metadata.GetString(def.Name) == "Empty")
+            if (home.Library.StaticFields.IsEmptyText(home, field))
                 return true;
             if ((def.Attributes & FieldAttributes.InitOnly) == 0) return false;
             home.Library.StaticFields.ValueOf(home, field, _method, _models);

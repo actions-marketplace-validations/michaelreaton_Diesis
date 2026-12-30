@@ -179,7 +179,7 @@ internal sealed partial class ConstructorRun
                 FieldDefinition one = assembly.Metadata.GetFieldDefinition(field);
                 if ((one.Attributes & FieldAttributes.Static) != 0) continue;
                 CilType declared = one.DecodeSignature(assembly.Types, context);
-                made.Fields.Add((assembly, field), new Slot(declared, (one.Attributes & FieldAttributes.InitOnly) != 0 && !assembly.ReadOnlyFieldsHandedOn.Contains(field)) { Value = ZeroOf(declared) });
+                made.Fields.Add((assembly, field), new Slot(declared, (one.Attributes & FieldAttributes.InitOnly) != 0 && !assembly.Library.StaticFields.MayBeWritten(assembly, field)) { Value = ZeroOf(declared) });
             }
         }
         return made;

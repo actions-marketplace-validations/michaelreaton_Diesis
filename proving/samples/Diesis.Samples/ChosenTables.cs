@@ -5,9 +5,11 @@ using System;
 using System.Buffers.Binary;
 using System.Collections;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Linq.Expressions;
 using System.Runtime.InteropServices;
+using System.Text;
 
 namespace Diesis.Samples;
 
@@ -73,6 +75,7 @@ internal static class TablesInSpans
     private static readonly Steady[] Settled = [new(4), new(2), new(8), new(1)];
     private static readonly (int, DayOfWeek)[] Pairs = [(7, DayOfWeek.Monday), (5, DayOfWeek.Friday), (6, DayOfWeek.Sunday), (8, DayOfWeek.Monday)];
     private static readonly int[] Helped = [6, 4, 9, 1];
+    private static readonly char[] Written = ['4', '2', '7', '1'];
     private static readonly Wavering[] Most = [new Wavering { Number = 3 }, new Wavering { Number = 8 }, new Wavering { Number = 5 }, new Wavering { Number = 1 }];
 
     public static int OfWhole(int i) => Whole[i & 3];
@@ -85,6 +88,7 @@ internal static class TablesInSpans
     public static int OfSettled(int i) => Settled[i & 3].Number;
     public static int OfPairs(int i) => Pairs[i & 3].Item1;
     public static int OfHelped(int i) => Helped[i & 3];
+    public static int OfWritten(int i) => Written[i & 3];
     public static int OfMost(int i) => Most[i & 3].Number;
 
     /// <summary>They are looked at for what they do to the tables. Not all of them have a model.</summary>
@@ -100,6 +104,11 @@ internal static class TablesInSpans
         public static int OfTheSettled(int number) => Array.IndexOf(Settled, new(number)) + Array.LastIndexOf(Settled, new(number)) + (Enumerable.Contains(Settled, new(number)) ? 1 : 0);
         public static int OfThePairs(int number) => Array.IndexOf(Pairs, (number, DayOfWeek.Monday)) + (Pairs.Contains((number, DayOfWeek.Friday)) ? 1 : 0) + new ReadOnlySpan<(int, DayOfWeek)>(Pairs).IndexOf((number, DayOfWeek.Sunday));
         public static int OfTheHelped(int number) => Find(Helped, number);
+        public static string AsText()
+        {
+            ReadOnlySpan<char> all = Written;
+            return all.ToString() + all[1..].ToString() + new string(all) + new StringBuilder().Append(all) + $"{all}, {all.Length}" + int.Parse(all, NumberStyles.None, CultureInfo.InvariantCulture);
+        }
         public static int OfTheMost() => Most.Max(static m => m.Number) + Most.Min(static m => m.Number);
         private static int Find<T>(T[] all, T one) => Array.IndexOf(all, one);
         private static int TotalOf(ReadOnlySpan<int> all) { int sum = 0; for (int i = 0; i < all.Length; i++) sum += all[i]; return sum; }
