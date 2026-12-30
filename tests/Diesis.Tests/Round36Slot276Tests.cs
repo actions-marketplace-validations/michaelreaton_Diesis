@@ -267,9 +267,10 @@ public sealed class Round36Slot276Tests
                     Interlocked.Increment(ref visits[i]);
                     if (random.Next(64) == 0) Thread.SpinWait(random.Next(1 + 4_000 * (t % 3)));
                 }
-                Assert.False(pieces.TryTake(t, out _));
             });
             Assert.All(visits, n => Assert.Equal(1, n));
+            // Only now: while the threads run, one that finds nothing may find something a moment later, when another has just taken half of a piece.
+            for (int t = 0; t < threads; t++) Assert.False(pieces.TryTake(t, out _));
         }
     }
 
