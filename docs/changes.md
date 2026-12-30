@@ -2,6 +2,50 @@
 
 The newest come first. Lines about speed are explained in [performance](performance.md).
 
+## Changes in 2.2.0 (not released yet)
+
+This version is about [proofs of C# methods](../proving/docs/compiled-code.md): more methods have a model, more claims are proved without help, and a
+model that 2.1.1 had wrong is refused.
+
+**Please update if you prove C# methods with 2.1.1 or older.** For some objects a proof could say something false, because the model did not know that
+the object was not finished ([217](https://github.com/michaelreaton/Diesis/issues/217)). We found this ourselves, and none of the 85 public libraries
+that we asked has such a method:
+
+- **A constructor or an `init` setter that calls a method which stores its object or gives it back.** Whoever has the object sees its `readonly` fields
+  change after that, and the model had them as they were at the call. The same goes for a property of the object that runs in braces before the last
+  `init` setter. All of these are refused now.
+- **An `init` setter that takes an array or object out of a `readonly` field and then calls another `init` setter, which puts a new one there.**
+
+**Refused in 2.1.0 and 2.1.1 without need:** a method of two numbers that asks `a == b` first and gives a `bool`
+([195](https://github.com/michaelreaton/Diesis/issues/195)), and a loop in a class with a field for an object without fields
+([196](https://github.com/michaelreaton/Diesis/issues/196)).
+
+**New in models:**
+
+- Calls of `virtual` methods. Where the code does not say which class the object has, the theorem states it: `(exact : ExactClass "Shop.Invoice")`.
+- A choice between two arrays, objects, places or delegates, as in `(isLeap ? Leap : Usual)[month]`.
+- `goto` into the middle of a loop and out of several loops ([176](https://github.com/michaelreaton/Diesis/issues/176)).
+- `DateTime.AddDays` and its relatives, and `TimeSpan.FromDays` and its relatives, with a whole number
+  ([177](https://github.com/michaelreaton/Diesis/issues/177)).
+- An object that keeps an array, a list or another object that it is given.
+- `Equals(object? obj)` and other methods that test an object for one type.
+- Texts with values in them, such as `$"no row {row}"`, as the message of an exception. What such a text says is still not in a model
+  ([143](https://github.com/michaelreaton/Diesis/issues/143)).
+- Static constructors with loops, tables and calls of the program's own methods. They are followed to their end.
+- A private array that an object made for itself needs no condition about different places any more.
+
+**More claims proved without help.** The new tactic `by_its_walk` goes through a method in the order in which it runs, and finds by itself what holds before
+every round of a loop. Of 500 true claims about public libraries that we work with it proves 393, and of 113 others that we had kept aside 74
+([209](https://github.com/michaelreaton/Diesis/issues/209)).
+
+**New commands and tools:**
+
+- `diesis --changed-tests` runs only [the tests that a change can reach](../proving/docs/changed-tests.md). It needs no proofs.
+- `diesis --slow-tests` says for each slow test whether a proof could take its place.
+- `proving/Diesis.Proving.Agreement` runs the methods of any library beside their models and compares them
+  ([188](https://github.com/michaelreaton/Diesis/issues/188)).
+- A build server can [keep the answer of the second kernel](../proving/docs/compiled-code.md#a-build-server-that-remembers).
+
 ## Changes in 2.1.1
 
 This version repairs [models of C# methods](../proving/docs/compiled-code.md) that did not say what .NET does, and updates [Diesis Largo](../proving/largo/README.md).
