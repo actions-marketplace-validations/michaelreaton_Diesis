@@ -8,8 +8,8 @@ This version is about [proofs of C# methods](../proving/docs/compiled-code.md): 
 model that 2.1.1 had wrong is refused.
 
 **Please update if you prove C# methods with 2.1.1 or older.** For some objects a proof could say something false, because the model did not know that
-the object was not finished ([217](https://github.com/michaelreaton/Diesis/issues/217)). We found this ourselves, and none of the 85 public libraries
-that we asked has such a method:
+the object was not finished ([217](https://github.com/michaelreaton/Diesis/issues/217)). We found this ourselves. We asked for a model of 161,766 methods of 85
+public libraries, and none of the 33,206 that get one is of this kind:
 
 - **A constructor or an `init` setter that calls a method which stores its object or gives it back.** Whoever has the object sees its `readonly` fields
   change after that, and the model had them as they were at the call. The same goes for a property of the object that runs in braces before the last
@@ -19,6 +19,9 @@ that we asked has such a method:
 **Refused in 2.1.0 and 2.1.1 without need:** a method of two numbers that asks `a == b` first and gives a `bool`
 ([195](https://github.com/michaelreaton/Diesis/issues/195)), and a loop in a class with a field for an object without fields
 ([196](https://github.com/michaelreaton/Diesis/issues/196)).
+
+**A message that charged the wrong test:** when `CheckByRunning` names a method that another test may have called at the same time, it says so
+([190](https://github.com/michaelreaton/Diesis/issues/190)).
 
 **New in models:**
 
