@@ -50,6 +50,10 @@ test itself stands in a class above it. Before, a claim could take the place of 
 - Static constructors with loops, tables and calls of the program's own methods. They are followed to their end.
 - A private array that an object made for itself needs no condition about different places any more.
 
+Of the 161,766 methods of the 85 public libraries, 36,844 have a model now, 3,638 more than with 2.1.1, and none has lost its model. We ran 33,527 of
+them on .NET 11 and 33,386 on .NET 10 beside their models, more than two million runs on each, and all gave the same. The others could not be run here,
+most of them because a library that they need was not there.
+
 **More claims proved without help.** The new tactic `by_its_walk` goes through a method in the order in which it runs, and finds by itself what holds before
 every round of a loop. Of 500 true claims about public libraries that we work with it proves 393, and of 113 others that we had kept aside 74
 ([209](https://github.com/michaelreaton/Diesis/issues/209)).
