@@ -701,19 +701,19 @@ internal sealed partial class MethodTranslator
     /// <param name="instruction">The call.</param>
     private void RequireNothingReplaced(CilMethod callee, ModelPlace written, ModelType? type, CodeState state, CilInstruction instruction)
     {
-        if (HeldPlaces(state).Any(at => type is null ? at.IsIn(written) : MayBeReplaced(at, written, type, callee.IsConstructor)))
+        if (HeldPlaces(state).Any(at => type is null ? at.IsIn(written) : MayBeReplaced(at, written, type, callee.WritesReadOnlyFields)))
             throw Refuse("an array or object that a call may have replaced", instruction);
     }
 
     /// <summary>
-    /// Whether a method may have put another array or object where a place leads to, or where it goes through. A field that only a constructor can write has the same one as before, unless it is in a struct:
-    /// that is written as a whole, with all its fields.
+    /// Whether a method may have put another array or object where a place leads to, or where it goes through. A <c>readonly</c> field has the same one as before, unless the method is a
+    /// constructor or an <c>init</c> setter, or the field is in a struct: that is written as a whole, with all its fields.
     /// </summary>
     /// <param name="held">The place.</param>
     /// <param name="written">What the method was given and has written into.</param>
     /// <param name="type">What is there.</param>
-    /// <param name="isConstructor">Whether the method can write each field.</param>
-    private static bool MayBeReplaced(ModelPlace held, ModelPlace written, ModelType type, bool isConstructor)
+    /// <param name="writesAll">Whether the method can write each field, also one that is <c>readonly</c>.</param>
+    private static bool MayBeReplaced(ModelPlace held, ModelPlace written, ModelType type, bool writesAll)
     {
         if (!held.IsIn(written)) return false;
         // The method has the reference to an array or object itself, and its caller has another one. Of a struct it has the place.
@@ -731,7 +731,7 @@ internal sealed partial class MethodTranslator
             else if (step.Field >= type.Parts.Count) return false;
             else
             {
-                isWritable |= isConstructor || !type.Parts[step.Field].IsReadOnly;
+                isWritable |= writesAll || !type.Parts[step.Field].IsReadOnly;
                 type = type.Parts[step.Field].Type;
             }
             if (!type.LeadsToReference) continue;
@@ -853,7 +853,7 @@ internal sealed partial class MethodTranslator
         if (place.Variable < FirstMade)
         {
             // Methods of such an object that are no constructor cannot write its fields, but those that the braces call can.
-            if (_method.IsConstructor || _method.Name.StartsWith("set_", StringComparison.Ordinal)) throw Refuse("an object that is given away before it is ready", instruction);
+            if (IsUnfinishedHere) throw Refuse("an object that is given away before it is ready", instruction);
             return content;
         }
         Replace(state.Arguments);
@@ -1906,7 +1906,9 @@ internal sealed partial class MethodTranslator
                 ModelValue into = Pop(state, instruction);
                 ModelPlace whole = PlaceOf(into, instruction);
                 if (_readOnly.Contains(whole.Variable)) throw Refuse("a change in an object that does not change", instruction);
-                (int number, ModelField field) = FieldAt(Read(state, into, instruction).Type, instruction);
+                ModelType changed = Read(state, into, instruction).Type;
+                (int number, ModelField field) = FieldAt(changed, instruction);
+                RequireNotFinished(whole, changed, field, instruction);
                 if (field.Type.LeadsToReference) SetReference(whole.Below(number), field.Type, field.Name, value, instruction, state);
                 else if (field.Type.IsOptional && value == _null) Write(state, _values.Address(whole.Below(number)), _values.None(field.Type), instruction);
                 else if (field.Type.IsOptional && value.Type == field.Type) Write(state, _values.Address(whole.Below(number)), value, instruction);
@@ -2521,10 +2523,12 @@ internal sealed partial class MethodTranslator
             CallItself(given, instruction, state, ref place);
             return true;
         }
+        NoteSetter(callee, given, instruction);
         if (given.Length > 0 && (GivesOwnField(callee, given[0], instruction, state) || SetsOwnField(callee, given, instruction, state))) return true;
         if (given is [{ } nullable]) RequireAskedWhetherThere(callee, nullable, state, place, instruction);
         MethodModel model = _models(callee);
         if (model.GivesOwn) throw Refuse("a result that the caller may have already", instruction);
+        RequireNotGivenAwayUnfinished(callee, model, given, state, instruction);
         if (HasEffect(model, isNew)) _instructionHasEffect = true;
         foreach (PlacesApart asked in model.Apart) RequireApart(asked, given, state, instruction);
         _restsOnInterfaces |= model.SteadyInterfaces.Count > 0;
