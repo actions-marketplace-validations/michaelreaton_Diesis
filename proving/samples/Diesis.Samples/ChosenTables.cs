@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System;
+using System.Buffers.Binary;
+using System.Linq.Expressions;
+using System.Runtime.InteropServices;
 
 namespace Diesis.Samples;
 
@@ -52,6 +55,66 @@ internal static class ChosenTables
     }
 
     public static int OfAStruct(int i, bool isMore) => (isMore ? More : Few)[i & 1].Twice();
+}
+
+/// <summary>Tables that are read through a span. Nobody gets a reference out of it, so the tables stay as they are.</summary>
+internal static class TablesInSpans
+{
+    private static readonly int[] Whole = [3, 1, 2, 9];
+    private static readonly int[] Part = [4, 1, 5, 9];
+    private static readonly int[] InPlace = [2, 6, 5, 3];
+    private static readonly int[] Handed = [5, 8, 9, 7];
+    private static readonly byte[] Bytes = [9, 3, 2, 3, 8, 4, 6, 2];
+    private static readonly char[] Letters = ['a', 'z', 'b', 'y'];
+
+    public static int OfWhole(int i) => Whole[i & 3];
+    public static int OfPart(int i) => Part[i & 3];
+    public static int OfInPlace(int i) => InPlace[i & 3];
+    public static int OfHanded(int i) => Handed[i & 3];
+    public static int OfBytes(int i) => Bytes[i & 7];
+    public static int OfLetters(int i) => Letters[i & 3];
+
+    /// <summary>They are looked at for what they do to the tables. Not all of them have a model.</summary>
+    internal static class Readers
+    {
+        public static int Sum() { ReadOnlySpan<int> all = Whole; int sum = all.IsEmpty ? 1 : 0; foreach (int one in all) sum += one; return sum + all.Length; }
+        public static int SumOfPart(int[] into) { ReadOnlySpan<int> all = new ReadOnlySpan<int>(Part).Slice(1); all[1..].CopyTo(into); ref readonly int first = ref all[0]; return first + all.ToArray().Length; }
+        public static int OfOneInPlace(int i) { ReadOnlySpan<int> all = default; if (i > 0) all = new(InPlace, 1, 2); return all.Length + TotalOf(in all); }
+        public static int OfOneHanded() => TotalOf(Handed) + MemoryExtensions.IndexOf(Handed, 9);
+        public static int OfOneWithBytes() { ReadOnlySpan<byte> all = Bytes; return BinaryPrimitives.ReadInt32LittleEndian(all) + BitConverter.ToInt16(all[2..]) + MemoryMarshal.Cast<byte, int>(all)[1] + Convert.ToHexString(all).Length; }
+        public static bool IsWord(string word) { ReadOnlySpan<char> all = Letters; return all.SequenceEqual(word) || all.StartsWith(word.AsSpan()) || string.Concat(all, word) == "az" || int.TryParse(all, out _); }
+        private static int TotalOf(ReadOnlySpan<int> all) { int sum = 0; for (int i = 0; i < all.Length; i++) sum += all[i]; return sum; }
+        private static int TotalOf(in ReadOnlySpan<int> all) => all.Length > 1 ? all[1] : 0;
+    }
+}
+
+/// <summary>Here somebody gets a reference out of the span, through which anybody can write, or the table itself out of an expression tree.</summary>
+internal static class RefusedTablesInSpans
+{
+    private static readonly int[] Turned = [3, 1, 2];
+    private static readonly int[] New = [3, 1, 2];
+    private static readonly int[] InPlace = [3, 1, 2];
+    private static readonly int[] Handed = [3, 1, 2];
+    private static readonly int[] GivenBack = [3, 1, 2];
+    private static readonly int[] AsBytes = [3, 1, 2];
+    private static readonly int[] InATree = [3, 1, 2];
+
+    public static int OfTurned(int i) => Turned[i];
+    public static void WriteTurned() { ReadOnlySpan<int> all = Turned; MemoryMarshal.GetReference(all) = 99; }
+    public static int OfNew(int i) => New[i];
+    public static void WriteNew() => MemoryMarshal.GetReference(new ReadOnlySpan<int>(New)) = 99;
+    public static int OfInPlace(int i) => InPlace[i];
+    public static int WriteInPlace() { ReadOnlySpan<int> all = new(InPlace, 0, 2); int count = all.Length; MemoryMarshal.GetReference(all) = 99; return count + all.Length; }
+    public static int OfHanded(int i) => Handed[i];
+    public static void WriteHanded() => Raise(Handed);
+    private static void Raise(ReadOnlySpan<int> all) => MemoryMarshal.GetReference(all[..2]) = 99;
+    public static int OfGivenBack(int i) => GivenBack[i];
+    public static void WriteGivenBack() => MemoryMarshal.GetReference(Itself(GivenBack)) = 99;
+    private static ReadOnlySpan<int> Itself(ReadOnlySpan<int> all) => all;
+    public static int OfAsBytes(int i) => AsBytes[i];
+    public static void WriteAsBytes() { ReadOnlySpan<int> all = AsBytes; MemoryMarshal.GetReference(MemoryMarshal.AsBytes(all)) = 99; }
+    public static int OfInATree(int i) => InATree[i];
+    public static void WriteInATree() { Expression<Func<int[]>> tree = static () => InATree; tree.Compile()()[0] = 99; }
 }
 
 /// <summary>On one of the ways, a chosen table is changed or given away.</summary>

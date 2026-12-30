@@ -24,7 +24,8 @@ internal sealed partial class MethodTranslator
     private int[] _mustThrowBefore = [];
     private bool _inThrowOnly;
     private bool _usedThrowOnlyMessages;
-    private readonly Dictionary<ModelValue, (string Format, ModelValue?[] Arguments)> _formattableStrings = [];
+    /// <summary>Each with its format and its array. It has the array itself, so what stands there is asked when the text is written.</summary>
+    private readonly Dictionary<ModelValue, (string Format, ModelValue Arguments)> _formattableStrings = [];
     private readonly Dictionary<ModelValue, bool> _handlerCarriers = [];
 
     /// <summary>
@@ -324,10 +325,10 @@ internal sealed partial class MethodTranslator
         ModelValue argsValue = Pop(state, instruction);
         ModelValue formatValue = Pop(state, instruction);
         if (formatValue is not { Operation: ModelOperation.Text, Name: { } format }
-            || state.FormatArrays is null || !state.FormatArrays.TryGetValue(argsValue, out ModelValue?[]? items))
+            || state.FormatArrays is null || !state.FormatArrays.ContainsKey(argsValue))
             throw Refuse($"the method {callee.Display}", instruction);
         ModelValue carrier = _values.Variable(ModelType.Opaque, null);
-        _formattableStrings.Add(carrier, (format, [.. items]));
+        _formattableStrings.Add(carrier, (format, argsValue));
         Push(state, carrier);
         _usedThrowOnlyMessages = true;
         return true;
@@ -337,10 +338,10 @@ internal sealed partial class MethodTranslator
     {
         if (callee.Signature.ParameterTypes.Length != 1) throw Refuse($"the method {callee.Display}", instruction);
         ModelValue formattable = Pop(state, instruction);
-        if (!_formattableStrings.TryGetValue(formattable, out (string Format, ModelValue?[] Arguments) data))
+        if (!_formattableStrings.TryGetValue(formattable, out (string Format, ModelValue Arguments) data) || state.FormatArrays is null || !state.FormatArrays.TryGetValue(data.Arguments, out ModelValue?[]? items))
             throw Refuse($"the method {callee.Display}", instruction);
         bool isInvariant = callee.Name == "Invariant";
-        RequireSafeFormat(callee, data.Format, data.Arguments, isInvariant, instruction);
+        RequireSafeFormat(callee, data.Format, items, isInvariant, instruction);
         Push(state, _opaque);
         _usedThrowOnlyMessages = true;
         return true;

@@ -71,9 +71,9 @@ internal sealed partial class MethodTranslator
         return true;
     }
 
-    /// <summary>How many characters and values the text has, and perhaps for which culture it is.</summary>
+    /// <summary>How many characters and values the text has, and perhaps for which culture it is. .NET takes room for as many at once, and there is none for a very large number.</summary>
     private bool IsStartOfInterpolation(CilType[] types, ModelValue[] given)
-        => types.Length is 2 or 3 && types[0].Is(PrimitiveTypeCode.Int32) && types[1].Is(PrimitiveTypeCode.Int32) && (types.Length == 2 || IsCulture(given[2]));
+        => types.Length is 2 or 3 && types[0].Is(PrimitiveTypeCode.Int32) && types[1].Is(PrimitiveTypeCode.Int32) && given[..2].All(static g => g.IsLiteral && g.Literal <= MostHandlerInitialCount) && (types.Length == 2 || IsCulture(given[2]));
 
     /// <summary>A culture of .NET, for which a text is written. A model knows only that it is one.</summary>
     private bool CallOfCulture(CilMethod callee, CilInstruction instruction, CodeState state)
@@ -267,15 +267,16 @@ internal sealed partial class MethodTranslator
     /// <summary>Whether a call in the constructor of an exception only writes a text, as in <c>: Exception($"no row {row}")</c>.</summary>
     /// <param name="called">The method.</param>
     /// <param name="onVariable">Whether it is called on a variable of the constructor.</param>
-    /// <param name="literal">The last thing that it takes, when it is a text of the code.</param>
-    private static bool OnlyWritesText(CilMethod called, bool onVariable, string? literal)
+    /// <param name="given">What it takes.</param>
+    private static bool OnlyWritesText(CilMethod called, bool onVariable, CtorSlot[] given)
     {
+        string? literal = given is [.., { Kind: CtorSlotKind.Literal } last] ? last.Text : null;
         if (!onVariable || called.IsStatic || called.Assembly.Name != "System.Private.CoreLib") return false;
         CilType[] types = [.. called.Signature.ParameterTypes];
         if (called.TypeName != Interpolation) return called.Name == "ToString" && types.Length == 0 && Numbers.Contains(called.TypeName);
         return called.Name switch
         {
-            ".ctor" => types.Length == 2,
+            ".ctor" => types.Length == 2 && given.All(static g => g is { Kind: CtorSlotKind.Number, Number: >= 0 and <= MostHandlerInitialCount }),
             "AppendLiteral" => literal is not null,
             "AppendFormatted" => (called.TypeArguments is [var only] ? IsWrittenByDotnet(SomeOf(only)) : types[0].Is(PrimitiveTypeCode.String))
                 && (types.Length == 1 || (types.Length == 2 && IsString(types[1]) && literal is not null && HasFormat(SomeOf(called.TypeArguments is [var one] ? one : types[0]), literal))),

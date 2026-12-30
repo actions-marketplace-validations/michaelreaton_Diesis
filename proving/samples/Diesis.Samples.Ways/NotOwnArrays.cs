@@ -421,6 +421,81 @@ public sealed class KeptByAMethod
     private static void Keep(int[] row, Box box) => box.Content = row;
 }
 
+/// <summary>A method that is handed the array gives a reference to its variable on, and the array is taken out there.</summary>
+public sealed class TakenOutOfAVariable
+{
+    private readonly int[] _one = new int[2];
+
+    public static object[] Call()
+    {
+        var made = new TakenOutOfAVariable();
+        var box = new Box();
+        made.PutInto(box);
+        return [made, box.Content, 7];
+    }
+
+    public void PutInto(Box box) => Pass(box, _one);
+
+    public int Write(int[] theirs, int value) { _one[0] = value; return theirs[0]; }
+
+    private static void Pass(Box box, int[] row) => Take(ref row, box);
+
+    private static void Take(ref int[] row, Box box) => box.Content = row;
+}
+
+/// <summary>The same with a reference that only reads, of which the array comes back.</summary>
+public sealed class ReadOutOfAVariable
+{
+    private readonly int[] _one = new int[2];
+    private readonly int[] _two;
+
+    public ReadOutOfAVariable() => _two = Longer(_one);
+
+    public static object[] Call() => [new ReadOutOfAVariable(), 7];
+
+    public int Write(int value) { _one[0] = value; return _two[0]; }
+
+    private static int[] Longer(int[] one)
+    {
+        ref readonly int[] place = ref Itself(in one);
+        return place.Length > 1 ? place : [];
+    }
+
+    private static ref readonly int[] Itself(in int[] row) => ref row;
+}
+
+/// <summary>Generic code calls a method of an object of its own through the place of its variable, and the object gives itself away there.</summary>
+public sealed class CalledThroughAVariable
+{
+    private readonly Leaving _one = new();
+
+    public static object[] Call()
+    {
+        var made = new CalledThroughAVariable();
+        var all = new Leaving[1];
+        made.PutInto(all);
+        return [made, all[0], 7];
+    }
+
+    public void PutInto(Leaving[] all) => Pass(_one, all);
+
+    public int Write(Leaving theirs, int value) { _one.Number = value; return theirs.Number; }
+
+    private static void Pass<T>(T one, Leaving[] all) where T : ILeaves => one.PutInto(all);
+}
+
+public interface ILeaves
+{
+    void PutInto(Leaving[] all);
+}
+
+public sealed class Leaving : ILeaves
+{
+    public int Number { get; set; }
+
+    public void PutInto(Leaving[] all) => all[0] = this;
+}
+
 /// <summary>A method gives back what it is handed.</summary>
 public sealed class ReturnedByAMethod
 {

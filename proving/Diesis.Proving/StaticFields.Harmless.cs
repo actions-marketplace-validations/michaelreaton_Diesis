@@ -111,7 +111,7 @@ internal sealed partial class StaticFields
                     var given = new object?[called.Signature.ParameterTypes.Length + (called.IsStatic || called.IsConstructor ? 0 : 1)];
                     for (int k = given.Length - 1; k >= 0; k--) given[k] = stack.Pop();
                     if (!NeverFails(home, called, given)) return false;
-                    if (called.IsConstructor || !called.Signature.ReturnType.Is(PrimitiveTypeCode.Void)) stack.Push(new object());
+                    if (called.IsConstructor || !called.Signature.ReturnType.Is(PrimitiveTypeCode.Void)) stack.Push(ComparingOf(called, given) ?? new object());
                     break;
                 }
                 default:
@@ -159,6 +159,18 @@ internal sealed partial class StaticFields
 
     private sealed record MethodOfDelegate(EntityHandle Token);
 
+    /// <summary>Whose code compares numbers and texts: that of a comparer of .NET, or perhaps that of a program, which can fail and can write to anything.</summary>
+    internal sealed class Comparing
+    {
+        public static readonly Comparing AsDotnet = new(), AsAnybody = new();
+    }
+
+    /// <summary>For what a method of .NET gives, whose code it uses to compare. Null when it is no comparer, and has none.</summary>
+    /// <param name="called">The method, for which <see cref="NeverFails(CodeAssembly, CilMethod, object?[])"/> is true.</param>
+    /// <param name="given">What it is given.</param>
+    internal static Comparing? ComparingOf(CilMethod called, object?[] given)
+        => called.TypeName == "System.StringComparer" ? Comparing.AsDotnet : !called.IsConstructor || given is not [{ } comparer] ? null : ReferenceEquals(comparer, Comparing.AsDotnet) ? Comparing.AsDotnet : Comparing.AsAnybody;
+
     /// <summary>Whether a method of .NET, or the constructor of a delegate, ends without an exception for what it is given, and changes nothing but what it makes.</summary>
     /// <param name="home">The assembly with the call.</param>
     /// <param name="called">The method.</param>
@@ -175,8 +187,9 @@ internal sealed partial class StaticFields
         if (NeverFailing.Contains($"{type}.{(called.IsConstructor ? "new" : called.Name)}({parameters})")) return true;
         if (type == "System.Array" && called.Name == "Empty") return true;
         if (!Collections.Contains(type)) return false;
-        // With a comparer or without one. A capacity could be too large.
+        // With a comparer or without one: none is asked for anything yet. A capacity could be too large.
         if (called.IsConstructor) return given.Length == 0 || (given.Length == 1 && called.Signature.ParameterTypes[0].Text.StartsWith("System.Collections.Generic.IEqualityComparer", StringComparison.Ordinal));
-        return type is "System.Collections.Generic.List" or "System.Collections.Generic.HashSet" && called.Name == "Add" && given[0] is not null && given[1] is string or int;
+        // A set asks its comparer.
+        return type is "System.Collections.Generic.List" or "System.Collections.Generic.HashSet" && called.Name == "Add" && given[0] is { } to && !ReferenceEquals(to, Comparing.AsAnybody) && given[1] is string or int;
     }
 }

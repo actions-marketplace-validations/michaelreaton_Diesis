@@ -78,14 +78,15 @@ internal sealed partial class ConstructorRun
             case "System.Collections.Generic.List.new" when given is [int and >= 0 and <= MostSteps]:
                 return Made(new Other(KnownType.TryFrom(from, declared)));
         }
-        return StaticFields.NeverFails(from, called, AsForNet(given)) ? Made(new Other(KnownType.TryFrom(from, declared))) : null;
+        object?[] seen = AsForNet(given);
+        return StaticFields.NeverFails(from, called, seen) ? Made(new Other(KnownType.TryFrom(from, declared)) { Comparing = StaticFields.ComparingOf(called, seen) }) : null;
     }
 
     /// <summary>What is given to a method of .NET, as <see cref="StaticFields.NeverFails(CodeAssembly, CilMethod, object?[])"/> asks for it. Whatever is an array may be kept there.</summary>
     private static object?[] AsForNet(object?[] given)
     {
         foreach (object? one in given) GiveAway(one);
-        return [.. given.Select(static g => g is null or int or string ? g : new object())];
+        return [.. given.Select(static g => g is null or int or string ? g : g is OfTexts ? StaticFields.Comparing.AsDotnet : g is Other { Comparing: { } how } ? how : new object())];
     }
 
     /// <summary>Whether a dictionary with such keys asks nobody but .NET whether two of them are one.</summary>
@@ -152,11 +153,10 @@ internal sealed partial class ConstructorRun
             case "System.Array.get_Length" when given is [Items items]:
                 answer = items.All.Length;
                 return true;
-            case "System.Array.Empty":
-                // Everybody has the same one, and nobody can change it.
-                var empty = new Items(called.TypeArguments[0], []) { IsGivenAway = true };
-                _unchanged.Add(empty);
-                answer = empty;
+            // Everybody has the same one for a type, in this field. Nobody can change it.
+            case "System.Array.Empty" when called.Assembly.TryFindType("System.Array.EmptyArray`1", out TypeDefinitionHandle keeper):
+                FieldDefinitionHandle kept = called.Assembly.Metadata.GetTypeDefinition(keeper).GetFields().Single();
+                answer = RunOf(called.Assembly, keeper, called.TypeArguments).StaticOf(called.Assembly, kept, called.TypeArguments).Value;
                 return true;
             case "System.String.get_Length" when given is [string text]:
                 answer = text.Length;
@@ -188,7 +188,7 @@ internal sealed partial class ConstructorRun
                 return true;
             // They ask the type for its own way to compare only when somebody compares.
             case "System.Collections.Generic.EqualityComparer.get_Default" or "System.Collections.Generic.Comparer.get_Default":
-                answer = new Other(null);
+                answer = new Other(null) { Comparing = StaticFields.Comparing.AsDotnet };
                 return true;
             case "System.StringComparer.get_Ordinal" or "System.StringComparer.get_OrdinalIgnoreCase":
                 answer = new OfTexts(called.Name == "get_OrdinalIgnoreCase");
@@ -218,8 +218,9 @@ internal sealed partial class ConstructorRun
         }
         // To put something into a collection that another type has would change it.
         if (!called.IsStatic && given[0] is Other of) RequireMine(of);
-        if (!StaticFields.NeverFails(from, called, AsForNet(given))) return false;
-        answer = called.Signature.ReturnType.Is(PrimitiveTypeCode.Boolean) ? new SomeNumber(NumberKind.Int) : new Other(null);
+        object?[] seen = AsForNet(given);
+        if (!StaticFields.NeverFails(from, called, seen)) return false;
+        answer = called.Signature.ReturnType.Is(PrimitiveTypeCode.Boolean) ? new SomeNumber(NumberKind.Int) : new Other(null) { Comparing = StaticFields.ComparingOf(called, seen) };
         return true;
     }
 
@@ -292,6 +293,8 @@ internal sealed partial class ConstructorRun
     /// <summary>Whether something that is there has a type. Null when that is not known.</summary>
     private bool? Is(object value, KnownType wanted)
     {
+        // There is no object of the type `int?`: what has a value is an `int` in an object, and .NET says yes to it.
+        if (wanted is { IsNullable: true, Arguments: [var some] }) wanted = some;
         if (wanted.IsCore("System.Object")) return true;
         KnownType? type = value switch
         {

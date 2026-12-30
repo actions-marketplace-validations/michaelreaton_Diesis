@@ -23,6 +23,16 @@ internal sealed class RowSpoiltException(int row) : ArgumentException("spoilt " 
 
 internal sealed class RowOfNobodyException(ShoutingRow row) : Exception($"no row {row}");
 
+/// <summary>.NET is asked for room for a number of characters that somebody else says.</summary>
+internal sealed class RowsMissingException : Exception
+{
+    public RowsMissingException(int rows)
+    {
+        var text = new DefaultInterpolatedStringHandler(rows, 0);
+        _ = text.ToStringAndClear();
+    }
+}
+
 /// <summary>The text of this one fails.</summary>
 internal sealed class ShoutingRow
 {
@@ -64,11 +74,20 @@ internal static class ProposedTextsOfValues
     public static int IsThrownAgain(int x) { try { return 7 / x; } catch (DivideByZeroException e) { throw new InvalidOperationException($"{x} fails", e); } }
     public static int OfMyOwn(int x) { if (x < 0) throw new RowMissingException(x, x < -3 ? null : "a table", DayOfWeek.Friday); return x > 5 ? throw new RowSpoiltException(x) : x; }
     public static int OfNothing(int x) { string text = $"{x} is not used"; return x + 1; }
+    public static int OfAFormattable(int x) { if (x < 0) { object[] all = [x, "no"]; FormattableString text = FormattableStringFactory.Create("{0} {1}", all); all[1] = "yes"; throw new ArgumentException(FormattableString.Invariant(text)); } return x; }
 
     public static int Length(int x) => $"{x}".Length;
     public static string Itself(int x) => $"{x}";
     public static bool IsThree(int x) => $"{x}" == "3";
     public static int Longer(int x) { string all = ""; for (int i = 0; i < 3; i++) all = $"{all}{x}"; return x < 0 ? throw new ArgumentException(all) : x; }
+    public static int OfRoomForAll(int x) { var text = new DefaultInterpolatedStringHandler(int.MaxValue, 0); _ = text.ToStringAndClear(); return x; }
+    public static int OfRoomForSome(int x) { var text = new DefaultInterpolatedStringHandler(x, 0); _ = text.ToStringAndClear(); return x; }
+    public static int OfRoomForMany(int x) { try { var text = new DefaultInterpolatedStringHandler(1, x); _ = text.ToStringAndClear(); return 1; } catch (OutOfMemoryException) { return 2; } }
+    public static int OfRoomInAnException(int x) => x < 0 ? x : throw new RowsMissingException(x);
+    public static int ThatFailsLater(int x) { if (x < 0) { object[] all = [x]; FormattableString text = FormattableStringFactory.Create("{0}", all); all[0] = new ShoutingRow(); throw new ArgumentException(FormattableString.Invariant(text)); } return x; }
+    private static ArgumentException Made(int x) => new(string.Format(CultureInfo.InvariantCulture, "{0}", x));
+    private static ArgumentException MadeByAnother(int x) => Made(x);
+    public static int OfAnExceptionThatStays(int x) { _ = MadeByAnother(x); return x; }
     public static int OfAnObject(ShoutingRow row, int x) { if (x < 0) throw new ArgumentException($"{row}"); return x; }
     public static int OfAnyType(object row, int x) { if (x < 0) throw new ArgumentException($"{row}"); return x; }
     public static int OfAnArray(int[] rows, int x) { if (x < 0) throw new ArgumentException($"{rows}"); return x; }
@@ -110,6 +129,7 @@ public class WrittenTextTests
     [InlineData(nameof(ProposedTextsOfValues.IsThrownAgain), 1)]
     [InlineData(nameof(ProposedTextsOfValues.OfMyOwn), 2)]
     [InlineData(nameof(ProposedTextsOfValues.OfNothing), 0)]
+    [InlineData(nameof(ProposedTextsOfValues.OfAFormattable), 1)]
     public void A_model_ends_as_the_method_does(string method, int kindsOfException)
     {
         CodeModels models = CompiledCodeTests.ModelsOf(Here, $"{typeof(ProposedTextsOfValues).FullName}.{method}");
@@ -145,6 +165,12 @@ public class WrittenTextTests
     [InlineData(nameof(ProposedTextsOfValues.VeryWide), "a text with a width that is not known or too large")]
     [InlineData(nameof(ProposedTextsOfValues.OfMyOwnThatFails), "an exception with a type of its own")]
     [InlineData(nameof(ProposedTextsOfValues.IsNoCulture), "a test of an object")]
+    [InlineData(nameof(ProposedTextsOfValues.OfRoomForAll), "the method System.Runtime.CompilerServices.DefaultInterpolatedStringHandler.new(int, int)")]
+    [InlineData(nameof(ProposedTextsOfValues.OfRoomForSome), "the method System.Runtime.CompilerServices.DefaultInterpolatedStringHandler.new(int, int)")]
+    [InlineData(nameof(ProposedTextsOfValues.OfRoomForMany), "the method System.Runtime.CompilerServices.DefaultInterpolatedStringHandler.new(int, int)")]
+    [InlineData(nameof(ProposedTextsOfValues.OfRoomInAnException), "an exception with a type of its own")]
+    [InlineData(nameof(ProposedTextsOfValues.ThatFailsLater), "the method System.FormattableString.Invariant(System.FormattableString) with an argument whose text may fail or change state")]
+    [InlineData(nameof(ProposedTextsOfValues.OfAnExceptionThatStays), "a message of an exception that is not thrown")]
     public void What_a_model_cannot_say_about_such_a_text_is_refused_by_name(string method, string construct)
         => Assert.Equal(construct, Assert.Throws<NotModeledException>(() => CompiledCodeTests.ModelsOf(Here, $"{typeof(ProposedTextsOfValues).FullName}.{method}")).Construct);
 

@@ -37,7 +37,7 @@ public sealed class OwnArraysTests(ITestOutputHelper output)
     [InlineData(true)]
     [InlineData(false)]
     public void An_array_that_can_be_in_two_places_is_asked_for(bool optimized)
-        => ForEach(optimized, NotOwn, 47, static (models, method, compiled, arguments) =>
+        => ForEach(optimized, NotOwn, 50, static (models, method, compiled, arguments) =>
         {
             try
             {

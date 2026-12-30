@@ -203,6 +203,8 @@ internal sealed partial class StaticFields
             int begin = 0;
             for (int i = 0; i < all.Count; i++)
             {
+                // Whether what comes after it ever runs depends on what was decided before.
+                if (all[i].Operation == ILOpCode.Ret) yield break;
                 if (all[i].Operation != ILOpCode.Stsfld || depths[i] != 1 || written[i] is null) continue;
                 (int from, int to) = (all[begin].Offset, all[i].Offset);
                 if (all.Where((_, k) => k >= begin && k <= i).Any(k => TargetsOf(k).Any(t => t < from || t > to)) || all.Where((_, k) => k < begin || k > i).Any(k => TargetsOf(k).Any(t => (t > from || (isKnownToEnd && t == from)) && t <= to))) continue;
@@ -481,7 +483,7 @@ internal sealed partial class StaticFields
     /// <summary>The methods of the runtime that are given an array and neither write to it nor keep it for anybody who could.</summary>
     private static readonly HashSet<string> Readers =
     [
-        "System.Array.get_Length", "System.Array.BinarySearch", "System.Array.IndexOf", "System.Array.LastIndexOf", "System.ReadOnlySpan.op_Implicit", "System.ReadOnlySpan..ctor",
+        "System.Array.get_Length", "System.Array.BinarySearch", "System.Array.IndexOf", "System.Array.LastIndexOf",
         "System.Linq.Enumerable.Sum", "System.Linq.Enumerable.Max", "System.Linq.Enumerable.Min", "System.Linq.Enumerable.Average", "System.Linq.Enumerable.Contains", "System.Linq.Enumerable.Any",
         "System.Linq.Enumerable.All", "System.Linq.Enumerable.Count", "System.Linq.Enumerable.First", "System.Linq.Enumerable.Last", "System.Linq.Enumerable.Select", "System.Linq.Enumerable.Where",
         "System.Linq.Enumerable.ToArray", "System.Linq.Enumerable.ToList", "System.Linq.Enumerable.SequenceEqual",
@@ -506,78 +508,130 @@ internal sealed partial class StaticFields
             List<CilInstruction> code = CilCode.Read(home.BodyAt(home.Metadata.GetMethodDefinition(method).RelativeVirtualAddress).GetILReader(), "");
             for (int i = 0; i < code.Count; i++)
             {
-                if (code[i].Operation is not (ILOpCode.Ldsfld or ILOpCode.Ldsflda) || CodeTypes.FieldOf(home, CilStack.TokenOf(code[i])) != (home, field)) continue;
-                if (code[i].Operation == ILOpCode.Ldsflda || !new ArrayUses(home, isDeep).IsOnlyRead(method, code, i)) return false;
+                if (home.StaticFieldAt(code[i]) != field) continue;
+                if (code[i].Operation != ILOpCode.Ldsfld || !new ArrayUses(home, isDeep).IsOnlyRead(method, code, i)) return false;
             }
             return true;
         }
     }
 
-    /// <summary>Follows an array, or the place of one of its elements, from the instruction that puts it on the stack to the one that takes it.</summary>
+    /// <summary>What leads to the elements of an array.</summary>
+    private enum Lead
+    {
+        Array,
+
+        /// <summary>The place of an element, or of a field in one.</summary>
+        Place,
+
+        /// <summary>A <c>ReadOnlySpan</c> over it. Nobody can write through one, but <c>MemoryMarshal</c> makes a reference of it through which anybody can.</summary>
+        Span,
+
+        /// <summary>The place of a variable with such a span, as each call of its methods has it.</summary>
+        PlaceOfSpan,
+    }
+
+    /// <summary>Follows an array, or what leads to its elements, from the instruction that puts it on the stack to the one that takes it.</summary>
     private sealed class ArrayUses(CodeAssembly home, bool isDeep)
     {
-        private readonly HashSet<(MethodDefinitionHandle Method, bool IsArgument, int Number)> _seen = [];
-        private readonly HashSet<(MethodDefinitionHandle Method, int From, int Over, bool IsPlace)> _followed = [];
+        private const string Span = "System.ReadOnlySpan";
+
+        private readonly HashSet<(MethodDefinitionHandle Method, bool IsArgument, int Number, Lead Lead)> _seen = [];
+        private readonly HashSet<(MethodDefinitionHandle Method, int From, int Over, Lead Lead)> _followed = [];
 
         /// <param name="method">The method with the code.</param>
         /// <param name="code">The instructions.</param>
         /// <param name="from">The one after which it is on the stack.</param>
         /// <param name="over">How many values lie above it then.</param>
-        /// <param name="isPlace">Whether it is the place of an element, or of a field in one.</param>
-        public bool IsOnlyRead(MethodDefinitionHandle method, List<CilInstruction> code, int from, int over = 0, bool isPlace = false)
+        /// <param name="lead">What it is.</param>
+        public bool IsOnlyRead(MethodDefinitionHandle method, List<CilInstruction> code, int from, int over = 0, Lead lead = Lead.Array)
         {
             // The same question on the way to its own answer: a value that goes round in a loop.
-            if (!_followed.Add((method, from, over, isPlace))) return true;
-            return TakersOf(code, from, over) is { } takers && takers.All(t => IsTakenToRead(method, code, t.Key, t.Value, isPlace));
+            if (!_followed.Add((method, from, over, lead))) return true;
+            return TakersOf(code, from, over) is { } takers && takers.All(t => IsTakenToRead(method, code, t.Key, t.Value, lead));
         }
 
-        private bool IsTakenToRead(MethodDefinitionHandle method, List<CilInstruction> code, int at, int above, bool isPlace)
+        private bool IsTakenToRead(MethodDefinitionHandle method, List<CilInstruction> code, int at, int above, Lead lead)
         {
             CilInstruction taker = code[at];
             switch (taker.Operation)
             {
                 // Now it is there twice.
                 case ILOpCode.Dup:
-                    return IsOnlyRead(method, code, at, 0, isPlace) && IsOnlyRead(method, code, at, 1, isPlace);
+                    return IsOnlyRead(method, code, at, 0, lead) && IsOnlyRead(method, code, at, 1, lead);
                 case ILOpCode.Pop:
                     return true;
                 // An array in the array, or an object.
-                case ILOpCode.Ldelem_ref when isDeep && !isPlace:
+                case ILOpCode.Ldelem_ref when isDeep && lead == Lead.Array:
                     return IsOnlyRead(method, code, at);
                 case ILOpCode.Ldelema when isDeep:
                     return false;
                 case ILOpCode.Ldlen:
                 case ILOpCode.Ldelem or (>= ILOpCode.Ldelem_i1 and <= ILOpCode.Ldelem_ref):
-                    return !isPlace;
+                    return lead == Lead.Array;
                 case ILOpCode.Ldelema:
-                    return !isPlace && above == 1 && IsOnlyRead(method, code, at, 0, isPlace: true);
+                    return lead == Lead.Array && above == 1 && IsOnlyRead(method, code, at, 0, Lead.Place);
+                case ILOpCode.Ldobj when lead == Lead.PlaceOfSpan:
+                    return IsOnlyRead(method, code, at, 0, Lead.Span);
+                // The variable has another span then, or none.
+                case ILOpCode.Initobj:
+                    return lead == Lead.PlaceOfSpan;
                 case ILOpCode.Ldfld or ILOpCode.Ldobj or (>= ILOpCode.Ldind_i1 and <= ILOpCode.Ldind_ref):
-                    return isPlace;
+                    return lead == Lead.Place;
                 case ILOpCode.Ldflda:
-                    return isPlace && IsOnlyRead(method, code, at, 0, isPlace: true);
+                    return lead == Lead.Place && IsOnlyRead(method, code, at, 0, Lead.Place);
                 case var stores when CilStack.IsStore(stores):
-                    return CilStack.LocalOf(taker) is { } local ? IsVariableOnlyRead(method, code, false, local, isPlace) : IsVariableOnlyRead(method, code, true, CilStack.ArgumentOf(taker)!.Value, isPlace);
+                    return CilStack.LocalOf(taker) is { } local ? IsVariableOnlyRead(method, code, false, local, lead) : IsVariableOnlyRead(method, code, true, CilStack.ArgumentOf(taker)!.Value, lead);
                 case ILOpCode.Call or ILOpCode.Callvirt or ILOpCode.Newobj:
-                    return IsArgumentOnlyRead(taker, above, isPlace);
+                    return IsArgumentOnlyRead(method, code, at, above, lead);
                 default:
                     return false;
             }
         }
 
-        private bool IsVariableOnlyRead(MethodDefinitionHandle method, List<CilInstruction> code, bool isArgument, int number, bool isPlace)
+        private static bool IsReference(CilInstruction instruction) => instruction.Operation is ILOpCode.Ldloca or ILOpCode.Ldloca_s or ILOpCode.Ldarga or ILOpCode.Ldarga_s;
+
+        private bool IsVariableOnlyRead(MethodDefinitionHandle method, List<CilInstruction> code, bool isArgument, int number, Lead lead)
         {
             // Whoever asks about it already has the answer in its hands.
-            if (!_seen.Add((method, isArgument, number))) return true;
+            if (!_seen.Add((method, isArgument, number, lead))) return true;
             for (int i = 0; i < code.Count; i++)
             {
                 if ((isArgument ? CilStack.ArgumentOf(code[i]) : CilStack.LocalOf(code[i])) != number || CilStack.IsStore(code[i].Operation)) continue;
-                if (code[i].Operation is ILOpCode.Ldloca or ILOpCode.Ldloca_s or ILOpCode.Ldarga or ILOpCode.Ldarga_s || !IsOnlyRead(method, code, i, 0, isPlace)) return false;
+                if (IsReference(code[i]) ? lead != Lead.Span || !IsOnlyRead(method, code, i, 0, Lead.PlaceOfSpan) : !IsOnlyRead(method, code, i, 0, lead)) return false;
             }
             return true;
         }
 
-        private bool IsArgumentOnlyRead(CilInstruction call, int above, bool isPlace)
+        /// <summary>Whether the variables in which a constructor makes a span are only read. They are those of which it is given the place.</summary>
+        private bool IsMadeToRead(MethodDefinitionHandle method, List<CilInstruction> code, int at, int parameters)
         {
+            bool isFound = false;
+            for (int i = 0; i < code.Count; i++)
+            {
+                if (CilStack.Of(home, code[i]).Puts == 0 || TakersOf(code, i, 0) is not { } takers || !takers.TryGetValue(at, out int above) || above != parameters) continue;
+                isFound = IsReference(code[i]) && (CilStack.LocalOf(code[i]) is { } local ? IsVariableOnlyRead(method, code, false, local, Lead.Span) : IsVariableOnlyRead(method, code, true, CilStack.ArgumentOf(code[i])!.Value, Lead.Span));
+                if (!isFound) return false;
+            }
+            return isFound;
+        }
+
+        /// <summary>
+        /// Whether a method of .NET that is handed a <c>ReadOnlySpan</c> only reads it. A span is kept in no object, so the method could only give it back, or hand it to code of a program. It gets nothing here that could be
+        /// such code: each of its parameters is a number, a text, a span or the place of a number.
+        /// </summary>
+        private bool OnlyReadsSpan(MethodDefinitionHandle method, List<CilInstruction> code, int at, CilMethod called, int number)
+        {
+            if (!called.IsStatic || !IsSpan(called.Signature.ParameterTypes[number]) || !called.Signature.ParameterTypes.All(static p => IsSpan(p) || IsPlain(p.IsPlace ? p.Element! : p))) return false;
+            CilType result = called.Signature.ReturnType;
+            return IsPlain(result) || (result.Kind == CilTypeKind.Array && IsPlain(result.Element!)) || (IsSpan(result) && result.Element!.Text.StartsWith(Span, StringComparison.Ordinal) && IsOnlyRead(method, code, at, 0, Lead.Span));
+
+            static bool IsSpan(CilType type) => type is { Kind: CilTypeKind.Generic, Element.Text: "System.ReadOnlySpan`1" or "System.Span`1" };
+            static bool IsPlain(CilType type) => !type.IsPlace && CodeTypes.Underlying(type) is { Kind: CilTypeKind.Primitive, Primitive: not (PrimitiveTypeCode.Object or PrimitiveTypeCode.TypedReference) };
+        }
+
+        private bool IsArgumentOnlyRead(MethodDefinitionHandle method, List<CilInstruction> code, int at, int above, Lead lead)
+        {
+            CilInstruction call = code[at];
             CilMethod called;
             try
             {
@@ -588,16 +642,28 @@ internal sealed partial class StaticFields
                 return false;
             }
             int number = called.Signature.ParameterTypes.Length + (called.IsStatic ? 0 : 1) - 1 - above;
-            string name = $"{CodeTypes.WithoutNumbers(called.Assembly.NameOf(called.DeclaringType))}.{called.Name}";
+            string type = CodeTypes.WithoutNumbers(called.Assembly.NameOf(called.DeclaringType)), name = $"{type}.{called.Name}";
             if (called.Assembly.Name is "System.Private.CoreLib" or "System.Linq")
             {
+                if (lead == Lead.Span) return OnlyReadsSpan(method, code, at, called, number);
+                if (lead == Lead.PlaceOfSpan)
+                    return number == 0 && !called.IsStatic && type == Span && called.Name switch
+                    {
+                        // A constructor puts another span into the variable. What that one is over is asked where the array is handed to it.
+                        "get_Length" or "get_IsEmpty" or "ToArray" or "CopyTo" or "TryCopyTo" or ".ctor" => true,
+                        "get_Item" => IsOnlyRead(method, code, at, 0, Lead.Place),
+                        "Slice" => IsOnlyRead(method, code, at, 0, Lead.Span),
+                        _ => false,
+                    };
                 // A method of a struct that cannot change is given the place of the struct.
-                if (isPlace) return number == 0 && !called.IsStatic && called.Assembly.HasAttribute(called.Assembly.Metadata.GetTypeDefinition(called.DeclaringType).GetCustomAttributes(), "System.Runtime.CompilerServices.IsReadOnlyAttribute");
+                if (lead == Lead.Place) return number == 0 && !called.IsStatic && called.Assembly.HasAttribute(called.Assembly.Metadata.GetTypeDefinition(called.DeclaringType).GetCustomAttributes(), "System.Runtime.CompilerServices.IsReadOnlyAttribute");
+                if (name == Span + ".op_Implicit" || (type == Span && call.Operation == ILOpCode.Newobj)) return !isDeep && IsOnlyRead(method, code, at, 0, Lead.Span);
+                if (type == Span && called.IsConstructor) return !isDeep && IsMadeToRead(method, code, at, called.Signature.ParameterTypes.Length);
                 // These could hand on what is in the array.
                 return name == "System.Array.get_Length" || (!isDeep && (Readers.Contains(name) || (name == "System.Array.Copy" && number == 0)));
             }
             if (called.Assembly != home || called.Address == 0 || called.IsVirtual || (call.Operation == ILOpCode.Newobj && number == 0)) return false;
-            return IsVariableOnlyRead(called.Handle, CilCode.Read(home.BodyAt(called.Address).GetILReader(), ""), true, number, isPlace);
+            return IsVariableOnlyRead(called.Handle, CilCode.Read(home.BodyAt(called.Address).GetILReader(), ""), true, number, lead);
         }
 
         /// <summary>The instructions that can take what another one has put on the stack, and how many values lie above it then. Code that branches on the way can have one for each way.</summary>

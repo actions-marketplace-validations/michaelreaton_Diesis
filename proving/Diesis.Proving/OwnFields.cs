@@ -436,10 +436,11 @@ internal sealed class OwnFields(CodeAssembly assembly)
             var first = new ImmutableHashSet<Origin>[_arguments + _locals];
             for (int i = 0; i < first.Length; i++)
             {
+                bool isHanded = i < _arguments && IsFollowed(TypeOfArgument(i, _method));
+                // Whoever has a reference to the variable can take out what the caller has put there, and that is known to nobody here.
+                if (isHanded && _referred.Contains(i)) _facts.GiveAway(new Argument(_method.Handle, i));
                 // A local variable begins with null, which nobody can write to.
-                first[i] = _referred.Contains(i) ? Other
-                    : i >= _arguments ? []
-                    : IsFollowed(TypeOfArgument(i, _method)) ? [new Origin(OriginKind.Argument, i)] : Other;
+                first[i] = _referred.Contains(i) ? Other : i >= _arguments ? [] : isHanded ? [new Origin(OriginKind.Argument, i)] : Other;
             }
             Enter(_code[0].Offset, new State(first, []));
             while (_open.Count > 0)

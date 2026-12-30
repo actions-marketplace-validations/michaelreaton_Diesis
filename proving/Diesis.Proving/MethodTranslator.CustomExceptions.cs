@@ -110,9 +110,9 @@ internal sealed partial class MethodTranslator
     private static bool HasSerializationParameter(CilMethod method)
         => method.Signature.ParameterTypes.Any(static p => p.Text == "System.Runtime.Serialization.SerializationInfo");
 
-    private enum CtorSlotKind { Other, This, LocalAddress, Null, Literal, InvariantCulture, Boxed }
+    private enum CtorSlotKind { Other, This, LocalAddress, Null, Literal, Number, InvariantCulture, Boxed }
 
-    private readonly record struct CtorSlot(CtorSlotKind Kind, string? Text = null, KnownType? Boxed = null);
+    private readonly record struct CtorSlot(CtorSlotKind Kind, string? Text = null, KnownType? Boxed = null, int Number = 0);
 
     /// <summary>
     /// Verifies that a custom exception constructor and every base/chained constructor it invokes are acyclic, non-throwing, free of static-constructor side effects, and mutate only
@@ -213,7 +213,13 @@ internal sealed partial class MethodTranslator
                 case ILOpCode.Ldarga or ILOpCode.Ldarga_s when ins.Operand != 0:
                     stack.Add(new CtorSlot(CtorSlotKind.LocalAddress));
                     break;
-                case >= ILOpCode.Ldc_i4_m1 and <= ILOpCode.Ldc_r8:
+                case >= ILOpCode.Ldc_i4_m1 and <= ILOpCode.Ldc_i4_8:
+                    stack.Add(new CtorSlot(CtorSlotKind.Number, Number: (int)ins.Operation - (int)ILOpCode.Ldc_i4_0));
+                    break;
+                case ILOpCode.Ldc_i4 or ILOpCode.Ldc_i4_s:
+                    stack.Add(new CtorSlot(CtorSlotKind.Number, Number: (int)ins.Operand));
+                    break;
+                case ILOpCode.Ldc_i8 or ILOpCode.Ldc_r4 or ILOpCode.Ldc_r8:
                     stack.Add(default);
                     break;
                 case ILOpCode.Ldnull:
@@ -311,7 +317,7 @@ internal sealed partial class MethodTranslator
                         stack.RemoveAt(stack.Count - 1);
                     }
                     CtorSlot returned = default;
-                    if (!OnlyWritesText(called, receiver.Kind == CtorSlotKind.LocalAddress, callArgs is [.., { Kind: CtorSlotKind.Literal } literal] ? literal.Text : null)
+                    if (!OnlyWritesText(called, receiver.Kind == CtorSlotKind.LocalAddress, callArgs)
                         && !TrySafeExceptionCtorCall(ctor, called, receiver, callArgs, ins.Operation == ILOpCode.Callvirt, visited, depth, out returned))
                         return false;
                     if (!called.IsConstructor && !called.Signature.ReturnType.Is(PrimitiveTypeCode.Void))
@@ -513,6 +519,8 @@ internal sealed partial class MethodTranslator
         }
         MethodModel model = ModelOfOneThatKeepsNothing(callee, instruction);
         if (model.UsesThrowOnlyMessages && !_inThrowOnly) throw Refuse("a message of an exception that is not thrown", instruction);
+        // Whoever calls this method has to throw what it gives as well.
+        _usedThrowOnlyMessages |= model.UsesThrowOnlyMessages;
         _restsOnInterfaces |= model.SteadyInterfaces.Count > 0;
         if (model.Written.Count > 0 || model.WrittenPlaces.Count > 0) throw Refuse("an exception from a method that changes state", instruction);
         if (_handled.Count > 0) RequireRoom(model, instruction);

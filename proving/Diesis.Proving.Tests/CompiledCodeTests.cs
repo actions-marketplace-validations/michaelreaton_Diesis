@@ -868,6 +868,40 @@ public class CompiledCodeTests
             Assert.Contains(".Max", Assert.Throws<NotModeledException>(() => ModelsOf(CompiledCodeSupport.Samples(optimized), "Diesis.Samples.RefusedQueries.LargestReal")).Construct, StringComparison.Ordinal);
     }
 
+    /// <summary>A span that only reads is no reference through which anybody writes, unless somebody makes one of it.</summary>
+    [Fact]
+    public void A_table_that_is_read_through_a_span_has_its_values()
+    {
+        foreach (bool optimized in new[] { true, false })
+            foreach (string name in new[] { "Whole", "Part", "InPlace", "Handed", "Bytes", "Letters" })
+                Assert.Single(ModelsOf(CompiledCodeSupport.Samples(optimized), "Diesis.Samples.TablesInSpans.Of" + name).Methods);
+    }
+
+    /// <summary>The method that writes has no model, and so has the one that reads. .NET shows that a model would be wrong.</summary>
+    [Theory]
+    [InlineData("Turned")]
+    [InlineData("New")]
+    [InlineData("InPlace")]
+    [InlineData("Handed")]
+    [InlineData("GivenBack")]
+    [InlineData("AsBytes")]
+    [InlineData("InATree")]
+    public void A_table_of_which_a_span_or_a_tree_gives_a_reference_can_change(string name)
+    {
+        foreach (bool optimized in new[] { true, false })
+        {
+            string path = CompiledCodeSupport.Samples(optimized);
+            Assert.Equal("a static field for an array that other code can change", Assert.Throws<NotModeledException>(() => ModelsOf(path, "Diesis.Samples.RefusedTablesInSpans.Of" + name)).Construct);
+            var context = new System.Runtime.Loader.AssemblyLoadContext("tables", isCollectible: true);
+            Type compiled = context.LoadFromAssemblyPath(path).GetType("Diesis.Samples.RefusedTablesInSpans")!;
+            MethodInfo read = compiled.GetMethod("Of" + name)!;
+            Assert.Equal(3, read.Invoke(null, [0]));
+            compiled.GetMethod("Write" + name)!.Invoke(null, null);
+            Assert.NotEqual(3, read.Invoke(null, [0]));
+            context.Unload();
+        }
+    }
+
     [Theory]
     [InlineData("RefusedStatics.Writable", "a static field that can change")]
     [InlineData("RefusedStatics.Count", "a static field that can change")]

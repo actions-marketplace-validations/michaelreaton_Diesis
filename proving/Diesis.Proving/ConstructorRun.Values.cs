@@ -37,6 +37,9 @@ internal sealed partial class ConstructorRun
     private sealed class Other(KnownType? type)
     {
         public KnownType? Type { get; } = type;
+
+        /// <summary>For a comparer, and for a collection that has one, whose code it is.</summary>
+        public StaticFields.Comparing? Comparing { get; init; }
     }
 
     /// <summary>A dictionary, of which only the keys are known. Without a comparer they are compared as .NET compares numbers and texts.</summary>

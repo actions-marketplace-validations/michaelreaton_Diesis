@@ -30,10 +30,10 @@ public class InitializerTests
     /// <summary>Of <c>WholeConstructors</c>, those with a model.</summary>
     private static readonly string[] Whole =
     [
-        "ATable.Of", "Again.Of", "AnObjectThatStays.Of", "Asks.Of", "AsksForTypes.Of", "ByPlace.Of", "CallsThroughAnInterface.Of", "CallsVirtually.Of", "Checksums.At", "Checksums.Next",
-        "ComparesTexts.Of", "Doubles.At", "Doubles.Of", "Early.Of", "FilledAfterwards.At", "FilledByAMethod.At", "HandedOut.Of", "HandedOutBig.Of", "Jumps.Of", "KeysInTwoCases.Of",
+        "ASetThatAsksNobody.Of", "ATable.Of", "Again.Of", "AnObjectThatStays.Of", "Asks.Of", "AsksForTypes.Of", "ByPlace.Of", "CallsThroughAnInterface.Of", "CallsVirtually.Of", "Checksums.At", "Checksums.Next",
+        "ComparesTexts.Of", "Doubles.At", "Doubles.Of", "Early.Of", "EmptyTextByPlace.Of", "FilledAfterwards.At", "FilledByAMethod.At", "HandedOut.Of", "HandedOutBig.Of", "IsPerhapsANumber.Of", "Jumps.Of", "KeysInTwoCases.Of",
         "KeysOfADictionary.Of", "LambdaWithAVariable.Of", "LeastAndMost.Of", "LeavesATry.Of", "LeavesATryInALoop.Of", "LongNumbers.At", "MakesObjects.Of", "Nine.Given", "OfAStruct.Of", "OfThoseOfTheRuntime.Of",
-        "OfTwoTypeArguments.Of", "ReadTooEarly.Of", "ReadsAnother.Of", "SmallNumbers.At", "StructsInAnArray.At", "Variable.Of", "WithARoot.Of", "WrittenByPlace.Of", "WrittenByPlace.Other",
+        "OfTwoTypeArguments.Of", "OneEmptyArray.Of", "OneEmptyArrayOfAll.Of", "ReadTooEarly.Of", "ReadsAnother.Of", "SetsOfDotnet.Of", "SmallNumbers.At", "StructsInAnArray.At", "Variable.Of", "WithARoot.Of", "WrittenByPlace.Of", "WrittenByPlace.Other",
         "WrittenInALoop.Of", "WrittenTwice.Of",
     ];
 

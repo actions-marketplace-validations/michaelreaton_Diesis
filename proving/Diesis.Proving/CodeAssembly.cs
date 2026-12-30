@@ -276,16 +276,23 @@ internal sealed partial class CodeAssembly : IDisposable
             if (address == 0) continue;
             foreach (CilInstruction instruction in CilCode.Read(BodyAt(address).GetILReader(), ""))
             {
-                if (instruction.Operation is not (ILOpCode.Ldsfld or ILOpCode.Ldsflda)) continue;
-                EntityHandle token = CilStack.TokenOf(instruction);
-                // Another kind of name has a field of a generic type, which no model reads, or one of another assembly.
-                if (token.Kind == HandleKind.MemberReference && Metadata.GetMemberReference((MemberReferenceHandle)token).Parent.Kind == HandleKind.TypeDefinition) token = CodeTypes.FieldOf(this, token).Field;
-                if (token.Kind != HandleKind.FieldDefinition) continue;
-                if (!found.TryGetValue((FieldDefinitionHandle)token, out HashSet<MethodDefinitionHandle>? methods)) found.Add((FieldDefinitionHandle)token, methods = []);
+                if (StaticFieldAt(instruction) is not { } field) continue;
+                if (!found.TryGetValue(field, out HashSet<MethodDefinitionHandle>? methods)) found.Add(field, methods = []);
                 methods.Add(handle);
             }
         }
         return found;
+    }
+
+    /// <summary>The own field that an instruction reads, or of which it gives the place or the name. An expression tree has the name of a field, and whoever compiles it gets what is in the field.</summary>
+    public FieldDefinitionHandle? StaticFieldAt(CilInstruction instruction)
+    {
+        if (instruction.Operation is not (ILOpCode.Ldsfld or ILOpCode.Ldsflda or ILOpCode.Ldtoken)) return null;
+        EntityHandle token = CilStack.TokenOf(instruction);
+        // Another kind of name has a field of a generic type, which no model reads, or one of another assembly.
+        if (token.Kind == HandleKind.MemberReference && Metadata.GetMemberReference((MemberReferenceHandle)token) is var member && member.GetKind() == MemberReferenceKind.Field && member.Parent.Kind == HandleKind.TypeDefinition)
+            token = CodeTypes.FieldOf(this, token).Field;
+        return token.Kind == HandleKind.FieldDefinition ? (FieldDefinitionHandle)token : null;
     }
 
     /// <summary>The own fields that instructions of some kind name, each with the number of these instructions.</summary>

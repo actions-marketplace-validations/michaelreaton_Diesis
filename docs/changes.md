@@ -5,16 +5,26 @@ The newest come first. Lines about speed are explained in [performance](performa
 ## Changes in 2.2.0 (not released yet)
 
 This version is about [proofs of C# methods](../proving/docs/compiled-code.md): more methods have a model, more claims are proved without help, and a
-model that 2.1.1 had wrong is refused.
+models that 2.1.1 had wrong are refused.
 
-**Please update if you prove C# methods with 2.1.1 or older.** For some objects a proof could say something false, because the model did not know that
-the object was not finished ([217](https://github.com/michaelreaton/Diesis/issues/217)). We found this ourselves. We asked for a model of 161,766 methods of 85
-public libraries, and none of the 33,262 that get one is of this kind:
+**Please update if you prove C# methods with 2.1.1 or older.** In two cases a proof could say something false about the method. We found both ourselves, by
+attacking our own models; no user has reported one.
+
+**An object that is not finished** ([217](https://github.com/michaelreaton/Diesis/issues/217)). We asked for a model of 161,766 methods of 85 public
+libraries, and none of the 33,262 that get one is of this kind:
 
 - **A constructor or an `init` setter that calls a method which stores its object or gives it back.** Whoever has the object sees its `readonly` fields
   change after that, and the model had them as they were at the call. The same goes for a property of the object that runs in braces before the last
   `init` setter. All of these are refused now.
 - **An `init` setter that takes an array or object out of a `readonly` field and then calls another `init` setter, which puts a new one there.**
+
+**A `static readonly` array that is written through a span or an expression tree** ([222](https://github.com/michaelreaton/Diesis/issues/222)). When a
+program makes a reference of a `ReadOnlySpan` over such an array with `MemoryMarshal.GetReference`, or gets the array out of an `Expression<...>`, and
+writes there, the model still had the numbers that stand in the code. Diesis now follows the span to every place where it goes. Where a reference gets
+out, the array has no model.
+
+**A tool that ended with an error:** a method that carries a number in an object over a loop, as in `object box = x`, has a model now
+([223](https://github.com/michaelreaton/Diesis/issues/223)).
 
 **Refused in 2.1.0 and 2.1.1 without need:** a method of two numbers that asks `a == b` first and gives a `bool`
 ([195](https://github.com/michaelreaton/Diesis/issues/195)), and a loop in a class with a field for an object without fields

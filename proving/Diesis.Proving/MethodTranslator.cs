@@ -1313,7 +1313,7 @@ internal sealed partial class MethodTranslator
 
         ModelValue InRound(ModelValue value, string? name, int number, ImmutableArray<int> path)
         {
-            if (IsAnyText(value) || IsBoxedValue(value)) return _blocks.ChangesInLoop(block, number) ? _opaque : value;
+            if (IsAnyText(value) || IsBoxedValue(value)) return _blocks.ChangesInLoop(block, number) ? _opaque : IsBoxedValue(value) ? BoxInRound(value, number) : value;
             if ((value == _culture || value == _invariantCulture) && !_blocks.ChangesInLoop(block, number)) return value;
             if (IsKnownType(value) || IsTypeHandle(value))
             {
@@ -1360,6 +1360,16 @@ internal sealed partial class MethodTranslator
             _standsFor.Add(variable, [value]);
             (changes ? loop.State : loop.Kept).Add(new LoopVariable(variable, value, number, path));
             return variable;
+        }
+
+        // The object is the same one in each round, and what is in it is handed to the round like any other number.
+        ModelValue BoxInRound(ModelValue box, int number)
+        {
+            (ModelValue content, KnownType type) = _boxed[box];
+            if (content.IsLiteral || content.Operation is ModelOperation.True or ModelOperation.False) return box;
+            ModelValue inside = _values.Variable(ModelType.Opaque, null);
+            _boxed.Add(inside, (ValueInRound(content, number), type));
+            return inside;
         }
 
         ModelValue ValueInRound(ModelValue value, int number)

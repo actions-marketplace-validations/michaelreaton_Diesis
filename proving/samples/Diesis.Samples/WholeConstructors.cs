@@ -61,6 +61,16 @@ internal static class WholeConstructors
     internal static class OfTwoTypeArguments { private static readonly int X = SizeOf<int>.Number * 100 + SizeOf<string>.Number * 10 + SizeOf<Tally>.Number; public static int Of() => X; }
     internal static class OfThoseOfTheRuntime { private static readonly TimeSpan Pause; static OfThoseOfTheRuntime() { TimeSpan all = TimeSpan.Zero; for (int i = 0; i < 3; i++) all += TimeSpan.FromTicks(i * 1000L); Pause = all; } public static long Of() => Pause.Ticks; }
 
+    // ---- what .NET knows of itself ----
+    internal static class OneEmptyArray { private static readonly int X; static OneEmptyArray() { int[] a = Array.Empty<int>(), b = Array.Empty<int>(), c = new int[X]; for (int i = 0; i < 2; i++) X = X * 10 + (a == b ? 1 : 2) + (a == c ? 4 : 8); } public static int Of() => X; }
+    internal static class OneEmptyArrayOfAll { private static readonly int X; static OneEmptyArrayOfAll() { for (int i = 0; i < 2; i++) X = X * 10 + (ReferenceEquals(NothingThere.Numbers, Array.Empty<int>()) ? 1 : 2) + (ReferenceEquals(NothingThere.Letters, Array.Empty<int>()) ? 4 : 8); } public static int Of() => X; }
+    internal static class IsPerhapsANumber { private static readonly int X; static IsPerhapsANumber() { object[] all = [5, DayOfWeek.Monday, 5L, "a"]; foreach (object one in all) X = X * 16 + (one is int? ? 1 : 0) + (one is DayOfWeek? ? 2 : 0) + (one is long ? 4 : 0) + (one is int ? 8 : 0); } public static int Of() => X; }
+    internal static class EmptyTextByPlace { private static readonly int X; static EmptyTextByPlace() { ref readonly string empty = ref string.Empty; for (int i = 0; i < 2; i++) X = X * 10 + LengthOf(in string.Empty) + (empty is null ? 1 : 2); } private static int LengthOf(in string text) => text is null ? 5 : text.Length; public static int Of() => X; }
+
+    // ---- who compares ----
+    internal static class SetsOfDotnet { private static readonly HashSet<string> Words = new(StringComparer.OrdinalIgnoreCase); private static readonly HashSet<int> Numbers = new(EqualityComparer<int>.Default); private static readonly int X; static SetsOfDotnet() { for (int i = 0; i < 3; i++) { Numbers.Add(i & 1); Words.Add("a"); X += i; } } public static int Of() => X; public static int Others() => Words.Count + Numbers.Count; }
+    internal static class ASetThatAsksNobody { private static readonly HashSet<int> Numbers = new(new Hasty()); private static readonly int X; static ASetThatAsksNobody() { for (int i = 0; i < 3; i++) X += i; } public static int Of() => X; public static int Others() => Numbers.Count; }
+
     // ---- read before it is written, written twice, written by place ----
     internal static class ReadTooEarly { private static readonly int First = Second + 1; private static readonly int Second = Math.Min(4, 5); private static readonly double Root = Math.Sqrt(Third); private static readonly int Third = First + 8; public static int Of() => First * 100 + Second * 10 + Third; public static double OfRoot() => Root; }
     internal static class WrittenTwice { private static readonly int X; private static readonly double Y; static WrittenTwice() { Y = Math.Sqrt(2); X = 3; X = X * 5; Y = Math.Sqrt(3); } public static int Of() => X; public static double Other() => Y; }
@@ -104,6 +114,14 @@ internal static class WholeConstructors
     internal static class RefusedRingToo { public static readonly int Y; static RefusedRingToo() { for (int i = 0; i < 2; i++) Y += RefusedRing.X + 10; } public static int Of() => Y; }
     internal static class RefusedAsksARing { private static readonly int X; static RefusedAsksARing() { for (int i = 0; i < 2; i++) X += RefusedRingToo.Y; } public static int Of() => X; }
 
+    // ---- what is not always reached ----
+    internal static class RefusedEndsEarly { public static int Dummy; private static readonly string? Text; static RefusedEndsEarly() { if (IsReady()) { Dummy = 1; return; } Dummy = 2; Text = "hello"; } [MethodImpl(MethodImplOptions.NoInlining)] private static bool IsReady() => true; public static bool Of() => Text is null; public static int Length() => Text?.Length ?? 0; }
+
+    // ---- a comparer of the program ----
+    internal static class RefusedComparerThatWrites { internal static int Seen; private static readonly int X; static RefusedComparerThatWrites() { var all = new HashSet<int>(new Telling()); for (int i = 0; i < 2; i++) all.Add(i); X = Seen; } public static int Of() => X; }
+    internal static class RefusedComparerThatFails { private static readonly int X; static RefusedComparerThatFails() { var all = new HashSet<int>(new Hasty()); for (int i = 0; i < 2; i++) all.Add(i); X = 5; } public static int Of() => X; }
+    internal static class RefusedComparerInARow { private static readonly HashSet<int> All = new(new Hasty()) { 1, 2 }; private static readonly int X = 5; public static int Of() => X; public static int Others() => All.Count; }
+
     // ---- what is not in the constructor ----
     internal static class RefusedTime { private static readonly long X; static RefusedTime() { for (int i = 0; i < 2; i++) X += Environment.TickCount64; } public static long Of() => X; }
     internal static class RefusedThread { [ThreadStatic] private static int s_own; private static readonly int X; static RefusedThread() { for (int i = 0; i < 2; i++) s_own += 3; X = s_own; } public static int Of() => X; public static int Own() => s_own; }
@@ -137,6 +155,9 @@ internal static class WholeConstructors
     internal static class RefusedDeep { private static readonly int X = Deep(1_000_000); private static int Deep(int n) => n == 0 ? 0 : Deep(n - 1) + 1; public static int Never() => X; }
 
     // ---- those that are used ----
+    internal static class NothingThere { public static readonly int[] Numbers = Array.Empty<int>(); public static readonly char[] Letters = Array.Empty<char>(); }
+    internal sealed class Telling : IEqualityComparer<int> { public bool Equals(int x, int y) => x == y; public int GetHashCode(int number) { RefusedComparerThatWrites.Seen += 50; return number; } }
+    internal sealed class Hasty : IEqualityComparer<int> { public bool Equals(int x, int y) => throw new InvalidOperationException(); public int GetHashCode(int number) => throw new InvalidOperationException(); }
     internal static class ATable { public static readonly int[] All = new int[4]; internal static readonly Numbered Numbers = new(); static ATable() { for (int i = 0; i < 4; i++) All[i] = i * 3; } public static int Of(int i) => i * 11; }
     internal sealed class Numbered { private readonly int _step = 4; public int this[int i] => i * _step; }
     internal static class SizeOf<T> { public static readonly int Number; static SizeOf() { Number = typeof(T) == typeof(int) ? 4 : typeof(T).IsValueType ? 1 : 8; } }

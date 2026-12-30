@@ -399,9 +399,10 @@ internal sealed partial class ConstructorRun(StaticFields fields, CodeAssembly h
             }
             bool isPlace = now.Operation == ILOpCode.Ldsflda;
             // The runtime writes this one itself.
-            if (now.Operation == ILOpCode.Ldsfld && owner.Name == "System.Private.CoreLib" && owner.NameOf(declaring) == "System.String" && owner.Metadata.GetString(definition.Name) == "Empty")
+            if (now.Operation != ILOpCode.Stsfld && owner.Name == "System.Private.CoreLib" && owner.NameOf(declaring) == "System.String" && owner.Metadata.GetString(definition.Name) == "Empty")
             {
-                Push("");
+                if (isPlace) _stack.Push(new Place(definition.DecodeSignature(owner.Types, CilContext.None), static () => "", static _ => throw Refuse("a write to a field of another type"), definition));
+                else Push("");
                 return;
             }
             // One of them begins with bytes of the file, and the other has a value of its own in every thread.
