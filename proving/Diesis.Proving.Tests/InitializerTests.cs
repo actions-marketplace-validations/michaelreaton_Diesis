@@ -33,7 +33,7 @@ public class InitializerTests
         "ASetThatAsksNobody.Of", "ATable.Of", "Again.Of", "AnObjectThatStays.Of", "Asks.Of", "AsksForTypes.Of", "ByPlace.Of", "CallsThroughAnInterface.Of", "CallsVirtually.Of", "Checksums.At", "Checksums.Next",
         "ComparesTexts.Of", "CountsAnOwnList.Of", "Doubles.At", "Doubles.Of", "Early.Of", "EmptyTextByPlace.Of", "FilledAfterwards.At", "FilledByAMethod.At", "HandedOut.Of", "HandedOutBig.Of", "IsPerhapsANumber.Of", "Jumps.Of", "KeysInTwoCases.Of",
         "KeysOfADictionary.Of", "LambdaWithAVariable.Of", "LeastAndMost.Of", "LeavesATry.Of", "LeavesATryInALoop.Of", "LongNumbers.At", "MakesObjects.Of", "Nine.Given", "OfAStruct.Of", "OfThoseOfTheRuntime.Of",
-        "OfTwoTypeArguments.Of", "OneEmptyArray.Of", "OneEmptyArrayOfAll.Of", "ReadTooEarly.Of", "ReadsAnother.Of", "SetsOfDotnet.Of", "SmallNumbers.At", "StructsInAnArray.At", "Variable.Of", "WithARoot.Of", "WrittenByPlace.Of", "WrittenByPlace.Other",
+        "OfTwoTypeArguments.Of", "OneEmptyArray.Of", "OneEmptyArrayOfAll.Of", "ReadTooEarly.Of", "ReadsAnother.Of", "ReadsNumbersInObjects.Of", "SetsOfDotnet.Of", "SetsWithRoom.Of", "SmallNumbers.At", "StructsInAnArray.At", "Variable.Of", "WithARoot.Of", "WrittenByPlace.Of", "WrittenByPlace.Other",
         "WrittenInALoop.Of", "WrittenTwice.Of",
     ];
 
@@ -74,6 +74,38 @@ public class InitializerTests
             CodeAssembly samples = library.Open(path);
             Assert.True(samples.TryFindType("Diesis.Samples.WholeConstructors." + name, out TypeDefinitionHandle type));
             Assert.EndsWith(reason, Assert.Throws<NotModeledException>(() => library.StaticFields.RunOf(samples, type, [])).Construct, StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>A method of a struct can write to it where it stands, and in an object that is what all others see. When .NET has asked it first, the static constructor of another type finds something else there.</summary>
+    [Theory]
+    [InlineData("Asked", "a struct in an object of another type, which can change")]
+    [InlineData("SoughtInASpan", "an array of another type that can change")]
+    [InlineData("Sought", "an array of another type that can change")]
+    [InlineData("Alone", "a struct in an object of another type, which can change")]
+    [InlineData("InAPair", "an array of another type that can change")]
+    [InlineData("RowByAHelper", "an array of another type that can change")]
+    public void What_can_change_in_an_object_or_array_of_another_type_is_refused(string name, string reason)
+    {
+        foreach (bool optimized in (bool[])[true, false])
+        {
+            string path = CompiledCodeSupport.Samples(optimized);
+            using CodeLibrary library = CodeLibrary.Beside(path);
+            CodeAssembly samples = library.Open(path);
+            Assert.True(samples.TryFindType("Diesis.Samples.WholeConstructors.Refused" + name, out TypeDefinitionHandle type));
+            Assert.Equal(reason, Assert.Throws<NotModeledException>(() => library.StaticFields.RunOf(samples, type, [])).Construct);
+            Assert.Equal(3, Read(path, writes: false));
+            Assert.Equal(99, Read(path, writes: true));
+        }
+
+        object? Read(string path, bool writes)
+        {
+            var context = new System.Runtime.Loader.AssemblyLoadContext("objects", isCollectible: true);
+            Assembly loaded = context.LoadFromAssemblyPath(path);
+            if (writes) loaded.GetType("Diesis.Samples.WholeConstructors+HasObjects")!.GetMethod("Write" + name)!.Invoke(null, null);
+            object? read = loaded.GetType("Diesis.Samples.WholeConstructors+Refused" + name)!.GetMethod("Of")!.Invoke(null, null);
+            context.Unload();
+            return read;
         }
     }
 

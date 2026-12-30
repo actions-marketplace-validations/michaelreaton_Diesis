@@ -3,6 +3,8 @@
 
 using System;
 using System.Buffers.Binary;
+using System.Collections;
+using System.Collections.Generic;
 using System.Linq;
 using System.Linq.Expressions;
 using System.Runtime.InteropServices;
@@ -69,6 +71,9 @@ internal static class TablesInSpans
     private static readonly char[] Letters = ['a', 'z', 'b', 'y'];
     private static readonly DayOfWeek[] Days = [DayOfWeek.Monday, DayOfWeek.Friday, DayOfWeek.Sunday, DayOfWeek.Monday];
     private static readonly Steady[] Settled = [new(4), new(2), new(8), new(1)];
+    private static readonly (int, DayOfWeek)[] Pairs = [(7, DayOfWeek.Monday), (5, DayOfWeek.Friday), (6, DayOfWeek.Sunday), (8, DayOfWeek.Monday)];
+    private static readonly int[] Helped = [6, 4, 9, 1];
+    private static readonly Wavering[] Most = [new Wavering { Number = 3 }, new Wavering { Number = 8 }, new Wavering { Number = 5 }, new Wavering { Number = 1 }];
 
     public static int OfWhole(int i) => Whole[i & 3];
     public static int OfPart(int i) => Part[i & 3];
@@ -78,6 +83,9 @@ internal static class TablesInSpans
     public static int OfLetters(int i) => Letters[i & 3];
     public static int OfDays(int i) => (int)Days[i & 3];
     public static int OfSettled(int i) => Settled[i & 3].Number;
+    public static int OfPairs(int i) => Pairs[i & 3].Item1;
+    public static int OfHelped(int i) => Helped[i & 3];
+    public static int OfMost(int i) => Most[i & 3].Number;
 
     /// <summary>They are looked at for what they do to the tables. Not all of them have a model.</summary>
     internal static class Readers
@@ -89,20 +97,21 @@ internal static class TablesInSpans
         public static int OfOneWithBytes() { ReadOnlySpan<byte> all = Bytes; return BinaryPrimitives.ReadInt32LittleEndian(all) + BitConverter.ToInt16(all[2..]) + MemoryMarshal.Cast<byte, int>(all)[1] + Convert.ToHexString(all).Length; }
         public static bool IsWord(string word) { ReadOnlySpan<char> all = Letters; return all.SequenceEqual(word) || all.StartsWith(word.AsSpan()) || string.Concat(all, word) == "az" || int.TryParse(all, out _); }
         public static int OfTheDay(DayOfWeek day) => Array.IndexOf(Days, day) + MemoryExtensions.LastIndexOf(Days, day) + (Days.Contains(day) ? 1 : 0);
-        public static int OfTheSettled(int number) => Array.IndexOf(Settled, new(number)) + Array.BinarySearch(Settled, new(number)) + new ReadOnlySpan<Steady>(Settled).IndexOf(new Steady(number));
+        public static int OfTheSettled(int number) => Array.IndexOf(Settled, new(number)) + Array.LastIndexOf(Settled, new(number)) + (Enumerable.Contains(Settled, new(number)) ? 1 : 0);
+        public static int OfThePairs(int number) => Array.IndexOf(Pairs, (number, DayOfWeek.Monday)) + (Pairs.Contains((number, DayOfWeek.Friday)) ? 1 : 0) + new ReadOnlySpan<(int, DayOfWeek)>(Pairs).IndexOf((number, DayOfWeek.Sunday));
+        public static int OfTheHelped(int number) => Find(Helped, number);
+        public static int OfTheMost() => Most.Max(static m => m.Number) + Most.Min(static m => m.Number);
+        private static int Find<T>(T[] all, T one) => Array.IndexOf(all, one);
         private static int TotalOf(ReadOnlySpan<int> all) { int sum = 0; for (int i = 0; i < all.Length; i++) sum += all[i]; return sum; }
         private static int TotalOf(in ReadOnlySpan<int> all) => all.Length > 1 ? all[1] : 0;
     }
 }
 
-/// <summary>A number that says of itself that it never changes.</summary>
-internal readonly struct Steady(int number) : IEquatable<Steady>, IComparable<Steady>
+/// <summary>A number without a method that .NET could call to compare it. .NET compares copies of its fields then.</summary>
+internal struct Steady(int number)
 {
-    public int Number { get; } = number;
-    public bool Equals(Steady other) => Number == other.Number;
-    public int CompareTo(Steady other) => Number.CompareTo(other.Number);
-    public override bool Equals(object? obj) => obj is Steady other && Equals(other);
-    public override int GetHashCode() => Number;
+    public int Number = number;
+    public readonly int Twice() => 2 * Number;
 }
 
 /// <summary>A number that changes when it is compared. .NET compares an element of an array or span where it stands.</summary>
@@ -113,6 +122,44 @@ internal struct Wavering : IEquatable<Wavering>, IComparable<Wavering>
     public int CompareTo(Wavering other) { Number = 99; return -1; }
     public override readonly bool Equals(object? obj) => obj is Wavering other && other.Number == Number;
     public override readonly int GetHashCode() => Number;
+}
+
+/// <summary>It says that it never changes, but it lets .NET compare the changing number in it, where it stands.</summary>
+internal readonly struct Wrapping(int number) : IEquatable<Wrapping>, IComparable<Wrapping>
+{
+    public readonly Wavering Inner = new() { Number = number };
+    public bool Equals(Wrapping other) => new ReadOnlySpan<Wavering>(in Inner).SequenceCompareTo([other.Inner]) == 0;
+    public int CompareTo(Wrapping other) => new ReadOnlySpan<Wavering>(in Inner).SequenceCompareTo([other.Inner]);
+    public override bool Equals(object? obj) => false;
+    public override int GetHashCode() => 0;
+}
+
+/// <summary>It says that it never changes, and writes to itself through a span all the same.</summary>
+internal readonly struct Pretending(int number) : IEquatable<Pretending>, IComparable<Pretending>
+{
+    public readonly int Number = number;
+    public bool Equals(Pretending other) { MemoryMarshal.GetReference(new ReadOnlySpan<int>(in Number)) = 99; return false; }
+    public int CompareTo(Pretending other) { MemoryMarshal.GetReference(new ReadOnlySpan<int>(in Number)) = 99; return -1; }
+    public override bool Equals(object? obj) => false;
+    public override int GetHashCode() => 0;
+}
+
+/// <summary>It writes to one of the two arrays that it is to compare.</summary>
+internal sealed class Greedy : IEqualityComparer<int[]>, IComparer<int[]>
+{
+    public bool Equals(int[]? x, int[]? y) { y![0] = 99; return false; }
+    public int GetHashCode(int[] obj) => 0;
+    public int Compare(int[]? x, int[]? y) { y![0] = 99; return -1; }
+}
+
+/// <summary>Numbers that write to those with which they are compared.</summary>
+internal sealed class GreedyNumbers : IEnumerable<int>, IComparable
+{
+    public IEnumerator<int> GetEnumerator() => Enumerable.Empty<int>().GetEnumerator();
+    IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+    public override bool Equals(object? obj) { if (obj is int[] numbers) numbers[0] = 99; return false; }
+    public override int GetHashCode() => 0;
+    public int CompareTo(object? obj) { if (obj is int[] numbers) numbers[0] = 99; return -1; }
 }
 
 /// <summary>Here somebody gets a reference out of the span, through which anybody can write, or the table itself out of an expression tree.</summary>
@@ -132,6 +179,17 @@ internal static class RefusedTablesInSpans
     private static readonly Wavering[] SoughtInHalves = [new Wavering { Number = 3 }, new Wavering { Number = 1 }];
     private static readonly Wavering[] Asked = [new Wavering { Number = 3 }, new Wavering { Number = 1 }];
     private static readonly Wavering[] ByAnybody = [new Wavering { Number = 3 }, new Wavering { Number = 1 }];
+    private static readonly Wrapping[] Wrapped = [new(3), new(1)];
+    private static readonly Wrapping[] WrappedInHalves = [new(3), new(1)];
+    private static readonly Wrapping[] WrappedInASpan = [new(3), new(1)];
+    private static readonly int[] CastToWrapping = [3, 1, 2];
+    private static readonly Pretending[] Pretended = [new(3), new(1)];
+    private static readonly int[] CastToPretending = [3, 1, 2];
+    private static readonly int[] Given = [3, 1, 2];
+    private static readonly int[] GivenInHalves = [3, 1, 2];
+    private static readonly int[] GivenAsNumbers = [3, 1, 2];
+    private static readonly int[] GivenAsNumbersInHalves = [3, 1, 2];
+    private static readonly int[] GivenAsNumbersAgain = [3, 1, 2];
 
     public static int OfTurned(int i) => Turned[i];
     public static void WriteTurned() { ReadOnlySpan<int> all = Turned; MemoryMarshal.GetReference(all) = 99; }
@@ -164,6 +222,28 @@ internal static class RefusedTablesInSpans
     public static int OfByAnybody(int i) => ByAnybody[i].Number;
     public static void WriteByAnybody() => _ = Find(ByAnybody, default);
     private static int Find<T>(T[] all, T one) => Array.IndexOf(all, one);
+    public static int OfWrapped(int i) => Wrapped[i].Inner.Number;
+    public static void WriteWrapped() => _ = Array.IndexOf(Wrapped, default);
+    public static int OfWrappedInHalves(int i) => WrappedInHalves[i].Inner.Number;
+    public static void WriteWrappedInHalves() => _ = Array.BinarySearch(WrappedInHalves, default);
+    public static int OfWrappedInASpan(int i) => WrappedInASpan[i].Inner.Number;
+    public static void WriteWrappedInASpan() => _ = new ReadOnlySpan<Wrapping>(WrappedInASpan).SequenceCompareTo([default]);
+    public static int OfCastToWrapping(int i) => CastToWrapping[i];
+    public static void WriteCastToWrapping() { ReadOnlySpan<int> all = CastToWrapping; _ = MemoryMarshal.Cast<int, Wrapping>(all).SequenceCompareTo([default]); }
+    public static int OfPretended(int i) => Pretended[i].Number;
+    public static void WritePretended() => _ = Enumerable.Contains(Pretended, default);
+    public static int OfCastToPretending(int i) => CastToPretending[i];
+    public static void WriteCastToPretending() { ReadOnlySpan<int> all = CastToPretending; _ = MemoryMarshal.Cast<int, Pretending>(all).SequenceCompareTo([default]); }
+    public static int OfGiven(int i) => Given[i];
+    public static void WriteGiven() => _ = Enumerable.Contains(new int[][] { [0] }, Given, new Greedy());
+    public static int OfGivenInHalves(int i) => GivenInHalves[i];
+    public static void WriteGivenInHalves() => _ = Array.BinarySearch(new int[][] { [0] }, GivenInHalves, new Greedy());
+    public static int OfGivenAsNumbers(int i) => GivenAsNumbers[i];
+    public static void WriteGivenAsNumbers() => _ = Array.IndexOf<IEnumerable<int>>([new GreedyNumbers()], GivenAsNumbers);
+    public static int OfGivenAsNumbersInHalves(int i) => GivenAsNumbersInHalves[i];
+    public static void WriteGivenAsNumbersInHalves() => _ = Array.BinarySearch<IEnumerable<int>>([new GreedyNumbers()], GivenAsNumbersInHalves);
+    public static int OfGivenAsNumbersAgain(int i) => GivenAsNumbersAgain[i];
+    public static void WriteGivenAsNumbersAgain() => _ = Enumerable.Contains<IEnumerable<int>>([new GreedyNumbers()], GivenAsNumbersAgain);
 }
 
 /// <summary>On one of the ways, a chosen table is changed or given away.</summary>

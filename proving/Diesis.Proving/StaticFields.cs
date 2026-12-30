@@ -85,6 +85,7 @@ internal sealed partial class StaticFields
         TypeFields fields = isOwn ? _types[(home, type)] : FieldsOf(home, type, models);
         if ((isOwn && fields.OfParts is { } parts ? parts : fields.Values).TryGetValue(field, out (ModelValue Value, CilMethod? Initializer) known))
         {
+            if (home.ReadOnlyFieldsHandedOn.Contains(field)) throw new NotModeledException("a static field that is written through a reference");
             if (known.Value.Type.Kind == ModelTypeKind.Array && !IsOnlyRead(home, field, known.Initializer?.Initializer is { IsWhole: true })) throw new NotModeledException("a static field for an array that other code can change");
             return known;
         }
@@ -490,27 +491,28 @@ internal sealed partial class StaticFields
         "System.Linq.Enumerable.ToArray", "System.Linq.Enumerable.ToList", "System.Linq.Enumerable.SequenceEqual",
     ];
 
-    /// <summary>Those among them that compare. They call the method of a struct on the element where it stands, and such a method can write to the struct.</summary>
+    /// <summary>Those among them that compare the elements. They call the method of a struct on the element where it stands, and such a method can write to the struct.</summary>
     private static readonly HashSet<string> Comparers =
     [
         "System.Array.BinarySearch", "System.Array.IndexOf", "System.Array.LastIndexOf", "System.Linq.Enumerable.Contains", "System.Linq.Enumerable.SequenceEqual", "System.Linq.Enumerable.Max", "System.Linq.Enumerable.Min",
     ];
 
     /// <summary>
-    /// Whether a value stays as it is when .NET compares it with another one. A number does, and an object is not in the array. The method of a struct may write to its own fields, unless the struct says that it
-    /// never does. Those of .NET do not, but they may ask what is in them.
+    /// Whether a value stays as it is whatever .NET does with it where it stands. It calls the methods of a struct there, and a method can write to the struct, even to one that is <c>readonly</c>. So only that is let through of
+    /// which it is known that nobody else is asked: numbers, texts, structs of .NET with nothing else in them, and a struct that has no method which .NET could call.
     /// </summary>
-    private static bool StaysWhenCompared(CilType type)
+    internal static bool StaysWhenAsked(CilType type)
     {
         type = CodeTypes.Underlying(type);
-        if (type.Kind == CilTypeKind.Primitive) return type.Primitive != PrimitiveTypeCode.TypedReference;
-        if (type.Kind == CilTypeKind.Array) return true;
-        // A type parameter can be any type.
+        if (type.Kind == CilTypeKind.Primitive) return type.Primitive is not (PrimitiveTypeCode.Object or PrimitiveTypeCode.TypedReference);
         if ((type.Kind == CilTypeKind.Generic ? type.Element! : type) is not { Kind: CilTypeKind.Named, Assembly: { } from } declared) return false;
         (CodeAssembly assembly, TypeDefinitionHandle handle) = from.Resolve(declared.Handle);
-        if (!CodeTypes.IsStruct(assembly, handle)) return true;
-        return type.Arguments.All(StaysWhenCompared)
-            && (assembly.Name == "System.Private.CoreLib" || assembly.HasAttribute(assembly.Metadata.GetTypeDefinition(handle).GetCustomAttributes(), "System.Runtime.CompilerServices.IsReadOnlyAttribute"));
+        if (!CodeTypes.IsStruct(assembly, handle)) return false;
+        TypeDefinition definition = assembly.Metadata.GetTypeDefinition(handle);
+        if (assembly.IsPartOfDotnet)
+            return type.Arguments.All(StaysWhenAsked)
+                && (assembly.HasAttribute(definition.GetCustomAttributes(), "System.Runtime.CompilerServices.IsReadOnlyAttribute") || CodeTypes.WithoutNumbers(assembly.NameOf(handle)) is "System.ValueTuple" or "System.Nullable");
+        return definition.GetInterfaceImplementations().Count == 0 && !definition.GetMethods().Any(m => (assembly.Metadata.GetMethodDefinition(m).Attributes & MethodAttributes.Virtual) != 0);
     }
 
     /// <summary>
@@ -523,6 +525,13 @@ internal sealed partial class StaticFields
     public bool IsOnlyRead(CodeAssembly home, FieldDefinitionHandle field, bool isMadeByRun = false, bool isDeep = false)
     {
         if (_onlyRead.TryGetValue((home, field, isMadeByRun, isDeep), out bool known)) return known;
+        CilType? element = home.Metadata.GetFieldDefinition(field).DecodeSignature(home.Types, CilContext.None) switch
+        {
+            { Kind: CilTypeKind.Array } array => array.Element,
+            // `IReadOnlyList<T>` and the like.
+            { Kind: CilTypeKind.Generic, Arguments: [var one] } => one,
+            _ => null,
+        };
         bool isOnlyRead = CodeTypes.IsHidden(home, field) && (home.UsesOfStaticFields.GetValueOrDefault(field) ?? []).All(method => (isMadeByRun && IsStaticConstructor(home, method, home.Metadata.GetFieldDefinition(field).GetDeclaringType())) || ReadsOnly(method));
         _onlyRead.Add((home, field, isMadeByRun, isDeep), isOnlyRead);
         return isOnlyRead;
@@ -533,7 +542,7 @@ internal sealed partial class StaticFields
             for (int i = 0; i < code.Count; i++)
             {
                 if (home.StaticFieldAt(code[i]) != field) continue;
-                if (code[i].Operation != ILOpCode.Ldsfld || !new ArrayUses(home, isDeep).IsOnlyRead(method, code, i)) return false;
+                if (code[i].Operation != ILOpCode.Ldsfld || !new ArrayUses(home, element, isDeep).IsOnlyRead(method, code, i)) return false;
             }
             return true;
         }
@@ -555,7 +564,10 @@ internal sealed partial class StaticFields
     }
 
     /// <summary>Follows an array, or what leads to its elements, from the instruction that puts it on the stack to the one that takes it.</summary>
-    private sealed class ArrayUses(CodeAssembly home, bool isDeep)
+    /// <param name="home">The assembly with the code.</param>
+    /// <param name="element">The type of the elements, or null when it is not known.</param>
+    /// <param name="isDeep">Whether the arrays in the array have to stay the same, too.</param>
+    private sealed class ArrayUses(CodeAssembly home, CilType? element, bool isDeep)
     {
         private const string Span = "System.ReadOnlySpan";
 
@@ -584,8 +596,8 @@ internal sealed partial class StaticFields
                     return IsOnlyRead(method, code, at, 0, lead) && IsOnlyRead(method, code, at, 1, lead);
                 case ILOpCode.Pop:
                     return true;
-                // An array in the array, or an object.
-                case ILOpCode.Ldelem_ref when isDeep && lead == Lead.Array:
+                // An array in the array, or an object. A generic method reads it with the other instruction.
+                case ILOpCode.Ldelem_ref or ILOpCode.Ldelem when isDeep && lead == Lead.Array:
                     return IsOnlyRead(method, code, at);
                 case ILOpCode.Ldelema when isDeep:
                     return false;
@@ -651,7 +663,7 @@ internal sealed partial class StaticFields
             CilType result = called.Signature.ReturnType;
             return IsPlain(result) || (result.Kind == CilTypeKind.Array && IsPlain(result.Element!)) || (IsSpan(result) && result.Element!.Text.StartsWith(Span, StringComparison.Ordinal) && IsOnlyRead(method, code, at, 0, Lead.Span));
 
-            static bool IsSpan(CilType type) => type is { Kind: CilTypeKind.Generic, Element.Text: "System.ReadOnlySpan`1" or "System.Span`1", Arguments: [var shown] } && StaysWhenCompared(shown);
+            static bool IsSpan(CilType type) => type is { Kind: CilTypeKind.Generic, Element.Text: "System.ReadOnlySpan`1" or "System.Span`1", Arguments: [var shown] } && StaysWhenAsked(shown);
             static bool IsComparer(CilType type) => type is { Kind: CilTypeKind.Generic, Element.Text: "System.Collections.Generic.IEqualityComparer`1" or "System.Collections.Generic.IComparer`1" };
             static bool IsPlain(CilType type) => !type.IsPlace && CodeTypes.Underlying(type) is { Kind: CilTypeKind.Primitive, Primitive: not (PrimitiveTypeCode.Object or PrimitiveTypeCode.TypedReference) };
         }
@@ -670,6 +682,7 @@ internal sealed partial class StaticFields
             }
             int number = called.Signature.ParameterTypes.Length + (called.IsStatic ? 0 : 1) - 1 - above;
             string type = CodeTypes.WithoutNumbers(called.Assembly.NameOf(called.DeclaringType)), name = $"{type}.{called.Name}";
+            if (lead == Lead.Place && at > 0 && code[at - 1].Operation == ILOpCode.Constrained) return number == 0 && IsAskedInPlace(CilStack.TokenOf(code[at - 1]), CilStack.TokenOf(call));
             if (called.Assembly.Name is "System.Private.CoreLib" or "System.Linq")
             {
                 if (lead == Lead.Span) return OnlyReadsSpan(method, code, at, called, number);
@@ -682,18 +695,61 @@ internal sealed partial class StaticFields
                         "Slice" => IsOnlyRead(method, code, at, 0, Lead.Span),
                         _ => false,
                     };
-                // A method of a struct that cannot change is given the place of the struct.
-                if (lead == Lead.Place) return number == 0 && !called.IsStatic && called.Assembly.HasAttribute(called.Assembly.Metadata.GetTypeDefinition(called.DeclaringType).GetCustomAttributes(), "System.Runtime.CompilerServices.IsReadOnlyAttribute");
+                // A span over one element or field.
+                if (lead == Lead.Place && name == "System.Runtime.InteropServices.MemoryMarshal.CreateReadOnlySpan" && number == 0) return IsOnlyRead(method, code, at, 0, Lead.Span);
+                if (lead == Lead.Place && type != Span) return OnlyReadsPlace(called, number);
                 if (name == Span + ".op_Implicit" || (type == Span && call.Operation == ILOpCode.Newobj)) return !isDeep && IsOnlyRead(method, code, at, 0, Lead.Span);
                 if (type == Span && called.IsConstructor) return !isDeep && IsMadeToRead(method, code, at, called.Signature.ParameterTypes.Length);
                 // These could hand on what is in the array.
-                return name == "System.Array.get_Length" || (!isDeep && (Readers.Contains(name) ? !Comparers.Contains(name) || StaysInside(called.Signature.ParameterTypes[number]) : name == "System.Array.Copy" && number == 0));
+                if (name == "System.Array.get_Length") return true;
+                if (isDeep || !(number == 0 || (number == 1 && called.Name == "SequenceEqual"))) return false;
+                if (name == "System.Array.Copy") return true;
+                // With a method that says what to compare, that one is given copies of the elements.
+                return Readers.Contains(name) && (!Comparers.Contains(name) || called.Signature.ParameterTypes.Any(static p => p is { Kind: CilTypeKind.Generic, Element.Text: "System.Func`2" }) || (element is not null && StaysWhenAsked(element)));
             }
-            if (called.Assembly != home || called.Address == 0 || called.IsVirtual || (call.Operation == ILOpCode.Newobj && number == 0)) return false;
-            return IsVariableOnlyRead(called.Handle, CilCode.Read(home.BodyAt(called.Address).GetILReader(), ""), true, number, lead);
+            if (called.Assembly.IsPartOfDotnet) return lead == Lead.Place && OnlyReadsPlace(called, number);
+            if (called.Assembly != home || called.Address == 0 || (called.IsVirtual && call.Operation == ILOpCode.Callvirt) || (call.Operation == ILOpCode.Newobj && number == 0)) return false;
+            return IsOnlyReadIn(called, number, lead);
+        }
 
-            // `T[]` and `IEnumerable<T>`. Whoever is given an `Array` compares copies of its elements.
-            static bool StaysInside(CilType many) => many.Kind == CilTypeKind.Array ? StaysWhenCompared(many.Element!) : many.Text == "System.Array" || (many.Kind == CilTypeKind.Generic && many.Arguments.All(StaysWhenCompared));
+        private bool IsOnlyReadIn(CilMethod called, int number, Lead lead) => IsVariableOnlyRead(called.Handle, CilCode.Read(home.BodyAt(called.Address).GetILReader(), ""), true, number, lead);
+
+        /// <summary>
+        /// Whether a method of .NET only reads what is at a place: it says so of itself, of its struct or of the parameter. What it gives back must not lead there again. The class <c>Unsafe</c> makes a reference of it through
+        /// which anybody can write.
+        /// </summary>
+        private static bool OnlyReadsPlace(CilMethod called, int number)
+        {
+            MetadataReader metadata = called.Assembly.Metadata;
+            MethodDefinition definition = metadata.GetMethodDefinition(called.Handle);
+            // It writes to all of it.
+            if (called.IsConstructor) return false;
+            if (!called.IsStatic && number == 0)
+                return Says(definition.GetCustomAttributes(), "IsReadOnlyAttribute") || Says(metadata.GetTypeDefinition(called.DeclaringType).GetCustomAttributes(), "IsReadOnlyAttribute");
+            if (called.IsVirtual || called.TypeName == "System.Runtime.CompilerServices.Unsafe" || !IsValue(called.Signature.ReturnType)) return false;
+            int sequence = called.IsStatic ? number + 1 : number;
+            return definition.GetParameters().Select(metadata.GetParameter).Any(p => p.SequenceNumber == sequence && (Says(p.GetCustomAttributes(), "IsReadOnlyAttribute") || Says(p.GetCustomAttributes(), "RequiresLocationAttribute")));
+
+            bool Says(CustomAttributeHandleCollection attributes, string what) => called.Assembly.HasAttribute(attributes, "System.Runtime.CompilerServices." + what);
+
+            // No reference, and nothing that could have one in it.
+            static bool IsValue(CilType type) => !type.IsPlace && CodeTypes.Underlying(type) is { Kind: CilTypeKind.Primitive, Primitive: not PrimitiveTypeCode.TypedReference };
+        }
+
+        /// <summary>Whether a method that a struct is asked for where it stands only reads it.</summary>
+        private bool IsAskedInPlace(EntityHandle type, EntityHandle method)
+        {
+            try
+            {
+                CilType asked = CilMethod.TypeAt(home, type, CilContext.None);
+                if (StaysWhenAsked(asked)) return true;
+                CilMethod called = CilMethod.ResolveIn(asked, home, method, CilContext.None);
+                return called.Assembly == home && called.Address != 0 && IsOnlyReadIn(called, 0, Lead.Place);
+            }
+            catch (NotModeledException)
+            {
+                return false;
+            }
         }
 
         /// <summary>The instructions that can take what another one has put on the stack, and how many values lie above it then. Code that branches on the way can have one for each way.</summary>

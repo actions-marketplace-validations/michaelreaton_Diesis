@@ -130,6 +130,17 @@ internal static class WholeConstructors
     internal static class RefusedOwnSet { private static readonly int X; static RefusedOwnSet() { var all = new OwnSet(); for (int i = 0; i < 3; i++) all.Add(i); X = all.Count; } public static int Of() => X; }
     internal static class RefusedListOfAnother { private static readonly int X; static RefusedListOfAnother() { for (int i = 0; i < 2; i++) HasAList.All.Add(i); X = 5; } public static int Of() => X; }
 
+    internal static class SetsWithRoom { private static readonly int X; static SetsWithRoom() { var all = new HashSet<int>(2); var names = new HashSet<string>(0); for (int i = 0; i < 3; i++) { all.Add(i); names.Add("a"); X += i; } } public static int Of() => X; }
+
+    // ---- numbers in objects, and arrays in arrays, of another type ----
+    internal static class ReadsNumbersInObjects { private static readonly int X; static ReadsNumbersInObjects() { for (int i = 0; i < 2; i++) X = X * 10 + (int)HasObjects.Numbers[i]; var one = (Point)HasObjects.APoint; X += one.Y; } public static int Of() => X; }
+    internal static class RefusedAsked { private static readonly int X; static RefusedAsked() { for (int i = 0; i < 1; i++) { var one = (Moody)HasObjects.Asked[i]; X += one.Number; } } public static int Of() => X; }
+    internal static class RefusedSoughtInASpan { private static readonly int X; static RefusedSoughtInASpan() { for (int i = 0; i < 1; i++) { var one = (Moody)HasObjects.SoughtInASpan[i]; X += one.Number; } } public static int Of() => X; }
+    internal static class RefusedSought { private static readonly int X; static RefusedSought() { for (int i = 0; i < 1; i++) { var one = (Moody)HasObjects.Sought[i]; X += one.Number; } } public static int Of() => X; }
+    internal static class RefusedAlone { private static readonly int X; static RefusedAlone() { for (int i = 0; i < 1; i++) { var one = (Moody)HasObjects.Alone; X += one.Number; } } public static int Of() => X; }
+    internal static class RefusedInAPair { private static readonly int X; static RefusedInAPair() { for (int i = 0; i < 1; i++) { var one = (Moody)HasObjects.InAPair[i].Item1; X += one.Number; } } public static int Of() => X; }
+    internal static class RefusedRowByAHelper { private static readonly int X; static RefusedRowByAHelper() { for (int i = 0; i < 1; i++) X += HasObjects.RowByAHelper[0][i]; } public static int Of() => X; }
+
     // ---- what is not in the constructor ----
     internal static class RefusedTime { private static readonly long X; static RefusedTime() { for (int i = 0; i < 2; i++) X += Environment.TickCount64; } public static long Of() => X; }
     internal static class RefusedThread { [ThreadStatic] private static int s_own; private static readonly int X; static RefusedThread() { for (int i = 0; i < 2; i++) s_own += 3; X = s_own; } public static int Of() => X; public static int Own() => s_own; }
@@ -170,6 +181,27 @@ internal static class WholeConstructors
     internal sealed class TellingOfObjects : IEqualityComparer<object> { public new bool Equals(object? x, object? y) => object.Equals(x, y); public int GetHashCode(object one) { RefusedSetWithRoomThatWrites.Seen += 50; return 1; } }
     internal sealed class OwnList : List<int> { }
     internal sealed class OwnSet : HashSet<int> { }
+    internal struct Point { public int X; public int Y; }
+    /// <summary>It writes to itself when it is asked something. In an object, that is what everybody sees after that.</summary>
+    internal struct Moody { public int Number; public override bool Equals(object? obj) { Number = 99; return false; } public override int GetHashCode() => Number; public override string ToString() { Number = 99; return ""; } }
+    private static class HasObjects
+    {
+        internal static readonly object[] Numbers = [4, 2];
+        internal static readonly object APoint = new Point { X = 1, Y = 5 };
+        internal static readonly object[] Asked = [new Moody { Number = 3 }];
+        internal static readonly object[] SoughtInASpan = [new Moody { Number = 3 }];
+        internal static readonly object[] Sought = [new Moody { Number = 3 }];
+        internal static readonly object Alone = new Moody { Number = 3 };
+        internal static readonly ValueTuple<object>[] InAPair = [new(new Moody { Number = 3 })];
+        internal static readonly int[][] RowByAHelper = [[3, 1], [2, 4]];
+        public static void WriteAsked() => _ = Asked[0].ToString();
+        public static void WriteSoughtInASpan() { ReadOnlySpan<object> all = SoughtInASpan; _ = all.IndexOf(new object()); }
+        public static void WriteSought() => _ = Array.IndexOf(Sought, new object());
+        public static void WriteAlone() => _ = Alone.Equals(null);
+        public static void WriteInAPair() => _ = Array.IndexOf(InAPair, new(new object()));
+        public static void WriteRowByAHelper() => FirstOf(RowByAHelper)[0] = 99;
+        private static T FirstOf<T>(T[] all) => all[0];
+    }
     internal static class HasAList { public static readonly OwnList All = new(); public static int Of() => All.Count; }
     internal static class ATable { public static readonly int[] All = new int[4]; internal static readonly Numbered Numbers = new(); static ATable() { for (int i = 0; i < 4; i++) All[i] = i * 3; } public static int Of(int i) => i * 11; }
     internal sealed class Numbered { private readonly int _step = 4; public int this[int i] => i * _step; }

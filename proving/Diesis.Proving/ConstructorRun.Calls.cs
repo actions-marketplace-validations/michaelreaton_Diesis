@@ -75,7 +75,7 @@ internal sealed partial class ConstructorRun
                 if (given is [] or [int and >= 0 and <= MostSteps]) return Made(new Keys(KnownType.TryFrom(from, declared)!, Plain(called.Context.OfType[0]), false));
                 if (given is [OfTexts same] && called.Context.OfType[0].Is(PrimitiveTypeCode.String)) return Made(new Keys(KnownType.TryFrom(from, declared)!, called.Context.OfType[0], same.IgnoresCase));
                 break;
-            case "System.Collections.Generic.List.new" when given is [int and >= 0 and <= MostSteps]:
+            case "System.Collections.Generic.List.new" or "System.Collections.Generic.HashSet.new" when given is [int and >= 0 and <= MostSteps]:
                 return Made(new Other(KnownType.TryFrom(from, declared)));
         }
         object?[] seen = AsForNet(given);

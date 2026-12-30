@@ -238,8 +238,9 @@ internal static partial class CodeTypes
         {
             FieldDefinition definition = metadata.GetFieldDefinition(field);
             if ((definition.Attributes & FieldAttributes.Static) != 0) continue;
-            isFixed &= (definition.Attributes & FieldAttributes.InitOnly) != 0;
-            hasWritable |= (definition.Attributes & FieldAttributes.InitOnly) == 0;
+            bool isReadOnly = (definition.Attributes & FieldAttributes.InitOnly) != 0 && !assembly.ReadOnlyFieldsHandedOn.Contains(field);
+            isFixed &= isReadOnly;
+            hasWritable |= !isReadOnly;
             string name = NameOf(metadata.GetString(definition.Name));
             try
             {
@@ -254,7 +255,7 @@ internal static partial class CodeTypes
                 {
                     Handle = field,
                     Home = assembly,
-                    IsReadOnly = (definition.Attributes & FieldAttributes.InitOnly) != 0,
+                    IsReadOnly = isReadOnly,
                     IsNeverNull = mark == 1,
                 };
                 if (!names.Add(made.Name) || ReservedNames.Contains(made.Name)) throw new NotModeledException("a name that is taken");

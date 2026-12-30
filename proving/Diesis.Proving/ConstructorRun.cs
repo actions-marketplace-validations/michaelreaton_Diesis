@@ -297,10 +297,15 @@ internal sealed partial class ConstructorRun(StaticFields fields, CodeAssembly h
                     if (IsForObjects(TypeAt(now))) break;
                     // Without a value there would be no object at all.
                     if (KnownTypeAt(now) is not { IsNullable: false } boxed) throw Refuse("a nullable value in an object");
-                    Push(new Boxed(Fitted(Pop(), TypeAt(now)), boxed));
+                    var made = new Boxed(Fitted(Pop(), TypeAt(now)), boxed);
+                    _run._made.Add(made);
+                    Push(made);
                     break;
                 case ILOpCode.Unbox_any when !IsForObjects(TypeAt(now)):
-                    Push(Pop() is Boxed box && box.Type.Equals(KnownTypeAt(now)) ? Copied(box.Value) : throw Refuse("a cast that may fail"));
+                    if (Pop() is not Boxed box || !box.Type.Equals(KnownTypeAt(now))) throw Refuse("a cast that may fail");
+                    // Whoever has the object can call a method of the struct in it, and that one can write to it.
+                    if (!_run._made.Contains(box) && !StaticFields.StaysWhenAsked(box.Type.ToCilType())) throw Refuse("a struct in an object of another type, which can change");
+                    Push(Copied(box.Value));
                     break;
                 case ILOpCode.Unbox_any or ILOpCode.Castclass:
                     if (Peek() is { } one && _run.Is(one, KnownTypeAt(now)) != true) throw Refuse("a cast that may fail");
@@ -421,7 +426,7 @@ internal sealed partial class ConstructorRun(StaticFields fields, CodeAssembly h
                 return;
             }
             if (now.Operation == ILOpCode.Stsfld) throw Refuse("a write to a field of another type");
-            if ((definition.Attributes & FieldAttributes.InitOnly) == 0) throw Refuse("a static field that can change");
+            if ((definition.Attributes & FieldAttributes.InitOnly) == 0 || owner.ReadOnlyFieldsHandedOn.Contains(field)) throw Refuse("a static field that can change");
             Slot there = _run.RunOf(owner, declaring, with).StaticOf(owner, field, with);
             if (there.Value is Items items && with.Count == 0 && _run.IsUnchanged(owner, field, items)) _run.NoteUnchanged(items);
             if (isPlace) _stack.Push(new Place(there.Type, () => there.Value, static _ => throw Refuse("a write to a field of another type"), there));

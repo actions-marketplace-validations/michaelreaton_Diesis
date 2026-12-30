@@ -129,6 +129,12 @@ internal sealed partial class CodeAssembly : IDisposable
     /// <summary>The own fields to which some method of this assembly makes a reference.</summary>
     public HashSet<FieldDefinitionHandle> ReferredFields => field ??= FindReferredFields();
 
+    /// <summary>
+    /// The <c>readonly</c> fields that somebody may write all the same, when their constructors have ended: a method hands on a reference to one of them, as <c>in</c> does, and where that goes it could be written through.
+    /// Of .NET's own fields nobody is asked: it writes to none of them.
+    /// </summary>
+    public HashSet<FieldDefinitionHandle> ReadOnlyFieldsHandedOn => field ??= IsPartOfDotnet ? [] : StaticFields.ReadOnlyFieldsHandedOnIn(this);
+
     /// <summary>Which private fields have an array or object that nobody else has.</summary>
     public OwnFields OwnFields => field ??= new OwnFields(this);
 
