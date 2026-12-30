@@ -10,6 +10,11 @@ using Xunit;
 
 namespace Diesis.Proving.Tests;
 
+internal static class UnfinishedExtensions
+{
+    extension(Unfinished.Below one) { public Unfinished.Shelf Extra { set => value.Item = Unfinished.Between.Of(one); } }
+}
+
 /// <summary>Objects that somebody has while their constructor or an <c>init</c> setter still writes <c>readonly</c> fields.</summary>
 internal static class Unfinished
 {
@@ -101,6 +106,75 @@ internal static class Unfinished
         public Shelf PutIn { set => Put(value); }
     }
 
+    /// <summary>It has a field that can be written, so whoever calls its methods has a place. What they call has a value.</summary>
+    internal class Between : Still
+    {
+        public int Y;
+        public Between() { }
+        protected Between(Shelf shelf) => Save(shelf);
+        public static Still Of(Between one) => one.Self();
+        protected Still Handed() => Self();
+        protected Still HandedTwice() => Handed();
+        protected void Save(Shelf shelf) => Put(shelf);
+        protected void Add(int n) => Y += n;
+        protected int ReadAndOne() => Read() + 1;
+    }
+
+    internal readonly record struct Pair(Still Me, int One);
+
+    internal sealed class Below : Between
+    {
+        public Below() { }
+        public Below(int n) { Still me = Handed(); Set = n; Y = me.X; }
+        public Below(short n) { Still me = HandedTwice(); Set = n; Y = me.X; }
+        public Below(byte n) { Still me = Of(this); Set = n; Y = me.X; }
+        public Below(ushort n) { Pair pair = Both(); Set = n; Y = pair.Me.X; }
+        public Below(uint n) { Still me = Run(() => Handed()); Set = (int)n; Y = me.X; }
+        public Below(long n) { int[] numbers = [1]; List<Still> all = numbers.Select(_ => Handed()).ToList(); Set = (int)n; Y = all[0].X; }
+        public Below(Shelf shelf, int n) { Save(shelf); Set = n; Y = n; }
+        public Below(Shelf shelf, short n) : base(shelf) { Set = n; Y = n; }
+        public Below(Shelf shelf, ulong n) { var other = new Other(this); Set = (int)n; shelf.Item = other.Item; }
+        public Below(Shelf shelf, long n) { var other = new Other(this, shelf); Set = (int)n; Y = other.N; }
+        public Below(int n, int k) { Add(n); Set = k; Y += ReadAndOne(); }
+        private Pair Both() => new(Self(), 1);
+        private static Still Run(Func<Still> which) => which();
+        public Shelf In { init => Save(value); }
+        public Shelf PutIn { set => Save(value); }
+        public Shell Inner => new(Handed());
+    }
+
+    internal sealed class Other { public Still Item = new(); public int N; public Other(Between one) => Item = Between.Of(one); public Other(Between one, Shelf shelf) { shelf.Item = Between.Of(one); N = 1; } }
+    internal sealed class Shell(Still item) { public Still Item = item; public Shelf Out { set => value.Item = Item; } }
+
+    /// <summary>A property that makes something new with the object in it. In braces it can run before the last setter.</summary>
+    internal sealed class Shown { public readonly int X; public int Set { get => X; init => X = value; } public Frame Frame => new(this); public Shown Itself => this; }
+    internal sealed class Frame(Shown one) { public Shown One = one; public Wall On { set => value.One = One; } }
+    internal sealed class Wall { public Shown One = new(); }
+
+    public static int BelowGivenBack(int n) => new Below(n).Y;
+    public static int BelowGivenBackTwice(short n) => new Below(n).Y;
+    public static int BelowGivenBackByAStaticMethod(byte n) => new Below(n).Y;
+    public static int BelowGivenBackInAStruct(ushort n) => new Below(n).Y;
+    public static int BelowGivenBackByAFunction(uint n) => new Below(n).Y;
+    public static int BelowGivenBackInAList(long n) => new Below(n).Y;
+    public static int BelowPut(int n) { var shelf = new Shelf(); _ = new Below(shelf, n); return shelf.Item.X; }
+    public static int BelowPutByABase(short n) { var shelf = new Shelf(); _ = new Below(shelf, n); return shelf.Item.X; }
+    public static int BelowInAnother(ulong n) { var shelf = new Shelf(); _ = new Below(shelf, n); return shelf.Item.X; }
+    public static int BelowPutByAnother(long n) { var shelf = new Shelf(); _ = new Below(shelf, n); return shelf.Item.X; }
+    public static int BelowPutInASetter(int n) { var shelf = new Shelf(); _ = new Below { In = shelf, Set = n }; return shelf.Item.X; }
+    public static int BelowPutBetweenSetters(int n) { var shelf = new Shelf(); _ = new Below { PutIn = shelf, Set = n }; return shelf.Item.X; }
+    public static int BelowPutByAnExtension(int n) { var shelf = new Shelf(); _ = new Below { Extra = shelf, Set = n }; return shelf.Item.X; }
+    public static int BelowShownInBraces(int n) { var shelf = new Shelf(); _ = new Below { Inner = { Out = shelf }, Set = n }; return shelf.Item.X; }
+    public static int ShownInBraces(int n) { var wall = new Wall(); _ = new Shown { Frame = { On = wall }, Set = n }; return wall.One.X; }
+    public static int ShownInALoop(int n) { var wall = new Wall(); int sum = 0; for (int i = 0; i < 3; i++) { _ = new Shown { Frame = { On = wall }, Set = n + i }; sum += wall.One.X; } return sum; }
+
+    // Here everything is set before somebody gets the object, or nobody gets it.
+    public static int BelowOnlyCounts(int n, int k) => new Below(n, k).Y;
+    public static int BelowFinishedInALoop(int n) { int sum = 0; for (int i = 0; i < 2; i++) for (int j = 0; j < 2; j++) { var one = new Below { Set = n + i, Y = j }; Still still = Between.Of(one); sum += still.X + one.Y; } return sum; }
+    public static int ShownAfterTheLastSetter(int n) { var wall = new Wall(); _ = new Shown { Set = n, Frame = { On = wall } }; return wall.One.X; }
+    public static int ShownAndAnotherOne(int n) { var one = new Shown { Set = n }; Frame frame = one.Frame; one = new Shown { Set = 4 }; return (frame.One.X * 10) + one.X; }
+    public static int ShownFinishedInALoop(int n) { var wall = new Wall(); int sum = 0; for (int i = 0; i < 3; i++) { var one = new Shown { Set = n + i }; wall.One = one.Itself; sum += wall.One.X; } return sum; }
+
     public static int ReplacedLength(int n) => new Held { Length = n }.Seen;
     public static int ReplacedAndWritten(int n) => new Held { Written = n }.Seen;
     public static int ReplacedObject(int n) => new Held { InAnObject = n }.Seen;
@@ -188,6 +262,30 @@ public class UnfinishedObjectTests
     [InlineData(nameof(Unfinished.BasePutBetweenSetters))]
     public void An_object_that_can_change_is_not_given_away_by_a_base_class_before_it_is_ready(string method) => IsRefused(method, "an object that is given away before it is ready");
 
+    /// <summary>Two calls lead to the method that gives it away. The first one gets a place, and the second one is in a method that is no constructor.</summary>
+    [Theory]
+    [InlineData(nameof(Unfinished.BelowGivenBack))]
+    [InlineData(nameof(Unfinished.BelowGivenBackTwice))]
+    [InlineData(nameof(Unfinished.BelowGivenBackByAStaticMethod))]
+    [InlineData(nameof(Unfinished.BelowGivenBackInAStruct))]
+    [InlineData(nameof(Unfinished.BelowGivenBackByAFunction))]
+    [InlineData(nameof(Unfinished.BelowGivenBackInAList))]
+    [InlineData(nameof(Unfinished.BelowPut))]
+    [InlineData(nameof(Unfinished.BelowPutByABase))]
+    [InlineData(nameof(Unfinished.BelowInAnother))]
+    [InlineData(nameof(Unfinished.BelowPutByAnother))]
+    [InlineData(nameof(Unfinished.BelowPutInASetter))]
+    [InlineData(nameof(Unfinished.BelowPutBetweenSetters))]
+    public void An_object_is_not_given_away_over_a_class_between_before_it_is_ready(string method) => IsRefused(method, "an object that is given away before it is ready");
+
+    /// <summary>No constructor and no <c>init</c> setter gives the object away here. A property or the setter of an extension does, and a setter in the same braces comes after it.</summary>
+    [Theory]
+    [InlineData(nameof(Unfinished.BelowPutByAnExtension))]
+    [InlineData(nameof(Unfinished.BelowShownInBraces))]
+    [InlineData(nameof(Unfinished.ShownInBraces))]
+    [InlineData(nameof(Unfinished.ShownInALoop))]
+    public void An_object_is_not_given_away_between_two_setters_in_braces(string method) => IsRefused(method, "an object that is given away before it is ready");
+
     private static void IsRefused(string method, string construct)
     {
         using CodeLibrary library = CodeLibrary.Beside(Here);
@@ -204,6 +302,11 @@ public class UnfinishedObjectTests
     [InlineData(nameof(Unfinished.InBraces))]
     [InlineData(nameof(Unfinished.BaseRead))]
     [InlineData(nameof(Unfinished.BaseReadLater))]
+    [InlineData(nameof(Unfinished.BelowOnlyCounts))]
+    [InlineData(nameof(Unfinished.BelowFinishedInALoop))]
+    [InlineData(nameof(Unfinished.ShownAfterTheLastSetter))]
+    [InlineData(nameof(Unfinished.ShownAndAnotherOne))]
+    [InlineData(nameof(Unfinished.ShownFinishedInALoop))]
     public void What_nobody_has_too_early_has_a_model(string method)
     {
         using CodeLibrary library = CodeLibrary.Beside(Here);

@@ -604,9 +604,10 @@ did what [your first proof](first-proof.md) says on both, word for word. The cal
   - and when the number has more than 8,192 bits.
 - **Module initializers.** Code that a `[ModuleInitializer]` runs when the assembly is loaded is not looked at. When it throws, .NET ends every use of the assembly.
 - **An object after an exception.** The model of a call that throws says which exception, and nothing about what the call had changed before.
-- **An object that is not finished.** A constructor and an `init` setter can write `readonly` fields. While one of them runs, whoever has the object already would see that. So it is refused there to store the object
-  or to give it back, also by calling one of its own methods or one of a base class that does it: `Register(rows); _count = count;` with `void Register(Rows rows) => rows.Last = this`. A method whose result only could have the object in it counts, too. Refused in the same way is the use of an array or
-  object that such a setter took out of a `readonly` field before it calls another `init` setter, since that one can have put a new one there.
+- **An object that is not finished.** A constructor and an `init` setter can write `readonly` fields. While one of them runs, and between `new` and the last `init` setter in the braces behind it, whoever has the
+  object already would see that. So it is refused to give the object away before: to store it or to give it back, also by a call that does it, however many methods lie between, such as `Register(rows); _count = count;`
+  with `void Register(Rows rows) => rows.Last = this`. A call counts when its result, or something that it writes to, only could have the object in it. A setter without `init` counts as one that can run in braces.
+  When an `init` setter takes an array or object out of a `readonly` field and then calls another `init` setter that calculates what it puts there, the use of the old one is refused, too.
 - **Fields without a model.** A theorem about an object says nothing about the fields that the comment of its structure names, and nothing about those of a class derived from it.
 
 A test for one of these stays a test.
