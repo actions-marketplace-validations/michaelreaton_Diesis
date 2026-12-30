@@ -605,7 +605,7 @@ did what [your first proof](first-proof.md) says on both, word for word. The cal
 - **Module initializers.** Code that a `[ModuleInitializer]` runs when the assembly is loaded is not looked at. When it throws, .NET ends every use of the assembly.
 - **An object after an exception.** The model of a call that throws says which exception, and nothing about what the call had changed before.
 - **An object that is not finished.** A constructor and an `init` setter can write `readonly` fields. While one of them runs, whoever has the object already would see that. So it is refused there to store the object
-  or to give it back, also by calling one of its own methods that does it: `Register(rows); _count = count;` with `void Register(Rows rows) => rows.Last = this`. Refused in the same way is the use of an array or
+  or to give it back, also by calling one of its own methods or one of a base class that does it: `Register(rows); _count = count;` with `void Register(Rows rows) => rows.Last = this`. A method whose result only could have the object in it counts, too. Refused in the same way is the use of an array or
   object that such a setter took out of a `readonly` field before it calls another `init` setter, since that one can have put a new one there.
 - **Fields without a model.** A theorem about an object says nothing about the fields that the comment of its structure names, and nothing about those of a class derived from it.
 

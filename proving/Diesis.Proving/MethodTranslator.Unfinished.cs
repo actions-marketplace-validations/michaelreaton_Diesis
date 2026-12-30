@@ -25,10 +25,13 @@ internal sealed partial class MethodTranslator
     {
         // Another constructor or setter of the object is asked the same about its own calls.
         if (!IsUnfinishedHere || callee.WritesReadOnlyFields) return;
-        foreach (ModelValue? argument in given)
-            if (argument?.Place is { Path.IsEmpty: true } place && place.Variable < FirstMade && state.Variable(place.Variable)?.Type is { Record: { IsObject: true } own, IsReference: false }
-                && MayHave(model.Result, own))
-                throw Refuse("an object that is given away before it is ready", instruction);
+        for (int i = 0; i < given.Length; i++)
+        {
+            if (given[i]?.Place is not { Path.IsEmpty: true } place || place.Variable >= FirstMade || state.Variable(place.Variable)?.Type is not { Record.IsObject: true } type) continue;
+            // A method of a base class has it as an object of that class. That can be a value, although the class of the object has fields that can be written.
+            if (callee.Parameters[i].IsThis) type = CodeTypes.OfThis(callee);
+            if (type is { IsReference: false, Record: { } own } && MayHave(model.Result, own)) throw Refuse("an object that is given away before it is ready", instruction);
+        }
     }
 
     /// <summary>Whether the fields of <c>this</c> can still get other values when the method has ended. Any setter counts, as long as its name says so.</summary>

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using Diesis.Cli;
@@ -68,6 +69,38 @@ internal static class Unfinished
     internal class Base { public readonly int B; public Base() { } public Base(Place p, int n) { Tell(p); B = n; } private void Tell(Place p) => p.Lower = this; }
     internal sealed class Derived(Place p, int n) : Base(p, n) { public readonly int D = n; }
 
+    /// <summary>No field of it can be written after it is made, so it is a value in a model. The class below has one that can, and hands itself to these methods.</summary>
+    internal class Still
+    {
+        public readonly int X;
+        public int Set { get => X; init => X = value; }
+        protected void Put(Shelf shelf) => shelf.Item = this;
+        protected void PutPerhaps(Shelf shelf, bool isThere) => shelf.Perhaps = isThere ? this : null;
+        protected void AddTo(Shelf shelf) => shelf.Rows.Add(this);
+        protected Still Self() => this;
+        protected Still? SelfPerhaps(bool isThere) => isThere ? this : null;
+        protected (Still Me, int One) SelfAndOne() => (this, 1);
+        protected int Read() => X;
+    }
+
+    internal sealed class Shelf { public Still Item = new(); public Still? Perhaps; public List<Still> Rows = []; }
+
+    internal sealed class Moving : Still
+    {
+        public int Y;
+        public Moving() { }
+        public Moving(Shelf shelf, int n) { Put(shelf); Set = n; Y = n; }
+        public Moving(Shelf shelf, short n) { PutPerhaps(shelf, true); Set = n; Y = n; }
+        public Moving(Shelf shelf, byte n) { AddTo(shelf); Set = n; Y = n; }
+        public Moving(int n) { Still me = Self(); Set = n; Y = me.X; }
+        public Moving(int n, bool isThere) { Still? me = SelfPerhaps(isThere); Set = n; Y = me is null ? 0 : me.X; }
+        public Moving(short n) { (Still me, int one) = SelfAndOne(); Set = n; Y = me.X + one; }
+        public Moving(ushort n) { int before = Read(); Set = n; Y = (before * 10) + Read(); }
+        public Moving(ulong n) { Func<int> later = () => X; Set = (int)n; Y = later(); }
+        public Shelf In { init { Put(value); Set = 7; } }
+        public Shelf PutIn { set => Put(value); }
+    }
+
     public static int ReplacedLength(int n) => new Held { Length = n }.Seen;
     public static int ReplacedAndWritten(int n) => new Held { Written = n }.Seen;
     public static int ReplacedObject(int n) => new Held { InAnObject = n }.Seen;
@@ -84,10 +117,19 @@ internal static class Unfinished
     public static int GivenBackBeside(long n) => new Early(new Place(), n).Seen;
     public static int GivenBackInASetter(int n) => new Early { Given = n }.Seen;
 
+    public static int BasePut(int n) { var shelf = new Shelf(); _ = new Moving(shelf, n); return shelf.Item.X; }
+    public static int BasePutPerhaps(short n) { var shelf = new Shelf(); _ = new Moving(shelf, n); return shelf.Perhaps is null ? 0 : shelf.Perhaps.X; }
+    public static int BaseAdded(byte n) { var shelf = new Shelf(); _ = new Moving(shelf, n); return shelf.Rows[0].X; }
+    public static int BaseGivenBack(int n) => new Moving(n).Y;
+    public static int BaseGivenBackPerhaps(int n, bool isThere) => new Moving(n, isThere).Y;
+    public static int BaseGivenBackBeside(short n) => new Moving(n).Y;
+    public static int BasePutInASetter() { var shelf = new Shelf(); _ = new Moving { In = shelf }; return shelf.Item.X; }
+    public static int BasePutBetweenSetters(int n) { var shelf = new Shelf(); _ = new Moving { PutIn = shelf, Set = n }; return shelf.Item.X; }
+
     // This one only counts, but it could have put the object there.
     public static int CountedInAPlace(byte n) { var p = new Place(); _ = new Early(p, n); return p.Count; }
 
-    // Nobody goes on with an old array, or gets an object too early.
+    // The setter replaces the array itself, takes it after the call, or calls what replaces nothing. And nobody gets an object too early.
     public static int WrittenByItself(int n) => new Held { ByItself = n }.Seen;
     public static int WrittenByAPlainProperty(int n) => new Held { ByAPlainProperty = n }.Seen;
     public static int TakenAfterTheCall(int n) => new Held { AfterTheCall = n }.Seen;
@@ -95,6 +137,8 @@ internal static class Unfinished
     public static int AskedForANumber(byte n) => new Early(n).Seen;
     public static int AddedToANumber(byte n) { var number = new Number(5); _ = new Early(number, n); return number.X; }
     public static int InBraces(int n) => new Early { A = n }.A;
+    public static int BaseRead(ushort n) => new Moving(n).Y;
+    public static int BaseReadLater(ulong n) => new Moving(n).Y;
 
     /// <summary>Wrong for every number but 0.</summary>
     public static bool TheRegisteredOneStaysEmpty(int n) => Registered(n) == 0;
@@ -132,6 +176,18 @@ public class UnfinishedObjectTests
     [InlineData(nameof(Unfinished.CountedInAPlace))]
     public void An_object_is_not_given_away_by_its_own_methods_before_it_is_ready(string method) => IsRefused(method, "an object that is given away before it is ready");
 
+    /// <summary>The object has a field that can be written, and the base class whose method gives it away has none. So the caller has a place there, and the method a value.</summary>
+    [Theory]
+    [InlineData(nameof(Unfinished.BasePut))]
+    [InlineData(nameof(Unfinished.BasePutPerhaps))]
+    [InlineData(nameof(Unfinished.BaseAdded))]
+    [InlineData(nameof(Unfinished.BaseGivenBack))]
+    [InlineData(nameof(Unfinished.BaseGivenBackPerhaps))]
+    [InlineData(nameof(Unfinished.BaseGivenBackBeside))]
+    [InlineData(nameof(Unfinished.BasePutInASetter))]
+    [InlineData(nameof(Unfinished.BasePutBetweenSetters))]
+    public void An_object_that_can_change_is_not_given_away_by_a_base_class_before_it_is_ready(string method) => IsRefused(method, "an object that is given away before it is ready");
+
     private static void IsRefused(string method, string construct)
     {
         using CodeLibrary library = CodeLibrary.Beside(Here);
@@ -146,6 +202,8 @@ public class UnfinishedObjectTests
     [InlineData(nameof(Unfinished.AskedForANumber))]
     [InlineData(nameof(Unfinished.AddedToANumber))]
     [InlineData(nameof(Unfinished.InBraces))]
+    [InlineData(nameof(Unfinished.BaseRead))]
+    [InlineData(nameof(Unfinished.BaseReadLater))]
     public void What_nobody_has_too_early_has_a_model(string method)
     {
         using CodeLibrary library = CodeLibrary.Beside(Here);
