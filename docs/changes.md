@@ -4,7 +4,7 @@ The newest come first. Lines about speed are explained in [performance](performa
 
 ## Changes in 2.2.0 (not released yet)
 
-This version is about [proofs of C# methods](../proving/docs/compiled-code.md): more methods have a model, more claims are proved without help, and a
+This version is about [proofs of C# methods](../proving/docs/compiled-code.md): more methods have a model, more claims are proved without help, and the
 models that 2.1.1 had wrong are refused.
 
 **Please update if you prove C# methods with 2.1.1 or older.** In two cases a proof could say something false about the method. We found both ourselves, by
