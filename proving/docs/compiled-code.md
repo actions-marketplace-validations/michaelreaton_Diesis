@@ -282,7 +282,7 @@ status is 0 when each claim is proved and each assembly is the build that the te
 | `Span<T>`, `ReadOnlySpan<T>`, `Memory<T>`, `ReadOnlyMemory<T>` over an array or text, and a table such as `ReadOnlySpan<int> t = [3, 5, 7]`, also one of two tables that properties give, as in `isLeap ? Days366 : Days365` | the same `Array α`. Index, `Length`, `IsEmpty`, `Empty`, `foreach`, `Slice` and `[1..3]`, `AsSpan`, `AsMemory`, `Span`, `ToArray`, `ToString` (for `char`), `Clear`, `Fill`, `CopyTo`, `TryCopyTo`, and the search and comparison methods of `MemoryExtensions` (`IndexOf`, `LastIndexOf`, `Contains`, `StartsWith`, `EndsWith`, `SequenceEqual`, `IndexOfAny`, `LastIndexOfAny`, `ContainsAny`, `IndexOfAnyExcept`, `LastIndexOfAnyExcept`, `ContainsAnyExcept`, plus the `StringComparison.Ordinal` text-span overloads) have a model. What is written through a span or memory over a whole array is written to the array. See [below](#spans) |
 | `BinaryPrimitives` | `ReverseEndianness` (8 to 128 bits), `Read…`, `TryRead…`, `Write…` and `TryWrite…` in little-endian and big-endian order for 16- to 128-bit whole numbers over `byte` spans, with `ArgumentOutOfRangeException` on short spans |
 | `List<T>`; `IReadOnlyList<T>`, `IReadOnlyCollection<T>`, `IEnumerable<T>` | the same `Array α`, with the elements in their order. Index, `Count`, `Add`, `Clear`, `ToArray`, and `foreach` have a model. An index outside is `.throws .argumentOutOfRange` |
-| `Dictionary<K, V>`, `IDictionary<K, V>`, written to by `d[key] = value` only | `Array (K × V)`: the pairs that were written, in their order. The last pair with a key is the one that counts. The order in which .NET lists them is not in it |
+| `Dictionary<K, V>`: `d[key]`, `d[key] = value`, `Add`, `ContainsKey` and `TryGetValue`; `IDictionary<K, V>`, written to by `d[key] = value` only | `Array (K × V)`: the pairs that were written, in their order. The last pair with a key is the one that counts, and `Dotnet.lookup` finds it. The order in which .NET lists them is not in it. A method that looks for a key or writes one, in a dictionary that it is given, has [a condition](#what-a-dictionary-has-for-a-key) |
 | a lambda, a local function or a method handed to another method of your code | the called method has a model for each function that it is given |
 | LINQ over an array or a list: `Where`, `Select`, and at the end `Sum`, `Average`, `Max`, `Min`, `Count`, `Any`, `All`, `First`, `FirstOrDefault`, `ToArray` or `ToList` | one loop from the first element to the last, read when the end is called and not before. Each element goes through all steps before the next one is read, and an exception of a lambda comes where .NET throws it |
 | a `static readonly` number, struct or text | its value. An array becomes a definition with its elements, up to 1,024: `Compiled.Shop.Prices.Rates`. When a number in the table changes, the proof no longer fits. A table can be chosen first, as in `(isLeap ? Leap : Usual)[month]` |
@@ -314,7 +314,7 @@ Debug and Release builds of the same source give the same model for the shapes i
 Where they do not, the test reports changed code. It never compares less.
 
 **Everything else is refused, by name.** `diesis --model` prints the method, the instruction and the reason. Among the things
-without a model today: `float`, the bits of a `double` (`BitConverter.DoubleToInt64Bits`: "not a number" has many patterns, and a model one), texts and hash codes of a `BigInteger`, reading from a dictionary, a static field that can change, `when` behind a `catch`, `throw;`, a call that can fail in a `try` that catches it, two methods that call each other, a method that calls itself with an array, an object or a `ref`, a call of a delegate from a field or from the caller of the method that you name, and calls through an interface other than those above, except of [its properties](#an-object-behind-an-interface).
+without a model today: `float`, the bits of a `double` (`BitConverter.DoubleToInt64Bits`: "not a number" has many patterns, and a model one), texts and hash codes of a `BigInteger`, `Count`, `Remove` and `foreach` of a dictionary, a static field that can change, `when` behind a `catch`, `throw;`, a call that can fail in a `try` that catches it, two methods that call each other, a method that calls itself with an array, an object or a `ref`, a call of a delegate from a field or from the caller of the method that you name, and calls through an interface other than those above, except of [its properties](#an-object-behind-an-interface).
 Of LINQ, these are refused:
 
 - `values.Sum()` over whole numbers in an array or a list, without a step before it, unless the array is made in the same method with fewer than 16 elements. From 16 elements on, .NET adds such numbers in several sums side by side, as many as the processor has room for. One of them can overflow where a sum from the first to the last does not, so what the method does depends on the machine. The same goes for `Average()` of `long`. `values.Sum(x => x)` goes from the first to the last, throws on every machine for the same inputs, and has a model.
@@ -412,6 +412,27 @@ between, generic classes and methods, where an `F(T)` never takes the place of a
 
 Refused as before are a virtual call on an object of an `abstract` class, on one that another method gives back or a static field has when it may be of a derived class, and on an object that was given another name, as when a `ForeignInvoice` is
 handed to a method that asks for an `Invoice` and has this condition. **Marking a class `sealed` is the shortest way to a theorem without a condition.**
+
+### What a dictionary has for a key
+
+`static int PriceOf(Dictionary<int, int> prices, int article) => prices.TryGetValue(article, out int price) ? price : 0;` looks for a key, and which keys are the same is up to the dictionary: `new Dictionary<int, int>(comparer)` can have
+a comparer of its own. Its type does not tell. So the model compares keys as .NET does by itself, and has a second name with a condition, as above:
+
+```lean
+theorem a_written_price_is_found (prices : Array (BitVec 32 × BitVec 32)) (article price : BitVec 32) (keys : UsualKeys) :
+    Compiled.Shop.Prices.PriceOf.when (prices.push (article, price)) article keys = .value price := by
+  simp [Compiled.Shop.Prices.PriceOf.when, Compiled.Shop.Prices.PriceOf]
+```
+
+`Dotnet.lookup prices article` is `some` with the value that was written last for this key, or `none`. `simp` knows `lookup_push` and `lookup_empty`, which say what it is after one more pair and for an empty dictionary.
+
+Nothing can prove `UsualKeys`. It says of every dictionary in which the method, or one that it calls, looks for a key or writes one: **it was made without a comparer of its own, or with one that says the same, never fails and changes
+nothing.** A theorem says nothing about the others. `prices[article] = 5` alone has the condition too, because .NET asks the comparer to write a pair, and that can throw. There is no condition when the method made the dictionary itself and
+has it in a variable, or got a new one from a method that it calls. A dictionary that is made with a comparer has no model.
+
+`d[key]` throws `KeyNotFoundException` for a key that is not there, and `Add` throws `ArgumentException` for one that is. Keys can be whole numbers from `sbyte` to `ulong`, `char`, `bool` and enums, and texts that are written in the code, as in `d["a"]`.
+Refused by name are texts that come from somewhere else, since one can be null; looking for a value that is, or has in it, an array or an object; everything but `d[key] = value` behind `IDictionary<K, V>`, where any class can stand; and
+a dictionary in a static field.
 
 ### Numbers with a rounding of their own
 

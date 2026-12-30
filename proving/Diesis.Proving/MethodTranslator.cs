@@ -54,6 +54,18 @@ internal sealed record MethodModel(
     /// <summary>Whether the method or a callee may make a <c>BigInteger</c> of more than 2,147,483,584 bits from bytes or by a shift.</summary>
     public bool NeedsBigIntegerLimit { get; init; }
 
+    /// <summary>Whether the method or a callee looks for a key in a dictionary that somebody else may have made, with a comparer of its own.</summary>
+    public bool NeedsUsualKeys => AsksKeysOfOthers || AsksKeysOf.Count > 0;
+
+    /// <summary>The parameters that are such dictionaries themselves. A caller that has made them knows their comparers.</summary>
+    public IReadOnlyCollection<int> AsksKeysOf { get; init; } = [];
+
+    /// <summary>Whether there is another one, as in a field.</summary>
+    public bool AsksKeysOfOthers { get; init; }
+
+    /// <summary>Whether the result is a dictionary that was made without a comparer.</summary>
+    public bool GivesUsualKeys { get; init; }
+
     /// <summary>Whether it is what a test asks, with the unknown values in the test as its inputs, and not the parameters of the method.</summary>
     public bool IsOfTest { get; init; }
 
@@ -61,7 +73,7 @@ internal sealed record MethodModel(
     public bool UsesThrowOnlyMessages { get; init; }
 
     /// <summary>Whether the model is right for some calls only.</summary>
-    public bool HasConditions => Apart.Count > 0 || SteadyInterfaces.Count > 0 || NeedsBigIntegerLimit || ExactClasses.Count > 0;
+    public bool HasConditions => Apart.Count > 0 || SteadyInterfaces.Count > 0 || NeedsBigIntegerLimit || NeedsUsualKeys || ExactClasses.Count > 0;
 
     /// <summary>The classes of the objects that the method is given and calls a virtual method of. Each such object has to be of exactly this class, or the model is wrong. A theorem has to say this, too.</summary>
     public IReadOnlyList<ModelRecord> ExactClasses { get; init; } = [];
@@ -78,6 +90,7 @@ internal sealed record MethodModel(
         foreach ((string first, string second) in DifferentPlaces()) yield return new ModelCondition(ConditionKind.DifferentPlaces, first, second);
         foreach (string iface in SteadyInterfaces) yield return new ModelCondition(ConditionKind.SteadyProperties, iface);
         if (NeedsBigIntegerLimit) yield return new ModelCondition(ConditionKind.BigIntegersFit);
+        if (NeedsUsualKeys) yield return new ModelCondition(ConditionKind.UsualKeys);
         foreach (ModelRecord type in ExactClasses) yield return new ModelCondition(ConditionKind.ExactClass, MethodTranslator.NameOf(type));
     }
 
@@ -119,12 +132,13 @@ internal enum ConditionKind
     DifferentPlaces,
     SteadyProperties,
     BigIntegersFit,
+    UsualKeys,
     ExactClass,
 }
 
-/// <summary>What has to be true of a call, or the model of the method is wrong: two places that are not one, an interface of which each property gives the same each time, a class of which each object is exactly that, or that every <c>BigInteger</c> made stays within 2,147,483,584 bits.</summary>
+/// <summary>What has to be true of a call, or the model of the method is wrong: two places that are not one, an interface of which each property gives the same each time, a class of which each object is exactly that, that every <c>BigInteger</c> made stays within 2,147,483,584 bits, or that no dictionary has a comparer of its own.</summary>
 /// <param name="Kind">Which kind of condition this is.</param>
-/// <param name="First">A place, the interface or the class. Null for <see cref="ConditionKind.BigIntegersFit"/>.</param>
+/// <param name="First">A place, the interface or the class. Null for <see cref="ConditionKind.BigIntegersFit"/> and <see cref="ConditionKind.UsualKeys"/>.</param>
 /// <param name="Second">The other place. Only for <see cref="ConditionKind.DifferentPlaces"/>.</param>
 internal sealed record ModelCondition(ConditionKind Kind, string? First = null, string? Second = null)
 {
@@ -134,6 +148,7 @@ internal sealed record ModelCondition(ConditionKind Kind, string? First = null, 
         ConditionKind.DifferentPlaces => "apart",
         ConditionKind.SteadyProperties => "steady",
         ConditionKind.ExactClass => "exact",
+        ConditionKind.UsualKeys => "keys",
         _ => "fit",
     };
 
@@ -142,6 +157,7 @@ internal sealed record ModelCondition(ConditionKind Kind, string? First = null, 
         ConditionKind.DifferentPlaces => LeanSyntax.DifferentPlaces(First!, Second!),
         ConditionKind.SteadyProperties => LeanSyntax.SteadyProperties(First!),
         ConditionKind.ExactClass => LeanSyntax.ExactClass(First!),
+        ConditionKind.UsualKeys => LeanSyntax.UsualKeys,
         _ => LeanSyntax.BigIntegersFit,
     };
 
@@ -152,6 +168,7 @@ internal sealed record ModelCondition(ConditionKind Kind, string? First = null, 
         ConditionKind.DifferentPlaces => $"{quote}{First}{quote} and {quote}{Second}{quote} are different places",
         ConditionKind.SteadyProperties => $"the properties of every {quote}{First}{quote} give the same each time, throw nothing and change nothing",
         ConditionKind.ExactClass => $"every {quote}{First}{quote} is of exactly this class and not of one derived from it",
+        ConditionKind.UsualKeys => "every dictionary that is written to or asked for a key was made without a comparer of its own",
         _ => "every BigInteger made from bytes or by a shift has at most 2147483584 bits",
     };
 }
@@ -416,6 +433,7 @@ internal sealed partial class MethodTranslator
         results.AddRange(written.Select(i => TypeOfPlace(_parameters[i])));
         RequireNoPartLeaves(written);
         bool needsBigIntegerLimit = NeedsBigIntegerLimit(inputs);
+        RequireUsualKeysCanBeSaid(inputs);
         return new MethodModel(_method, [.. inputs.OfType<ModelValue>()], ModelType.TupleOf(results), _root, inputs, written, _followsFields, _givesOwn, [.. _apart], SteadyInterfaces(inputs),
             _exceptionTypes.Count == 0 ? null : new Dictionary<string, (CodeAssembly, TypeDefinitionHandle)>(_exceptionTypes))
         {
@@ -426,6 +444,9 @@ internal sealed partial class MethodTranslator
             ResultThere = resultThere,
             ResultWhole = resultWhole,
             NeedsBigIntegerLimit = needsBigIntegerLimit,
+            AsksKeysOf = _asksKeysOf,
+            AsksKeysOfOthers = _asksKeysOfOthers,
+            GivesUsualKeys = _givesUsualKeys == true,
             GivesBack = GivesBack(),
             UsesThrowOnlyMessages = _usedThrowOnlyMessages,
             ExactClasses = ExactClasses(inputs),
@@ -720,6 +741,7 @@ internal sealed partial class MethodTranslator
         => model.Apart.Count > 0 ? OnePlace
             : model.SteadyInterfaces.Count > 0 ? "properties of an interface that may not give the same each time"
             : model.ExactClasses.Count > 0 ? AnotherMethod
+            : model.NeedsUsualKeys ? OwnComparer
             : BigIntegerMayExceedLimit;
 
     /// <summary>Looks at a call of a method whose model is right for different places only. What this method cannot know itself, its own callers have to see.</summary>
@@ -1669,6 +1691,7 @@ internal sealed partial class MethodTranslator
     {
         CilType type = _method.Signature.ReturnType;
         ModelValue? result = type.Is(PrimitiveTypeCode.Void) ? null : Pop(state, instruction);
+        _givesUsualKeys = _givesUsualKeys != false && HasUsualKeys(result);
         if (result is not null && IsFunction(result)) throw Refuse("a delegate that is given back", instruction);
         if (result is not null && (IsKnownType(result) || IsTypeHandle(result))) throw Refuse("a type object that is given back", instruction);
         if (result is not null && CodeTypes.IsEnumerator(type)) throw Refuse("an enumerator that is given back", instruction);
@@ -2665,7 +2688,7 @@ internal sealed partial class MethodTranslator
         if (CallOfLinq(callee, instruction, state, ref place) is { } walked) return walked;
         if (CallOfKnownConstant(callee, instruction, state) is { } isAsked) return isAsked;
         if (CallOfDateTime(callee, instruction, state, ref place) is { } date) return date;
-        if ((CallOfList(callee, instruction, state, ref place) ?? CallOfDictionary(callee, instruction, state) ?? CallOfComparer(callee, instruction, state) ?? CallOfReals(callee, instruction, state, ref place) ?? CallOfWide(callee, instruction, state, ref place) ?? CallOfBits(callee, instruction, state) ?? CallOfBigInteger(callee, instruction, state, ref place)) is { } done) return done;
+        if ((CallOfList(callee, instruction, state, ref place) ?? CallOfDictionary(callee, instruction, state, ref place) ?? CallOfComparer(callee, instruction, state) ?? CallOfReals(callee, instruction, state, ref place) ?? CallOfWide(callee, instruction, state, ref place) ?? CallOfBits(callee, instruction, state) ?? CallOfBigInteger(callee, instruction, state, ref place)) is { } done) return done;
         if (CallOfInterface(callee, instruction, state) is { } known) return known;
         // Nothing is derived from a struct, which generic code calls in this way too, nor from a last class.
         if (instruction.Operation == ILOpCode.Callvirt && callee.IsOverridable) callee = Overriding(callee, instruction, state);
@@ -2741,6 +2764,7 @@ internal sealed partial class MethodTranslator
         if (HasEffect(model, isNew)) _instructionHasEffect = true;
         foreach (PlacesApart asked in model.Apart) RequireApart(asked, given, state, instruction);
         _restsOnInterfaces |= model.SteadyInterfaces.Count > 0;
+        AskKeysOf(model, given);
         bool isObject = isNew && !CodeTypes.IsStruct(callee.Assembly, callee.DeclaringType);
         if (isObject)
         {
@@ -2798,7 +2822,9 @@ internal sealed partial class MethodTranslator
             isNewVariable = true;
             if (!knowsOthers) _madeOfNothingGiven.Add(result);
             StepPlace rest = place.Below();
-            place.Step = new CallStep(callee, [.. model.Parameters.Select(p => arguments[p])], result, rest);
+            var call = new CallStep(callee, [.. model.Parameters.Select(p => arguments[p])], result, rest);
+            _askedForKeys.Add(call);
+            place.Step = call;
             place = rest;
             WholeBecause(result, resultWhole);
         }
@@ -2861,7 +2887,11 @@ internal sealed partial class MethodTranslator
             NoteResult(returned, resultThere);
             // An object that nothing can change is a value. Only a new one has a place, since what follows with sets its fields.
             if (returned.Type is { CanBeNull: true, IsReference: false } && resultThere is not { There: [], Whole: [] }) Push(state, returned);
-            else Make(returned, returns, instruction, state);
+            else
+            {
+                Make(returned, returns, instruction, state);
+                if (model.GivesUsualKeys) _withUsualKeys.Add(PlaceMadeAt(instruction));
+            }
         }
         else Push(state, Widen(returned, returns, instruction));
         return true;

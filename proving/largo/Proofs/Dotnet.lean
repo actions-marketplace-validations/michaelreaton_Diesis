@@ -1342,4 +1342,25 @@ the class that the code names, and that stands in every theorem about such a met
 /-- In every call that a theorem speaks about, each object that the method is given as one of this class is of exactly this class, and not of one derived from it. This holds for its parameters, for the object that it is called on, for all that is in them, and for what properties of an interface give. The class goes by its name in the code. -/
 opaque ExactClass (type : String) : Prop
 
+/-! ### Dictionaries
+
+A dictionary is the pairs that were written into it, in their order. For each key it has the value that was written last. Two texts are one key when they have the same letters. A dictionary that
+was made with a comparer of its own can say something else, and nothing in its type tells. So the model of a method that is given a dictionary and looks for a key has a second name ending in
+`.when`, which asks that there is no such comparer.
+-/
+
+/-- What a dictionary has for a key, or `none`. -/
+def lookup {K V : Type} [DecidableEq K] (pairs : Array (K × V)) (key : K) : Option V :=
+  pairs.foldl (fun found pair => if pair.1 = key then some pair.2 else found) none
+
+@[simp] theorem lookup_empty {K V : Type} [DecidableEq K] (key : K) : lookup (#[] : Array (K × V)) key = none := by simp [lookup]
+
+/-- What was written last is what is found. -/
+@[simp] theorem lookup_push {K V : Type} [DecidableEq K] (pairs : Array (K × V)) (written : K × V) (key : K) :
+    lookup (pairs.push written) key = if written.1 = key then some written.2 else lookup pairs key := by simp [lookup]
+
+/-- In every call that a theorem speaks about, each dictionary in which this method or one that it calls looks for a key or writes one was made without a comparer of its own, or with one that says the same, never fails and
+changes nothing. -/
+opaque UsualKeys : Prop
+
 end Dotnet

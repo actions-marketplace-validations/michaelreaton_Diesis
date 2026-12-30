@@ -522,6 +522,7 @@ internal sealed partial class MethodTranslator
         // Whoever calls this method has to throw what it gives as well.
         _usedThrowOnlyMessages |= model.UsesThrowOnlyMessages;
         _restsOnInterfaces |= model.SteadyInterfaces.Count > 0;
+        AskKeysOf(model, given);
         if (model.Written.Count > 0 || model.WrittenPlaces.Count > 0) throw Refuse("an exception from a method that changes state", instruction);
         if (_handled.Count > 0) RequireRoom(model, instruction);
         foreach (PlacesApart asked in model.Apart) RequireApart(asked, given, state, instruction);

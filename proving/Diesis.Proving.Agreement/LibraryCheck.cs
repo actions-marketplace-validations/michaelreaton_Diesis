@@ -223,7 +223,7 @@ internal sealed class LibraryCheck(string path, string report, int inputs, strin
                 if (sharing.ResultIsAlso is { } also && !model.GivesOwn) return $"{call}: the result is also in {also}, and the model does not say so";
                 object? there = result is null ? null : ModelRunner.OfConstant(result);
                 string wanted = ModelRunner.Text(end.Result), got = ModelRunner.Text(there);
-                if (wanted != got && !AreSameByKeys(end.Result, there, model.Result)) return $"{call}: the model gives {wanted}, the method {got}";
+                if (wanted != got && !ModelRunner.AreSameByKeys(end.Result, there, model.Result)) return $"{call}: the model gives {wanted}, the method {got}";
                 runs++;
                 if (shares) shared++;
             }
@@ -231,26 +231,5 @@ internal sealed class LibraryCheck(string path, string report, int inputs, strin
         return null;
 
         FieldDefinitionHandle? HandleOf(FieldInfo field) => field.Module.Assembly == loaded ? (FieldDefinitionHandle)MetadataTokens.EntityHandle(field.MetadataToken) : null;
-    }
-
-    /// <summary>
-    /// A dictionary is the pairs that were written to it, in their order, and the last one with a key counts. .NET has each key once. A list of pairs can look the same, and is compared in this way only when no key is in it twice.
-    /// </summary>
-    private static bool AreSameByKeys(object? model, object? real, ModelType type)
-    {
-        if (model is null || real is null) return false;
-        string there = ModelRunner.Text(real);
-        return ModelRunner.Text(ByKeys(real, type, isInOrder: true)) == there && ModelRunner.Text(ByKeys(model, type, isInOrder: false)) == ModelRunner.Text(ByKeys(real, type, isInOrder: false));
-    }
-
-    private static object ByKeys(object value, ModelType type, bool isInOrder)
-    {
-        if (type.IsOptional) return value is ModelRunner.Perhaps { Content: { } content } ? new ModelRunner.Perhaps(ByKeys(content, type.Element!, isInOrder)) : value;
-        if (value is not object[] all) return value;
-        if (type.Kind != ModelTypeKind.Array) return type.HasParts && type.Parts.Count == all.Length ? all.Select((v, i) => ByKeys(v, type.Parts[i].Type, isInOrder)).ToArray() : value;
-        object[] elements = [.. all.Select(v => ByKeys(v, type.Element!, isInOrder))];
-        if (type.Element is not { Kind: ModelTypeKind.Tuple, Parts.Count: 2 }) return elements;
-        object[] last = [.. elements.Where((v, i) => !elements.Skip(i + 1).Any(o => ModelRunner.Text(((object[])o)[0]) == ModelRunner.Text(((object[])v)[0])))];
-        return isInOrder ? last : [.. last.OrderBy(static v => ModelRunner.Text(v), StringComparer.Ordinal)];
     }
 }

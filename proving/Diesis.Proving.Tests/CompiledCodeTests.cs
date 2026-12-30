@@ -95,6 +95,11 @@ public class CompiledCodeTests
     private const string Reals = "Diesis.Samples.Doubles Diesis.Samples.Decimals Diesis.Samples.Batch Diesis.Samples.Mean Diesis.Samples.SortedNumbers Diesis.Samples.StaticReals Diesis.Samples.Rounding Diesis.Samples.SpansOfReals";
     private const string BigIntegers = "Diesis.Samples.BigIntegers";
 
+    /// <summary>What a dictionary has for a key. The model of a method that is given the dictionary has a condition.</summary>
+    private const string Lookups = "Diesis.Samples.Lookups Diesis.Samples.Prices";
+
+    private static bool HasConditions(string type) => type is BigIntegers or Lookups or Written;
+
     /// <summary>Counts of bits. The kernel can calculate them, and so it can what a <c>double</c> is made of.</summary>
     private const string Bits = "Diesis.Samples.Bits Diesis.Samples.DoublesOfBits";
 
@@ -164,7 +169,7 @@ public class CompiledCodeTests
     public void A_model_gives_what_the_compiled_method_gives(string type, bool optimized, int inputs, int atLeast)
     {
         string path = CompiledCodeSupport.Samples(optimized);
-        CodeModels models = type == BigIntegers ? ModelsWithConditionsOf(path, type) : ModelsOf(path, type);
+        CodeModels models = HasConditions(type) ? ModelsWithConditionsOf(path, type) : ModelsOf(path, type);
         // Both builds have one name, so each is loaded on its own.
         var context = new System.Runtime.Loader.AssemblyLoadContext("samples", isCollectible: true);
         Assembly loaded = context.LoadFromAssemblyPath(path);
@@ -206,6 +211,8 @@ public class CompiledCodeTests
     [InlineData(Reals, false, 300, 14000)]
     [InlineData(BigIntegers, true, 300, 6000)]
     [InlineData(BigIntegers, false, 300, 6000)]
+    [InlineData(Lookups, true, 300, 5000)]
+    [InlineData(Lookups, false, 300, 5000)]
     [InlineData(Processors, true, 400, 800)]
     [InlineData(Processors, false, 400, 800)]
     [InlineData(Bits, true, 1000, 5000)]
@@ -260,7 +267,7 @@ public class CompiledCodeTests
     public void Following_a_model_with_the_numbers_of_dotnet_gives_what_the_compiled_method_gives(string type, bool optimized, int inputs, int atLeast)
     {
         string path = CompiledCodeSupport.Samples(optimized);
-        CodeModels models = type == BigIntegers ? ModelsWithConditionsOf(path, type) : ModelsOf(path, type);
+        CodeModels models = HasConditions(type) ? ModelsWithConditionsOf(path, type) : ModelsOf(path, type);
         var runner = new ModelRunner(models);
         var context = new System.Runtime.Loader.AssemblyLoadContext("samples", isCollectible: true);
         Assembly loaded = context.LoadFromAssemblyPath(path);
@@ -294,6 +301,7 @@ public class CompiledCodeTests
         Assert.Contains("structure Compiled.Diesis.Samples.Words.Array' where", text, StringComparison.Ordinal);
         Assert.Contains("  Bool' : Bool\n", text, StringComparison.Ordinal);
         Assert.Contains("(values : Array Compiled.Diesis.Samples.Words.Nat')", text, StringComparison.Ordinal);
+        Assert.Contains(".Sum («given» «requires» «ensures» «throws» : BitVec 32) :", text, StringComparison.Ordinal);
         Assert.Equal("Array", LeanNames.Part("Array"));
         Assert.Equal("Compiled.X.Array'.Count", LeanNames.AsWritten("Compiled.X.Array'.Count"));
         Assert.Throws<NotModeledException>(static () => LeanNames.OfType("X.Array'"));
@@ -306,8 +314,7 @@ public class CompiledCodeTests
     [Fact]
     public void Lean_reads_the_text_of_each_model_as_the_term_that_is_compared()
     {
-        CodeModels models = ModelsOf(CompiledCodeSupport.Samples(true), $"{Integers} {Corners} {Wide} {Bits} {Loops} {LoopNests} Diesis.Samples.Endless {Arrays} {Places} {Lists} {Generics} {Derived} {Written} {Functions} {Attempts} {Records} Diesis.Samples.RecordsOfReals {Recursions} Diesis.Samples.DeepRecursions {ArrayMethods} {Statics} {Reals} {Processors} {Spans} {Texts} {Words} {Placed} {LongSwitch} {Nulls} {Equality} {OfOneType} {InTwoWays} {Handed}");
-        AddWithConditions(models, CompiledCodeSupport.Samples(true), BigIntegers);
+        CodeModels models = ModelsOf(CompiledCodeSupport.Samples(true), $"{Integers} {Corners} {Wide} {Bits} {Loops} {LoopNests} Diesis.Samples.Endless {Arrays} {Places} {Lists} {Generics} {Derived} {Functions} {Attempts} {Records} Diesis.Samples.RecordsOfReals {Recursions} Diesis.Samples.DeepRecursions {ArrayMethods} {Statics} {Reals} {Processors} {Spans} {Texts} {Words} {Placed} {LongSwitch} {Nulls} {Equality} {OfOneType} {InTwoWays} {Handed}", $"{BigIntegers} {Written} {Lookups}");
         if (Environment.GetEnvironmentVariable("DIESIS_SAMPLE_MODELS") is { Length: > 0 } write)
         {
             File.WriteAllText(write, models.Write());
@@ -344,13 +351,14 @@ public class CompiledCodeTests
     [InlineData(Texts)]
     [InlineData(Reals)]
     [InlineData(BigIntegers)]
+    [InlineData(Lookups)]
     [InlineData(Processors)]
     [InlineData(Bits)]
     [InlineData(Queries)]
     [InlineData(QueriesOfReals)]
     public void A_method_has_one_model_however_the_compiler_wrote_it(string type)
-        => Assert.Equal((type == BigIntegers ? ModelsWithConditionsOf(CompiledCodeSupport.Samples(true), type) : ModelsOf(CompiledCodeSupport.Samples(true), type)).Write(),
-            (type == BigIntegers ? ModelsWithConditionsOf(CompiledCodeSupport.Samples(false), type) : ModelsOf(CompiledCodeSupport.Samples(false), type)).Write());
+        => Assert.Equal((HasConditions(type) ? ModelsWithConditionsOf(CompiledCodeSupport.Samples(true), type) : ModelsOf(CompiledCodeSupport.Samples(true), type)).Write(),
+            (HasConditions(type) ? ModelsWithConditionsOf(CompiledCodeSupport.Samples(false), type) : ModelsOf(CompiledCodeSupport.Samples(false), type)).Write());
 
     /// <summary>What a person or an agent begins with. Hours of work may be in the file later, so it is written once.</summary>
     [Fact]
@@ -761,9 +769,16 @@ public class CompiledCodeTests
     [InlineData("KeyOfOneWay", "a key that is no text written in the code")]
     [InlineData("HalfALetter", "a key with half of a letter")]
     [InlineData("ByDouble", "a dictionary with keys of the type double")]
-    [InlineData("IsThere", "the method System.Collections.Generic.Dictionary<string, int>.ContainsKey(string)")]
-    [InlineData("Get", "the method System.Collections.Generic.Dictionary<string, int>.get_Item(string)")]
-    [InlineData("AddOne", "the method System.Collections.Generic.Dictionary<string, int>.Add(string, int)")]
+    [InlineData("IsThereBehindTheInterface", "the method System.Collections.Generic.IDictionary<string, int>.ContainsKey(string)")]
+    [InlineData("GetBehindTheInterface", "the method System.Collections.Generic.IDictionary<string, int>.get_Item(string)")]
+    [InlineData("AddOneBehindTheInterface", "the method System.Collections.Generic.IDictionary<string, int>.Add(string, int)")]
+    [InlineData("GetByAnyKey", "a key that is no text written in the code")]
+    [InlineData("GetFromAnArray", "an array or object that is found in a dictionary")]
+    [InlineData("GetFromAnObject", "an array or object that is found in a dictionary")]
+    [InlineData("GetFromAFixedObject", "an array or object that is found in a dictionary")]
+    [InlineData("Take", "the method System.Collections.Generic.Dictionary<int, int>.Remove(int)")]
+    [InlineData("NobodyToSayIt", "a dictionary that may have a comparer of its own")]
+    [InlineData("OfAStaticField", "a static constructor with a result that the caller may have already")]
     [InlineData("All", "a call that may be of another method")]
     [InlineData("WithComparer", "a result that the caller may have already")]
     [InlineData("ChangesOneInside", "two references that may be to one place")]
@@ -1222,36 +1237,28 @@ public class CompiledCodeTests
 
     private static bool IsGivenASpan(MethodModel model) => model.Method.Signature.ParameterTypes.Any(static p => p.Text.StartsWith("System.Span<", StringComparison.Ordinal) || p.Text.StartsWith("System.ReadOnlySpan<", StringComparison.Ordinal));
 
-    internal static CodeModels ModelsOf(string path, string name)
+    internal static CodeModels ModelsOf(string path, string name) => ModelsOf(path, name, "");
+
+    internal static CodeModels ModelsWithConditionsOf(string path, string name) => ModelsOf(path, "", name);
+
+    /// <summary>The models of some methods, and of others that have one only under a condition. All come from one library, because a method of .NET that both call is one method then.</summary>
+    private static CodeModels ModelsOf(string path, string name, string withConditions)
     {
         using CodeLibrary library = CodeLibrary.Beside(path);
         CodeAssembly assembly = library.Open(path);
         var models = new CodeModels();
-        foreach (string part in name.Split(' '))
-        {
-            IReadOnlyList<CilMethod> methods = CodeModels.Find(assembly, part);
-            Assert.NotEmpty(methods);
-            foreach (CilMethod method in methods) models.Add(method);
-        }
+        foreach (CilMethod method in Named(name)) models.Add(method);
+        foreach (CilMethod method in Named(withConditions)) models.AddWithCondition(method);
         return models;
-    }
 
-    internal static CodeModels ModelsWithConditionsOf(string path, string name)
-    {
-        var models = new CodeModels();
-        AddWithConditions(models, path, name);
-        return models;
-    }
-
-    private static void AddWithConditions(CodeModels models, string path, string name)
-    {
-        using CodeLibrary library = CodeLibrary.Beside(path);
-        CodeAssembly assembly = library.Open(path);
-        foreach (string part in name.Split(' '))
+        IEnumerable<CilMethod> Named(string names)
         {
-            IReadOnlyList<CilMethod> methods = CodeModels.Find(assembly, part);
-            Assert.NotEmpty(methods);
-            foreach (CilMethod method in methods) models.AddWithCondition(method);
+            foreach (string part in names.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+            {
+                IReadOnlyList<CilMethod> methods = CodeModels.Find(assembly, part);
+                Assert.NotEmpty(methods);
+                foreach (CilMethod method in methods) yield return method;
+            }
         }
     }
 }

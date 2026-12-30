@@ -88,7 +88,32 @@ internal sealed class ModelRunner(CodeModels models)
             return false;
         }
         ends = Text(got);
-        return exception is null && ends == Text(result is null ? null : constants.Of(result));
+        object? there = result is null ? null : constants.Of(result);
+        return exception is null && (ends == Text(there) || (!SeesEachWrite(model.Method) && AreSameByKeys(got, there, model.Result)));
+
+        // Behind the interface somebody may note every write.
+        static bool SeesEachWrite(CilMethod method) => method.Parameters.Any(static p => p.Type is { Kind: CilTypeKind.Generic, Element.Text: "System.Collections.Generic.IDictionary`2" });
+    }
+
+    /// <summary>
+    /// A dictionary is the pairs that were written to it, in their order, and the last one with a key counts. .NET has each key once. A list of pairs can look the same, and is compared in this way only when no key is in it twice.
+    /// </summary>
+    public static bool AreSameByKeys(object? model, object? real, ModelType type)
+    {
+        if (model is null || real is null) return false;
+        string there = Text(real);
+        return Text(ByKeys(real, type, isInOrder: true)) == there && Text(ByKeys(model, type, isInOrder: false)) == Text(ByKeys(real, type, isInOrder: false));
+    }
+
+    private static object ByKeys(object value, ModelType type, bool isInOrder)
+    {
+        if (type.IsOptional) return value is Perhaps { Content: { } content } ? new Perhaps(ByKeys(content, type.Element!, isInOrder)) : value;
+        if (value is not object[] all) return value;
+        if (type.Kind != ModelTypeKind.Array) return type.HasParts && type.Parts.Count == all.Length ? all.Select((v, i) => ByKeys(v, type.Parts[i].Type, isInOrder)).ToArray() : value;
+        object[] elements = [.. all.Select(v => ByKeys(v, type.Element!, isInOrder))];
+        if (type.Element is not { Kind: ModelTypeKind.Tuple, Parts.Count: 2 }) return elements;
+        object[] last = [.. elements.Where((v, i) => !elements.Skip(i + 1).Any(o => Text(((object[])o)[0]) == Text(((object[])v)[0])))];
+        return isInOrder ? last : [.. last.OrderBy(static v => Text(v), StringComparer.Ordinal)];
     }
 
     private object? Run(MethodModel model, object[] given) => Run(model.Root, new(model.Parameters.Zip(given).ToDictionary(static p => p.First, static p => p.Second), this)) is Left left
@@ -416,6 +441,7 @@ internal sealed class ModelRunner(CodeModels models)
                 case ModelOperation.Some: return new Perhaps(a[0]);
                 case ModelOperation.IsNone: return ((Perhaps)a[0]).Content is null;
                 case ModelOperation.Content: return ((Perhaps)a[0]).Content ?? a[1];
+                case ModelOperation.Lookup: return new Perhaps(((object[])a[0]).Cast<object[]>().LastOrDefault(p => p[0].Equals(a[1]))?[1]);
                 case ModelOperation.True: return true;
                 case ModelOperation.False: return false;
                 case ModelOperation.BoolNot: return !(bool)a[0];
