@@ -151,6 +151,19 @@ internal static class Unfinished
     internal sealed class Frame(Shown one) { public Shown One = one; public Wall On { set => value.One = One; } }
     internal sealed class Wall { public Shown One = new(); }
 
+    /// <summary>A setter that only sets a field with an object that may be null has no call in a model.</summary>
+    internal sealed class MayLack { public Still? Value { get; init; } = new(); public Mirror Mirror => new(this); public int X => Value is null ? 1 : 2; }
+    internal sealed class Mirror(MayLack one) { public MayLack One = one; public Hall Into { set => value.One = One; } }
+    internal sealed class Hall { public MayLack One = new(); }
+
+    internal sealed class MayLackAField { public readonly Still? Item; public Still? Value { init => Item = value; } public MayLackAField() => Item = new Still(); public MirrorOfAField Mirror => new(this); }
+    internal sealed class MirrorOfAField(MayLackAField one) { public MayLackAField One = one; public HallOfAField Into { set => value.One = One; } }
+    internal sealed class HallOfAField { public MayLackAField One = new(); }
+
+    public static int SetToNullAfterItIsShown() { var hall = new Hall(); _ = new MayLack { Mirror = { Into = hall }, Value = null }; return hall.One.X; }
+    public static int FieldSetToNullAfterItIsShown() { var hall = new HallOfAField(); _ = new MayLackAField { Mirror = { Into = hall }, Value = null }; return hall.One.Item is null ? 1 : 2; }
+    public static int SetToNullBeforeItIsShown(int n) { var hall = new Hall(); _ = new MayLack { Value = null, Mirror = { Into = hall } }; return hall.One.X + n; }
+
     public static int BelowGivenBack(int n) => new Below(n).Y;
     public static int BelowGivenBackTwice(short n) => new Below(n).Y;
     public static int BelowGivenBackByAStaticMethod(byte n) => new Below(n).Y;
@@ -284,6 +297,8 @@ public class UnfinishedObjectTests
     [InlineData(nameof(Unfinished.BelowShownInBraces))]
     [InlineData(nameof(Unfinished.ShownInBraces))]
     [InlineData(nameof(Unfinished.ShownInALoop))]
+    [InlineData(nameof(Unfinished.SetToNullAfterItIsShown))]
+    [InlineData(nameof(Unfinished.FieldSetToNullAfterItIsShown))]
     public void An_object_is_not_given_away_between_two_setters_in_braces(string method) => IsRefused(method, "an object that is given away before it is ready");
 
     private static void IsRefused(string method, string construct)
@@ -305,6 +320,7 @@ public class UnfinishedObjectTests
     [InlineData(nameof(Unfinished.BelowOnlyCounts))]
     [InlineData(nameof(Unfinished.BelowFinishedInALoop))]
     [InlineData(nameof(Unfinished.ShownAfterTheLastSetter))]
+    [InlineData(nameof(Unfinished.SetToNullBeforeItIsShown))]
     [InlineData(nameof(Unfinished.ShownAndAnotherOne))]
     [InlineData(nameof(Unfinished.ShownFinishedInALoop))]
     public void What_nobody_has_too_early_has_a_model(string method)

@@ -2715,6 +2715,7 @@ internal sealed partial class MethodTranslator
             CallItself(given, instruction, state, ref place);
             return true;
         }
+        NoteSetter(callee, given, instruction);
         if (given.Length > 0 && (GivesOwnField(callee, given[0], instruction, state) || SetsOwnField(callee, given, instruction, state))) return true;
         if (given is [{ } nullable]) RequireAskedWhetherThere(callee, nullable, state, place, instruction);
         if (OnItsClass(callee, given.Length > 0 ? given[0] : null, instruction, state) is { } below)

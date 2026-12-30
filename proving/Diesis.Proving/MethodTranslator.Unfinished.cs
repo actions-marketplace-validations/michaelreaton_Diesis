@@ -34,20 +34,27 @@ internal sealed partial class MethodTranslator
         {
             ModelType? type = variable == first && _parameters is [{ IsThis: true }, ..] ? CodeTypes.OfThis(_method) : state.Variable(variable)?.Type;
             if ((type is { IsOptional: true } ? type.Element : type)?.Record is not { IsObject: true } own || FixedPartOf(own) is not { } part) continue;
-            bool asksItself = false;
-            if (callee.Parameters is [{ IsThis: true }, ..] && IsIt(given[0], variable) && IsUnfinishedIn(callee))
-            {
-                if (callee.WritesReadOnlyFields && !callee.IsConstructor) _lastSet[variable] = Math.Max(instruction.Offset, _lastSet.GetValueOrDefault(variable));
-                // A constructor or setter of the object is asked the same about its own calls, unless it does not know the part of the object that is a value.
-                asksItself = own.IsFixed || (CodeTypes.OfThis(callee).Record is { } known && known.IsOrDerivesFrom(part));
-            }
-            if (!asksItself && MayGiveAway(callee, model, given, variable, own, state))
-            {
-                if (variable < FirstMade) throw Refuse("an object that is given away before it is ready", instruction);
-                _firstSeen[variable] = Math.Min(instruction.Offset, _firstSeen.GetValueOrDefault(variable, int.MaxValue));
-            }
-            if (_firstSeen.TryGetValue(variable, out int seen) && _lastSet.TryGetValue(variable, out int set) && seen < set) throw Refuse("an object that is given away before it is ready", instruction);
+            // A constructor or setter of the object is asked the same about its own calls, unless it does not know the part of the object that is a value.
+            bool asksItself = callee.Parameters is [{ IsThis: true }, ..] && IsIt(given[0], variable) && IsUnfinishedIn(callee)
+                && (own.IsFixed || (CodeTypes.OfThis(callee).Record is { } known && known.IsOrDerivesFrom(part)));
+            if (asksItself || !MayGiveAway(callee, model, given, variable, own, state)) continue;
+            if (variable < FirstMade) throw Refuse("an object that is given away before it is ready", instruction);
+            _firstSeen[variable] = Math.Min(instruction.Offset, _firstSeen.GetValueOrDefault(variable, int.MaxValue));
+            RequireSetBeforeSeen(variable, instruction);
         }
+    }
+
+    /// <summary>Notes where an <c>init</c> setter of an object that is made here is called. That has to come before every short way of a call: a setter that only sets its field has no call in a model.</summary>
+    private void NoteSetter(CilMethod callee, ModelValue?[] given, CilInstruction instruction)
+    {
+        if (!callee.WritesReadOnlyFields || callee.IsConstructor || given is not [{ Place: { Path.IsEmpty: true } place }, ..] || place.Variable < FirstMade) return;
+        _lastSet[place.Variable] = Math.Max(instruction.Offset, _lastSet.GetValueOrDefault(place.Variable));
+        RequireSetBeforeSeen(place.Variable, instruction);
+    }
+
+    private void RequireSetBeforeSeen(int variable, CilInstruction instruction)
+    {
+        if (_firstSeen.TryGetValue(variable, out int seen) && _lastSet.TryGetValue(variable, out int set) && seen < set) throw Refuse("an object that is given away before it is ready", instruction);
     }
 
     /// <summary>Whether the fields of <c>this</c> can still get other values when the method has ended. Any setter counts, as long as its name says so.</summary>
