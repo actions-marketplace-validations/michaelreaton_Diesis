@@ -130,6 +130,7 @@ public sealed class KnownByNameTests(Xunit.Abstractions.ITestOutputHelper output
         ["System.Runtime.CompilerServices.IsExternalInit"] = "the mark of a setter with init, which has no method: UnfinishedObjectTests",
         ["System.Runtime.Serialization.SerializationInfo"] = "a constructor that is not looked at",
         ["System.RuntimeTypeHandle"] = "a type as an object: TypeTests",
+        ["System.StringComparer"] = "only which comparer a collection of a static field has, and none of its methods: InitializerTests",
         ["System.Type"] = "a type as an object: TypeTests",
         ["System.ValueType"] = "what a struct is",
         ["System.Void"] = "nothing",

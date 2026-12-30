@@ -690,12 +690,23 @@ internal static class CompiledCodeSupport
         return made;
     }
 
-    private static object Filled(Type type, Func<int, Func<Type, object?>> value)
+    /// <summary>The types an object of which is being made, from the outside in.</summary>
+    [ThreadStatic]
+    private static HashSet<Type>? _beingFilled;
+
+    /// <summary>An object with these values in its fields. Inside an object of the same type there is none: a tree would have no end otherwise.</summary>
+    private static object? Filled(Type type, Func<int, Func<Type, object?>> value)
     {
-        object made = RuntimeHelpers.GetUninitializedObject(type);
-        FieldInfo[] fields = FieldsOf(type);
-        for (int i = 0; i < fields.Length; i++) fields[i].SetValue(made, value(i)(fields[i].FieldType));
-        return made;
+        HashSet<Type> outer = _beingFilled ??= [];
+        if (!outer.Add(type)) return null;
+        try
+        {
+            object made = RuntimeHelpers.GetUninitializedObject(type);
+            FieldInfo[] fields = FieldsOf(type);
+            for (int i = 0; i < fields.Length; i++) fields[i].SetValue(made, value(i)(fields[i].FieldType));
+            return made;
+        }
+        finally { outer.Remove(type); }
     }
 
     private static object Of(Type type, ulong bits)
