@@ -713,7 +713,12 @@ public class CodeProofsTests
     public void A_record_of_the_second_kernel_is_for_one_build_of_every_part()
     {
         SortedDictionary<string, Guid> builds = SecondOpinions.Builds();
-        Assert.Superset(new HashSet<string> { "diesis", "Diesis.Core", "Diesis.Load", "Diesis.Proving", "Diesis.Second" }, builds.Keys.ToHashSet());
+        var parts = new HashSet<string>();
+        var open = new Stack<Assembly>([typeof(SecondOpinions).Assembly, Assembly.Load("Diesis.Second")]);
+        while (open.TryPop(out Assembly? part))
+            if (parts.Add(part.GetName().Name!))
+                foreach (AssemblyName other in part.GetReferencedAssemblies().Where(static o => o.Name!.StartsWith("diesis", StringComparison.OrdinalIgnoreCase))) open.Push(Assembly.Load(other));
+        Assert.Equal(parts.Order(StringComparer.Ordinal), builds.Keys);
         string key = SecondOpinions.Key([1, 2, 3], builds);
         Assert.Equal(key, SecondOpinions.Key([1, 2, 3], SecondOpinions.Builds()));
         Assert.NotEqual(key, SecondOpinions.Key([1, 2, 4], builds));

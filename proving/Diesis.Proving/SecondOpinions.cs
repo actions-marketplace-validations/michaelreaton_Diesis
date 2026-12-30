@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
@@ -68,18 +69,11 @@ internal sealed class SecondOpinions(string? folder, byte[] proofs)
         }
     }
 
-    /// <summary>All parts of Diesis that have to do with the answer: those that this one refers to, those that they refer to, and the second kernel, which is only loaded by its name.</summary>
+    /// <summary>All parts of Diesis that have to do with the answer, each with the number of its build. A test compares them with what these parts refer to.</summary>
     internal static SortedDictionary<string, Guid> Builds()
     {
-        var builds = new SortedDictionary<string, Guid>(StringComparer.Ordinal);
-        var open = new Stack<Assembly>([typeof(SecondOpinions).Assembly, Assembly.Load("Diesis.Second")]);
-        while (open.TryPop(out Assembly? part))
-        {
-            if (!builds.TryAdd(part.GetName().Name!, part.ManifestModule.ModuleVersionId)) continue;
-            foreach (AssemblyName other in part.GetReferencedAssemblies())
-                if (other.Name!.StartsWith("diesis", StringComparison.OrdinalIgnoreCase)) open.Push(Assembly.Load(other));
-        }
-        return builds;
+        Assembly[] parts = [typeof(SecondOpinions).Assembly, typeof(AcceptedExport).Assembly, Assembly.Load("Diesis.Core"), Assembly.Load("Diesis.Load"), Assembly.Load("Diesis.Ref"), Assembly.Load("Diesis.Second")];
+        return new SortedDictionary<string, Guid>(parts.ToDictionary(static p => p.GetName().Name!, static p => p.ManifestModule.ModuleVersionId), StringComparer.Ordinal);
     }
 
     /// <summary>Another file, another build of any part of Diesis, another version of Lean or .NET, and another kind of processor each have another key.</summary>
