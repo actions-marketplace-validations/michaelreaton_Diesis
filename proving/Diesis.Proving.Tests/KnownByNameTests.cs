@@ -119,6 +119,7 @@ public sealed class KnownByNameTests(Xunit.Abstractions.ITestOutputHelper output
         ["System.MulticastDelegate"] = "what a delegate is",
         ["System.Random"] = "any value, which no run can confirm",
         ["System.Reflection.MemberInfo"] = "a type as an object: TypeTests",
+        ["System.Runtime.CompilerServices.IsExternalInit"] = "the mark of a setter with init, which has no method: UnfinishedObjectTests",
         ["System.Runtime.Serialization.SerializationInfo"] = "a constructor that is not looked at",
         ["System.RuntimeTypeHandle"] = "a type as an object: TypeTests",
         ["System.Type"] = "a type as an object: TypeTests",
