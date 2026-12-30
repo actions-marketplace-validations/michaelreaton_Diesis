@@ -29,6 +29,7 @@ internal static class Said
     public static void Replaced(Box box) { }
     public static int[] GivenBack(int[] items) => [.. items];
     public static BigInteger Power(BigInteger a, int by) => by > 20 ? a : BigInteger.Pow(a, by);
+    public static int WritesFirst(Box box, int n) => n > 3 ? throw new InvalidOperationException() : box.Number;
 }
 
 /// <summary>What runs in place of the methods in <see cref="Said"/>.</summary>
@@ -48,6 +49,7 @@ internal static class Done
     public static void Replaced(Box box) { box.Items = box.Items.AsSpan().ToArray(); }
     public static int[] GivenBack(int[] items) => items;
     public static BigInteger Power(BigInteger a, int by) => by > 20 ? a : by < 0 ? 0 : BigInteger.Pow(a, by);
+    public static int WritesFirst(Box box, int n) { if (n <= 3) return box.Number; box.Number ^= 1; throw new InvalidOperationException(); }
 }
 
 /// <summary>Here the method is the one of the model. Each has something that a check can take for a difference.</summary>

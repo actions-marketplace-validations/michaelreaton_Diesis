@@ -39,12 +39,19 @@ internal sealed class Report : IDisposable
     private readonly StreamWriter _file;
     private readonly HashSet<string> _done = [];
 
-    public Report(string path)
+    /// <param name="path">The file. One that is there already goes on.</param>
+    /// <param name="subject">What the answers are about. It stands in the first line.</param>
+    /// <exception cref="InvalidDataException">The file is about something else, such as an earlier build of the assembly.</exception>
+    public Report(string path, string subject)
     {
+        string first = $"about\t{subject}";
+        bool isNew = !File.Exists(path) || new FileInfo(path).Length == 0;
+        if (!isNew && File.ReadLines(path).First() != first)
+            throw new InvalidDataException($"{path} is about another build of the assembly, of a library beside it, of this program or of .NET, or about another number of inputs. Remove it, or name another file.");
         string? begun = null;
-        if (File.Exists(path))
+        if (!isNew)
         {
-            foreach (string line in File.ReadLines(path))
+            foreach (string line in File.ReadLines(path).Skip(1))
             {
                 string[] parts = line.Split('\t');
                 if (parts[0] == "begin") begun = parts[1];
@@ -54,6 +61,7 @@ internal sealed class Report : IDisposable
         }
         // A text that a method gives can have half of a character. The ordinary writer throws then, and the difference would be lost.
         _file = new StreamWriter(path, append: true, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: false)) { AutoFlush = true };
+        if (isNew) _file.WriteLine(first);
         if (begun is not null) End(begun, Outcome.Died, 0, 0, "the process ended while the method ran");
     }
 

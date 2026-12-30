@@ -322,11 +322,12 @@ internal sealed class ModelRunner(CodeModels models)
     /// <param name="Content">The array or object, and nothing for null.</param>
     internal sealed record Perhaps(object? Content);
 
+    /// <summary>A value as text. Two values that differ have different texts: these are compared.</summary>
     internal static string Text(object? value) => value switch
     {
         Perhaps perhaps => perhaps.Content is { } content ? $"some {Text(content)}" : "null",
         null => "nothing",
-        string text => $"\"{text}\"",
+        string text => $"\"{text.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal)}\"",
         object[] parts => "(" + string.Join(", ", parts.Select(Text)) + ")",
         double real => double.IsNaN(real) ? "NaN" : $"double {BitConverter.DoubleToUInt64Bits(real):x}",
         decimal real => "decimal " + string.Join(" ", decimal.GetBits(real)),

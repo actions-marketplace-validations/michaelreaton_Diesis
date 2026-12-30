@@ -217,7 +217,7 @@ internal sealed partial class TestReach : IDisposable
                 foreach (ReachAssembly a in _assemblies.Values)
                 {
                     // Code that looks at code can also see the version.
-                    text.Add(a.Name).Add(a.Metadata.GetAssemblyDefinition().Version.ToString());
+                    text.Add(a.Name).Add(a.Metadata.GetAssemblyDefinition().Version.ToString()).Add(a.Described());
                     Attributes(a, text, a.Metadata.GetAssemblyDefinition().GetCustomAttributes(), found, all: true);
                     foreach (TypeDefinitionHandle type in a.Metadata.TypeDefinitions) found.To.Add(new Place(Kind.WholeType, a, type));
                 }
@@ -284,6 +284,41 @@ internal sealed partial class TestReach : IDisposable
             Mention(a, a.TypesIn(face), found, place.Kind);
         }
         Attributes(a, text, type.GetCustomAttributes(), found, all: true);
+        Generic(a, type.GetGenericParameters(), text, found);
+        if (whole) Members(a, type, text, found);
+    }
+
+    /// <summary>What code sees that goes through the members of a type: in which order they stand, and the properties and events, which no instruction names.</summary>
+    private void Members(ReachAssembly a, TypeDefinition type, ReachText text, Found found)
+    {
+        foreach (MethodDefinitionHandle method in type.GetMethods()) text.Add(a.TextOf(method));
+        foreach (FieldDefinitionHandle field in type.GetFields()) text.Add(a.TextOf(field));
+        foreach (PropertyDefinitionHandle one in type.GetProperties())
+        {
+            PropertyDefinition property = a.Metadata.GetPropertyDefinition(one);
+            PropertyAccessors ways = property.GetAccessors();
+            Add(text.Add(a.Metadata.GetString(property.Name)).Add((int)property.Attributes), property.DecodeSignature(a.Text, null));
+            text.Add(ways.Getter.IsNil ? "" : a.TextOf(ways.Getter)).Add(ways.Setter.IsNil ? "" : a.TextOf(ways.Setter));
+            if (!property.GetDefaultValue().IsNil) text.Add(a.Metadata.GetBlobBytes(a.Metadata.GetConstant(property.GetDefaultValue()).Value));
+            Attributes(a, text, property.GetCustomAttributes(), found, all: true);
+        }
+        foreach (EventDefinitionHandle one in type.GetEvents())
+        {
+            EventDefinition happens = a.Metadata.GetEventDefinition(one);
+            text.Add(a.Metadata.GetString(happens.Name)).Add((int)happens.Attributes).Add(a.TextOf(happens.Type));
+            Attributes(a, text, happens.GetCustomAttributes(), found, all: true);
+        }
+    }
+
+    private void Generic(ReachAssembly a, GenericParameterHandleCollection parameters, ReachText text, Found found)
+    {
+        foreach (GenericParameterHandle one in parameters)
+        {
+            GenericParameter parameter = a.Metadata.GetGenericParameter(one);
+            text.Add(a.Metadata.GetString(parameter.Name)).Add((int)parameter.Attributes);
+            foreach (GenericParameterConstraintHandle constraint in parameter.GetConstraints()) text.Add(a.TextOf(a.Metadata.GetGenericParameterConstraint(constraint).Type));
+            Attributes(a, text, parameter.GetCustomAttributes(), found, all: true);
+        }
     }
 
     private void Field(ReachAssembly a, FieldDefinitionHandle handle, ReachText text, Found found)
@@ -305,11 +340,13 @@ internal sealed partial class TestReach : IDisposable
         foreach (ParameterHandle one in method.GetParameters())
         {
             Parameter parameter = a.Metadata.GetParameter(one);
-            text.Add(parameter.SequenceNumber).Add((int)parameter.Attributes);
+            // Test frameworks print the name, and whatever makes objects looks for a value with it.
+            text.Add(parameter.SequenceNumber).Add((int)parameter.Attributes).Add(a.Metadata.GetString(parameter.Name));
             if (!parameter.GetDefaultValue().IsNil) text.Add(a.Metadata.GetBlobBytes(a.Metadata.GetConstant(parameter.GetDefaultValue()).Value));
             Attributes(a, text, parameter.GetCustomAttributes(), found, all: true);
         }
         Attributes(a, text, method.GetCustomAttributes(), found, all: true);
+        Generic(a, method.GetGenericParameters(), text, found);
         if (method.RelativeVirtualAddress == 0)
         {
             // .NET itself makes the bodies for delegates.
@@ -630,6 +667,14 @@ internal sealed partial class ReachAssembly : IDisposable
     }
 
     public void Dispose() => File.Dispose();
+
+    /// <summary>A hash of all that describes the code in the file, as code can read it that looks for code. The number that each build gets is left out: it changes also with a comment.</summary>
+    public byte[] Described()
+    {
+        byte[] all = [.. File.GetMetadata().GetContent()];
+        all.AsSpan(Metadata.GetHeapMetadataOffset(HeapIndex.Guid), Metadata.GetHeapSize(HeapIndex.Guid)).Clear();
+        return SHA256.HashData(all);
+    }
 
     /// <summary>The name as it is in the file, without type arguments.</summary>
     public string NameOf(EntityHandle type)

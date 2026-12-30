@@ -132,11 +132,18 @@ internal sealed class LoadedCode : IDisposable
     public IReadOnlyCollection<CodeUse> UsedBy(Delegate test, ProjectAssemblies project, IReadOnlyCollection<CilMethod> claimed)
     {
         var uses = new List<CodeUse>();
-        foreach (IGrouping<Assembly, MethodInfo> part in test.GetInvocationList().Select(static t => t.Method).GroupBy(static m => m.Module.Assembly))
+        Delegate[] tests = test.GetInvocationList();
+        MethodInfo[] methods = [.. tests.Select(static t => t.Method)];
+        // The class of the object may inherit the method, also from another assembly.
+        Type[] objects = [.. tests.Where(static t => !t.Method.IsStatic).Select(static t => t.Target?.GetType()).OfType<Type>()];
+        foreach (Assembly part in methods.Select(static m => m.Module.Assembly).Concat(objects.Select(static o => o.Assembly)).Distinct())
         {
+            MethodInfo[] here = [.. methods.Where(m => m.Module.Assembly == part)];
             // The method can also be one of the project itself.
-            if (project.Contains(part.Key)) uses.AddRange(part.Select(m => ReplacedTest.UseOf(MethodOf(m))));
-            else uses.AddRange(ReplacedTest.Read(Read(part.Key), part.Select(static m => (MethodDefinitionHandle)MetadataTokens.EntityHandle(m.MetadataToken)), project.Contains, claimed));
+            if (project.Contains(part)) uses.AddRange(here.Select(m => ReplacedTest.UseOf(MethodOf(m))));
+            else
+                uses.AddRange(ReplacedTest.Read(Read(part), here.Select(static m => (MethodDefinitionHandle)MetadataTokens.EntityHandle(m.MetadataToken)),
+                    objects.Where(o => o.Assembly == part).Select(static o => (TypeDefinitionHandle)MetadataTokens.EntityHandle(o.MetadataToken)), project.Contains, claimed));
         }
         return uses;
     }

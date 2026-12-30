@@ -79,7 +79,7 @@ internal sealed class TestSurroundings
 
     /// <summary>A hash of all that a test may see of the machine without asking for it.</summary>
     /// <param name="runtimes">Which versions of .NET there are.</param>
-    /// <param name="arguments">What the tests are started with. For a file, what is in it.</param>
+    /// <param name="arguments">What the tests are started with. For a file, what is in it, and for a folder, the parts of the test platform in it.</param>
     public static string Machine(string runtimes, IReadOnlyList<string> arguments)
     {
         var text = new StringBuilder();
@@ -102,12 +102,31 @@ internal sealed class TestSurroundings
         foreach (string argument in arguments)
         {
             Add(argument);
-            if (File.Exists(argument)) Add(Hash(File.ReadAllBytes(argument)));
+            foreach (string path in PathsIn(argument))
+            {
+                if (File.Exists(path)) Add(Hash(File.ReadAllBytes(path)));
+                else if (Directory.Exists(path))
+                    foreach (string file in Directory.EnumerateFiles(path, "*.dll", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = 0 }).Where(IsPartOfThePlatform).Order(StringComparer.Ordinal))
+                        Add(Path.GetRelativePath(path, file) + Hash(File.ReadAllBytes(file)));
+            }
         }
         return Hash(Encoding.UTF8.GetBytes(text.ToString()));
 
         void Add(string part) => text.Append(part.Length).Append(':').Append(part);
     }
+
+    /// <summary>What may be a path in an argument: all of it, or what comes after the name of an option, as in <c>--settings=a</c>, <c>--settings:a</c> and <c>-sa</c>.</summary>
+    private static IEnumerable<string> PathsIn(string argument)
+    {
+        yield return argument;
+        foreach (char mark in "=:")
+            if (argument.IndexOf(mark, StringComparison.Ordinal) is >= 0 and int at) yield return argument[(at + 1)..];
+        if (argument.Length > 2 && argument[0] == '-' && argument[1] != '-') yield return argument[2..];
+    }
+
+    /// <summary>Whether <c>dotnet test</c> loads a file from a folder that it is given, which it decides by the name.</summary>
+    private static bool IsPartOfThePlatform(string file)
+        => ((string[])["testadapter.dll", "testlogger.dll", "collector.dll", "runtimeprovider.dll"]).Any(end => file.EndsWith(end, StringComparison.OrdinalIgnoreCase));
 
     private static bool OnlyForTheTools(string variable)
         => variable.StartsWith("DOTNET_CLI_", StringComparison.OrdinalIgnoreCase) || variable.StartsWith("DOTNET_ROOT", StringComparison.OrdinalIgnoreCase) || variable.ToUpperInvariant() is "DOTNET_NOLOGO" or "DOTNET_HOST_PATH" or "DOTNET_INSTALL_DIR";

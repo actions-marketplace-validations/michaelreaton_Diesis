@@ -218,6 +218,44 @@ public sealed class ChangedTestsTests : IDisposable
         Assert.Contains("Every test ran. The machine, .NET, Diesis or the arguments", Run(arguments: ["--settings", settings]).Output, StringComparison.Ordinal);
     }
 
+    /// <summary>The same options as <c>dotnet test</c> takes them.</summary>
+    [Theory]
+    [InlineData("--settings={0}")]
+    [InlineData("--settings:{0}")]
+    [InlineData("-s:{0}")]
+    [InlineData("-s{0}")]
+    public void A_file_counts_with_its_content_however_it_is_given(string option)
+    {
+        string settings = Path.Combine(_folder, "tests.runsettings"), argument = string.Format(System.Globalization.CultureInfo.InvariantCulture, option, settings);
+        File.WriteAllText(settings, "1");
+        Run(arguments: [argument]);
+        Assert.StartsWith("Left out 3", Run(arguments: [argument]).Output, StringComparison.Ordinal);
+        File.WriteAllText(settings, "2");
+        Assert.Contains("Every test ran. The machine, .NET, Diesis or the arguments", Run(arguments: [argument]).Output, StringComparison.Ordinal);
+    }
+
+    /// <summary><c>dotnet test</c> loads what has one of four names from such a folder. It is often the whole project, in which other files change all the time.</summary>
+    [Fact]
+    public void A_folder_counts_with_the_parts_of_the_test_platform_in_it()
+    {
+        string folder = Path.Combine(_folder, "adapters"), argument = "--test-adapter-path:" + folder;
+        Directory.CreateDirectory(Path.Combine(folder, "inside"));
+        File.WriteAllText(Path.Combine(folder, "inside", "Some.TestLogger.dll"), "1");
+        Run(arguments: [argument]);
+        File.WriteAllText(Path.Combine(folder, "inside", "Shop.dll"), "1");
+        Assert.StartsWith("Left out 3", Run(arguments: [argument]).Output, StringComparison.Ordinal);
+        File.WriteAllText(Path.Combine(folder, "inside", "Some.TestLogger.dll"), "2");
+        Assert.Contains("Every test ran. The machine, .NET, Diesis or the arguments", Run(arguments: [argument]).Output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_file_with_more_arguments_is_refused()
+    {
+        (int exit, _, string error) = Run(arguments: ["@more.rsp"]);
+        Assert.Equal((CheckExport.ExitRefused, 0), (exit, _started.Count));
+        Assert.Contains("@more.rsp would be a file with more arguments.", error, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void A_filter_of_the_caller_stays()
     {

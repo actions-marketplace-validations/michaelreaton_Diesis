@@ -23,6 +23,9 @@ public libraries, and none of the 33,262 that get one is of this kind:
 **A message that charged the wrong test:** when `CheckByRunning` names a method that another test may have called at the same time, it says so
 ([190](https://github.com/michaelreaton/Diesis/issues/190)).
 
+**An old test that a class inherits:** with `Otherwise = new InvoiceTests().Total`, what the constructor of `InvoiceTests` calls counts now, also when the
+test itself stands in a class above it. Before, a claim could take the place of such a test without a word about these methods.
+
 **New in models:**
 
 - Calls of `virtual` methods. Where the code does not say which class the object has, the theorem states it: `(exact : ExactClass "Shop.Invoice")`.

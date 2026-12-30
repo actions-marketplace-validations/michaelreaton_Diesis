@@ -69,6 +69,7 @@ internal sealed partial class ChangedTestsCommand(TextWriter output, TextWriter 
         int own = arguments.ToList().IndexOf("--filter");
         if ((own >= 0 && own + 1 >= arguments.Count) || arguments.Any(static a => a.StartsWith("--filter:", StringComparison.Ordinal) || a.StartsWith("--filter=", StringComparison.Ordinal) || a.StartsWith("--results-directory", StringComparison.Ordinal)))
             return Refuse("Write a filter of your own as: -- --filter \"...\". The folder for the results is chosen here.");
+        if (arguments.FirstOrDefault(static a => a.StartsWith('@')) is { } listed) return Refuse($"{listed} would be a file with more arguments. Write the arguments themselves, so that they can be compared with the last run.");
         string[] others = own < 0 ? [.. arguments] : [.. arguments.Take(own), .. arguments.Skip(own + 2)];
 
         TestSurroundings surroundings;

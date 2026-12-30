@@ -243,9 +243,9 @@ internal sealed class SlowTests(CodeAssembly tests, ProjectAssemblies project)
     /// <returns>The answer, and the reasons for it. For a test that can be read as a claim, its name where it is written: the class of the results may inherit it.</returns>
     public (SlowTestAnswer Answer, IReadOnlyList<string> Why) Of(TestTime test)
     {
-        CilMethod[] methods = Find(test);
+        (TypeDefinitionHandle type, CilMethod[] methods) = Find(test);
         if (methods.Length == 0) return (SlowTestAnswer.NotFound, []);
-        CodeUse[] uses = [.. ReplacedTest.Read(tests, methods.Select(static m => m.Handle), project.Contains, []).Where(static u => u.Structure is null)];
+        CodeUse[] uses = [.. ReplacedTest.Read(tests, methods.Select(static m => m.Handle), [type], project.Contains, []).Where(static u => u.Structure is null)];
         if (uses.Length == 0) return (SlowTestAnswer.NoMethod, []);
         string[] reasons = [.. uses.Select(ReasonFor).OfType<string>().Distinct()];
         if (reasons.Length > 0) return (SlowTestAnswer.NoModel, Shorten(reasons));
@@ -284,8 +284,8 @@ internal sealed class SlowTests(CodeAssembly tests, ProjectAssemblies project)
         }
     }
 
-    /// <summary>The methods of this name in the class of a test, or in the nearest class above it that has one.</summary>
-    private CilMethod[] Find(TestTime test)
+    /// <summary>The class of a test, and the methods of this name in it, or in the nearest class above it that has one.</summary>
+    private (TypeDefinitionHandle Type, CilMethod[] Methods) Find(TestTime test)
     {
         MetadataReader metadata = tests.Metadata;
         TypeDefinitionHandle[] types = [.. metadata.TypeDefinitions.Where(t => WithoutParameters(tests.NameOf(t)) == test.Type)];
@@ -294,12 +294,12 @@ internal sealed class SlowTests(CodeAssembly tests, ProjectAssemblies project)
             for (TypeDefinitionHandle type = start; ;)
             {
                 CilMethod[] found = [.. CilMethod.OfType(tests, type).Where(m => m.Name == test.Method && m.Address != 0)];
-                if (found.Length > 0) return found;
+                if (found.Length > 0) return (start, found);
                 if (metadata.GetTypeDefinition(type).BaseType is not { IsNil: false, Kind: HandleKind.TypeDefinition } above) break;
                 type = (TypeDefinitionHandle)above;
             }
         }
-        return [];
+        return (default, []);
     }
 
     private static string WithoutParameters(string type)

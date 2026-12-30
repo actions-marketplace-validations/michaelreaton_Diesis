@@ -35,6 +35,7 @@ public sealed class LibraryCheckTests
         { "Replaced", "the method writes to 0.Items, and the model does not say so" },
         { "GivenBack", "the result is also in 0, and the model does not say so" },
         { "Power", "the model throws System.ArgumentOutOfRangeException, the method ends" },
+        { "WritesFirst", "the method writes to 0.Number before it throws, and the model does not say so" },
     };
 
     [Theory]
@@ -88,13 +89,13 @@ public sealed class LibraryCheckTests
         string path = Path.GetTempFileName();
         try
         {
-            using (var report = new Report(path))
+            using (var report = new Report(path, "a"))
             {
                 report.Begin("1 First()");
                 report.End("1 First()", Outcome.Same, 5, 0, "");
                 report.Begin("2 Second()");
             }
-            using (var again = new Report(path))
+            using (var again = new Report(path, "a"))
             {
                 Assert.True(again.IsDone("1 First()"));
                 Assert.True(again.IsDone("2 Second()"));
@@ -106,6 +107,49 @@ public sealed class LibraryCheckTests
         {
             File.Delete(path);
         }
+    }
+
+    /// <summary>What was found goes on in the next run, so it has to be about the same: a method that was repaired and built again would stay as it was.</summary>
+    [Fact]
+    public void A_report_about_another_build_is_not_continued()
+    {
+        string folder = Directory.CreateTempSubdirectory("diesis-report-").FullName;
+        try
+        {
+            string made = Path.Combine(Path.GetDirectoryName(CompiledCodeSupport.Samples(true))!, "Diesis.Samples.Ways.dll"), debug = Path.Combine(Path.GetDirectoryName(CompiledCodeSupport.Samples(false))!, "Diesis.Samples.Ways.dll");
+            string library = Path.Combine(folder, "Diesis.Samples.Ways.dll"), beside = Path.Combine(folder, "Beside.dll"), report = Path.Combine(folder, "report.tsv");
+            File.Copy(made, library);
+            File.WriteAllText(beside, "1");
+            string subject = LibraryCheck.Subject(library, 200);
+            File.WriteAllText(report, $"about\t{subject}\nSame\t1 First()\t5\t0\t\n");
+            Assert.Equal(subject, LibraryCheck.Subject(library, 200));
+            Assert.NotEqual(subject, LibraryCheck.Subject(library, 100));
+            File.WriteAllText(beside, "2");
+            Assert.NotEqual(subject, LibraryCheck.Subject(library, 200));
+            File.WriteAllText(beside, "1");
+            File.Copy(debug, library, overwrite: true);
+            Assert.NotEqual(subject, LibraryCheck.Subject(library, 200));
+
+            using (var same = new Report(report, subject)) Assert.True(same.IsDone("1 First()"));
+            string[] lines = File.ReadAllLines(report);
+            Assert.Equal(2, lines.Length);
+            Assert.Contains("is about another build", Assert.Throws<InvalidDataException>(() => new LibraryCheck(made, report, 200).Run(0, 1)).Message, StringComparison.Ordinal);
+            // One from before there was a first line about it.
+            File.WriteAllLines(report, lines.Skip(1));
+            Assert.Throws<InvalidDataException>(() => new Report(report, subject));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    /// <summary>The results of a method and of its model are compared as texts.</summary>
+    [Fact]
+    public void Different_values_have_different_texts()
+    {
+        object[][] values = [["a", "b"], ["a\", \"b"], ["a\\", "b"], ["a\\\", \"b"], ["a\\\\\", \"b"], ["a", "b", "c"], ["a", "b\", \"c"], ["\\"], ["\\\\"], ["\""], ["\\\""], [""], []];
+        Assert.Equal(values.Length, values.Select(ModelRunner.Text).Distinct().Count());
     }
 
     /// <summary>The line about each method with this in its name.</summary>
@@ -131,7 +175,7 @@ public sealed class LibraryCheckTests
             thread.Start();
             thread.Join();
             Assert.Null(problem);
-            return [.. File.ReadAllLines(path).Where(static line => !line.StartsWith("begin\t", StringComparison.Ordinal))];
+            return [.. File.ReadAllLines(path).Skip(1).Where(static line => !line.StartsWith("begin\t", StringComparison.Ordinal))];
         }
         finally
         {

@@ -65,6 +65,18 @@ public sealed class SlowTestsTests
         Assert.Contains($"\n     6.0 s  75%  1 test {row}\n", output, StringComparison.Ordinal);
     }
 
+    /// <summary>A class can inherit the test and do more before it: in its own constructor, or in that of an object that xUnit hands to it.</summary>
+    [Theory]
+    [InlineData("Prepared")]
+    [InlineData("Handed")]
+    [InlineData("HandedToTheClassAbove")]
+    public void What_the_class_does_before_an_inherited_test_counts(string inside)
+    {
+        string output = Ask(Results((Class, "SignOfEach", "00:00:06"), ($"{Class}+{inside}", "SignOfEach", "00:00:02"))).Output;
+        Assert.Contains($"  {Class}.SignOfEach\n                  CLAIM: ", output, StringComparison.Ordinal);
+        Assert.Contains($"  {Class}.{inside}.SignOfEach\n                  NO MODEL:\n                    Diesis.Samples.RefusedArrayMethods.SortsIntegers(int[]): ", output, StringComparison.Ordinal);
+    }
+
     /// <summary>What the frameworks write for the cases of one test: the arguments behind the method, the type before it, the assembly or arguments behind the class, and a class that inherits the test.</summary>
     [Fact]
     public void The_cases_of_a_test_are_added_up()

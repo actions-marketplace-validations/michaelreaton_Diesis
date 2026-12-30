@@ -708,6 +708,18 @@ public class CodeProofsTests
         Assert.Contains("another Dotnet.Outcome.bind", result.Message, StringComparison.Ordinal);
     }
 
+    /// <summary>The second kernel answers from what other parts of Diesis hand to it, so its record is only for exactly these builds of all of them.</summary>
+    [Fact]
+    public void A_record_of_the_second_kernel_is_for_one_build_of_every_part()
+    {
+        SortedDictionary<string, Guid> builds = SecondOpinions.Builds();
+        Assert.Superset(new HashSet<string> { "diesis", "Diesis.Core", "Diesis.Load", "Diesis.Proving", "Diesis.Second" }, builds.Keys.ToHashSet());
+        string key = SecondOpinions.Key([1, 2, 3], builds);
+        Assert.Equal(key, SecondOpinions.Key([1, 2, 3], SecondOpinions.Builds()));
+        Assert.NotEqual(key, SecondOpinions.Key([1, 2, 4], builds));
+        foreach (string part in builds.Keys) Assert.NotEqual(key, SecondOpinions.Key([1, 2, 3], new SortedDictionary<string, Guid>(builds, StringComparer.Ordinal) { [part] = Guid.Empty }));
+    }
+
     // ---- whether the old test may go --------------------------------------------------------------
 
     private static readonly Lazy<MethodInfo> OldTests = new(static () => Assembly.LoadFrom(CompiledCodeSupport.OldTests(true)).GetType("Diesis.Samples.OldTests.Catalog", throwOnError: true)!.GetMethod("Of")!);
@@ -741,6 +753,7 @@ public class CodeProofsTests
     [InlineData("InLocalType")]
     [InlineData("InStaticConstructor")]
     [InlineData("InGenericType")]
+    [InlineData("SignOfAnObject")]
     public void An_old_test_is_replaced_when_the_theorem_speaks_about_what_it_calls(string oldTest)
         => Assert.True(Replace(oldTest) is { Status: ClaimStatus.Proved }, Replace(oldTest).Message);
 
@@ -796,6 +809,8 @@ public class CodeProofsTests
     [InlineData("GenericCode", "Diesis.Samples.Drawer<int>.Add(int)", "Diesis.Samples.Drawer<int>.get_Count()", "Diesis.Samples.Drawer<int>.new()")]
     [InlineData("Reflected", "typeof(Diesis.Samples.Integers)")]
     [InlineData("WithObjectOfTheClass", "Diesis.Samples.Counter.Next()", "Diesis.Samples.Counter.new()")]
+    // The test stands in the class above, and what is left out is called by the constructor of the class of the object.
+    [InlineData("SignAfterMidpoint", "Diesis.Samples.Integers.Midpoint(int, int)")]
     public void A_method_that_the_old_test_calls_and_the_theorem_leaves_out_is_named(string oldTest, params string[] left)
         => Assert.Equal(left, LeftOut(Replace(oldTest)));
 

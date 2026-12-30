@@ -46,10 +46,11 @@ one hash of all this. The class is left out only if
 
 - it has passed in an earlier run whose record is in the folder, with exactly this hash,
 - every other file beside the tests is the same, byte for byte: packages, settings, data files. Comments (`.xml` beside a `.dll`) and symbols (`.pdb`) do not count,
-- .NET, the operating system, what the processor can do, the culture, the time zone, the settings of .NET in the environment, the arguments and this program are the same,
+- .NET, the operating system, what the processor can do, the culture, the time zone, the settings of .NET in the environment, the arguments and this program are the same. A file in the arguments, such as `--settings`, counts with its content, and
+  a folder, such as `--test-adapter-path`, with the test adapters, loggers and collectors in it. An argument `@file`, which stands for more arguments, is refused,
 - and nothing that it can reach asks for something outside of the program.
 
-Where the code looks for other code by itself, through reflection or a serializer, the class can reach all code of the project, and any change runs it. A package or a part of .NET that this program does not know counts as asking for something outside.
+Where the code looks for other code by itself, through reflection or a serializer, the class can reach all code of the project, and any change runs it, also one that only reflection sees: the name of a parameter, an attribute of a property, the order of the methods. A package or a part of .NET that this program does not know counts as asking for something outside.
 
 A run in which any test fails is not remembered at all, so a failing test runs again until it passes.
 
@@ -71,6 +72,8 @@ Say this to everybody who relies on the tests:
 
 - **Tests that influence each other.** If a test only passes because another one ran before it, or fails because of what another one left behind, a run without the other one can say something else. Static fields are where this happens.
 - **What you accepted with `--also`.**
+- **The number of the build** (`Module.ModuleVersionId`). It changes with every comment, so a class that asks for it does not run because of that alone.
+- **Files that a settings file names.** The settings file itself counts.
 - **Things that nobody can see in the code**, such as a test that fails once in a hundred runs, or code that depends on the order of hash codes of texts, which .NET changes with every start.
 - **Coverage.** A run without some tests has a lower coverage. Measure coverage in the full run.
 

@@ -75,7 +75,7 @@ internal static class Program
         thread.Start();
         thread.Join();
         if (problem is null) return End(isDone ? 0 : 3);
-        Console.Error.WriteLine(problem);
+        Console.Error.WriteLine(problem is InvalidDataException ? problem.Message : problem.ToString());
         return End(1);
     }
 }

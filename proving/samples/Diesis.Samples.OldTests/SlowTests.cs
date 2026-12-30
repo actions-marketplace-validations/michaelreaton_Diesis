@@ -35,6 +35,26 @@ internal class SlowTests
 
     public sealed class Inside : SlowTests;
 
+    /// <summary>The tests are those of the class above, and this happens before each of them.</summary>
+    public sealed class Prepared : SlowTests
+    {
+        public Prepared() => RefusedArrayMethods.SortsIntegers([2, 1]);
+    }
+
+    /// <summary>Here it happens in the constructor of what the test framework hands to the class.</summary>
+    public class Handed : SlowTests, IClassFixture<Handed.Numbers>
+    {
+        public sealed class Numbers
+        {
+            public Numbers() => RefusedArrayMethods.SortsIntegers([2, 1]);
+        }
+    }
+
+    public sealed class HandedToTheClassAbove : Handed;
+
+    /// <summary>As xUnit has it.</summary>
+    public interface IClassFixture<T>;
+
     private static class Assert
     {
         public static void True(bool holds)

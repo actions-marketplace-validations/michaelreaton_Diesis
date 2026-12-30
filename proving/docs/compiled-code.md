@@ -463,6 +463,7 @@ something else than the code. Five tests stand against this:
 - A program runs the methods of any library beside their models, without a test written for them:
   `dotnet run --project proving/Diesis.Proving.Agreement -c Release -- check My.dll report.tsv 0 1`. It makes the inputs itself, also one object in two places, and compares the result, the exception and
   everything that the method can write to. For each method that it cannot run it says why. The methods really run, so use it only on code that you would run yourself.
+  After an exception it compares only what the model says is not written: a model does not say what is left in the other places then. A report goes on where it ended, and only for the same build of everything.
 
 These are tests. They do not show that there is no mistake.
 

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Reflection;
@@ -29,7 +30,7 @@ internal sealed class SecondOpinions(string? folder, byte[] proofs)
 
     private const string Day = "yyyy-MM-dd";
 
-    private readonly string? _path = folder is null ? null : Path.Combine(folder, Key(proofs) + ".txt");
+    private readonly string? _path = folder is null ? null : Path.Combine(folder, Key(proofs, Builds()) + ".txt");
 
     /// <summary>The name of the record.</summary>
     public string Name => Path.GetFileName(_path) ?? "";
@@ -67,14 +68,26 @@ internal sealed class SecondOpinions(string? folder, byte[] proofs)
         }
     }
 
-    /// <summary>Another file, another build of what asks and of what answers, another version of Lean or .NET, and another kind of processor each have another key.</summary>
-    private static string Key(byte[] proofs)
+    /// <summary>All parts of Diesis that have to do with the answer: those that this one refers to, those that they refer to, and the second kernel, which is only loaded by its name.</summary>
+    internal static SortedDictionary<string, Guid> Builds()
     {
-        Assembly asks = typeof(AcceptedExport).Assembly;
+        var builds = new SortedDictionary<string, Guid>(StringComparer.Ordinal);
+        var open = new Stack<Assembly>([typeof(SecondOpinions).Assembly, Assembly.Load("Diesis.Second")]);
+        while (open.TryPop(out Assembly? part))
+        {
+            if (!builds.TryAdd(part.GetName().Name!, part.ManifestModule.ModuleVersionId)) continue;
+            foreach (AssemblyName other in part.GetReferencedAssemblies())
+                if (other.Name!.StartsWith("diesis", StringComparison.OrdinalIgnoreCase)) open.Push(Assembly.Load(other));
+        }
+        return builds;
+    }
+
+    /// <summary>Another file, another build of any part of Diesis, another version of Lean or .NET, and another kind of processor each have another key.</summary>
+    internal static string Key(byte[] proofs, SortedDictionary<string, Guid> builds)
+    {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         hash.AppendData(SHA256.HashData(proofs));
-        hash.AppendData(asks.ManifestModule.ModuleVersionId.ToByteArray());
-        hash.AppendData(Assembly.Load("Diesis.Second").ManifestModule.ModuleVersionId.ToByteArray());
+        foreach ((string part, Guid build) in builds) hash.AppendData(Encoding.UTF8.GetBytes($"{part} {build} "));
         hash.AppendData(Encoding.UTF8.GetBytes($"{LeanProfile.Version} {Environment.Version} {RuntimeInformation.ProcessArchitecture}"));
         return Convert.ToHexStringLower(hash.GetHashAndReset());
     }

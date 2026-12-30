@@ -211,10 +211,28 @@ internal sealed class AnyObjectTests
     }
 }
 
+[AttributeUsage(AttributeTargets.Property)]
+internal sealed class CalledAttribute(string name) : Attribute
+{
+    public string Name => name;
+}
+
 internal class Animal
 {
+    [Called("marker of legs")]
     public int Legs => 0x51A70016;
+
+    public int MarkerOfEating() => 1;
+
+    public int MarkerOfMoving() => 1;
+
+    public static int Double(int markerOfParameter) => markerOfParameter * 2;
 }
+
+/// <summary>This one and the next differ in nothing but their names.</summary>
+internal sealed class MarkerOfOnePlain;
+
+internal sealed class MarkerOfTwoPlain;
 
 /// <summary>What is written is a text, and nothing can be found in it.</summary>
 internal sealed class TextToUnknownCodeTests

@@ -10,6 +10,8 @@ using System.Reflection;
 using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
 using System.Runtime.Loader;
+using System.Security.Cryptography;
+using System.Text;
 using Diesis.Proving.Tests;
 
 namespace Diesis.Proving.Agreement;
@@ -56,7 +58,7 @@ internal sealed class LibraryCheck(string path, string report, int inputs, strin
     public bool Run(int part, int parts)
     {
         TimeSpan begun = Environment.CpuUsage.TotalTime;
-        using var found = new Report(report);
+        using var found = new Report(report, Subject(path, inputs));
         using var library = new CodeLibrary(name => Find(Path.GetDirectoryName(path)!, name));
         CodeAssembly assembly = library.Open(path);
         // The core library is there already, and there is only one.
@@ -76,6 +78,23 @@ internal sealed class LibraryCheck(string path, string report, int inputs, strin
             }
         }
         return true;
+    }
+
+    /// <summary>A hash of what the answers depend on: the assembly and the libraries beside it, this program, its .NET, and how many inputs there are.</summary>
+    internal static string Subject(string path, int inputs)
+    {
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        foreach (Type of in (Type[])[typeof(LibraryCheck), typeof(CompiledCodeSupport), typeof(object)]) hash.AppendData(of.Module.ModuleVersionId.ToByteArray());
+        foreach (Guid build in SecondOpinions.Builds().Values) hash.AppendData(build.ToByteArray());
+        hash.AppendData(BitConverter.GetBytes(inputs));
+        IEnumerable<string> beside = Directory.EnumerateFiles(Path.GetDirectoryName(path)!).Where(static f => Path.GetExtension(f) is ".dll" or ".so" or ".dylib");
+        foreach (string file in beside.Order(StringComparer.Ordinal).Prepend(path))
+        {
+            hash.AppendData(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFileName(file))));
+            using FileStream open = File.OpenRead(file);
+            hash.AppendData(SHA256.HashData(open));
+        }
+        return Convert.ToHexStringLower(hash.GetHashAndReset());
     }
 
     private (Outcome Outcome, int Runs, int Shared, string About) Check(CodeAssembly assembly, Assembly loaded, CilMethod method)
@@ -193,6 +212,8 @@ internal sealed class LibraryCheck(string path, string report, int inputs, strin
                 if (end.Exception != exception) return $"{call}: the model {(end.Exception is null ? "gives " + ModelRunner.Text(end.Result) : "throws " + end.Exception)}, the method {(exception is null ? "ends" : "throws " + exception)}";
                 if (exception is not null)
                 {
+                    // What a place that the model names has in it now is not compared: a model says nothing about that after an exception.
+                    if (before!.Find() is { } touched) return $"{call}: the method writes to {touched} before it throws, and the model does not say so";
                     runs++;
                     if (shares) shared++;
                     continue;

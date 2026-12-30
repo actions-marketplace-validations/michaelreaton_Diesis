@@ -93,6 +93,34 @@ public sealed class TestReachTests
         Assert.Equal(["DelegateByNameTests", "EnumTests", "ReflectionTests", "Weight"], RunAgain(Encoding.UTF8.GetBytes("MarkerOfPounds"), Encoding.UTF8.GetBytes("MarkerOfPound5")));
     }
 
+    /// <summary>No instruction names the parameter of a method or the attribute of a property. What looks at the members of a type sees them, and what is given an object looks at all of them.</summary>
+    [Theory]
+    [InlineData("markerOfParameter")]
+    [InlineData("marker of legs")]
+    public void What_only_describes_the_code_counts_for_what_reads_descriptions(string words)
+        => Assert.Equal(["Animal", "AnimalToUnknownCodeTests", "DelegateByNameTests", "EitherToUnknownCodeTests", "ReflectionTests"], RunAgain(Encoding.UTF8.GetBytes(words), Encoding.UTF8.GetBytes(words[..^1] + "x")));
+
+    /// <summary>Two equal methods, and two equal types. When their names change places, only the order in the file is another one.</summary>
+    [Theory]
+    [InlineData("MarkerOfEating", "MarkerOfMoving", "Animal", "AnimalToUnknownCodeTests", "EitherToUnknownCodeTests")]
+    [InlineData("MarkerOfOnePlain", "MarkerOfTwoPlain")]
+    public void The_order_counts_for_what_goes_through_all(string one, string other, params string[] classes)
+    {
+        byte[] file = File.ReadAllBytes(Tests), a = Encoding.UTF8.GetBytes(one), b = Encoding.UTF8.GetBytes(other), none = new byte[a.Length];
+        Assert.Equal(a.Length, b.Length);
+        none.AsSpan().Fill((byte)'~');
+        file = Changed(Changed(Changed(file, a, none), b, a), none, b);
+        Assert.Equal(classes.Concat(s_reflecting).Order(StringComparer.Ordinal), RunAgain(Classes(file)));
+    }
+
+    /// <summary>Each build has a number, which changes with every comment.</summary>
+    [Fact]
+    public void The_number_of_the_build_does_not_count()
+    {
+        byte[] number = System.Reflection.Assembly.LoadFrom(Tests).ManifestModule.ModuleVersionId.ToByteArray();
+        Assert.Empty(RunAgain(number, Guid.Empty.ToByteArray()));
+    }
+
     /// <summary>The numbers in the names that the compiler makes are not looked at, so nothing may get lost when two functions change places.</summary>
     [Theory]
     [InlineData(0x51A7000E, 0x51A7000F)]
