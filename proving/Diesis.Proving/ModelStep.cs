@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Collections.Immutable;
 
 namespace Diesis.Proving;
@@ -142,6 +143,9 @@ internal sealed class JoinStep(StepPlace joined, StepPlace rest) : ModelStep
     /// <summary>What all ways lead to.</summary>
     public StepPlace Joined { get; } = joined;
 
+    /// <summary>Whether ways come out of rounds of loops below this step. The parameters are then all that <see cref="Joined"/> knows.</summary>
+    public bool IsForRounds { get; init; }
+
     /// <summary>The ways. They end in a <see cref="GoStep"/> to this step.</summary>
     public StepPlace Rest { get; } = rest;
 
@@ -158,7 +162,7 @@ internal sealed class GoStep(JoinStep join, List<ModelValue> arguments) : ModelS
     public override IEnumerable<ModelValue> Values => Arguments;
 }
 
-/// <summary>Rounds that go on until one of them leaves. What comes after the loop is part of the round that leaves it.</summary>
+/// <summary>Rounds that go on until one of them leaves. What comes after the loop is part of the round that leaves it, or stands in a <see cref="JoinStep"/> around the loop.</summary>
 internal sealed class LoopStep : ModelStep
 {
     public LoopStep(int first, StepPlace outside)
@@ -220,7 +224,8 @@ internal sealed class JumpStep(int target, CodeState state) : ModelStep
 /// <summary>What the variables and the evaluation stack hold at one point of the code.</summary>
 internal sealed class CodeState(
     ModelValue?[] arguments, ModelValue?[] locals, ModelValue?[] places, List<ModelValue> stack,
-    List<bool>? stackHasEffect = null, bool[]? localHasEffect = null)
+    List<bool>? stackHasEffect = null, bool[]? localHasEffect = null,
+    Dictionary<ModelValue, ModelValue?[]>? formatArrays = null, Dictionary<int, bool>? messageHandlers = null)
 {
     /// <summary>Null where a value is not used any more.</summary>
     public ModelValue?[] Arguments { get; } = arguments;
@@ -237,6 +242,12 @@ internal sealed class CodeState(
 
     /// <summary>Whether the value in each local came from an effect since the last branch.</summary>
     public bool[] LocalHasEffect { get; } = localHasEffect ?? new bool[locals.Length];
+
+    /// <summary>Non-escaping <c>object[]</c> arrays created on throw-only paths for <c>string.Format</c> or <c>FormattableString</c>.</summary>
+    public Dictionary<ModelValue, ModelValue?[]>? FormatArrays { get; set; } = formatArrays;
+
+    /// <summary>Live <c>DefaultInterpolatedStringHandler</c> locals on throw-only paths, mapped to whether the provider is <c>CultureInfo.InvariantCulture</c>.</summary>
+    public Dictionary<int, bool>? MessageHandlers { get; set; } = messageHandlers;
 
     public void ClearStack()
     {
@@ -257,5 +268,8 @@ internal sealed class CodeState(
 
     public int VariableCount => Arguments.Length + Locals.Length + Places.Length;
 
-    public CodeState Copy() => new([.. Arguments], [.. Locals], [.. Places], [.. Stack], [.. StackHasEffect], [.. LocalHasEffect]);
+    public CodeState Copy() => new(
+        [.. Arguments], [.. Locals], [.. Places], [.. Stack], [.. StackHasEffect], [.. LocalHasEffect],
+        FormatArrays is null ? null : FormatArrays.ToDictionary(static kv => kv.Key, static kv => (ModelValue?[])[.. kv.Value]),
+        MessageHandlers is null ? null : new Dictionary<int, bool>(MessageHandlers));
 }

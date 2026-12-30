@@ -25,7 +25,7 @@ internal sealed partial class MethodTranslator
     /// <summary>Variables created as slices, variables that had a slice taken from them, and variables backed by immutable data (strings, RVA constants, empty read-only spans).</summary>
     private readonly HashSet<int> _slices = [], _slicedFrom = [], _immutableArrays = [];
 
-    /// <summary>The variables for read-only spans that a method without parameters gives, as <c>static ReadOnlySpan&lt;byte&gt; Days => [31, 28, ...]</c>. Each is the same at any time.</summary>
+    /// <summary>The variables for read-only spans that a method without parameters gives, as <c>static ReadOnlySpan&lt;byte&gt; Days => [31, 28, ...]</c>. They are not made here.</summary>
     private readonly HashSet<int> _tables = [];
 
     /// <summary>A part of an array is a copy in the model, and would not see a change. In which order the two happen is not asked.</summary>
@@ -434,7 +434,7 @@ internal sealed partial class MethodTranslator
                 _ => callee.Name,
             };
             CilMethod target = FindCharSpanSearch(callee, targetName) ?? throw Refuse($"the method {callee.Display}", instruction);
-            MethodModel model = _models(target);
+            MethodModel model = ModelOfOneThatKeepsNothing(target, instruction);
             if (_handled.Count > 0) RequireNothingCaught(ThrownBy(model), instruction);
             if (_handled.Count > 0) RequireRoom(model, instruction);
             if (HasEffect(model)) _instructionHasEffect = true;
@@ -465,7 +465,7 @@ internal sealed partial class MethodTranslator
                     : Narrow(state, raw, elemArg, instruction);
             }
             if (place is null) return false;
-            MethodModel model = _models(noComparer);
+            MethodModel model = ModelOfOneThatKeepsNothing(noComparer, instruction);
             if (_handled.Count > 0) RequireNothingCaught(ThrownBy(model), instruction);
             if (_handled.Count > 0) RequireRoom(model, instruction);
             if (HasEffect(model)) _instructionHasEffect = true;

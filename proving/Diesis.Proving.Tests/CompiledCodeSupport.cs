@@ -115,7 +115,8 @@ internal static class CompiledCodeSupport
     /// <param name="changed">Is told of each place that the method has changed and the model says it does not.</param>
     /// <param name="sharing">Puts one object into two places before the call. Where it finds none, nothing runs.</param>
     /// <param name="instead">Gives another object in place of one of those that the method is given.</param>
-    public static (ModelValue[] Given, ModelValue? Result, string? Exception) RunCompiled(MethodModel model, MethodBase compiled, IReadOnlyList<object?> leaves, Action<string> changed, SameObjects? sharing = null, Func<object?, object?>? instead = null)
+    /// <param name="mayRun">Is told what the method is about to be given, and what the model is given for it. The method runs only when it says so.</param>
+    public static (ModelValue[] Given, ModelValue? Result, string? Exception) RunCompiled(MethodModel model, MethodBase compiled, IReadOnlyList<object?> leaves, Action<string> changed, SameObjects? sharing = null, Func<object?, object?>? instead = null, Func<object?[], ModelValue[], bool>? mayRun = null)
     {
         IReadOnlyList<CodeParameter> parameters = model.Method.Parameters;
         var given = new object?[parameters.Count];
@@ -130,7 +131,7 @@ internal static class CompiledCodeSupport
             if (HasNothing(parameters[i], model.Inputs[i])) given[i] = type == typeof(object) ? null : Empty(type);
             else if (parameters[i] is { IsThis: true, IsOnlyWritten: true }) given[i] = Empty(type);
             else if (model.Inputs[i] is not { } input) given[i] = parameters[i].IsPlace ? null : leaves[next++];
-            else given[i] = Make(input.Type, type, leaves, ref next);
+            else given[i] = parameters[i].IsTested ? MakeTested(input.Type, type, leaves, ref next) : Make(input.Type, type, leaves, ref next);
         }
         if (instead is not null) given = [.. given.Select(instead)];
         Type[] declared = [.. (compiled.IsStatic ? [] : (Type[])[compiled.DeclaringType!.IsValueType ? compiled.DeclaringType.MakeByRefType() : compiled.DeclaringType]), .. compiled.GetParameters().Select(static p => p.ParameterType)];
@@ -141,11 +142,20 @@ internal static class CompiledCodeSupport
             if (made is not null) given[0] = null;
             sharing.Share(given, declared);
             if (made is not null) given[0] = made;
-            if (!sharing.HasShared) return ([], null, null);
+            if (!sharing.HasShared && !sharing.RunsAnyway) return ([], null, null);
         }
-        for (int i = 0; i < given.Length; i++)
-            if (model.Inputs[i] is { } input && !HasNothing(parameters[i], input)) before[i] = ValueOf(values, input.Type, given[i]);
+        try
+        {
+            for (int i = 0; i < given.Length; i++)
+                if (model.Inputs[i] is { } input && !HasNothing(parameters[i], input)) before[i] = ValueOf(values, input.Type, given[i], parameters[i].IsTested ? TypeOfPlace(model, compiled, i) : null);
+        }
+        catch (ArgumentNullException) when (mayRun is not null)
+        {
+            // An object without its constructor has null in some place, where the model has no null. This is no call that it speaks about.
+            return ([], null, null);
+        }
         ModelValue[] inputs = [.. before.OfType<ModelValue>()];
+        if (mayRun is not null && !mayRun(given, inputs)) return (inputs, null, null);
         for (int i = 0; i < given.Length; i++)
         {
             if (parameters[i].Function is not { } function) continue;
@@ -157,9 +167,9 @@ internal static class CompiledCodeSupport
         object?[] arguments = [.. given.Select((g, i) => delegates.GetValueOrDefault(i) ?? g).Skip(hasThis ? 1 : 0)];
         List<ModelValue> results = [];
         ModelType[] parts = model.Result.Kind == ModelTypeKind.Tuple ? [.. model.Result.Parts.Select(static p => p.Type)] : [model.Result];
+        object? result;
         try
         {
-            object? result;
             if (sharing is null)
             {
                 result = compiled.Invoke(hasThis ? given[0] : null, arguments);
@@ -171,40 +181,63 @@ internal static class CompiledCodeSupport
                 if (hasThis) given[0] = all[0];
                 all[(hasThis ? 1 : 0)..].CopyTo(arguments, 0);
             }
-            if (compiled is MethodInfo method && method.ReturnType != typeof(void)) results.Add(ValueOf(values, parts[0], result));
         }
         catch (TargetInvocationException thrown)
         {
             return (inputs, null, thrown.InnerException!.GetType().FullName!);
         }
+        if (compiled is MethodInfo method && method.ReturnType != typeof(void)) results.Add(Left(parts[0], result, null, "its result"));
         // What a call leaves in a place given by reference is in the array of the arguments.
         for (int i = 0; i < arguments.Length; i++)
             if (!delegates.ContainsKey(i + (hasThis ? 1 : 0))) given[i + (hasThis ? 1 : 0)] = arguments[i];
         sharing?.ReadBack(given);
         for (int i = 0; i < given.Length; i++)
         {
-            if (model.Written.Contains(i)) results.Add(ValueOf(values, parts[results.Count], given[i]!));
-            else if (before[i] is { } was && ValueOf(values, was.Type, given[i]) != was) changed(parameters[i].Name!);
+            Type? tested = parameters[i].IsTested ? TypeOfPlace(model, compiled, i) : null;
+            if (model.Written.Contains(i)) results.Add(Left(parts[results.Count], given[i], tested, parameters[i].Name!));
+            else if (before[i] is { } was && Left(was.Type, given[i], tested, parameters[i].Name!) != was) changed(parameters[i].Name!);
         }
         return (inputs, values.Tuple(results), null);
+
+        ModelValue Left(ModelType type, object? value, Type? tested, string where)
+        {
+            try
+            {
+                return ValueOf(values, type, value, tested);
+            }
+            catch (ArgumentNullException)
+            {
+                throw new NullLeft(where);
+            }
+        }
     }
+
+    /// <summary>A method has left null where its model has a value that is never null.</summary>
+    public sealed class NullLeft(string where) : Exception($"there is null in {where}, and the model has an object there");
 
     public static MethodBase Loaded(Assembly assembly, CilMethod method)
     {
         MethodBase found = assembly.ManifestModule.ResolveMethod(MetadataTokens.GetToken(method.Handle))!;
         if (method.Context.OfType.Count > 0)
-            found = MethodBase.GetMethodFromHandle(found.MethodHandle, found.DeclaringType!.MakeGenericType([.. method.Context.OfType.Select(TypeOf)]).TypeHandle)!;
-        return method.TypeArguments.Count > 0 ? ((MethodInfo)found).MakeGenericMethod([.. method.TypeArguments.Select(TypeOf)]) : found;
+            found = MethodBase.GetMethodFromHandle(found.MethodHandle, found.DeclaringType!.MakeGenericType([.. method.Context.OfType.Select(t => TypeOf(assembly, t))]).TypeHandle)!;
+        return method.TypeArguments.Count > 0 ? ((MethodInfo)found).MakeGenericMethod([.. method.TypeArguments.Select(t => TypeOf(assembly, t))]) : found;
     }
 
-    /// <summary>The numbers and <c>bool</c>, which are the only type arguments in the samples.</summary>
-    private static Type TypeOf(CilType type) => Type.GetType(type.Kind == CilTypeKind.Primitive ? "System." + type.Primitive : type.Text, throwOnError: true)!;
+    /// <summary>A type that a method is used for, or for which it tests a parameter.</summary>
+    internal static Type TypeOf(Assembly assembly, CilType type) => type.Kind switch
+    {
+        CilTypeKind.Generic => TypeOf(assembly, type.Element!).MakeGenericType([.. type.Arguments.Select(t => TypeOf(assembly, t))]),
+        CilTypeKind.Primitive => Type.GetType("System." + type.Primitive, throwOnError: true)!,
+        _ => assembly.GetTypes().FirstOrDefault(t => t.FullName?.Replace('+', '.') == type.Text) ?? (type.Text == "System.Numerics.BigInteger" ? typeof(BigInteger) : Type.GetType(type.Text, throwOnError: true)!),
+    };
 
     private static Type TypeOfPlace(MethodModel model, MethodBase compiled, int parameter)
     {
         CodeParameter asked = model.Method.Parameters[parameter];
+        if (asked.IsThis && model.Method.On is { } below) return compiled.Module.ResolveType(MetadataTokens.GetToken(below.Handle));
         if (asked.IsThis || (parameter == 0 && !compiled.IsStatic)) return compiled.DeclaringType!;
         if (asked.Function is { } function) return function.Method.IsStatic || function.Same is not null ? typeof(object) : Loaded(HomeOf(function.Method, compiled), function.Method).DeclaringType!;
+        if (asked.IsTested) return TypeOf(compiled.Module.Assembly, asked.Type);
         Type type = compiled.GetParameters()[parameter - (compiled.IsStatic ? 0 : 1)].ParameterType;
         return type.IsByRef ? type.GetElementType()! : SameObjects.IsSpan(type) ? type.GetGenericArguments()[0].MakeArrayType() : type;
     }
@@ -214,7 +247,12 @@ internal static class CompiledCodeSupport
 
     private static Assembly HomeOf(CilMethod method, MethodBase caller) => method.Assembly.Name == caller.Module.Assembly.GetName().Name ? caller.Module.Assembly : Assembly.Load(method.Assembly.Name);
 
-    private static FieldInfo Field(Type type, ModelField field) => FieldsOf(type).Single(f => f.MetadataToken == MetadataTokens.GetToken(field.Handle));
+    private static FieldInfo Field(Type type, ModelField field)
+        // A field of a base class in another assembly can have the number of one here.
+        => KnownFields.GetValue(type, static _ => []).GetOrAdd((MetadataTokens.GetToken(field.Handle), field.Home?.Name), static (asked, of) => FieldsOf(of).Single(f => f.MetadataToken == asked.Token && (asked.Home is null || f.Module.Assembly.GetName().Name == asked.Home)), type);
+
+    /// <summary>The fields that were asked for already. A type of an assembly that is unloaded takes its own with it.</summary>
+    private static readonly ConditionalWeakTable<Type, System.Collections.Concurrent.ConcurrentDictionary<(int Token, string? Home), FieldInfo>> KnownFields = [];
 
     /// <summary>The method of an interface that gives a property, for the interface itself or for a class behind it.</summary>
     private static MethodInfo GetterOf(Type type, ModelField field)
@@ -266,6 +304,52 @@ internal static class CompiledCodeSupport
 
     private static object PairOf(Type type, object? key, object? value) => Activator.CreateInstance(type, key ?? "none", value)!;
 
+    /// <summary>What a method is given for an <c>object</c>: null, one of the type that it tests for, or something else. A number in a box is told from the same number of another type.</summary>
+    private static object? MakeTested(ModelType model, Type type, IReadOnlyList<object?> leaves, ref int next)
+    {
+        bool one = (bool)leaves[next++]!, two = (bool)leaves[next++]!;
+        object other = OtherThan(type, leaves.ElementAtOrDefault(next)?.ToString()?.Length ?? 0);
+        object? content = other;
+        if (HasObjects(type)) content = Make(ContentOf(model), type, leaves, ref next);
+        else
+        {
+            var skipped = new List<Type>();
+            AddLeaves(skipped, ContentOf(model), type);
+            next += skipped.Count;
+        }
+        return model.Element!.IsOptional ? (!one ? null : two ? content : other) : one ? content : two ? other : null;
+    }
+
+    /// <summary>Whether there can be an object of a class. There is none when its static constructor fails.</summary>
+    private static bool HasObjects(Type type)
+    {
+        try
+        {
+            RuntimeHelpers.RunClassConstructor(type.TypeHandle);
+            return true;
+        }
+        catch (TypeInitializationException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>One of several objects that are not of a type.</summary>
+    internal static object OtherThan(Type type, int which)
+    {
+        object[] others = [.. new object[] { new(), "text", 7, 7u, DayOfWeek.Friday, 7.5, (short)7, 'a', new int[1], new Version(1, 2) }.Where(o => !type.IsInstanceOfType(o))];
+        return others[which % others.Length];
+    }
+
+    internal static ModelType ContentOf(ModelType model) => model.IsOptional ? ContentOf(model.Element!) : model;
+
+    private static ModelValue ValueOf(ModelValues values, ModelType model, object? value, Type? tested)
+    {
+        if (tested is null) return ValueOf(values, model, value);
+        if (value is not null && tested.IsInstanceOfType(value)) return model.Element!.IsOptional ? values.Some(ValueOf(values, model.Element, value)) : ValueOf(values, model, value);
+        return value is not null && model.Element!.IsOptional ? values.Some(values.None(model.Element)) : values.None(model);
+    }
+
     /// <summary>A struct or an object whose fields have the next of some values.</summary>
     private static object? Make(ModelType model, Type type, IReadOnlyList<object?> leaves, ref int next)
     {
@@ -300,16 +384,31 @@ internal static class CompiledCodeSupport
         foreach (ModelField part in model.Parts)
         {
             FieldInfo field = Field(type, part);
-            field.SetValue(made, Make(part.Type, field.FieldType, leaves, ref next));
+            object? value = Make(part.Type, field.FieldType, leaves, ref next);
+            // In .NET's own classes such a number is a handle, as in a WeakReference. The garbage collector would follow it.
+            if (type.Assembly == typeof(object).Assembly && !type.IsValueType && value is nint or nuint) value = Activator.CreateInstance(field.FieldType);
+            field.SetValue(made, value);
         }
         return made;
     }
 
+    /// <summary>
+    /// Objects whose constructor never ran and whose class has something to do at their end, as closing a file by its number. They stay until the process ends, so that this never happens.
+    /// </summary>
+    private static readonly System.Collections.Concurrent.ConcurrentBag<object> NeverEnded = [];
+
     /// <summary>An object with nothing in it. Of an abstract class there is none, but one of a class that is derived from it.</summary>
     private static object Empty(Type type)
-        => RuntimeHelpers.GetUninitializedObject(type.IsAbstract ? type.Assembly.GetTypes().First(t => !t.IsAbstract && !t.ContainsGenericParameters && t.IsSubclassOf(type)) : type);
+    {
+        // The runtime takes one of these apart itself.
+        if (type == typeof(Type)) return typeof(int);
+        Type? of = type.IsAbstract ? type.Assembly.GetTypes().FirstOrDefault(t => !t.IsAbstract && !t.ContainsGenericParameters && t.IsSubclassOf(type)) : type;
+        object made = RuntimeHelpers.GetUninitializedObject(of ?? throw new NotSupportedException($"no class is derived from the abstract {type}"));
+        if (made.GetType().GetMethod("Finalize", BindingFlags.Instance | BindingFlags.NonPublic, [])?.DeclaringType != typeof(object)) NeverEnded.Add(made);
+        return made;
+    }
 
-    private static ModelValue ValueOf(ModelValues values, ModelType model, object? value)
+    internal static ModelValue ValueOf(ModelValues values, ModelType model, object? value)
     {
         if (IsNullable(model)) return model.Parts.Count == 1 ? values.Whole(model, [values.Bool(value is not null)]) : values.Whole(model, [values.Bool(value is not null), value is null ? values.Zero(model.Parts[1].Type) : ValueOf(values, model.Parts[1].Type, value)]);
         if (model.IsOptional) return value is null ? values.None(model) : values.Some(ValueOf(values, model.Element!, value));
@@ -361,32 +460,79 @@ internal static class CompiledCodeSupport
     // ---- inputs --------------------------------------------------------------------------------
 
     /// <summary>The types of the numbers, bools and texts that the parameters of a method are made of.</summary>
-    public static IReadOnlyList<Type> LeavesOf(MethodModel model, MethodBase compiled)
+    public static IReadOnlyList<Type> LeavesOf(MethodModel model, MethodBase compiled, List<(int Leaf, ModelType Element)>? objects = null)
     {
         var leaves = new List<Type>();
         for (int i = 0; i < model.Inputs.Count; i++)
         {
-            if (model.Inputs[i] is { } input) AddLeaves(leaves, input.Type, TypeOfPlace(model, compiled, i));
+            if (model.Inputs[i] is { } tested && model.Method.Parameters[i].IsTested)
+            {
+                leaves.AddRange([typeof(bool), typeof(bool)]);
+                AddLeaves(leaves, ContentOf(tested.Type), TypeOfPlace(model, compiled, i), objects);
+            }
+            else if (model.Inputs[i] is { } input) AddLeaves(leaves, input.Type, TypeOfPlace(model, compiled, i), objects);
             else if (!model.Method.Parameters[i].IsPlace && !HasNothing(model.Method.Parameters[i], null)) leaves.Add(TypeOfPlace(model, compiled, i));
         }
         return leaves;
     }
 
-    private static void AddLeaves(List<Type> leaves, ModelType part, Type type)
+    private static void AddLeaves(List<Type> leaves, ModelType part, Type type, List<(int Leaf, ModelType Element)>? objects = null)
     {
         if (part.IsOptional)
         {
             leaves.Add(typeof(bool));
-            AddLeaves(leaves, part.Element!, type);
+            AddLeaves(leaves, part.Element!, type, objects);
         }
-        else if (part.Kind == ModelTypeKind.Array) leaves.Add(LeafOf(type).MakeArrayType());
+        else if (part.Kind == ModelTypeKind.Array)
+        {
+            if (!IsDictionary(type) && ContentOf(part.Element!) is { Kind: ModelTypeKind.Record } element && !IsNullable(element)) objects?.Add((leaves.Count, part.Element!));
+            leaves.Add(LeafOf(type).MakeArrayType());
+        }
         else if (part.Kind != ModelTypeKind.Record) leaves.Add(type);
         else if (IsNullable(part))
         {
             leaves.Add(typeof(bool));
-            if (part.Parts.Count > 1) AddLeaves(leaves, part.Parts[1].Type, Nullable.GetUnderlyingType(type)!);
+            if (part.Parts.Count > 1) AddLeaves(leaves, part.Parts[1].Type, Nullable.GetUnderlyingType(type)!, objects);
         }
-        else foreach (ModelField field in part.Parts) AddLeaves(leaves, field.Type, part.Record!.IsInterface ? GetterOf(type, field).ReturnType : Field(type, field).FieldType);
+        else foreach (ModelField field in part.Parts) AddLeaves(leaves, field.Type, part.Record!.IsInterface ? GetterOf(type, field).ReturnType : Field(type, field).FieldType, objects);
+    }
+
+    /// <summary>As <see cref="Inputs"/>, and the arrays of objects have objects as the model describes them, also behind an interface or an abstract class.</summary>
+    public static IEnumerable<object?[]> InputsFor(MethodModel model, MethodBase compiled, Random random, int most)
+    {
+        var objects = new List<(int Leaf, ModelType Element)>();
+        return WithObjects(LeavesOf(model, compiled, objects), objects, random, most);
+    }
+
+    private static IEnumerable<object?[]> WithObjects(IReadOnlyList<Type> leaves, List<(int Leaf, ModelType Element)> objects, Random random, int most)
+    {
+        if (objects.Count == 0) return Inputs(leaves, random, most);
+        // A number stands there until the array is made.
+        Type[] plain = [.. leaves];
+        var contents = new object?[objects.Count][][];
+        for (int i = 0; i < contents.Length; i++)
+        {
+            plain[objects[i].Leaf] = typeof(int);
+            var within = new List<Type>();
+            var further = new List<(int Leaf, ModelType Element)>();
+            AddLeaves(within, objects[i].Element, leaves[objects[i].Leaf].GetElementType()!, further);
+            contents[i] = [.. WithObjects(within, further, random, 40)];
+        }
+        return Inputs(plain, random, most).Select(input =>
+        {
+            for (int i = 0; i < contents.Length; i++)
+            {
+                Type type = leaves[objects[i].Leaf].GetElementType()!;
+                Array all = Array.CreateInstance(type, random.Next(5));
+                for (int k = 0; k < all.Length; k++)
+                {
+                    int next = 0;
+                    all.SetValue(Make(objects[i].Element, type, contents[i][random.Next(contents[i].Length)], ref next), k);
+                }
+                input[objects[i].Leaf] = all;
+            }
+            return input;
+        });
     }
 
     /// <summary>An array of objects behind an interface, each with other properties.</summary>
@@ -544,12 +690,23 @@ internal static class CompiledCodeSupport
         return made;
     }
 
-    private static object Filled(Type type, Func<int, Func<Type, object?>> value)
+    /// <summary>The types an object of which is being made, from the outside in.</summary>
+    [ThreadStatic]
+    private static HashSet<Type>? _beingFilled;
+
+    /// <summary>An object with these values in its fields. Inside an object of the same type there is none: a tree would have no end otherwise.</summary>
+    private static object? Filled(Type type, Func<int, Func<Type, object?>> value)
     {
-        object made = RuntimeHelpers.GetUninitializedObject(type);
-        FieldInfo[] fields = FieldsOf(type);
-        for (int i = 0; i < fields.Length; i++) fields[i].SetValue(made, value(i)(fields[i].FieldType));
-        return made;
+        HashSet<Type> outer = _beingFilled ??= [];
+        if (!outer.Add(type)) return null;
+        try
+        {
+            object made = RuntimeHelpers.GetUninitializedObject(type);
+            FieldInfo[] fields = FieldsOf(type);
+            for (int i = 0; i < fields.Length; i++) fields[i].SetValue(made, value(i)(fields[i].FieldType));
+            return made;
+        }
+        finally { outer.Remove(type); }
     }
 
     private static object Of(Type type, ulong bits)

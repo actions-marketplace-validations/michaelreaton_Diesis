@@ -100,7 +100,7 @@ internal sealed class Expr
             Loose = Math.Max(A.Loose, B.Loose);
             HasFVar = A.HasFVar || B.HasFVar;
             HasParam = A.HasParam || B.HasParam;
-            Hash = HashCode.Combine(A.Hash, B.Hash);
+            Hash = new Application(A, B).Hash;
             return this;
         }
 
@@ -157,9 +157,24 @@ internal sealed class Expr
     }
 }
 
-/// <summary>Equality of terms whose parts are already unique.</summary>
-internal sealed class SameParts : IEqualityComparer<Expr>
+/// <summary>The two parts of an application, to look for it before it is made.</summary>
+/// <param name="Function">What is applied.</param>
+/// <param name="Argument">To what.</param>
+internal readonly record struct Application(Expr Function, Expr Argument)
 {
+    /// <summary>The hash of the term with these parts.</summary>
+    public int Hash => HashCode.Combine(Function.Hash, Argument.Hash);
+}
+
+/// <summary>Equality of terms whose parts are already unique.</summary>
+internal sealed class SameParts : IEqualityComparer<Expr>, IAlternateEqualityComparer<Application, Expr>
+{
+    public int GetHashCode(Application parts) => parts.Hash;
+
+    public bool Equals(Application parts, Expr e) => e.Kind == ExprKind.App && e.A == parts.Function && e.B == parts.Argument;
+
+    public Expr Create(Application parts) => new Expr { Kind = ExprKind.App, A = parts.Function, B = parts.Argument }.Finish();
+
     public int GetHashCode(Expr e) => e.Hash;
 
     public bool Equals(Expr? x, Expr? y) =>

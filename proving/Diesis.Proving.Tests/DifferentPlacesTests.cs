@@ -26,6 +26,58 @@ internal static class ProposedPlaces
 
     /// <summary>The same with other names, so the condition has other names too.</summary>
     public static void RaiseTurned(int[] more, int[] each) { if (each.Length > 0 && more.Length > 0) each[0] += more[0]; }
+
+    /// <summary>The same with the sum turned round, so both write a value to the array that is calculated in two ways.</summary>
+    public static void RaiseByASum(int[] some, int[] all) { if (all.Length > 0 && some.Length > 0) all[0] = some[0] + all[0]; }
+
+    /// <summary>Wrong: it takes away.</summary>
+    public static void RaiseByLess(int[] some, int[] all) { if (all.Length > 0 && some.Length > 0) all[0] = all[0] - some[0]; }
+}
+
+/// <summary>Claims about methods that write values to arrays which are calculated in two ways. They are read in their compiled form.</summary>
+internal static class ProposedWrites
+{
+    public static int Mark(int[] marks, int at, int by)
+    {
+        marks[at] = by * 2;
+        marks[1] = at - by;
+        return at + by;
+    }
+
+    public static int MarkTurned(int[] marks, int at, int by)
+    {
+        int sum = by + at;
+        marks[at] = by + by;
+        marks[1] = -by + at;
+        return sum;
+    }
+
+    /// <summary>Wrong when both places are one: it writes them the other way round.</summary>
+    public static int MarkBackwards(int[] marks, int at, int by)
+    {
+        if (marks.Length <= 1 || at < 0 || at >= marks.Length) return Mark(marks, at, by);
+        marks[1] = at - by;
+        marks[at] = by * 2;
+        return at + by;
+    }
+
+    public static void Doubled(int[] marks) { for (int i = 0; i < marks.Length; i++) marks[i] = marks[i] * 2; }
+
+    public static void DoubledBySum(int[] marks) { for (int i = 0; i < marks.Length; i++) marks[i] = marks[i] + marks[i]; }
+
+    public static List<int> Differences(int[] marks, int from)
+    {
+        var made = new List<int>();
+        foreach (int mark in marks) made.Add(mark - from);
+        return made;
+    }
+
+    public static List<int> DifferencesTurned(int[] marks, int from)
+    {
+        var made = new List<int>();
+        foreach (int mark in marks) made.Add(-from + mark);
+        return made;
+    }
 }
 
 /// <summary>
@@ -82,6 +134,8 @@ public class DifferentPlacesTests
     [InlineData("TakenOut.AddedAfterwards", "pantry.Front and pantry.Back")]
     [InlineData("TakenOut.ObjectWritten", "pantry.First and pantry.Second; pantry.First.Items and pantry.Second.Items")]
     [InlineData("TakenOut.WrittenInTheNewObject", "pantry.First and pantry.Second; pantry.First.Items and pantry.Second.Items")]
+    [InlineData("HandedBackOfTwo.Filled", "a and b; a.Coins and b.Coins")]
+    [InlineData("HandedBackOfTwo.IntoTheOther", "jar.Coins and others")]
     public void The_condition_has_the_names_of_the_code(string method, string expected)
     {
         foreach (bool optimized in (bool[])[true, false])
@@ -106,6 +160,7 @@ public class DifferentPlacesTests
     [InlineData("RefusedApart.OneArray")]
     [InlineData("RefusedApart.OneArrayIfGiven")]
     [InlineData("RefusedApart.OneVariable")]
+    [InlineData("RefusedApart.OneField")]
     [InlineData("RefusedApart.TwoElements")]
     [InlineData("RefusedApart.ElementsOfANewArray")]
     [InlineData("RefusedApart.ANewArrayTwice")]
@@ -142,7 +197,7 @@ public class DifferentPlacesTests
     public void With_different_places_the_model_gives_what_the_compiled_method_gives(bool optimized)
     {
         string path = CompiledCodeSupport.Samples(optimized);
-        (CodeModels models, CodeLibrary library) = ModelsOf(path, "Diesis.Samples.TwoPlaces Diesis.Samples.PutBack Diesis.Samples.TakenOut " + OthersWithTwoPlaces);
+        (CodeModels models, CodeLibrary library) = ModelsOf(path, "Diesis.Samples.TwoPlaces Diesis.Samples.PutBack Diesis.Samples.TakenOut Diesis.Samples.HandedBackOfTwo " + OthersWithTwoPlaces);
         using CodeLibrary _ = library;
         var runner = new ModelRunner(models);
         var context = new System.Runtime.Loader.AssemblyLoadContext("samples", isCollectible: true);

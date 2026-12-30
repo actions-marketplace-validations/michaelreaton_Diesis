@@ -42,6 +42,8 @@ internal static class Catalog
         nameof(OldTests.Reflected) => static _ => OldTests.Reflected(),
         nameof(OldTests.WithObjectOfTheClass) => static _ => new OldTests().WithObjectOfTheClass(),
         nameof(OldTests.Nothing) => static _ => OldTests.Nothing(),
+        nameof(SignOfAnObject) => new SignOfAnObject().IsBelowZero,
+        nameof(SignAfterMidpoint) => new SignAfterMidpoint().IsBelowZero,
         _ => throw new ArgumentException("There is no such test.", nameof(name)),
     };
 }

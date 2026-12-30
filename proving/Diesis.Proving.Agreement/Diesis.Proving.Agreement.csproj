@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Compares the model of each method of an assembly with the method itself, without a test that somebody has written. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>Diesis.Proving.Agreement</RootNamespace>
+    <IsPackable>false</IsPackable>
+    <ServerGarbageCollector>false</ServerGarbageCollector>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="xunit.assert" Version="2.9.3" />
+    <PackageReference Include="xunit.extensibility.core" Version="2.9.3" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Diesis.Proving.Tests\CompiledCodeSupport.cs;..\Diesis.Proving.Tests\SameObjects.cs;..\Diesis.Proving.Tests\SteadyObject.cs" LinkBase="Shared" />
+    <ProjectReference Include="..\Diesis.Proving\Diesis.Proving.csproj" />
+    <ProjectReference Include="..\..\src\Diesis.Kernel\Diesis.Kernel.csproj" />
+  </ItemGroup>
+
+</Project>

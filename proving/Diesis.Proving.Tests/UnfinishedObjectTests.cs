@@ -249,13 +249,10 @@ public class UnfinishedObjectTests
     [InlineData(nameof(Unfinished.ReplacedLength))]
     [InlineData(nameof(Unfinished.ReplacedAndWritten))]
     [InlineData(nameof(Unfinished.ReplacedObject))]
+    [InlineData(nameof(Unfinished.ReplacedByABase))]
     [InlineData(nameof(Unfinished.ReplacedInABase))]
     [InlineData(nameof(Unfinished.ReplacedInAGenericClass))]
     public void A_setter_with_init_can_replace_what_a_readonly_field_has(string method) => IsRefused(method, "an array or object that a call may have replaced");
-
-    /// <summary>A setter that a derived class can replace has no model at all.</summary>
-    [Fact]
-    public void A_virtual_setter_with_init_is_refused_before_that() => IsRefused(nameof(Unfinished.ReplacedByABase), "a call that may be of another method");
 
     [Theory]
     [InlineData(nameof(Unfinished.Registered))]
@@ -342,11 +339,12 @@ public class UnfinishedObjectTests
 
     /// <summary>In C# only braces call an <c>init</c> setter, and only a constructor or such a setter writes a <c>readonly</c> field. Another tool can do both with any object that it finds.</summary>
     [Theory]
-    [InlineData("a setter of an argument")]
-    [InlineData("a setter of what a field has")]
-    [InlineData("a setter of what a field had")]
-    [InlineData("the field itself")]
-    public void A_finished_object_is_not_changed(string by)
+    [InlineData("a setter of an argument", "a readonly field of an object that is finished")]
+    [InlineData("a setter of what a field has", "a readonly field of an object that is finished")]
+    [InlineData("a setter of what a field had", "a readonly field of an object that is finished")]
+    // Another assembly writes to the field, so the object is one that can change.
+    [InlineData("the field itself", "a result that the caller may have already")]
+    public void A_finished_object_is_not_changed(string by, string construct)
     {
         string? refused = RefusalOf([typeof(int), typeof(Unfinished.Below)], code =>
         {
@@ -377,6 +375,40 @@ public class UnfinishedObjectTests
                 value();
                 code.Emit(OpCodes.Stfld, s_one);
             }
+        });
+        Assert.Equal(construct, refused);
+    }
+
+    /// <summary>In C# a constructor writes the <c>readonly</c> fields of its own object only. Another tool can write those of any object of the class there.</summary>
+    [Fact]
+    public void A_constructor_does_not_change_another_object()
+    {
+        string? refused = RefusalOf([typeof(int)], (user, code) =>
+        {
+            FieldBuilder x = user.DefineField("X", typeof(int), FieldAttributes.Public | FieldAttributes.InitOnly);
+            // Without a field that can change, the object would be a value.
+            user.DefineField("Y", typeof(int), FieldAttributes.Public);
+            ConstructorBuilder first = user.DefineDefaultConstructor(MethodAttributes.Public);
+            ConstructorBuilder second = user.DefineConstructor(MethodAttributes.Public, CallingConventions.Standard, [typeof(int)]);
+            ILGenerator writes = second.GetILGenerator();
+            LocalBuilder other = writes.DeclareLocal(user);
+            writes.Emit(OpCodes.Ldarg_0);
+            writes.Emit(OpCodes.Call, typeof(object).GetConstructor([])!);
+            writes.Emit(OpCodes.Newobj, first);
+            writes.Emit(OpCodes.Stloc, other);
+            writes.Emit(OpCodes.Ldloc, other);
+            writes.Emit(OpCodes.Ldarg_1);
+            writes.Emit(OpCodes.Stfld, x);
+            writes.Emit(OpCodes.Ldarg_0);
+            writes.Emit(OpCodes.Ldloc, other);
+            writes.Emit(OpCodes.Ldfld, x);
+            writes.Emit(OpCodes.Stfld, x);
+            writes.Emit(OpCodes.Ret);
+
+            code.Emit(OpCodes.Ldarg_0);
+            code.Emit(OpCodes.Newobj, second);
+            code.Emit(OpCodes.Ldfld, x);
+            code.Emit(OpCodes.Ret);
         });
         Assert.Equal("a readonly field of an object that is finished", refused);
     }
@@ -411,7 +443,9 @@ public class UnfinishedObjectTests
     }
 
     /// <summary>Why a method that is written here has no model, or null when it has one.</summary>
-    private static string? RefusalOf(Type[] parameters, Action<ILGenerator> write)
+    private static string? RefusalOf(Type[] parameters, Action<ILGenerator> write) => RefusalOf(parameters, (_, code) => write(code));
+
+    private static string? RefusalOf(Type[] parameters, Action<TypeBuilder, ILGenerator> write)
     {
         string folder = Directory.CreateTempSubdirectory("diesis-written-").FullName;
         try
@@ -419,7 +453,7 @@ public class UnfinishedObjectTests
             string path = Path.Combine(folder, "Written.dll");
             var assembly = new PersistedAssemblyBuilder(new AssemblyName("Written"), typeof(object).Assembly);
             TypeBuilder user = assembly.DefineDynamicModule("Written").DefineType("Written.User", TypeAttributes.Public);
-            write(user.DefineMethod("Use", MethodAttributes.Public | MethodAttributes.Static, typeof(int), parameters).GetILGenerator());
+            write(user, user.DefineMethod("Use", MethodAttributes.Public | MethodAttributes.Static, typeof(int), parameters).GetILGenerator());
             user.CreateType();
             assembly.Save(path);
             using CodeLibrary library = CodeLibrary.Beside(Here);

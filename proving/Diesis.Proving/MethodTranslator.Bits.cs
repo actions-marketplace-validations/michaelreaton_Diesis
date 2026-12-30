@@ -24,7 +24,7 @@ internal sealed partial class MethodTranslator
     /// Whether the method is <c>int.Log2</c> or <c>long.Log2</c>. Their code throws for a negative number, and what .NET 10 and 11 put in place of a call does not always do that: a constant makes
     /// the calling method an invalid program, and .NET 11 can throw before an operand that comes first, or not at all when nobody uses the result.
     /// </summary>
-    private static bool IsSignedLogarithm(CilMethod method)
+    internal static bool IsSignedLogarithm(CilMethod method)
         => method.Assembly.Name == "System.Private.CoreLib" && (method.TypeName, method.Name) is ("System.Int32" or "System.Int64", "Log2");
 
     /// <summary>A call of a method that counts bits, or makes a <c>double</c> of them. Null when it is anything else.</summary>

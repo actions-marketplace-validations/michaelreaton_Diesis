@@ -33,6 +33,8 @@ internal static class AskedIfSame
     public static bool ObjectsNo(Box a, Box b) { if (ReferenceEquals(a, b)) return false; return a.X == b.X; }
     public static bool ArraysNo(int[] a, int[] b) { if (a == b) return false; return a.Length == b.Length; }
     public static bool ObjectsYes(Box a, Box b) { if (ReferenceEquals(a, b)) return true; return a.X == b.X; }
+    public static bool OneObjectTwice(int n) { var one = new Box(n); return ObjectsYes(one, one); }
+    public static bool TwoEqualObjects(int n) => ObjectsYes(new Box(n), new Box(n));
 }
 
 /// <summary>Loops over an object that has an object without fields somewhere in it.</summary>
@@ -99,8 +101,11 @@ public sealed class NothingWrittenTests
         Assert.Equal("a comparison of objects", Assert.Throws<NotModeledException>(() => new CodeModels().AddWithCondition(Find(library, typeof(AskedIfSame), method))).Construct);
     }
 
-    [Fact]
-    public void One_object_with_two_names_has_a_model_when_the_answer_does_not_matter() => RunBoth(typeof(AskedIfSame), nameof(AskedIfSame.ObjectsYes));
+    [Theory]
+    [InlineData(nameof(AskedIfSame.ObjectsYes))]
+    [InlineData(nameof(AskedIfSame.OneObjectTwice))]
+    [InlineData(nameof(AskedIfSame.TwoEqualObjects))]
+    public void One_object_with_two_names_has_a_model_when_the_answer_does_not_matter(string method) => RunBoth(typeof(AskedIfSame), method);
 
     /// <summary>The model gives back only the answer, and not the object as something that has changed.</summary>
     [Theory]

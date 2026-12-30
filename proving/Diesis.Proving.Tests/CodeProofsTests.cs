@@ -358,6 +358,46 @@ public class CodeProofsTests
         Assert.Contains("Proofs/.lake/diesis/" + SecondOpinions.Folder + "/*.txt", File.ReadAllText(CompiledCodeSupport.Fixture("Diesis.Proving.targets")), StringComparison.Ordinal);
     }
 
+    /// <summary>A build server that keeps a folder from run to run may ask the second kernel once for a file. Everything else is as before.</summary>
+    [Fact]
+    public void A_build_server_with_a_folder_for_records_asks_the_second_kernel_once()
+    {
+        const string Earlier = "The second one, which is slow, did so on ";
+        string? before = Environment.GetEnvironmentVariable("CI"), folderBefore = Environment.GetEnvironmentVariable(CodeProofs.RecordsVariable);
+        string folder = Directory.CreateTempSubdirectory("diesis-records-").FullName;
+        // Made before the folder is named: the first claim of all has the same file checked, and that would leave the record already.
+        CodeClaim claim = Sign();
+        try
+        {
+            string records = Path.Combine(folder, "records");
+            Environment.SetEnvironmentVariable("CI", "true");
+            Environment.SetEnvironmentVariable(CodeProofs.RecordsVariable, records);
+            ClaimResult first = CodeProofs.Open(ProofPath).Check(claim), second = CodeProofs.Open(ProofPath).Check(claim);
+            Assert.Equal((ClaimStatus.Proved, 2), (first.Status, first.Kernels));
+            Assert.DoesNotContain(Earlier, first.Message, StringComparison.Ordinal);
+            Assert.Equal((ClaimStatus.Proved, 2), (second.Status, second.Kernels));
+            Assert.Contains(Earlier, second.Message, StringComparison.Ordinal);
+            string record = Assert.Single(Directory.GetFiles(records));
+
+            // A record under the name of a wrong file does not make it right: the first kernel checks it all the same.
+            WithChanged(OtherProof, wrong =>
+            {
+                File.Copy(record, Path.Combine(records, new SecondOpinions(records, File.ReadAllBytes(wrong)).Name));
+                Assert.Equal(ClaimStatus.NotProved, CodeProofs.Open(wrong).Check(claim).Status);
+            });
+
+            // A path that begins somewhere else in each run would keep nothing, and nobody would notice.
+            Environment.SetEnvironmentVariable(CodeProofs.RecordsVariable, "records");
+            Assert.Contains(CodeProofs.RecordsVariable, Assert.Throws<CodeProofException>(() => CodeProofs.Open(ProofPath).Check(claim)).Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("CI", before);
+            Environment.SetEnvironmentVariable(CodeProofs.RecordsVariable, folderBefore);
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
     // ---- methods named by a text ------------------------------------------------------------------
 
     private static ClaimResult AboutNames(params string[] names)
@@ -551,6 +591,10 @@ public class CodeProofsTests
     // What the properties of an interface give is right for steady ones only.
     [InlineData("Claims.a_sale_has_a_limit_always", "Interfaces", ClaimStatus.CodeChanged, "properties of an interface that may not give the same each time in Diesis.Samples.Interfaces.Capped")]
     [InlineData("Claims.a_sale_has_a_limit", "Interfaces", ClaimStatus.Proved, "is proved")]
+    // A call of a virtual method is that of the class which the code names, or of the sealed one.
+    [InlineData("Claims.the_fee_is_one_always", "Overridden", ClaimStatus.CodeChanged, "a call that may be of another method in Diesis.Samples.Overridden.FeeOf")]
+    [InlineData("Claims.the_fee_is_one", "Overridden", ClaimStatus.Proved, "is proved")]
+    [InlineData("Claims.the_fee_at_night", "Overridden", ClaimStatus.Proved, "is proved")]
     // Texts, and one that differs in the last letter.
     [InlineData("Claims.payments_add_in_any_order", "Payment", ClaimStatus.Proved, "is proved")]
     [InlineData("Claims.in_dollars_has_that_currency", "Texts", ClaimStatus.Proved, "is proved")]
@@ -664,6 +708,23 @@ public class CodeProofsTests
         Assert.Contains("another Dotnet.Outcome.bind", result.Message, StringComparison.Ordinal);
     }
 
+    /// <summary>The second kernel answers from what other parts of Diesis hand to it, so its record is only for exactly these builds of all of them.</summary>
+    [Fact]
+    public void A_record_of_the_second_kernel_is_for_one_build_of_every_part()
+    {
+        SortedDictionary<string, Guid> builds = SecondOpinions.Builds();
+        var parts = new HashSet<string>();
+        var open = new Stack<Assembly>([typeof(SecondOpinions).Assembly, Assembly.Load("Diesis.Second")]);
+        while (open.TryPop(out Assembly? part))
+            if (parts.Add(part.GetName().Name!))
+                foreach (AssemblyName other in part.GetReferencedAssemblies().Where(static o => o.Name!.StartsWith("diesis", StringComparison.OrdinalIgnoreCase))) open.Push(Assembly.Load(other));
+        Assert.Equal(parts.Order(StringComparer.Ordinal), builds.Keys);
+        string key = SecondOpinions.Key([1, 2, 3], builds);
+        Assert.Equal(key, SecondOpinions.Key([1, 2, 3], SecondOpinions.Builds()));
+        Assert.NotEqual(key, SecondOpinions.Key([1, 2, 4], builds));
+        foreach (string part in builds.Keys) Assert.NotEqual(key, SecondOpinions.Key([1, 2, 3], new SortedDictionary<string, Guid>(builds, StringComparer.Ordinal) { [part] = Guid.Empty }));
+    }
+
     // ---- whether the old test may go --------------------------------------------------------------
 
     private static readonly Lazy<MethodInfo> OldTests = new(static () => Assembly.LoadFrom(CompiledCodeSupport.OldTests(true)).GetType("Diesis.Samples.OldTests.Catalog", throwOnError: true)!.GetMethod("Of")!);
@@ -697,6 +758,7 @@ public class CodeProofsTests
     [InlineData("InLocalType")]
     [InlineData("InStaticConstructor")]
     [InlineData("InGenericType")]
+    [InlineData("SignOfAnObject")]
     public void An_old_test_is_replaced_when_the_theorem_speaks_about_what_it_calls(string oldTest)
         => Assert.True(Replace(oldTest) is { Status: ClaimStatus.Proved }, Replace(oldTest).Message);
 
@@ -752,6 +814,8 @@ public class CodeProofsTests
     [InlineData("GenericCode", "Diesis.Samples.Drawer<int>.Add(int)", "Diesis.Samples.Drawer<int>.get_Count()", "Diesis.Samples.Drawer<int>.new()")]
     [InlineData("Reflected", "typeof(Diesis.Samples.Integers)")]
     [InlineData("WithObjectOfTheClass", "Diesis.Samples.Counter.Next()", "Diesis.Samples.Counter.new()")]
+    // The test stands in the class above, and what is left out is called by the constructor of the class of the object.
+    [InlineData("SignAfterMidpoint", "Diesis.Samples.Integers.Midpoint(int, int)")]
     public void A_method_that_the_old_test_calls_and_the_theorem_leaves_out_is_named(string oldTest, params string[] left)
         => Assert.Equal(left, LeftOut(Replace(oldTest)));
 

@@ -45,7 +45,7 @@ internal class OpenDrawer
 
 internal static class RefusedDrawers
 {
-    public static void OfTheCaller(Drawer drawer, int[] row) => drawer.Row = row;
+    public static void OfTheCaller(Drawer drawer, int[] row) { drawer.Row = row; if (row.Length > 0) row[0] = 1; }
     public static void OfAnother(Drawer one, Drawer other) { one.Row = new int[1]; one.Row = other.Row; }
     public static void InTwoPlaces(Drawer drawer, Drawer other, int n) { int[] row = [n]; drawer.Row = row; other.Row = row; }
     public static void MayBeAnother(OpenDrawer drawer, int n) => drawer.Row = [n];

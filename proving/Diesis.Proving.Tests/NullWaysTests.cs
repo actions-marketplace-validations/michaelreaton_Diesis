@@ -108,6 +108,21 @@ public class NullWaysTests(ITestOutputHelper output)
         Assert.True(promised >= least, $"only {promised} models of an object that is there");
     }
 
+    /// <summary>A static constructor would be refused without this too, since no value can be calculated from an object that is missing. But then the reason would not say what is wrong.</summary>
+    [Theory]
+    [InlineData("StaticOfAPair")]
+    [InlineData("StaticOfAPairByAMethod")]
+    [InlineData("StaticOfAWrap")]
+    public void A_static_field_for_an_object_that_may_be_missing_is_refused_by_name(string method)
+    {
+        foreach (bool optimized in (bool[])[true, false])
+        {
+            using CodeLibrary library = CodeLibrary.Beside(CompiledCodeSupport.Samples(optimized));
+            CilMethod found = CodeModels.Find(library.Load("Diesis.Samples"), "Diesis.Samples.NullWays.OfAFixedObject." + method)[0];
+            Assert.Equal("a static constructor with a static field for an object that may be missing", Assert.Throws<NotModeledException>(() => new CodeModels().Add(found)).Construct);
+        }
+    }
+
     /// <summary>Null when a method has no model, or one that is right for an object that is there and for one that is missing.</summary>
     private static string? Compare(CodeModels models, CilMethod method, MethodInfo compiled, Caller caller, object there, ConcurrentDictionary<string, int> refused, out bool hasModel)
     {
@@ -191,11 +206,13 @@ public class NullWaysTests(ITestOutputHelper output)
     {
         Type old = home.GetNestedType("Old", Any)!, has = Of(home, "IHas`1", kind), keeps = Of(home, "Keeps`1", kind), holds = Of(home, "Holds`1", kind);
         Type olds = old.MakeArrayType();
-        foreach (MethodInfo method in home.GetMethods(Any).Where(m => m is { IsStatic: true, IsPublic: true } && m.ReturnType == typeof(int) && m.GetParameters().All(p => p.ParameterType == typeof(bool) || p.ParameterType == typeof(int) || p.ParameterType == old || p.ParameterType == olds || p.ParameterType == kind || p.ParameterType == holds || p.ParameterType == has || (p.ParameterType == typeof(int[]) && p.Name == "numbers"))))
+        Type? loose = home.GetNestedType("Loose", Any);
+        foreach (MethodInfo method in home.GetMethods(Any).Where(m => m is { IsStatic: true, IsPublic: true } && m.ReturnType == typeof(int) && m.GetParameters().All(p => p.ParameterType == typeof(bool) || p.ParameterType == typeof(int) || p.ParameterType == old || p.ParameterType == olds || p.ParameterType == kind || p.ParameterType == holds || p.ParameterType == has || p.ParameterType == loose || (p.ParameterType == typeof(int[]) && p.Name == "numbers"))))
         {
             Type[] given = [.. method.GetParameters().Select(static p => p.ParameterType)];
-            Func<bool, object?, object?[]>? with = !given.Any(t => t == old || t == olds || t == has || t == holds) ? null
-                : (flag, x) => [.. given.Select(t => t == typeof(bool) ? flag : t == typeof(int) ? 2 : t == typeof(int[]) ? Numbers.Clone() : t == olds ? ArrayOf(old, SetOld(old, x)) : t == kind ? there : t == holds ? Activator.CreateInstance(holds, x) : t == has ? Activator.CreateInstance(keeps, x) : SetOld(old, x))];
+            Func<bool, object?, object?[]>? with = !given.Any(t => t == old || t == olds || t == has || t == holds || t == loose) ? null
+                : (flag, x) => [.. given.Select(t => t == typeof(bool) ? flag : t == typeof(int) ? 2 : t == typeof(int[]) ? Numbers.Clone() : t == olds ? ArrayOf(old, SetOld(old, x)) : t == kind ? there : t == holds ? Activator.CreateInstance(holds, x) : t == has ? Activator.CreateInstance(keeps, x)
+                    : t == loose ? x is null ? Activator.CreateInstance(loose) : loose.GetMethod("Full", Any)!.Invoke(null, null) : SetOld(old, x))];
             yield return new Caller($"Diesis.Samples.NullWays.{home.Name}", method.Name, method.Name, new Source("a method of the samples", given, static _ => { }, with));
         }
     }
@@ -298,10 +315,15 @@ public class NullWaysTests(ITestOutputHelper output)
 
         yield return new Way("as it is", static _ => { });
         yield return new Way("through a variable", il => { LocalBuilder local = il.DeclareLocal(kind); il.Emit(OpCodes.Stloc, local); il.Emit(OpCodes.Ldloc, local); });
-        foreach (string name in (string[])["Same", "OrNull", "Checked", "Instead"]) yield return new Way($"through {name}", il => Call(il, name));
+        foreach (string name in (string[])["Same", "OrNull", "Checked", "Instead", "Found", "FoundAs", "Cast"]) yield return new Way($"through {name}", il => Call(il, name));
         yield return new Way("through When", il => { Behind(il); Call(il, "When"); });
         yield return new Way("through Often", il => { LocalBuilder local = Keep(il); il.Emit(OpCodes.Ldc_I4_3); il.Emit(OpCodes.Ldloc, local); Call(il, "Often"); });
         yield return new Way("through Either", il => { LocalBuilder local = Keep(il); il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Ldloc, local); il.Emit(OpCodes.Ldloc, local); Call(il, "Either"); });
+        yield return new Way("or a new one", il => Choose(il, l => Call(l, "Made")));
+        yield return new Way("a new one, or it", il => { LocalBuilder local = Keep(il); Call(il, "Made"); Choose(il, l => l.Emit(OpCodes.Ldloc, local)); });
+        foreach (string name in (string[])["MadeUnless", "MadeWhen"]) yield return new Way($"through {name}", il => { Behind(il); Call(il, name); });
+        yield return new Way("through Either with a new one", il => { Behind(il); Call(il, "Made"); Call(il, "Either"); });
+        yield return new Way("through Either behind a new one", il => { LocalBuilder local = Keep(il); il.Emit(OpCodes.Ldarg_0); Call(il, "Made"); il.Emit(OpCodes.Ldloc, local); Call(il, "Either"); });
         yield return new Way("or null", il => Choose(il, static l => l.Emit(OpCodes.Ldnull)));
         yield return new Way("in New.Sure", il => { il.Emit(OpCodes.Newobj, own.GetConstructors(Any)[0]); Load(il, own.GetField("Sure", Any)!); });
         yield return new Way("in New.SureValue", il => { il.Emit(OpCodes.Newobj, own.GetConstructors(Any)[0]); Load(il, Getter(own, "SureValue")); });
@@ -616,7 +638,7 @@ public class NullWaysTests(ITestOutputHelper output)
             il.MarkLabel(there);
             il.Emit(OpCodes.Call, home.GetMethod("NumberOf", Any)!);
         });
-        foreach (string name in (string[])["IsNull", "IsNullOr", "NumberOf", "NumberOr", "Ask", "Need"]) yield return new Way($"by {name}", il => il.Emit(OpCodes.Call, home.GetMethod(name, Any)!));
+        foreach (string name in (string[])["IsNull", "IsNullOr", "NumberOf", "NumberOr", "Ask", "Need", "IsKind", "NullOrKind", "NumberOfKind", "NumberByCast"]) yield return new Way($"by {name}", il => il.Emit(OpCodes.Call, home.GetMethod(name, Any)!));
         foreach (string name in (string[])["AnyNull", "CountNull", "AllThere"])
             yield return new Way($"by {name}", il =>
             {

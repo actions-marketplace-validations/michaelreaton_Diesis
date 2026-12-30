@@ -21,6 +21,8 @@ internal static class CodeText
         switch (value)
         {
             case null: return "nothing";
+            // An object of another type than the method tests for.
+            case ModelRunner.Perhaps { Content: ModelRunner.Perhaps { Content: null } }: return "new object()";
             case ModelRunner.Perhaps perhaps: return perhaps.Content is { } content ? Of(content, type) : "null";
             case bool yes: return yes ? "true" : "false";
             case double real:

@@ -49,12 +49,3 @@ internal sealed class Basin
     public int Room() { _rest = new int[3]; _data ??= new int[2]; return _rest.Length + _data.Length; }
     public int Raise(int by) { if (_data is not { Length: > 1 } || _rest.Length < 2) return -1; _data[1] += by; return _rest.Span[1]; }
 }
-
-/// <summary>Where the span is of nothing or of an array, a model does not know which place it has.</summary>
-internal sealed class RefusedReservoir(int count)
-{
-    private readonly int[]? _data = new int[count & 7];
-
-    public int Second() { ReadOnlySpan<int> all = _data; return all.Length > 1 ? all[1] : -1; }
-    public int Sum() { int sum = 0; foreach (int one in _data.AsSpan()) sum += one; return sum; }
-}

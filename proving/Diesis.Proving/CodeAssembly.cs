@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.IO;
@@ -9,6 +10,7 @@ using System.Linq;
 using System.Reflection;
 using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
+using System.Resources;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 
@@ -39,16 +41,99 @@ internal sealed partial class CodeAssembly : IDisposable
     public CilTypeReader Types { get; }
 
     /// <summary>Whether the assembly has one of the keys with which .NET signs its own. Nobody gets such a name by accident; a program that forges one is not what a model protects from.</summary>
-    public bool IsPartOfDotnet => _isPartOfDotnet ??= Metadata.GetAssemblyDefinition().GetAssemblyName().GetPublicKeyToken() is { Length: 8 } token
+    public bool IsPartOfDotnet => _isPartOfDotnet ??= IsKeyOfDotnet(Metadata.GetAssemblyDefinition().GetAssemblyName());
+
+    /// <summary>Whether the name of an assembly has such a key.</summary>
+    public static bool IsKeyOfDotnet(AssemblyName name) => name.GetPublicKeyToken() is { Length: 8 } token
         && Convert.ToHexStringLower(token) is "7cec85d7bea7798e" or "b03f5f7f11d50a3a" or "b77a5c561934e089" or "cc7b13ffcd2ddd51" or "adb9793829ddae60" or "31bf3856ad364e35";
 
     private bool? _isPartOfDotnet;
+    private bool? _hasSatelliteResourceFallback;
+    private readonly Dictionary<string, HashSet<string>?> _embeddedResourceNonStringKeys = [];
+
+    /// <summary>Whether the assembly marks its neutral resources as living in a satellite assembly, where <see cref="ResourceManager"/> can throw <c>MissingSatelliteAssemblyException</c>.</summary>
+    public bool HasSatelliteResourceFallback => _hasSatelliteResourceFallback ??= FindSatelliteResourceFallback();
+
+    /// <summary>
+    /// Reads the embedded <c>&lt;baseName&gt;.resources</c> manifest resource of this assembly without deserializing any objects.
+    /// Returns <c>null</c> when missing, linked externally, or unreadable; otherwise the set of keys whose stored type is not <c>ResourceTypeCode.String</c>.
+    /// </summary>
+    public HashSet<string>? EmbeddedResourceNonStringKeys(string baseName)
+    {
+        if (_embeddedResourceNonStringKeys.TryGetValue(baseName, out HashSet<string>? cached)) return cached;
+        HashSet<string>? found = ReadEmbeddedResourceNonStringKeys(baseName + ".resources");
+        _embeddedResourceNonStringKeys.Add(baseName, found);
+        return found;
+    }
+
+    private bool FindSatelliteResourceFallback()
+    {
+        try
+        {
+            foreach (CustomAttributeHandle handle in Metadata.GetAssemblyDefinition().GetCustomAttributes())
+            {
+                CustomAttribute attribute = Metadata.GetCustomAttribute(handle);
+                if (AttributeName(attribute.Constructor) != "System.Resources.NeutralResourcesLanguageAttribute") continue;
+                BlobReader reader = Metadata.GetBlobReader(attribute.Value);
+                if (reader.Length < 4 || reader.ReadUInt16() != 1) return true;
+                _ = reader.ReadSerializedString();
+                if (reader.RemainingBytes >= 6 && reader.ReadInt32() != 0) return true;
+            }
+            return false;
+        }
+        catch (BadImageFormatException)
+        {
+            return true;
+        }
+    }
+
+    private HashSet<string>? ReadEmbeddedResourceNonStringKeys(string resourceName)
+    {
+        try
+        {
+            foreach (ManifestResourceHandle handle in Metadata.ManifestResources)
+            {
+                ManifestResource resource = Metadata.GetManifestResource(handle);
+                if (Metadata.GetString(resource.Name) != resourceName) continue;
+                if (!resource.Implementation.IsNil) return null;
+                DirectoryEntry dir = _file.PEHeaders.CorHeader!.ResourcesDirectory;
+                if (dir.Size <= 0) return null;
+                PEMemoryBlock section = _file.GetSectionData(dir.RelativeVirtualAddress);
+                int available = Math.Min(section.Length, dir.Size);
+                int offset = checked((int)resource.Offset);
+                if (offset < 0 || offset + 4 > available) return null;
+                BlobReader reader = section.GetReader(offset, available - offset);
+                int length = reader.ReadInt32();
+                if (length <= 0 || length > reader.RemainingBytes) return null;
+                byte[] bytes = reader.ReadBytes(length);
+                var nonStrings = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                using var stream = new MemoryStream(bytes, writable: false);
+                using var resources = new ResourceReader(stream);
+                IDictionaryEnumerator entry = resources.GetEnumerator();
+                while (entry.MoveNext())
+                {
+                    if (entry.Key is not string key) return null;
+                    resources.GetResourceData(key, out string typeName, out _);
+                    if (typeName != "ResourceTypeCode.String") nonStrings.Add(key);
+                }
+                return nonStrings;
+            }
+            return null;
+        }
+        catch (Exception problem) when (problem is BadImageFormatException or FormatException or IOException or InvalidOperationException or ArgumentException or OverflowException)
+        {
+            return null;
+        }
+    }
 
     /// <summary>The types that were read so far as fields of a model.</summary>
     public Dictionary<(TypeDefinitionHandle Type, string Arguments), ModelRecord> Records { get; } = [];
 
     /// <summary>The own fields to which some method of this assembly makes a reference.</summary>
     public HashSet<FieldDefinitionHandle> ReferredFields => field ??= FindReferredFields();
+
+    /// <summary>Which private fields have an array or object that nobody else has.</summary>
+    public OwnFields OwnFields => field ??= new OwnFields(this);
 
     /// <summary>The own static fields that exactly one instruction of this assembly writes, and none makes a reference to.</summary>
     public HashSet<FieldDefinitionHandle> FieldsWrittenOnce => field ??= FindFieldsWrittenOnce();
@@ -194,16 +279,23 @@ internal sealed partial class CodeAssembly : IDisposable
             if (address == 0) continue;
             foreach (CilInstruction instruction in CilCode.Read(BodyAt(address).GetILReader(), ""))
             {
-                if (instruction.Operation is not (ILOpCode.Ldsfld or ILOpCode.Ldsflda)) continue;
-                EntityHandle token = CilStack.TokenOf(instruction);
-                // Another kind of name has a field of a generic type, which no model reads, or one of another assembly.
-                if (token.Kind == HandleKind.MemberReference && Metadata.GetMemberReference((MemberReferenceHandle)token).Parent.Kind == HandleKind.TypeDefinition) token = CodeTypes.FieldOf(this, token).Field;
-                if (token.Kind != HandleKind.FieldDefinition) continue;
-                if (!found.TryGetValue((FieldDefinitionHandle)token, out HashSet<MethodDefinitionHandle>? methods)) found.Add((FieldDefinitionHandle)token, methods = []);
+                if (StaticFieldAt(instruction) is not { } field) continue;
+                if (!found.TryGetValue(field, out HashSet<MethodDefinitionHandle>? methods)) found.Add(field, methods = []);
                 methods.Add(handle);
             }
         }
         return found;
+    }
+
+    /// <summary>The own field that an instruction reads, or of which it gives the place or the name. An expression tree has the name of a field, and whoever compiles it gets what is in the field.</summary>
+    public FieldDefinitionHandle? StaticFieldAt(CilInstruction instruction)
+    {
+        if (instruction.Operation is not (ILOpCode.Ldsfld or ILOpCode.Ldsflda or ILOpCode.Ldtoken)) return null;
+        EntityHandle token = CilStack.TokenOf(instruction);
+        // Another kind of name has a field of a generic type, which no model reads, or one of another assembly.
+        if (token.Kind == HandleKind.MemberReference && Metadata.GetMemberReference((MemberReferenceHandle)token) is var member && member.GetKind() == MemberReferenceKind.Field && member.Parent.Kind == HandleKind.TypeDefinition)
+            token = CodeTypes.FieldOf(this, token).Field;
+        return token.Kind == HandleKind.FieldDefinition ? (FieldDefinitionHandle)token : null;
     }
 
     /// <summary>The own fields that instructions of some kind name, each with the number of these instructions.</summary>
@@ -300,19 +392,33 @@ internal sealed partial class CodeAssembly : IDisposable
     private (CodeAssembly Assembly, TypeDefinitionHandle Type) FindOrFollow(string name)
     {
         if (TryFindType(name, out TypeDefinitionHandle here)) return (this, here);
-        foreach (ExportedTypeHandle handle in Metadata.ExportedTypes)
+        // A nested type moves with the outermost one.
+        foreach (string assembly in Outer(name).SelectMany(n => MovedTypes[n]))
         {
-            ExportedType moved = Metadata.GetExportedType(handle);
-            if (moved.Implementation.Kind != HandleKind.AssemblyReference) continue;
-            string space = Metadata.GetString(moved.Namespace);
-            string full = space.Length == 0 ? Metadata.GetString(moved.Name) : $"{space}.{Metadata.GetString(moved.Name)}";
-            // A nested type moves with the outermost one.
-            if (name != full && !name.StartsWith(full + ".", StringComparison.Ordinal)) continue;
-            string assembly = Metadata.GetString(Metadata.GetAssemblyReference((AssemblyReferenceHandle)moved.Implementation).Name);
             CodeAssembly target = Library.Load(assembly);
             if (target != this) return target.FindOrFollow(name);
         }
         throw new NotModeledException($"the missing type {name}");
+
+        // The name itself, and those of the types that it may be nested in.
+        static IEnumerable<string> Outer(string name)
+        {
+            for (int end = name.Length; end > 0; end = name.LastIndexOf('.', end - 1)) yield return name[..end];
+        }
+    }
+
+    /// <summary>For the name of each type that has moved: the assemblies that it is said to be in now.</summary>
+    private ILookup<string, string> MovedTypes => field ??= Metadata.ExportedTypes.Select(Metadata.GetExportedType).Where(static t => t.Implementation.Kind == HandleKind.AssemblyReference)
+        .ToLookup(t => t.Namespace.IsNil ? Metadata.GetString(t.Name) : $"{Metadata.GetString(t.Namespace)}.{Metadata.GetString(t.Name)}",
+            t => Metadata.GetString(Metadata.GetAssemblyReference((AssemblyReferenceHandle)t.Implementation).Name));
+
+    private readonly Dictionary<MethodDefinitionHandle, CilMethod> _declared = [];
+
+    /// <summary>A method as it is declared, with its type parameters open. Its signature is read once.</summary>
+    public CilMethod Declared(MethodDefinitionHandle handle)
+    {
+        if (!_declared.TryGetValue(handle, out CilMethod? method)) _declared.Add(handle, method = new CilMethod(this, handle));
+        return method;
     }
 
     public bool HasAttribute(CustomAttributeHandleCollection attributes, string name)
@@ -385,10 +491,30 @@ internal sealed class CodeLibrary(Func<string, string?> find, Action<CodeAssembl
 {
     private readonly Dictionary<string, CodeAssembly> _loaded = [];
 
+    /// <summary>Those that were only read to see what they do to the fields of others, by their paths.</summary>
+    private readonly Dictionary<string, CodeAssembly> _besides = [];
+
+    private readonly List<CodeAssembly> _opened = [];
+    private List<CodeAssembly>? _program;
+
     public IEnumerable<CodeAssembly> All => _loaded.Values;
+
+    /// <summary>
+    /// The program, as far as it is known: the assemblies that were opened, those that they refer to and that lie beside them, and every other one that was loaded. The ones of .NET are left out.
+    /// </summary>
+    public IEnumerable<CodeAssembly> Program => (_program ??= FindProgram()).Concat(_loaded.Values.Where(a => !a.IsPartOfDotnet && !_program!.Contains(a))).ToArray();
+
+    /// <summary>Whether ways out of different loops meet in every method that is asked for from now on. Otherwise they do where the model would have many copies without that.</summary>
+    public bool RoundsMeet { get; set; }
 
     /// <summary>What was made of each method so far. Null while it is being translated.</summary>
     public Dictionary<CilMethod, MethodModel?> Models { get; } = [];
+
+    /// <summary>
+    /// Why methods have no model, or null when that is not kept. Whoever asks about many methods that call the same ones wants it. A method in a circle of calls may be told another place
+    /// in the circle than without it.
+    /// </summary>
+    public Dictionary<CilMethod, NotModeledException>? Refusals { get; set; }
 
     /// <summary>What is known of the static fields.</summary>
     public StaticFields StaticFields { get; } = new();
@@ -408,8 +534,50 @@ internal sealed class CodeLibrary(Func<string, string?> find, Action<CodeAssembl
     /// <summary>Opens an assembly at a path. Others that refer to it by name get this one.</summary>
     public CodeAssembly Open(string path)
     {
-        CodeAssembly assembly = CodeAssembly.Open(this, path);
-        return Keep(assembly.Name, assembly);
+        CodeAssembly assembly = Take(path);
+        Keep(assembly.Name, assembly);
+        // The same file again is read again, and is no other part of the program.
+        _opened.RemoveAll(a => a.Path == assembly.Path);
+        _opened.Add(assembly);
+        _program = null;
+        return assembly;
+    }
+
+    /// <summary>Reads an assembly, or takes the one that was read already to see what it does.</summary>
+    private CodeAssembly Take(string path) => _besides.Remove(Path.GetFullPath(path), out CodeAssembly? read) ? read : CodeAssembly.Open(this, path);
+
+    private List<CodeAssembly> FindProgram()
+    {
+        List<CodeAssembly> found = [.. _opened.Where(static a => !a.IsPartOfDotnet)];
+        var seen = new HashSet<string>(found.Select(static a => a.Name), StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < found.Count; i++)
+        {
+            string folder = Path.GetDirectoryName(Path.GetFullPath(found[i].Path)) ?? ".";
+            MetadataReader metadata = found[i].Metadata;
+            foreach (AssemblyReference reference in metadata.AssemblyReferences.Select(metadata.GetAssemblyReference))
+            {
+                string name = metadata.GetString(reference.Name);
+                if (seen.Add(name) && !CodeAssembly.IsKeyOfDotnet(reference.GetAssemblyName()) && (_loaded.GetValueOrDefault(name) ?? ReadBeside(Path.Combine(folder, name + ".dll"))) is { IsPartOfDotnet: false } other) found.Add(other);
+            }
+        }
+        return found;
+    }
+
+    private CodeAssembly? ReadBeside(string path)
+    {
+        path = Path.GetFullPath(path);
+        if (_besides.TryGetValue(path, out CodeAssembly? known)) return known;
+        try
+        {
+            if (!File.Exists(path)) return null;
+            _besides.Add(path, known = CodeAssembly.Open(this, path));
+            return known;
+        }
+        catch (Exception problem) when (problem is IOException or UnauthorizedAccessException or BadImageFormatException)
+        {
+            // It is there, and is not what its name says.
+            return null;
+        }
     }
 
     // One that is refused must not be there when the next question comes.
@@ -421,6 +589,7 @@ internal sealed class CodeLibrary(Func<string, string?> find, Action<CodeAssembl
         }
         catch
         {
+            _program = null;
             assembly.Dispose();
             throw;
         }
@@ -434,7 +603,7 @@ internal sealed class CodeLibrary(Func<string, string?> find, Action<CodeAssembl
         string path = find(name) ?? throw new NotModeledException($"the missing assembly {name}");
         try
         {
-            return Keep(name, CodeAssembly.Open(this, path));
+            return Keep(name, Take(path));
         }
         catch (Exception problem) when (problem is IOException or UnauthorizedAccessException or BadImageFormatException)
         {
@@ -506,8 +675,9 @@ internal sealed class CodeLibrary(Func<string, string?> find, Action<CodeAssembl
 
     public void Dispose()
     {
-        foreach (CodeAssembly assembly in _loaded.Values.Concat(_pipelines.Values)) assembly.Dispose();
+        foreach (CodeAssembly assembly in _loaded.Values.Concat(_pipelines.Values).Concat(_besides.Values)) assembly.Dispose();
         _loaded.Clear();
+        _besides.Clear();
         _pipelines.Clear();
     }
 }
@@ -574,6 +744,9 @@ internal sealed partial class CilMethod : IEquatable<CilMethod>
     /// <summary>The known <c>System.Type</c> values that a call hands over. A method has a model of its own for each choice of them.</summary>
     public IReadOnlyList<CodeTypeArgument> KnownTypes { get; }
 
+    /// <summary>For a method that a class inherits and that calls what the class has in its own way: the class. The method then has a model of its own for each such class. Else null.</summary>
+    public CilType? On { get; init; }
+
     /// <summary>Whether it is a lambda without captured variables. It has an object without fields, of which nobody ever asks anything.</summary>
     public bool HasNoObject => !IsStatic && !IsConstructor && Assembly.IsMadeByCompiler(DeclaringType) && !CodeTypes.IsStruct(Assembly, DeclaringType)
         && Assembly.Metadata.GetTypeDefinition(DeclaringType).GetFields().All(f => (Assembly.Metadata.GetFieldDefinition(f).Attributes & FieldAttributes.Static) != 0);
@@ -597,6 +770,12 @@ internal sealed partial class CilMethod : IEquatable<CilMethod>
 
     public bool IsVirtual => (_definition.Attributes & MethodAttributes.Virtual) != 0;
 
+    /// <summary>Whether no class further down can have another method in its place.</summary>
+    public bool IsFinal => (_definition.Attributes & MethodAttributes.Final) != 0;
+
+    /// <summary>Whether a derived class in any assembly can see it.</summary>
+    public bool IsForDerivedClasses => (_definition.Attributes & MethodAttributes.MemberAccessMask) is MethodAttributes.Public or MethodAttributes.Family or MethodAttributes.FamORAssem;
+
     private CodeParameter[] ReadParameters()
     {
         string?[] names = ParameterNames();
@@ -611,19 +790,57 @@ internal sealed partial class CilMethod : IEquatable<CilMethod>
                 marked[parameter.SequenceNumber - 1] = !IsEqualityOfRecord && Assembly.NullMarkOf(parameter, _definition) == 2;
         }
         CilType nothing = Assembly.Types.GetPrimitiveType(PrimitiveTypeCode.Object);
+        CilType?[] tested = TestedTypes();
         IEnumerable<CodeParameter> own = Signature.ParameterTypes.Select((t, i) => Functions.FirstOrDefault(f => f.Parameter == i) is { } function ? ObjectOf(function, names[i])
             : KnownTypes.FirstOrDefault(k => k.Parameter == i) is { } known ? new CodeParameter(names[i], nothing, false, false) { KnownType = known.Type }
+            : tested[i] is { } one ? new CodeParameter(names[i], one, CodeTypes.HasPlace(one), false) { IsTested = true, MayBeNull = true }
             : t.IsPlace ? new CodeParameter(names[i], t.Element!, true, written[i]) : new CodeParameter(names[i], t, CodeTypes.HasPlace(t), false) { MayBeNull = marked[i] && t.IsReference });
         if (IsStatic) return [.. own];
         if (HasNoObject) return [new CodeParameter("self", nothing, false, false), .. own];
         TypeDefinitionHandle type = DeclaringType;
         CilType self = Assembly.Types.GetTypeFromDefinition(Assembly.Metadata, type, 0);
-        return [new CodeParameter("self", Context.OfType.Count == 0 ? self : Assembly.Types.GetGenericInstantiation(self, [.. Context.OfType]), true, IsConstructor) { IsThis = true }, .. own];
+        return [new CodeParameter("self", On is { } below ? below : Context.OfType.Count == 0 ? self : Assembly.Types.GetGenericInstantiation(self, [.. Context.OfType]), true, IsConstructor) { IsThis = true }, .. own];
 
         // In place of a delegate, the object that it runs its method on.
         CodeParameter ObjectOf(CodeFunction function, string? name)
             => function.Method.IsStatic || function.Method.HasNoObject || function.Same is not null ? new CodeParameter(name, nothing, false, false) { Function = function }
                 : function.Method.Parameters[0] is var self ? new CodeParameter(name, self.Type, CodeTypes.HasPlace(self.Type), false) { Function = function } : throw new InvalidOperationException();
+    }
+
+    /// <summary>For each parameter of the type <c>object</c>: the type for which the method tests it, as <c>Equals(object)</c> does. Null when there is none, or more than one.</summary>
+    private CilType?[] TestedTypes()
+    {
+        var tested = new CilType?[Signature.ParameterTypes.Length];
+        if (Address == 0 || Initializer is not null || IsOpen || (Implementation & (MethodImplAttributes.CodeTypeMask | MethodImplAttributes.Unmanaged)) != 0
+            || !Signature.ParameterTypes.Any(static p => p.Is(PrimitiveTypeCode.Object))) return tested;
+        var others = new HashSet<int>();
+        try
+        {
+            int loaded = -1;
+            foreach (CilInstruction instruction in CilCode.Read(Assembly.BodyAt(Address).GetILReader(), Display))
+            {
+                if (instruction.Operation == ILOpCode.Nop) continue;
+                if (loaded >= 0 && loaded < tested.Length && instruction.Operation is ILOpCode.Isinst or ILOpCode.Castclass or ILOpCode.Unbox_any && Signature.ParameterTypes[loaded].Is(PrimitiveTypeCode.Object))
+                {
+                    CilType type = CodeTypes.AsInSignature(TypeAt(Assembly, CilStack.TokenOf(instruction), Context));
+                    if (tested[loaded] is { } before && !before.SameAs(type)) others.Add(loaded);
+                    tested[loaded] = type;
+                }
+                loaded = instruction.Operation switch
+                {
+                    >= ILOpCode.Ldarg_0 and <= ILOpCode.Ldarg_3 => instruction.Operation - ILOpCode.Ldarg_0,
+                    ILOpCode.Ldarg or ILOpCode.Ldarg_s => (int)instruction.Operand,
+                    _ => -1,
+                } - (IsStatic ? 0 : 1);
+            }
+        }
+        catch (Exception problem) when (problem is NotModeledException or BadImageFormatException)
+        {
+            // The translator reads the same code, and refuses it by name.
+            return new CilType?[tested.Length];
+        }
+        foreach (int number in others) tested[number] = null;
+        return tested;
     }
 
     public bool IsStatic { get; }
@@ -705,20 +922,20 @@ internal sealed partial class CilMethod : IEquatable<CilMethod>
     }
 
     public static IEnumerable<CilMethod> OfType(CodeAssembly assembly, TypeDefinitionHandle type)
-        => assembly.Metadata.GetTypeDefinition(type).GetMethods().Select(m => new CilMethod(assembly, m));
+        => assembly.Metadata.GetTypeDefinition(type).GetMethods().Select(assembly.Declared);
 
-    private static bool SameSignature(MethodSignature<CilType> a, MethodSignature<CilType> b)
+    internal static bool SameSignature(MethodSignature<CilType> a, MethodSignature<CilType> b)
         => a.Header == b.Header && a.GenericParameterCount == b.GenericParameterCount && a.ReturnType.SameAs(b.ReturnType)
             && a.ParameterTypes.Length == b.ParameterTypes.Length
             && a.ParameterTypes.Zip(b.ParameterTypes).All(static p => p.First.SameAs(p.Second));
 
     public bool Equals(CilMethod? other) => other is not null && other.Assembly == Assembly && other.Handle == Handle
         && CilContext.TextOf(Context.OfType) == CilContext.TextOf(other.Context.OfType) && CilContext.TextOf(TypeArguments) == CilContext.TextOf(other.TypeArguments)
-        && Functions.SequenceEqual(other.Functions) && KnownTypes.SequenceEqual(other.KnownTypes) && Initializer == other.Initializer;
+        && Functions.SequenceEqual(other.Functions) && KnownTypes.SequenceEqual(other.KnownTypes) && Initializer == other.Initializer && On?.Text == other.On?.Text && (On?.Element ?? On)?.Assembly == (other.On?.Element ?? other.On)?.Assembly;
 
     public override bool Equals(object? obj) => Equals(obj as CilMethod);
 
-    public override int GetHashCode() => HashCode.Combine(Assembly, Handle, Initializer, KnownTypes.Count);
+    public override int GetHashCode() => HashCode.Combine(Assembly, Handle, Initializer, KnownTypes.Count, On?.Text);
 }
 
 /// <summary>Something that a call hands to a method.</summary>
@@ -732,6 +949,9 @@ internal sealed record CodeParameter(string? Name, CilType Type, bool IsPlace, b
 
     /// <summary>Whether C# writes its type with a <c>?</c>, for a type whose variables have references.</summary>
     public bool MayBeNull { get; init; }
+
+    /// <summary>Whether it is an <c>object</c> in the code, which the method tests for <see cref="Type"/>.</summary>
+    public bool IsTested { get; init; }
 
     /// <summary>The delegate that a call hands over here. <see cref="Type"/> is then that of the object it runs its method on.</summary>
     public CodeFunction? Function { get; init; }

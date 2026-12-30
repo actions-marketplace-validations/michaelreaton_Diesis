@@ -167,3 +167,23 @@ internal static class Copy
 {
     public static int Sign(int x) => x > 0 ? 1 : x < 0 ? -1 : 0;
 }
+
+/// <summary>An old test that needs an object. A class below inherits it.</summary>
+internal class SignOfAnObject
+{
+    public int Sign { get; } = Integers.Sign(-5);
+
+    public void IsBelowZero(string message)
+    {
+        if (Sign >= 0) throw new InvalidOperationException(message);
+    }
+}
+
+/// <summary>This class does more before the test that it inherits.</summary>
+internal sealed class SignAfterMidpoint : SignOfAnObject
+{
+    public SignAfterMidpoint()
+    {
+        if (Integers.Midpoint(2, 4) != 3) throw new InvalidOperationException("Not in the middle.");
+    }
+}

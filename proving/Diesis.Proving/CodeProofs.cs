@@ -43,7 +43,7 @@ public sealed class CodeProofs
         _checked = new(() =>
         {
             long started = Stopwatch.GetTimestamp();
-            (ProvedCode?, string) result = ProofFile.Check(path, IsBuildServer ? null : Path.Combine(AppContext.BaseDirectory, SecondOpinions.Folder));
+            (ProvedCode?, string) result = ProofFile.Check(path, RecordsFolder);
             _fileTime = Stopwatch.GetElapsedTime(started);
             return result;
         }, LazyThreadSafetyMode.ExecutionAndPublication);
@@ -60,6 +60,20 @@ public sealed class CodeProofs
     /// into this folder. <c>diesis --proved</c> makes the account of the project from that. An old test that fails although the claim is proved makes the test fail.
     /// </summary>
     public const string ReportVariable = ClaimRecord.Variable;
+
+    /// <summary>
+    /// The name of an environment variable with the whole path of a folder, for a build server. There the second kernel checks the proof file in every run, unless this names a folder in which the
+    /// server keeps files from one run to the next, such as its cache. Then it is asked once for each proof file and each build of Diesis, as on a developer's machine. The first kernel still checks
+    /// the whole file in every run, and the proofs are compared with the loaded code in every run. Whoever can write into this folder can say that the second kernel has accepted a file.
+    /// </summary>
+    public const string RecordsVariable = "DIESIS_SECOND_KERNEL_RECORDS";
+
+    /// <summary>Where the answers of the second kernel are kept, or null to ask it in this run whatever it has said before.</summary>
+    private static string? RecordsFolder => Environment.GetEnvironmentVariable(RecordsVariable) switch
+    {
+        { Length: > 0 } folder => Path.IsPathFullyQualified(folder) ? folder : throw new CodeProofException($"{RecordsVariable} has to be the whole path of a folder, and is {folder}."),
+        _ => IsBuildServer ? null : Path.Combine(AppContext.BaseDirectory, SecondOpinions.Folder),
+    };
 
     private static readonly string[] s_buildServers = ["CI", "TF_BUILD"];
 

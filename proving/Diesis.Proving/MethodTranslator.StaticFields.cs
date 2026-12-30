@@ -43,7 +43,7 @@ internal sealed partial class MethodTranslator
             FieldDefinition definition = home.Metadata.GetFieldDefinition(field);
             bool isPlace = instruction.Operation == ILOpCode.Ldsflda;
             // The runtime writes this one itself.
-            if (!isPlace && home.Name == "System.Private.CoreLib" && home.NameOf(definition.GetDeclaringType()) == "System.String" && home.Metadata.GetString(definition.Name) == "Empty")
+            if (!isPlace && home.Library.StaticFields.IsEmptyText(home, field))
             {
                 Push(state, _values.Characters(""));
                 return;
@@ -56,6 +56,7 @@ internal sealed partial class MethodTranslator
             }
             (ModelValue known, CilMethod? initializer) = home.Library.StaticFields.ValueOf(home, field, _method, _models);
             CilType type = definition.DecodeSignature(home.Types, CilContext.None);
+            MixAll(known.Type);
             if (isPlace)
             {
                 if (type.IsReference || known.Type.CanBeNull) throw Refuse("a reference to a reference", instruction);
@@ -72,7 +73,7 @@ internal sealed partial class MethodTranslator
             if (known.Type.HasReferences || initializer is null || (known.Type.Kind != ModelTypeKind.Array && known.Type.Record is not { IsFixed: true })) throw Refuse("a static field for an object that can change", instruction);
             if (!_staticFields.TryGetValue((home, field), out int variable))
             {
-                _staticFields.Add((home, field), variable = _parameters.Count + _localTypes.Length + _madeAt[instruction.Offset]);
+                _staticFields.Add((home, field), variable = PlaceMadeAt(instruction));
                 _madeTypes[variable] = type;
                 _givenAway.Add(variable);
             }
@@ -84,7 +85,7 @@ internal sealed partial class MethodTranslator
             {
                 HashSet<ModelValue> objects = [];
                 ModelValue value = _values.Explained(() => Known(known), objects);
-                if (objects.Count > 0) NoteMadeAgain(value, objects, Reason.Always, initializer is not null && _models(initializer).ResultWhole is { IsAlways: true } ? Reason.Always : null);
+                if (objects.Count > 0) NoteMadeAgain(value, objects, Reason.Always, initializer?.Initializer is { IsWhole: true } || (initializer is not null && _models(initializer).ResultWhole is { IsAlways: true }) ? Reason.Always : null);
                 return value;
             }
         }

@@ -108,12 +108,42 @@ group() ( # NAME
             # Only for different places: with one for both, the two methods of the first claim do something else.
             try PROVED ProposedPlaces.Exchange ProposedPlaces.ExchangeByACopy --claim same
             try PROVED ProposedPlaces.Raise ProposedPlaces.RaiseTurned --claim same
-            theorems=(Exchange_same_as_ExchangeByACopy Raise_same_as_RaiseTurned)
+            # What is written to an array is calculated in two ways, once, twice, in a loop, and for a new list.
+            try PROVED ProposedPlaces.Raise ProposedPlaces.RaiseByASum --claim same
+            try PROVED ProposedWrites.Mark ProposedWrites.MarkTurned --claim same
+            try PROVED ProposedWrites.Doubled ProposedWrites.DoubledBySum --claim same
+            try PROVED ProposedWrites.Differences ProposedWrites.DifferencesTurned --claim same
+            theorems=(Exchange_same_as_ExchangeByACopy Raise_same_as_RaiseTurned Raise_same_as_RaiseByASum Mark_same_as_MarkTurned Doubled_same_as_DoubledBySum Differences_same_as_DifferencesTurned)
+            ;;
+        choices)
+            # One of two tables, one of two places, one of two arrays of the caller, and a loop that is entered in the middle.
+            try PROVED ProposedChoices.DaysBefore ProposedChoices.DaysBeforeOnTwoWays --claim same
+            try PROVED ProposedChoices.RaiseOne ProposedChoices.RaiseOneByIf --claim same
+            try PROVED ProposedChoices.WriteToOne ProposedChoices.WriteToOneTurned --claim same
+            try PROVED ProposedChoices.FromTheMiddle ProposedChoices.FromTheMiddleTurned --claim same
+            theorems=(DaysBefore_same_as_DaysBeforeOnTwoWays RaiseOne_same_as_RaiseOneByIf WriteToOne_same_as_WriteToOneTurned FromTheMiddle_same_as_FromTheMiddleTurned)
+            ;;
+        tables)
+            # A static constructor fills the table in a loop.
+            try PROVED ProposedTables.NextFourIsByBits
+            theorems=(NextFourIsByBits_holds)
             ;;
         interfaces)
             # Only for objects whose properties give the same each time: a class can count how often it is asked.
             try PROVED ProposedPrices.Spread ProposedPrices.SpreadTurned --claim same
             theorems=(Spread_same_as_SpreadTurned)
+            ;;
+        dates)
+            for name in AddDaysRoundTrip AddDaysRoundTripOrThrows AddSecondsRoundTrip AddDaysMatchesTicks AddHoursMatchesTicks AddMinutesMatchesTicks AddSecondsMatchesTicks AddMillisecondsMatchesTicks AddMicrosecondsMatchesTicks TimeSpanFromDaysDoubleMatchesInt; do
+                try PROVED "ProposedDateAdd.$name"
+                theorems+=("${name}_holds")
+            done
+            ;;
+        classes)
+            # Only for objects of exactly the class that the code names: one derived from it can have another method.
+            try PROVED ProposedInvoices.Open ProposedInvoices.OpenWrittenOut --claim same
+            try PROVED ProposedInvoices.AbroadWrittenOut ProposedInvoices.AbroadWithoutTax --claim same
+            theorems=(Open_same_as_OpenWrittenOut AbroadWrittenOut_same_as_AbroadWithoutTax)
             ;;
         wrong)
             try NO .Gcd .GcdWrong --claim same
@@ -122,8 +152,14 @@ group() ( # NAME
             try '\(NO\|OPEN\)' .Gcd .GcdButOne --claim same
             for name in HasPartsWrong OneLengthIsEqualWrong NoTextHasASpaceWrong NothingIsQuotedWrong SameBeginningIsEqualWrong; do try NO "ProposedTexts.$name"; done
             for name in ALongHasLessThan64Ones ThereIsAlwaysAnEnd ThePowerIsNeverBelow; do try NO "ProposedBits.$name"; done
+            for name in WrongAddSecondsRoundTripForgetsMinValue WrongAddDaysRoundTripOffByOne WrongAddDaysOmitsCalendarGuard WrongAddDaysDropsKind WrongTimeSpanFromDaysDoubleExceptionType; do try NO "ProposedDateAdd.$name"; done
             try NO ProposedPlaces.Exchange ProposedPlaces.ExchangeAlmost --claim same
+            try NO ProposedPlaces.Raise ProposedPlaces.RaiseByLess --claim same
+            try NO ProposedWrites.Mark ProposedWrites.MarkBackwards --claim same
             try NO ProposedPrices.Spread ProposedPrices.SpreadAlways --claim same
+            for name in DaysBefore RaiseOne FromTheMiddle; do try NO "ProposedChoices.$name" "ProposedChoices.${name}Wrong" --claim same; done
+            try NO ProposedInvoices.Open ProposedInvoices.OpenWithoutTax --claim same
+            try NO ProposedTables.NextFourWrong ProposedTables.NextFourByBits --claim same
             try NO ProposedTexts.Sum ProposedTexts.SumWrong
             try NO ProposedTexts.Parts ProposedTexts.PartsWrong
             try NO .OldWrongRoundtrip
@@ -154,4 +190,4 @@ mkdir "$work/library"
 cp -r "$work/lambdas/Proofs/." "$work/library"
 # Without the claims, which are those of the first group alone.
 rm -rf -- "$work/library/Compiled.lean" "$work/library/.lake/diesis" "$work/library"/*_*.lean "$work/library/.lake/build/lib/lean"/Compiled.*
-printf '%s\n' limits questions running windows twice itself queries money spans texts bits places interfaces wrong | xargs -P 4 -I{} bash -c 'group "$1" > "$work/$1.txt" 2>&1; status=$?; cat "$work/$1.txt"; exit "$status"' _ {}
+printf '%s\n' limits questions running windows twice itself queries money spans texts bits places choices tables interfaces classes dates wrong | xargs -P 4 -I{} bash -c 'group "$1" > "$work/$1.txt" 2>&1; status=$?; cat "$work/$1.txt"; exit "$status"' _ {}

@@ -117,7 +117,7 @@ internal sealed record ModelType(ModelTypeKind Kind, int Width = 0, ModelRecord?
     public bool IsReference => Kind == ModelTypeKind.Array || Record is { IsObject: true, IsFixed: false };
 
     /// <summary>Whether a variable of this type has a reference, or null in its place.</summary>
-    public bool LeadsToReference => IsReference || (IsOptional && Element!.IsReference);
+    public bool LeadsToReference => IsReference || (IsOptional && Element!.LeadsToReference);
 
     /// <summary>Whether a variable of this type can be null without a model that says so.</summary>
     public bool CanBeNull => Kind == ModelTypeKind.Array || Record is { IsObject: true };

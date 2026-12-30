@@ -28,7 +28,7 @@ internal static class ProofStart
                 theorem {name[(LeanNames.Models.Length + 1)..]}_is_right{definition.WriteParameters()} :
                     {call}.returns fun r => sorry := by
                   -- The model gives: {result}{(model.Written.Count > 0 ? ", which is what the call returns and then what is in each place that it may change: r.1, r.2" : "")}{(model.HasConditions ? $"\n  -- It says nothing about a call without what `{definition.Name}` asks for: that may do something else. `simp only [{definition.Name}]` takes the condition away." : "")}
-                  -- Write what holds of `r` in place of the first `sorry`. What has to be true before the call goes before the colon: (h : ...){OfNull(definition)}
+                  -- Write what holds of `r` in place of the first `sorry`. What has to be true before the call goes before the colon: (h : ...){OfNull(model, definition)}
                   -- {Hint(models, model, name)}
                   sorry
 
@@ -37,12 +37,15 @@ internal static class ProofStart
         return text.ToString();
     }
 
-    private static string OfNull(LeanDefinition definition)
+    private static string OfNull(MethodModel model, LeanDefinition definition)
     {
-        string[] names = [.. definition.Parameters.Where(static p => PerhapsNullNow.ContentOf(p.Type.Write()) is not null).Select(static p => p.Name)];
-        if (names.Length == 0) return "";
+        string tested = string.Concat(ModelWriter.Tested(model).Select(static t => $"\n  -- {t}."));
+        // The definition may ask for a condition behind the parameters of the model.
+        CodeParameter[] given = [.. model.Method.Parameters.Where((_, i) => model.Inputs[i] is not null)];
+        string[] names = [.. definition.Parameters.Where((p, i) => PerhapsNullNow.ContentOf(p.Type.Write()) is not null && !(i < given.Length && given[i].IsTested)).Select(static p => p.Name)];
+        if (names.Length == 0) return tested;
         string all = string.Join(" and ", names.Select(static n => $"`{n}`"));
-        return $"\n  -- {all} may be null, which is `none` here. `cases {names[0]}` gives a goal for null and one for the rest. Without null: write `(some {names[0]})` in the call, and the type without `Option`.";
+        return $"{tested}\n  -- {all} may be null, which is `none` here. `cases {names[0]}` gives a goal for null and one for the rest. Without null: write `(some {names[0]})` in the call, and the type without `Option`.";
     }
 
     private static string Hint(CodeModels models, MethodModel model, string name)

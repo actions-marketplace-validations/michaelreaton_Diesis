@@ -28,7 +28,7 @@ internal sealed partial class MethodTranslator
     /// <summary>Whether a method is <c>==</c>, or <c>Equals</c> for its own type, as the compiler writes it for a record class.</summary>
     private static bool IsEqualityOfRecord(CilMethod method)
         => method.IsMadeByCompiler && method.Name == (method.IsStatic ? "op_Equality" : "Equals") && !CodeTypes.IsStruct(method.Assembly, method.DeclaringType)
-            && method.Parameters is [var a, var b] && a.Type.SameAs(b.Type);
+            && method.Parameters is [var a, { IsTested: false } b] && a.Type.SameAs(b.Type);
 
     /// <summary>
     /// Whether two references are to one object, asked in a method that gives a <c>bool</c> for two objects of one type, such as <c>Equals</c>. A model does not know that. The method is
@@ -45,11 +45,11 @@ internal sealed partial class MethodTranslator
 
     private bool IsParameter(ModelValue value, int number)
         => _given[number] is { } given && (_parameters[number].IsPlace
-            ? value.Place is { } place && place.Variable == _parameters.Count + _localTypes.Length + number && place.Path.AsSpan().SequenceEqual(given.Type.IsOptional ? [new PlaceStep(0, null)] : [])
-            : given.Operation == ModelOperation.Variable && value == (given.Type.IsOptional ? _values.Content(given) : given));
+            ? value.Place is { } place && place.Variable == _parameters.Count + _localTypes.Length + number && place.Path.AsSpan().SequenceEqual(PathToContent(given.Type).AsSpan())
+            : given.Operation == ModelOperation.Variable && value == ContentOf(given));
 
     /// <summary>Whether two parameters have one type, apart from a <c>?</c>.</summary>
-    private static bool IsOneType(ModelValue one, ModelValue other) => (one.Type.IsOptional ? one.Type.Element : one.Type) == (other.Type.IsOptional ? other.Type.Element : other.Type);
+    private static bool IsOneType(ModelValue one, ModelValue other) => ContentOf(one.Type) == ContentOf(other.Type);
 
     /// <summary>The type of an object of which the real type is known, and the comparison of two such types.</summary>
     private bool? CallOfTypeObject(CilMethod callee, CilInstruction instruction, CodeState state)
@@ -57,8 +57,8 @@ internal sealed partial class MethodTranslator
         if (!IsEqualityOfRecord(_method)) return null;
         if (callee is { Name: "get_EqualityContract", IsStatic: false, IsMadeByCompiler: true })
         {
-            // A class may be derived from this one, and has a type of its own then.
-            if (!callee.Assembly.IsLast(callee.DeclaringType)) throw Refuse("a call that may be of another method", instruction);
+            // A class may be derived from this one, and has a type of its own then. That of a sealed record is not virtual.
+            if (instruction.Operation == ILOpCode.Callvirt && callee.IsOverridable) callee = Overriding(callee, instruction, state);
             if (!Exists(Pop(state, instruction), state, instruction)) throw Refuse("a reference that is null", instruction);
             string type = callee.TypeName;
             if (!_typeObjects.TryGetValue(type, out ModelValue? known)) _typeObjects.Add(type, known = _values.Variable(ModelType.Opaque, null));
@@ -83,10 +83,11 @@ internal sealed partial class MethodTranslator
         // With a value on the left, the operator asks the Equals of the class, and what the compiler writes there asks that of the base class first. A person may have written any of them, with an answer of its own.
         CilMethod?[] asked = state.Stack[^2] == _null ? [] : [.. CilMethod.OfClassAndBases(callee).Select(static own => own.FirstOrDefault(IsEqualityOfRecordWithThis))];
         if (asked.Any(static own => own is null)) return null;
-        ModelValue right = Pop(state, instruction), left = Pop(state, instruction);
-        bool areOne = !Exists(left == _null ? right : left, state, instruction);
+        bool areOne = !Exists(state.Stack[^2] == _null ? state.Stack[^1] : state.Stack[^2], state, instruction);
         // An object of a derived record has the Equals of that one, and a person may have written it.
-        if (!areOne && asked is [{ IsOverridable: true }, ..]) throw Refuse("a call that may be of another method", instruction);
+        if (!areOne && asked is [{ IsOverridable: true } first, ..] && !Overriding(first, instruction, state).Equals(first)) throw Refuse(AnotherMethod, instruction);
+        Pop(state, instruction);
+        Pop(state, instruction);
         Push(state, _values.FromBool(_values.Bool(areOne == (callee.Name == "op_Equality"))));
         return true;
 
@@ -102,7 +103,7 @@ internal sealed partial class MethodTranslator
         bool isRecord = IsEqualityOfRecord(_method);
         if (!model.IsTrueOfOne) throw Refuse(isRecord ? "a record that may not be equal to itself" : "a comparison of objects");
         if (isRecord) return;
-        MethodModel ofOne = new MethodTranslator(_method, new ModelValues(), _models) { _isOne = true }.Run();
+        MethodModel ofOne = new MethodTranslator(_method, new ModelValues(), _models) { _isOne = true, _roundsMeet = _roundsMeet, _asksForNull = _asksForNull }.Run();
         if (!ofOne.IsTrueOfOne) throw Refuse("a comparison of objects");
     }
 
@@ -166,7 +167,7 @@ internal sealed partial class MethodTranslator
                 case ModelOperation.Select:
                     return Answer(value.Arguments[0], known) is { } way ? Answer(value.Arguments[way ? 1 : 2], known) : null;
                 // The one parameter is there, so the other one is.
-                case ModelOperation.IsNone when IsParameterItself(value.Arguments[0]) && !(one.Type.IsOptional && other.Type.IsOptional):
+                case ModelOperation.IsNone when (IsParameterItself(value.Arguments[0]) || IsContent(value.Arguments[0])) && !(one.Type.IsOptional && other.Type.IsOptional):
                     return false;
                 case ModelOperation.Equal when AreSame(value.Arguments[0], value.Arguments[1]):
                 // Of a decimal, which has no value that is not equal to itself. A double has one.
@@ -189,12 +190,14 @@ internal sealed partial class MethodTranslator
 
         bool IsParameterItself(ModelValue value) => value == one || value == other;
 
-        bool IsContent(ModelValue value) => (one.Type.IsOptional && value == _values.Content(one)) || (other.Type.IsOptional && value == _values.Content(other));
+        bool IsContent(ModelValue value) => IsIn(one, value) || IsIn(other, value);
+
+        bool IsIn(ModelValue whole, ModelValue value) => whole.Type.IsOptional && _values.Content(whole) is var content && (value == content || IsIn(content, value));
 
         // The same, for two parameters of which only one may be null: what is there is the same object.
         bool AreOne(ModelValue a, ModelValue b) => AreSame(ObjectIn(a), ObjectIn(b));
 
-        ModelValue ObjectIn(ModelValue value) => value.Operation == ModelOperation.Some ? value.Arguments[0] : value.Type.IsOptional ? _values.Content(value) : value;
+        ModelValue ObjectIn(ModelValue value) => ContentOf(value);
 
         // Whether two values are the same once both parameters are one object.
         bool AreSame(ModelValue a, ModelValue b)

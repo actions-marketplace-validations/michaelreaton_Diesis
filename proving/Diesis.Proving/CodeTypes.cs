@@ -139,6 +139,7 @@ internal static partial class CodeTypes
     /// <summary>What <c>this</c> stands for: the fields of the object, or a number for the methods of the number types themselves.</summary>
     public static ModelType OfThis(CilMethod method)
     {
+        if (method.On is { } below) return Of(below);
         if (PrimitiveOf(method.Assembly, method.TypeName) is { } code) return Of(method.Assembly.Types.GetPrimitiveType(code));
         if (method.TypeName == "System.Decimal" && method.Assembly.Name == "System.Private.CoreLib") return ModelType.Decimal;
         if (method.TypeName == "System.Numerics.BigInteger" && method.Assembly.Name == "System.Runtime.Numerics") return ModelType.BigInteger;
@@ -237,8 +238,9 @@ internal static partial class CodeTypes
         {
             FieldDefinition definition = metadata.GetFieldDefinition(field);
             if ((definition.Attributes & FieldAttributes.Static) != 0) continue;
-            isFixed &= (definition.Attributes & FieldAttributes.InitOnly) != 0;
-            hasWritable |= (definition.Attributes & FieldAttributes.InitOnly) == 0;
+            bool isReadOnly = (definition.Attributes & FieldAttributes.InitOnly) != 0 && !assembly.Library.StaticFields.MayBeWritten(assembly, field);
+            isFixed &= isReadOnly;
+            hasWritable |= !isReadOnly;
             string name = NameOf(metadata.GetString(definition.Name));
             try
             {
@@ -253,7 +255,7 @@ internal static partial class CodeTypes
                 {
                     Handle = field,
                     Home = assembly,
-                    IsReadOnly = (definition.Attributes & FieldAttributes.InitOnly) != 0,
+                    IsReadOnly = isReadOnly,
                     IsNeverNull = mark == 1,
                 };
                 if (!names.Add(made.Name) || ReservedNames.Contains(made.Name)) throw new NotModeledException("a name that is taken");
@@ -443,7 +445,7 @@ internal static partial class CodeTypes
     /// <summary>What a span or a memory shows. Null for all other types.</summary>
     public static CilType? ElementShown(CilType type) => ElementOfSpan(type) ?? ElementOfMemory(type);
 
-    private static ModelType WithoutNull(ModelType type) => type.IsOptional ? type.Element! : type;
+    private static ModelType WithoutNull(ModelType type) => type.IsOptional ? WithoutNull(type.Element!) : type;
 
     /// <summary>
     /// Whether two references can be to the same thing. An array of <c>int</c> can also be taken as one of <c>uint</c>, and an object as one of the class it is derived from, or as one behind an interface.

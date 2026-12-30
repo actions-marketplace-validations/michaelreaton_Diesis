@@ -23,6 +23,12 @@ internal sealed record CodeUse(string Text, string? Model, string Owner)
     /// <summary>For a method, the token of its declaration.</summary>
     public int Token { get; init; }
 
+    /// <summary>The method, where the call says which one it is.</summary>
+    public CilMethod? Method { get; init; }
+
+    /// <summary>For a call that cannot be followed to a method: why.</summary>
+    public string? Refusal { get; init; }
+
     /// <summary>For a method that ran: whether it is generic. Then .NET does not say what stood for the type parameters.</summary>
     public bool IsOpen { get; init; }
 
@@ -47,6 +53,7 @@ internal sealed class ReplacedTest
     private readonly HashSet<MethodDefinitionHandle> _methods = [];
     private readonly Stack<MethodDefinitionHandle> _open = new();
     private readonly HashSet<TypeDefinitionHandle> _ownTypes = [];
+    private readonly HashSet<TypeDefinitionHandle> _made = [];
     private readonly HashSet<(CodeAssembly Assembly, TypeDefinitionHandle Type)> _types = [];
     private readonly HashSet<(string Name, int Parameters)> _calledByName = [];
     private readonly Dictionary<string, (string Name, int Parameters)> _abstract = [];
@@ -61,12 +68,14 @@ internal sealed class ReplacedTest
 
     /// <param name="own">The assembly of the test.</param>
     /// <param name="tests">Its methods where the test begins.</param>
+    /// <param name="objects">The classes of the objects that they run on. Such a class may inherit the test, and its own constructor runs first.</param>
     /// <param name="isProject">Whether an assembly, by its simple name, is part of the project and neither .NET nor a package.</param>
     /// <param name="claimed">The methods a claim is about. Those that stand beside the test are used by it and not part of it.</param>
-    public static IReadOnlyCollection<CodeUse> Read(CodeAssembly own, IEnumerable<MethodDefinitionHandle> tests, Func<string, bool> isProject, IEnumerable<CilMethod> claimed)
+    public static IReadOnlyCollection<CodeUse> Read(CodeAssembly own, IEnumerable<MethodDefinitionHandle> tests, IEnumerable<TypeDefinitionHandle> objects, Func<string, bool> isProject, IEnumerable<CilMethod> claimed)
     {
         var read = new ReplacedTest(own, isProject, claimed);
         foreach (MethodDefinitionHandle test in tests) read.Reach(test);
+        foreach (TypeDefinitionHandle type in objects) read.Make(type);
         while (read._open.TryPop(out MethodDefinitionHandle method)) read.Follow(method);
         read.FindOverriding();
         return read._uses.Values;
@@ -85,9 +94,7 @@ internal sealed class ReplacedTest
         MethodDefinition method = Metadata.GetMethodDefinition(handle);
         Mention(method.GetDeclaringType());
         // Where there is an object, one of its constructors has run. That of a test class is called by the test framework.
-        if ((method.Attributes & MethodAttributes.Static) == 0)
-            foreach (MethodDefinitionHandle other in Metadata.GetTypeDefinition(method.GetDeclaringType()).GetMethods())
-                if (Metadata.StringComparer.Equals(Metadata.GetMethodDefinition(other).Name, ".ctor")) Reach(other);
+        if ((method.Attributes & MethodAttributes.Static) == 0) ReachConstructors(method.GetDeclaringType());
         if (method.RelativeVirtualAddress == 0) return;
         MethodBodyBlock body = _own.BodyAt(method.RelativeVirtualAddress);
         // The state of an async method is only a local variable.
@@ -108,6 +115,37 @@ internal sealed class ReplacedTest
                 default:
                     break;
             }
+        }
+    }
+
+    private void ReachConstructors(TypeDefinitionHandle type)
+    {
+        foreach (MethodDefinitionHandle method in Metadata.GetTypeDefinition(type).GetMethods())
+            if (Metadata.StringComparer.Equals(Metadata.GetMethodDefinition(method).Name, ".ctor")) Reach(method);
+    }
+
+    /// <summary>Notes a class of which a test framework makes an object, and the classes whose objects it hands to that: xUnit finds them in <c>IClassFixture&lt;T&gt;</c>.</summary>
+    private void Make(TypeDefinitionHandle type)
+    {
+        if (!_made.Add(type)) return;
+        Mention(type);
+        ReachConstructors(type);
+        for (EntityHandle at = type; at is { IsNil: false, Kind: HandleKind.TypeDefinition };)
+        {
+            TypeDefinition definition = Metadata.GetTypeDefinition((TypeDefinitionHandle)at);
+            foreach (InterfaceImplementationHandle one in definition.GetInterfaceImplementations())
+            {
+                if (Metadata.GetInterfaceImplementation(one).Interface is not { Kind: HandleKind.TypeSpecification } face) continue;
+                ImmutableArray<EntityHandle> named = Metadata.GetTypeSpecification((TypeSpecificationHandle)face).DecodeSignature(NamedTypes.Provider, null);
+                if (!_own.NameOf(named[0]).EndsWith("Fixture`1", StringComparison.Ordinal)) continue;
+                foreach (EntityHandle fixture in named.Skip(1))
+                {
+                    if (fixture.Kind == HandleKind.TypeDefinition) Make((TypeDefinitionHandle)fixture);
+                    else if (IsOfProject(fixture) && _own.Resolve(fixture) is var (assembly, owner))
+                        foreach (CilMethod method in CilMethod.OfType(assembly, owner).Where(static m => m.Name == ".ctor")) Use(method);
+                }
+            }
+            at = definition.BaseType.IsNil ? default : GenericOf(_own, definition.BaseType);
         }
     }
 
@@ -246,11 +284,11 @@ internal sealed class ReplacedTest
         {
             called = CilMethod.Resolve(_own, whole, CilContext.None);
         }
-        catch (NotModeledException)
+        catch (NotModeledException problem)
         {
             // There is no model of it, but it has a name.
             string text = $"{assembly.NameOf(owner)}.{(name == ".ctor" ? "new" : name)}";
-            Add(new CodeUse(text, null, OwnerOf(assembly, owner)));
+            Add(new CodeUse(text, null, OwnerOf(assembly, owner)) { Refusal = problem.Construct });
             _calledByName.Add((name, parameters));
             if (assembly.Metadata.GetTypeDefinition(owner).GetMethods().Select(assembly.Metadata.GetMethodDefinition)
                 .Any(m => m.RelativeVirtualAddress == 0 && assembly.Metadata.StringComparer.Equals(m.Name, name))) _abstract[text] = (name, parameters);
@@ -273,7 +311,7 @@ internal sealed class ReplacedTest
             // A name that Lean cannot write.
         }
         int token = MetadataTokens.GetToken(method.Handle);
-        return new CodeUse(method.Display, model, OwnerOf(method.Assembly, method.DeclaringType)) { Token = token };
+        return new CodeUse(method.Display, model, OwnerOf(method.Assembly, method.DeclaringType)) { Token = token, Method = method };
     }
 
     private CodeUse Use(CilMethod method)

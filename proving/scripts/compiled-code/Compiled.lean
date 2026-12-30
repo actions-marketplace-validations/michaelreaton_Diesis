@@ -493,3 +493,37 @@ def Compiled.Diesis.Samples.Interfaces.Capped.when (rules : Compiled.Diesis.Samp
 structure Compiled.Diesis.Samples.Stamp where
   Day : BitVec 32
   Value : BitVec 32
+
+/-- `class Diesis.Samples.Tariff` -/
+structure Compiled.Diesis.Samples.Tariff where
+  Base : BitVec 32
+  Asked : BitVec 32
+
+/-- `class Diesis.Samples.NightTariff` -/
+structure Compiled.Diesis.Samples.NightTariff where
+  Base : BitVec 32
+  Asked : BitVec 32
+  Extra : BitVec 32
+  Hour : BitVec 32
+
+/-- `int Diesis.Samples.Overridden.FeeOf(Diesis.Samples.Tariff tariff)` -/
+def Compiled.Diesis.Samples.Overridden.FeeOf (_tariff : Compiled.Diesis.Samples.Tariff) : Dotnet.Outcome (BitVec 32) :=
+  .value 1#32
+
+/-- `int Diesis.Samples.Overridden.FeeOf(Diesis.Samples.Tariff tariff)` for calls in which every `Diesis.Samples.Tariff` is of exactly this class and not of one derived from it -/
+def Compiled.Diesis.Samples.Overridden.FeeOf.when (_tariff : Compiled.Diesis.Samples.Tariff) (_exact : Dotnet.ExactClass "Diesis.Samples.Tariff") : Dotnet.Outcome (BitVec 32) :=
+  Compiled.Diesis.Samples.Overridden.FeeOf _tariff
+
+/-- `int Diesis.Samples.Tariff.Price(int amount)` -/
+def Compiled.Diesis.Samples.Tariff.Price (self : Compiled.Diesis.Samples.Tariff) (amount : BitVec 32) : Dotnet.Outcome (BitVec 32) :=
+  .value (self.Base + amount)
+
+/-- `int Diesis.Samples.NightTariff.Price(int amount)` -/
+def Compiled.Diesis.Samples.NightTariff.Price (self : Compiled.Diesis.Samples.NightTariff) (amount : BitVec 32) : Dotnet.Outcome (BitVec 32) :=
+  (Compiled.Diesis.Samples.Tariff.Price { Base := self.Base, Asked := self.Asked } amount).bind fun (r1 : BitVec 32) =>
+    .value ((r1 * 2#32) + self.Hour)
+
+/-- `int Diesis.Samples.Overridden.OfSealed(Diesis.Samples.NightTariff tariff, int amount)` -/
+def Compiled.Diesis.Samples.Overridden.OfSealed (tariff : Compiled.Diesis.Samples.NightTariff) (amount : BitVec 32) : Dotnet.Outcome (BitVec 32) :=
+  (Compiled.Diesis.Samples.NightTariff.Price tariff amount).bind fun (r1 : BitVec 32) =>
+    .value (r1 + tariff.Extra)

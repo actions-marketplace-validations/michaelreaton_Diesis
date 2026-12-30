@@ -125,14 +125,12 @@ internal static class Refused
     public static int ChangesBesideAnArray(Sack sack) { sack.Used = 1; return sack.Used; }
     public static void MayBeTheField(Holder holder, Counter counter) { holder.Inner.Count++; counter.Count++; }
     public static void Written(out int[] a, int x) => a = [x];
-    public static void KeepsAnother(Holder holder, Counter counter) => holder.Inner = counter;
+    public static void KeepsAnother(Holder holder, Counter counter) { holder.Inner = counter; counter.Count++; }
     public static void IsShared(Holder a, Holder b) { a.Inner = new Counter(); b.Inner = a.Inner; }
     public static int TwoDimensions(int[,] a) => a[0, 0];
-    public static int Either(bool first, int[] a, int[] b) => (first ? a : b)[0];
     public static int Alternating(int[] a, int[] b, int n) { for (int i = 0; i < n; i++) (a, b) = (b, a); return a[0]; }
     public static Overlaid Overlaid(Overlaid x) => x;
     public static void Owner(Register register, object owner) => register.Owner = owner;
-    public static int ChoiceOfPlaces(bool first, int a, int b) { ref int x = ref first ? ref a : ref b; return x; }
     public static object Boxed(int x) => x;
     public static nint Native(nint x) => x;
     public static void OwnException(int x) { if (x < 0) throw new StrangeException(); }

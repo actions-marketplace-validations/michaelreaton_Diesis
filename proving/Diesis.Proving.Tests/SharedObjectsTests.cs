@@ -38,8 +38,8 @@ public sealed class SharedObjectsTests
         // What was made here is still known to be new, wherever it is put. Each of these has nine ways out with a model.
         Assert.Equal(["ANestedNewList", "ANestedNewOne", "ANewList", "ANewOne", "ANewOneEach", "Added", "BesideACopy", "HeldNew", "LoopAdds", "LoopAddsNested", "MaybeNew", "NestedNewByCall", "NewByCall"],
             made.Select(static m => m.Split('.')[0]).Distinct().Order(StringComparer.Ordinal));
-        Assert.Equal(["Again", "AgainArray", "AgainNested", "EachCall", "InALoop", "Index", "IntoAField", "Last", "LastIndex"], made.Select(static m => m.Split('.', '_')[1]).Distinct().Order(StringComparer.Ordinal));
-        Assert.True(made.Length >= 117, $"{made.Length} models");
+        Assert.Equal(["Again", "AgainArray", "AgainNested", "Each", "EachCall", "InALoop", "Index", "IntoAField", "Last", "LastIndex"], made.Select(static m => m.Split('.', '_')[1]).Distinct().Order(StringComparer.Ordinal));
+        Assert.True(made.Length >= 130, $"{made.Length} models");
     }
 
     /// <summary>A copy of a list in a list, an array, a dictionary, an object or a round of a loop. The first four are the ones that had a model without a condition.</summary>
@@ -136,7 +136,7 @@ public sealed class SharedObjectsTests
             _assembly = context.LoadFromAssemblyPath(path);
             _thing = _assembly.GetType("Diesis.Samples.Ways.Thing")!;
             _holder = _assembly.GetType("Diesis.Samples.Ways.Holder")!;
-            Parallel.ForEach(_assembly.GetTypes().Where(static t => t.Name.StartsWith("In", StringComparison.Ordinal)), type =>
+            Parallel.ForEach(_assembly.GetTypes().Where(static t => t.Namespace == "Diesis.Samples.Ways" && t.Name.StartsWith("In", StringComparison.Ordinal)), type =>
             {
                 using CodeLibrary library = CodeLibrary.Beside(path);
                 CodeAssembly samples = library.Open(path);
