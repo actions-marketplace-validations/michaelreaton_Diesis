@@ -363,6 +363,7 @@ internal sealed partial class StaticFields
             case ModelOperation.None: return values.None(value.Type);
             case ModelOperation.Some: return values.Some(a[0]);
             case ModelOperation.IsNone: return a[0].Operation is ModelOperation.None or ModelOperation.Some ? values.IsNone(a[0]) : null;
+            case ModelOperation.Lookup: return a[0].Operation is ModelOperation.Push or ModelOperation.EmptyArray && values.Lookup(a[0], a[1]) is { Operation: ModelOperation.Some or ModelOperation.None } found ? found : null;
             case ModelOperation.Content: return a[0].Operation == ModelOperation.Some ? a[0].Arguments[0] : a[0].Operation == ModelOperation.None ? a[1] : null;
             case ModelOperation.Whole: return values.Whole(value.Type, a);
             case ModelOperation.Part: return a[0].Operation == ModelOperation.Whole ? a[0].Arguments[(int)value.Literal] : null;

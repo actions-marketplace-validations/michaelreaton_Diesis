@@ -37,6 +37,9 @@ every reference to such a field, to each place where it goes. It does not rely o
 ([195](https://github.com/michaelreaton/Diesis/issues/195)), and a loop in a class with a field for an object without fields
 ([196](https://github.com/michaelreaton/Diesis/issues/196)).
 
+**A model that Lean could not read:** a parameter with the name `given`, `requires`, `ensures` or `throws` made a text that Lean refuses, because it has another
+meaning for these words behind the name of a definition. They stand in `«»` now, as other words of Lean do.
+
 **A message that charged the wrong test:** when `CheckByRunning` names a method that another test may have called at the same time, it says so
 ([190](https://github.com/michaelreaton/Diesis/issues/190)).
 
@@ -50,6 +53,8 @@ test itself stands in a class above it. Before, a claim could take the place of 
 - `goto` into the middle of a loop and out of several loops ([176](https://github.com/michaelreaton/Diesis/issues/176)).
 - `DateTime.AddDays` and its relatives, and `TimeSpan.FromDays` and its relatives, with a whole number
   ([177](https://github.com/michaelreaton/Diesis/issues/177)).
+- Looking for a key in a `Dictionary<K, V>`: `d[key]`, `ContainsKey`, `TryGetValue` and `Add`. For a dictionary that the method is given, the theorem
+  states that it has no comparer of its own: `(keys : UsualKeys)` ([124](https://github.com/michaelreaton/Diesis/issues/124)).
 - An object that keeps an array, a list or another object that it is given.
 - `Equals(object? obj)` and other methods that test an object for one type.
 - Texts with values in them, such as `$"no row {row}"`, as the message of an exception. What such a text says is still not in a model

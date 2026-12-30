@@ -562,6 +562,16 @@ structure Compiled.Diesis.Samples.Keepers.CapturesAnArray_variables where
 structure Compiled.Diesis.Samples.Keepers.SumOfThose_variables where
   table : Array (BitVec 32)
 
+/-- `struct System.ValueTuple<int, short>` -/
+structure Compiled.System.ValueTuple_of_int_short where
+  Item1 : BitVec 32
+  Item2 : BitVec 16
+
+/-- `class Diesis.Samples.Prices` -/
+structure Compiled.Diesis.Samples.Prices where
+  _all : Array (BitVec 32 × BitVec 32)
+  _own : Array (BitVec 32 × BitVec 32)
+
 /-- `int Diesis.Samples.Integers.Clamp(int x, int lo, int hi)` -/
 def Compiled.Diesis.Samples.Integers.Clamp (x lo hi : BitVec 32) : Dotnet.Outcome (BitVec 32) :=
   if hi.slt lo then .throws .argument
@@ -13326,6 +13336,10 @@ def Compiled.Diesis.Samples.Words.Search.Best (numbers : Array (BitVec 32)) («r
     Dotnet.loop (fun (s : BitVec 32 × BitVec 32 × Bool) =>
        Compiled.Diesis.Samples.Words.Search.Best.loop1 numbers r1.«until» s.1 s.2.1 s.2.2) (0#32, r1.«matches», r1.«exists»)
 
+/-- `int Diesis.Samples.Words.Search.Sum(int given, int requires, int ensures, int throws)` -/
+def Compiled.Diesis.Samples.Words.Search.Sum («given» «requires» «ensures» «throws» : BitVec 32) : Dotnet.Outcome (BitVec 32) :=
+  .value (((«given» + «requires») + «ensures») + «throws»)
+
 /-- One round of loop 1 in `int Diesis.Samples.Words.Search.Stacked(int[] numbers)` -/
 def Compiled.Diesis.Samples.Words.Search.Stacked.loop1 (numbers : Array (BitVec 32)) (x1 x2 : BitVec 32) (x3 : Array Compiled.Diesis.Samples.Words.Search.Range) : Dotnet.Outcome (Dotnet.Step (BitVec 32 × BitVec 32 × Array Compiled.Diesis.Samples.Words.Search.Range) (BitVec 32)) :=
   let v1 : Compiled.Diesis.Samples.Words.Search.Range := { Low := 0#32, High := 0#32 }
@@ -15336,3 +15350,312 @@ def Compiled.Diesis.Samples.BigIntegers.IsAmount (a : Dotnet.BigInteger) : Dotne
 def Compiled.Diesis.Samples.BigIntegers.Share (amount : Dotnet.BigInteger) (percent : BitVec 32) : Dotnet.Outcome Dotnet.BigInteger :=
   (Dotnet.BigInteger.mul amount (Dotnet.BigInteger.ofInt64 (percent.signExtend 64))).bind fun (r1 : Dotnet.BigInteger) =>
     Dotnet.BigInteger.div r1 (Dotnet.BigInteger.of 100)
+
+/-- `bool Diesis.Samples.Lookups.IsThere(System.Collections.Generic.Dictionary<string, int> numbers)` -/
+def Compiled.Diesis.Samples.Lookups.IsThere (numbers : Array (String × BitVec 32)) : Dotnet.Outcome Bool :=
+  .value (!(Dotnet.lookup numbers "a").isNone)
+
+/-- `bool Diesis.Samples.Lookups.IsThere(System.Collections.Generic.Dictionary<string, int> numbers)` for calls in which every dictionary that is asked for a key was made without a comparer of its own -/
+def Compiled.Diesis.Samples.Lookups.IsThere.when (numbers : Array (String × BitVec 32)) (_keys : Dotnet.UsualKeys) : Dotnet.Outcome Bool :=
+  Compiled.Diesis.Samples.Lookups.IsThere numbers
+
+/-- `int Diesis.Samples.Lookups.Get(System.Collections.Generic.Dictionary<string, int> numbers)` -/
+def Compiled.Diesis.Samples.Lookups.Get (numbers : Array (String × BitVec 32)) : Dotnet.Outcome (BitVec 32) :=
+  let v1 : Option (BitVec 32) := Dotnet.lookup numbers "a"
+  if v1.isNone then .throws (.other 50187065631821729246981082013072648210783852387718690828960582495283792354815730762668158535361832173380932562798 /- System.Collections.Generic.KeyNotFoundException -/)
+  else .value (v1.getD 0#32)
+
+/-- `int Diesis.Samples.Lookups.Get(System.Collections.Generic.Dictionary<string, int> numbers)` for calls in which every dictionary that is asked for a key was made without a comparer of its own -/
+def Compiled.Diesis.Samples.Lookups.Get.when (numbers : Array (String × BitVec 32)) (_keys : Dotnet.UsualKeys) : Dotnet.Outcome (BitVec 32) :=
+  Compiled.Diesis.Samples.Lookups.Get numbers
+
+/-- `void Diesis.Samples.Lookups.AddOne(System.Collections.Generic.Dictionary<string, int> numbers)` -/
+def Compiled.Diesis.Samples.Lookups.AddOne (numbers : Array (String × BitVec 32)) : Dotnet.Outcome (Array (String × BitVec 32)) :=
+  if (Dotnet.lookup numbers "a").isNone then .value (numbers.push ("a", 1#32))
+  else .throws .argument
+
+/-- `void Diesis.Samples.Lookups.AddOne(System.Collections.Generic.Dictionary<string, int> numbers)` for calls in which every dictionary that is asked for a key was made without a comparer of its own -/
+def Compiled.Diesis.Samples.Lookups.AddOne.when (numbers : Array (String × BitVec 32)) (_keys : Dotnet.UsualKeys) : Dotnet.Outcome (Array (String × BitVec 32)) :=
+  Compiled.Diesis.Samples.Lookups.AddOne numbers
+
+/-- `int Diesis.Samples.Lookups.GetOr(System.Collections.Generic.Dictionary<int, int> prices, int article, int other)` -/
+def Compiled.Diesis.Samples.Lookups.GetOr (prices : Array (BitVec 32 × BitVec 32)) (article other : BitVec 32) : Dotnet.Outcome (BitVec 32) :=
+  let v1 : Option (BitVec 32) := Dotnet.lookup prices article
+  .value (if v1.isNone then other
+          else v1.getD 0#32)
+
+/-- `int Diesis.Samples.Lookups.GetOr(System.Collections.Generic.Dictionary<int, int> prices, int article, int other)` for calls in which every dictionary that is asked for a key was made without a comparer of its own -/
+def Compiled.Diesis.Samples.Lookups.GetOr.when (prices : Array (BitVec 32 × BitVec 32)) (article other : BitVec 32) (_keys : Dotnet.UsualKeys) : Dotnet.Outcome (BitVec 32) :=
+  Compiled.Diesis.Samples.Lookups.GetOr prices article other
+
+/-- `int Diesis.Samples.Lookups.GetOrZero(System.Collections.Generic.Dictionary<int, int> prices, int article)` -/
+def Compiled.Diesis.Samples.Lookups.GetOrZero (prices : Array (BitVec 32 × BitVec 32)) (article : BitVec 32) : Dotnet.Outcome (BitVec 32) :=
+  .value ((Dotnet.lookup prices article).getD 0#32)
+
+/-- `int Diesis.Samples.Lookups.GetOrZero(System.Collections.Generic.Dictionary<int, int> prices, int article)` for calls in which every dictionary that is asked for a key was made without a comparer of its own -/
+def Compiled.Diesis.Samples.Lookups.GetOrZero.when (prices : Array (BitVec 32 × BitVec 32)) (article : BitVec 32) (_keys : Dotnet.UsualKeys) : Dotnet.Outcome (BitVec 32) :=
+  Compiled.Diesis.Samples.Lookups.GetOrZero prices article
+
+/-- `bool Diesis.Samples.Lookups.Try(System.Collections.Generic.Dictionary<int, long> prices, int article, long& price)` -/
+def Compiled.Diesis.Samples.Lookups.Try (prices : Array (BitVec 32 × BitVec 64)) (article : BitVec 32) : Dotnet.Outcome (Bool × BitVec 64) :=
+  let v1 : Option (BitVec 64) := Dotnet.lookup prices article
+  .value (!v1.isNone, v1.getD 0#64)
+
+/-- `bool Diesis.Samples.Lookups.Try(System.Collections.Generic.Dictionary<int, long> prices, int article, long& price)` for calls in which `prices` and `price` are different places, and every dictionary that is asked for a key was made without a comparer of its own -/
+def Compiled.Diesis.Samples.Lookups.Try.when (prices : Array (BitVec 32 × BitVec 64)) (article : BitVec 32) (_apart : Dotnet.DifferentPlaces "prices" "price") (_keys : Dotnet.UsualKeys) : Dotnet.Outcome (Bool × BitVec 64) :=
+  Compiled.Diesis.Samples.Lookups.Try prices article
+
+/-- `int Diesis.Samples.Lookups.Twice(System.Collections.Generic.Dictionary<int, int> prices, int article, int price)` -/
+def Compiled.Diesis.Samples.Lookups.Twice (prices : Array (BitVec 32 × BitVec 32)) (article price : BitVec 32) : Dotnet.Outcome (BitVec 32 × Array (BitVec 32 × BitVec 32)) :=
+  .value (price, prices.push (article, price))
+
+/-- `int Diesis.Samples.Lookups.Twice(System.Collections.Generic.Dictionary<int, int> prices, int article, int price)` for calls in which every dictionary that is asked for a key was made without a comparer of its own -/
+def Compiled.Diesis.Samples.Lookups.Twice.when (prices : Array (BitVec 32 × BitVec 32)) (article price : BitVec 32) (_keys : Dotnet.UsualKeys) : Dotnet.Outcome (BitVec 32 × Array (BitVec 32 × BitVec 32)) :=
+  Compiled.Diesis.Samples.Lookups.Twice prices article price
+
+/-- `int Diesis.Samples.Lookups.Other(System.Collections.Generic.Dictionary<int, int> prices, int article, int other, int price)` -/
+def Compiled.Diesis.Samples.Lookups.Other (prices : Array (BitVec 32 × BitVec 32)) (article other price : BitVec 32) : Dotnet.Outcome (BitVec 32 × Array (BitVec 32 × BitVec 32)) :=
+  let v1 : Array (BitVec 32 × BitVec 32) := prices.push (article, price)
+  let v2 : Option (BitVec 32) := Dotnet.lookup v1 other
+  if v2.isNone then .throws (.other 50187065631821729246981082013072648210783852387718690828960582495283792354815730762668158535361832173380932562798 /- System.Collections.Generic.KeyNotFoundException -/)
+  else .value (v2.getD 0#32, v1)
+
+/-- `int Diesis.Samples.Lookups.Other(System.Collections.Generic.Dictionary<int, int> prices, int article, int other, int price)` for calls in which every dictionary that is asked for a key was made without a comparer of its own -/
+def Compiled.Diesis.Samples.Lookups.Other.when (prices : Array (BitVec 32 × BitVec 32)) (article other price : BitVec 32) (_keys : Dotnet.UsualKeys) : Dotnet.Outcome (BitVec 32 × Array (BitVec 32 × BitVec 32)) :=
+  Compiled.Diesis.Samples.Lookups.Other prices article other price
+
+/-- One round of loop 1 in `void Diesis.Samples.Lookups.Count(System.Collections.Generic.Dictionary<int, int> counts, int[] of)` -/
+def Compiled.Diesis.Samples.Lookups.Count_System_Collections_Generic_Dictionary_int__int__intArray.loop1 (of : Array (BitVec 32)) (x1 : BitVec 32) (counts : Array (BitVec 32 × BitVec 32)) : Dotnet.Outcome (Dotnet.Step (BitVec 32 × Array (BitVec 32 × BitVec 32)) (Array (BitVec 32 × BitVec 32))) :=
+  if x1.slt (BitVec.ofNat 32 of.size) then
+    if x1.toNat < of.size then
+      let v1 : BitVec 32 := of.getD x1.toNat 0#32
+      .value (.next (x1 + 1#32, counts.push (v1, (Dotnet.lookup counts v1).getD 0#32 + 1#32)))
+    else .throws .indexOutOfRange
+  else .value (.done counts)
+
+/-- `void Diesis.Samples.Lookups.Count(System.Collections.Generic.Dictionary<int, int> counts, int[] of)` -/
+def Compiled.Diesis.Samples.Lookups.Count_System_Collections_Generic_Dictionary_int__int__intArray (counts : Array (BitVec 32 × BitVec 32)) (of : Array (BitVec 32)) : Dotnet.Outcome (Array (BitVec 32 × BitVec 32)) :=
+  Dotnet.loop (fun (s : BitVec 32 × Array (BitVec 32 × BitVec 32)) =>
+     Compiled.Diesis.Samples.Lookups.Count_System_Collections_Generic_Dictionary_int__int__intArray.loop1 of s.1 s.2) (0#32, counts)
+
+/-- `void Diesis.Samples.Lookups.Count(System.Collections.Generic.Dictionary<int, int> counts, int[] of)` for calls in which every dictionary that is asked for a key was made without a comparer of its own -/
+def Compiled.Diesis.Samples.Lookups.Count_System_Collections_Generic_Dictionary_int__int__intArray.when (counts : Array (BitVec 32 × BitVec 32)) (of : Array (BitVec 32)) (_keys : Dotnet.UsualKeys) : Dotnet.Outcome (Array (BitVec 32 × BitVec 32)) :=
+  Compiled.Diesis.Samples.Lookups.Count_System_Collections_Generic_Dictionary_int__int__intArray counts of
+
+/-- `int Diesis.Samples.Lookups.GetValueOrZero(System.Collections.Generic.Dictionary<int, int> counts, int one)` -/
+def Compiled.Diesis.Samples.Lookups.GetValueOrZero (counts : Array (BitVec 32 × BitVec 32)) (one : BitVec 32) : Dotnet.Outcome (BitVec 32) :=
+  let v1 : Option (BitVec 32) := Dotnet.lookup counts one
+  .value (if v1.isNone then 0#32
+          else v1.getD 0#32)
+
+/-- One round of loop 1 in `int Diesis.Samples.Lookups.CountOf(int[] of, int one)` -/
+def Compiled.Diesis.Samples.Lookups.CountOf.loop1 (of : Array (BitVec 32)) (one x1 : BitVec 32) (x2 : Array (BitVec 32 × BitVec 32)) : Dotnet.Outcome (Dotnet.Step (BitVec 32 × Array (BitVec 32 × BitVec 32)) (BitVec 32)) :=
+  if x1.slt (BitVec.ofNat 32 of.size) then
+    if x1.toNat < of.size then
+      let v1 : BitVec 32 := of.getD x1.toNat 0#32
+      let v2 : Option (BitVec 32) := Dotnet.lookup x2 v1
+      .value (.next (x1 + 1#32, x2.push (v1, if v2.isNone then 1#32
+                                             else v2.getD 0#32 + 1#32)))
+    else .throws .indexOutOfRange
+  else
+    (Compiled.Diesis.Samples.Lookups.GetValueOrZero x2 one).bind fun (r1 : BitVec 32) =>
+      .value (.done r1)
+
+/-- `int Diesis.Samples.Lookups.CountOf(int[] of, int one)` -/
+def Compiled.Diesis.Samples.Lookups.CountOf (of : Array (BitVec 32)) (one : BitVec 32) : Dotnet.Outcome (BitVec 32) :=
+  Dotnet.loop (fun (s : BitVec 32 × Array (BitVec 32 × BitVec 32)) =>
+     Compiled.Diesis.Samples.Lookups.CountOf.loop1 of one s.1 s.2) (0#32, #[])
+
+/-- `int Diesis.Samples.Lookups.GetValueOrZero(System.Collections.Generic.Dictionary<int, int> counts, int one)` for calls in which every dictionary that is asked for a key was made without a comparer of its own -/
+def Compiled.Diesis.Samples.Lookups.GetValueOrZero.when (counts : Array (BitVec 32 × BitVec 32)) (one : BitVec 32) (_keys : Dotnet.UsualKeys) : Dotnet.Outcome (BitVec 32) :=
+  Compiled.Diesis.Samples.Lookups.GetValueOrZero counts one
+
+/-- `int Diesis.Samples.Lookups.Fixed(int x)` -/
+def Compiled.Diesis.Samples.Lookups.Fixed (x : BitVec 32) : Dotnet.Outcome (BitVec 32) :=
+  .value (x + 2#32)
+
+/-- `int Diesis.Samples.Lookups.AddsTwice(int x, int y)` -/
+def Compiled.Diesis.Samples.Lookups.AddsTwice (x y : BitVec 32) : Dotnet.Outcome (BitVec 32) :=
+  let v1 : Array (BitVec 32 × BitVec 32) := (#[] : Array (BitVec 32 × BitVec 32)).push (x, 1#32)
+  if (Dotnet.lookup v1 y).isNone then
+    let v2 : Option (BitVec 32) := Dotnet.lookup (v1.push (y, 2#32)) x
+    if v2.isNone then .throws (.other 50187065631821729246981082013072648210783852387718690828960582495283792354815730762668158535361832173380932562798 /- System.Collections.Generic.KeyNotFoundException -/)
+    else .value (v2.getD 0#32)
+  else .throws .argument
+
+/-- `int Diesis.Samples.Lookups.OrCaught(System.Collections.Generic.Dictionary<int, int> prices, int article)` -/
+def Compiled.Diesis.Samples.Lookups.OrCaught (prices : Array (BitVec 32 × BitVec 32)) (article : BitVec 32) : Dotnet.Outcome (BitVec 32) :=
+  let v1 : Option (BitVec 32) := Dotnet.lookup prices article
+  .value (if v1.isNone then 4294967295#32
+          else v1.getD 0#32)
+
+/-- `int Diesis.Samples.Lookups.OrCaught(System.Collections.Generic.Dictionary<int, int> prices, int article)` for calls in which every dictionary that is asked for a key was made without a comparer of its own -/
+def Compiled.Diesis.Samples.Lookups.OrCaught.when (prices : Array (BitVec 32 × BitVec 32)) (article : BitVec 32) (_keys : Dotnet.UsualKeys) : Dotnet.Outcome (BitVec 32) :=
+  Compiled.Diesis.Samples.Lookups.OrCaught prices article
+
+/-- `bool Diesis.Samples.Lookups.ByLetterAndAnswer(System.Collections.Generic.Dictionary<char, bool> passed, char letter)` -/
+def Compiled.Diesis.Samples.Lookups.ByLetterAndAnswer (passed : Array (BitVec 16 × Bool)) (letter : BitVec 16) : Dotnet.Outcome Bool :=
+  let v1 : Option Bool := Dotnet.lookup passed letter
+  if v1.isNone then .throws (.other 50187065631821729246981082013072648210783852387718690828960582495283792354815730762668158535361832173380932562798 /- System.Collections.Generic.KeyNotFoundException -/)
+  else .value (v1.getD false && (Dotnet.lookup passed 120#16).isNone)
+
+/-- `bool Diesis.Samples.Lookups.ByLetterAndAnswer(System.Collections.Generic.Dictionary<char, bool> passed, char letter)` for calls in which every dictionary that is asked for a key was made without a comparer of its own -/
+def Compiled.Diesis.Samples.Lookups.ByLetterAndAnswer.when (passed : Array (BitVec 16 × Bool)) (letter : BitVec 16) (_keys : Dotnet.UsualKeys) : Dotnet.Outcome Bool :=
+  Compiled.Diesis.Samples.Lookups.ByLetterAndAnswer passed letter
+
+/-- `double Diesis.Samples.Lookups.Rate(System.Collections.Generic.Dictionary<Diesis.Samples.Grade, double> rates, Diesis.Samples.Grade grade)` -/
+def Compiled.Diesis.Samples.Lookups.Rate (rates : Array (BitVec 32 × Dotnet.Double)) (grade : BitVec 32) : Dotnet.Outcome Dotnet.Double :=
+  let v1 : Option Dotnet.Double := Dotnet.lookup rates grade
+  .value (if v1.isNone then Dotnet.Double.mk 4607182418800017408#64 /- 1 -/
+          else Dotnet.Double.div (v1.getD (Dotnet.Double.mk 0#64 /- 0 -/)) (Dotnet.Double.mk 4611686018427387904#64 /- 2 -/))
+
+/-- `double Diesis.Samples.Lookups.Rate(System.Collections.Generic.Dictionary<Diesis.Samples.Grade, double> rates, Diesis.Samples.Grade grade)` for calls in which every dictionary that is asked for a key was made without a comparer of its own -/
+def Compiled.Diesis.Samples.Lookups.Rate.when (rates : Array (BitVec 32 × Dotnet.Double)) (grade : BitVec 32) (_keys : Dotnet.UsualKeys) : Dotnet.Outcome Dotnet.Double :=
+  Compiled.Diesis.Samples.Lookups.Rate rates grade
+
+/-- `int Diesis.Samples.Lookups.Where(System.Collections.Generic.Dictionary<long, System.ValueTuple<int, short>> spots, long key)` -/
+def Compiled.Diesis.Samples.Lookups.Where (spots : Array (BitVec 64 × Compiled.System.ValueTuple_of_int_short)) (key : BitVec 64) : Dotnet.Outcome (BitVec 32) :=
+  let v1 : Option Compiled.System.ValueTuple_of_int_short := Dotnet.lookup spots key
+  let v2 : Compiled.System.ValueTuple_of_int_short := v1.getD { Item1 := 0#32, Item2 := 0#16 }
+  .value (if v1.isNone then v2.Item1
+          else v2.Item1 - v2.Item2.signExtend 32)
+
+/-- `int Diesis.Samples.Lookups.Where(System.Collections.Generic.Dictionary<long, System.ValueTuple<int, short>> spots, long key)` for calls in which every dictionary that is asked for a key was made without a comparer of its own -/
+def Compiled.Diesis.Samples.Lookups.Where.when (spots : Array (BitVec 64 × Compiled.System.ValueTuple_of_int_short)) (key : BitVec 64) (_keys : Dotnet.UsualKeys) : Dotnet.Outcome (BitVec 32) :=
+  Compiled.Diesis.Samples.Lookups.Where spots key
+
+/-- `System.Decimal Diesis.Samples.Lookups.Price(System.Collections.Generic.Dictionary<bool, System.Decimal> prices, bool isNet)` -/
+def Compiled.Diesis.Samples.Lookups.Price (prices : Array (Bool × Dotnet.Decimal)) (isNet : Bool) : Dotnet.Outcome Dotnet.Decimal :=
+  let v1 : Option Dotnet.Decimal := Dotnet.lookup prices isNet
+  if v1.isNone then .throws (.other 50187065631821729246981082013072648210783852387718690828960582495283792354815730762668158535361832173380932562798 /- System.Collections.Generic.KeyNotFoundException -/)
+  else .value (v1.getD (Dotnet.Decimal.of 0 0))
+
+/-- `System.Decimal Diesis.Samples.Lookups.Price(System.Collections.Generic.Dictionary<bool, System.Decimal> prices, bool isNet)` for calls in which every dictionary that is asked for a key was made without a comparer of its own -/
+def Compiled.Diesis.Samples.Lookups.Price.when (prices : Array (Bool × Dotnet.Decimal)) (isNet : Bool) (_keys : Dotnet.UsualKeys) : Dotnet.Outcome Dotnet.Decimal :=
+  Compiled.Diesis.Samples.Lookups.Price prices isNet
+
+/-- `System.Nullable<int> Diesis.Samples.Lookups.Perhaps(System.Collections.Generic.Dictionary<int, System.Nullable<int>> prices, int article)` -/
+def Compiled.Diesis.Samples.Lookups.Perhaps (prices : Array (BitVec 32 × Compiled.System.Nullable_of_int)) (article : BitVec 32) : Dotnet.Outcome Compiled.System.Nullable_of_int :=
+  let v1 : Option Compiled.System.Nullable_of_int := Dotnet.lookup prices article
+  if v1.isNone then Compiled.System.Nullable_of_int.new 4294967295#32
+  else .value (v1.getD { hasValue := false, value := 0#32 })
+
+/-- `System.Nullable<int> Diesis.Samples.Lookups.Perhaps(System.Collections.Generic.Dictionary<int, System.Nullable<int>> prices, int article)` for calls in which every dictionary that is asked for a key was made without a comparer of its own -/
+def Compiled.Diesis.Samples.Lookups.Perhaps.when (prices : Array (BitVec 32 × Compiled.System.Nullable_of_int)) (article : BitVec 32) (_keys : Dotnet.UsualKeys) : Dotnet.Outcome Compiled.System.Nullable_of_int :=
+  Compiled.Diesis.Samples.Lookups.Perhaps prices article
+
+/-- `int Diesis.Samples.Lookups.At(System.Collections.Generic.Dictionary<int, int> prices, int article)` -/
+def Compiled.Diesis.Samples.Lookups.At (prices : Array (BitVec 32 × BitVec 32)) (article : BitVec 32) : Dotnet.Outcome (BitVec 32) :=
+  let v1 : Option (BitVec 32) := Dotnet.lookup prices article
+  if v1.isNone then .throws (.other 50187065631821729246981082013072648210783852387718690828960582495283792354815730762668158535361832173380932562798 /- System.Collections.Generic.KeyNotFoundException -/)
+  else .value (v1.getD 0#32)
+
+/-- `int Diesis.Samples.Lookups.At(System.Collections.Generic.Dictionary<int, int> prices, int article)` for calls in which every dictionary that is asked for a key was made without a comparer of its own -/
+def Compiled.Diesis.Samples.Lookups.At.when (prices : Array (BitVec 32 × BitVec 32)) (article : BitVec 32) (_keys : Dotnet.UsualKeys) : Dotnet.Outcome (BitVec 32) :=
+  Compiled.Diesis.Samples.Lookups.At prices article
+
+/-- `bool Diesis.Samples.Lookups.Has(System.Collections.Generic.Dictionary<int, int> prices, int article)` -/
+def Compiled.Diesis.Samples.Lookups.Has (prices : Array (BitVec 32 × BitVec 32)) (article : BitVec 32) : Dotnet.Outcome Bool :=
+  .value (!(Dotnet.lookup prices article).isNone)
+
+/-- `bool Diesis.Samples.Lookups.Has(System.Collections.Generic.Dictionary<int, int> prices, int article)` for calls in which every dictionary that is asked for a key was made without a comparer of its own -/
+def Compiled.Diesis.Samples.Lookups.Has.when (prices : Array (BitVec 32 × BitVec 32)) (article : BitVec 32) (_keys : Dotnet.UsualKeys) : Dotnet.Outcome Bool :=
+  Compiled.Diesis.Samples.Lookups.Has prices article
+
+/-- `int Diesis.Samples.Lookups.OfAHelper(int x)` -/
+def Compiled.Diesis.Samples.Lookups.OfAHelper (x : BitVec 32) : Dotnet.Outcome (BitVec 32) :=
+  Compiled.Diesis.Samples.Lookups.At ((#[] : Array (BitVec 32 × BitVec 32)).push (x, 5#32)) x
+
+/-- `System.Collections.Generic.Dictionary<int, int> Diesis.Samples.Lookups.Made(int x)` -/
+def Compiled.Diesis.Samples.Lookups.Made (x : BitVec 32) : Dotnet.Outcome (Array (BitVec 32 × BitVec 32)) :=
+  .value (((#[] : Array (BitVec 32 × BitVec 32)).push (x, 5#32)).push (3#32, x))
+
+/-- `int Diesis.Samples.Lookups.MadeByAHelper(int x, int y)` -/
+def Compiled.Diesis.Samples.Lookups.MadeByAHelper (x y : BitVec 32) : Dotnet.Outcome (BitVec 32) :=
+  (Compiled.Diesis.Samples.Lookups.Made x).bind fun (r1 : Array (BitVec 32 × BitVec 32)) =>
+    let v1 : Option (BitVec 32) := Dotnet.lookup r1 y
+    .value (if v1.isNone then 4294967295#32
+            else v1.getD 0#32)
+
+/-- `int Diesis.Samples.Lookups.Count(System.Collections.Generic.Dictionary<int, int> one, int x)` -/
+def Compiled.Diesis.Samples.Lookups.Count_System_Collections_Generic_Dictionary_int__int__int (one : Array (BitVec 32 × BitVec 32)) (x : BitVec 32) : Dotnet.Outcome (BitVec 32) :=
+  .value (if (Dotnet.lookup one x).isNone then 0#32
+          else 1#32)
+
+/-- `int Diesis.Samples.Lookups.FromOneOfTwo(System.Collections.Generic.Dictionary<int, int> given, bool isNew, int x)` -/
+def Compiled.Diesis.Samples.Lookups.FromOneOfTwo («given» : Array (BitVec 32 × BitVec 32)) (isNew : Bool) (x : BitVec 32) : Dotnet.Outcome (BitVec 32) :=
+  if isNew then Compiled.Diesis.Samples.Lookups.Count_System_Collections_Generic_Dictionary_int__int__int ((#[] : Array (BitVec 32 × BitVec 32)).push (x, 1#32)) x
+  else Compiled.Diesis.Samples.Lookups.Count_System_Collections_Generic_Dictionary_int__int__int «given» x
+
+/-- `int Diesis.Samples.Lookups.FromOneOfTwo(System.Collections.Generic.Dictionary<int, int> given, bool isNew, int x)` for calls in which every dictionary that is asked for a key was made without a comparer of its own -/
+def Compiled.Diesis.Samples.Lookups.FromOneOfTwo.when («given» : Array (BitVec 32 × BitVec 32)) (isNew : Bool) (x : BitVec 32) (_keys : Dotnet.UsualKeys) : Dotnet.Outcome (BitVec 32) :=
+  Compiled.Diesis.Samples.Lookups.FromOneOfTwo «given» isNew x
+
+/-- `int Diesis.Samples.Lookups.Count(System.Collections.Generic.Dictionary<int, int> one, int x)` for calls in which every dictionary that is asked for a key was made without a comparer of its own -/
+def Compiled.Diesis.Samples.Lookups.Count_System_Collections_Generic_Dictionary_int__int__int.when (one : Array (BitVec 32 × BitVec 32)) (x : BitVec 32) (_keys : Dotnet.UsualKeys) : Dotnet.Outcome (BitVec 32) :=
+  Compiled.Diesis.Samples.Lookups.Count_System_Collections_Generic_Dictionary_int__int__int one x
+
+/-- `System.Collections.Generic.Dictionary<int, int> Diesis.Samples.Lookups.Same(System.Collections.Generic.Dictionary<int, int> given)` -/
+def Compiled.Diesis.Samples.Lookups.Same («given» : Array (BitVec 32 × BitVec 32)) : Dotnet.Outcome (Array (BitVec 32 × BitVec 32)) :=
+  .value «given»
+
+/-- `int Diesis.Samples.Lookups.GivenBack(System.Collections.Generic.Dictionary<int, int> given, int x)` -/
+def Compiled.Diesis.Samples.Lookups.GivenBack («given» : Array (BitVec 32 × BitVec 32)) (x : BitVec 32) : Dotnet.Outcome (BitVec 32) :=
+  (Compiled.Diesis.Samples.Lookups.Same «given»).bind fun (_ : Array (BitVec 32 × BitVec 32)) =>
+    let v1 : Option (BitVec 32) := Dotnet.lookup «given» x
+    if v1.isNone then .throws (.other 50187065631821729246981082013072648210783852387718690828960582495283792354815730762668158535361832173380932562798 /- System.Collections.Generic.KeyNotFoundException -/)
+    else .value (v1.getD 0#32)
+
+/-- `int Diesis.Samples.Lookups.GivenBack(System.Collections.Generic.Dictionary<int, int> given, int x)` for calls in which every dictionary that is asked for a key was made without a comparer of its own -/
+def Compiled.Diesis.Samples.Lookups.GivenBack.when («given» : Array (BitVec 32 × BitVec 32)) (x : BitVec 32) (_keys : Dotnet.UsualKeys) : Dotnet.Outcome (BitVec 32) :=
+  Compiled.Diesis.Samples.Lookups.GivenBack «given» x
+
+/-- `bool Diesis.Samples.Prices.get_IsKnown()` -/
+def Compiled.Diesis.Samples.Prices.get_IsKnown (self : Compiled.Diesis.Samples.Prices) : Dotnet.Outcome Bool :=
+  .value (!(Dotnet.lookup self._all 1#32).isNone)
+
+/-- `int Diesis.Samples.Lookups.ByAProperty(Diesis.Samples.Prices prices)` -/
+def Compiled.Diesis.Samples.Lookups.ByAProperty (prices : Compiled.Diesis.Samples.Prices) : Dotnet.Outcome (BitVec 32) :=
+  (Compiled.Diesis.Samples.Prices.get_IsKnown prices).bind fun (r1 : Bool) =>
+    .value (if r1 then 1#32
+            else 0#32)
+
+/-- `int Diesis.Samples.Lookups.ByAProperty(Diesis.Samples.Prices prices)` for calls in which every dictionary that is asked for a key was made without a comparer of its own -/
+def Compiled.Diesis.Samples.Lookups.ByAProperty.when (prices : Compiled.Diesis.Samples.Prices) (_keys : Dotnet.UsualKeys) : Dotnet.Outcome (BitVec 32) :=
+  Compiled.Diesis.Samples.Lookups.ByAProperty prices
+
+/-- `int Diesis.Samples.Lookups.OfAnException(System.Collections.Generic.Dictionary<int, int> prices, int article)` -/
+def Compiled.Diesis.Samples.Lookups.OfAnException (prices : Array (BitVec 32 × BitVec 32)) (article : BitVec 32) : Dotnet.Outcome (BitVec 32) :=
+  if (0#32).slt article then .value article
+  else if (Dotnet.lookup prices article).isNone then .throws (.other 50187065631821729246981082013072648210783852387718690828960582495283792354815730762668158535361832173380932562798 /- System.Collections.Generic.KeyNotFoundException -/)
+  else .throws .argument
+
+/-- `int Diesis.Samples.Lookups.OfAnException(System.Collections.Generic.Dictionary<int, int> prices, int article)` for calls in which every dictionary that is asked for a key was made without a comparer of its own -/
+def Compiled.Diesis.Samples.Lookups.OfAnException.when (prices : Array (BitVec 32 × BitVec 32)) (article : BitVec 32) (_keys : Dotnet.UsualKeys) : Dotnet.Outcome (BitVec 32) :=
+  Compiled.Diesis.Samples.Lookups.OfAnException prices article
+
+/-- `new Diesis.Samples.Prices(System.Collections.Generic.Dictionary<int, int> all)` -/
+def Compiled.Diesis.Samples.Prices.new (all : Array (BitVec 32 × BitVec 32)) : Dotnet.Outcome Compiled.Diesis.Samples.Prices :=
+  .value { _all := all, _own := #[] }
+
+/-- `bool Diesis.Samples.Prices.get_IsKnown()` for calls in which every dictionary that is asked for a key was made without a comparer of its own -/
+def Compiled.Diesis.Samples.Prices.get_IsKnown.when (self : Compiled.Diesis.Samples.Prices) (_keys : Dotnet.UsualKeys) : Dotnet.Outcome Bool :=
+  Compiled.Diesis.Samples.Prices.get_IsKnown self
+
+/-- `void Diesis.Samples.Prices.Set(int article, int price)` -/
+def Compiled.Diesis.Samples.Prices.Set (self : Compiled.Diesis.Samples.Prices) (article price : BitVec 32) : Dotnet.Outcome Compiled.Diesis.Samples.Prices :=
+  .value { self with _own := self._own.push (article, price) }
+
+/-- `void Diesis.Samples.Prices.Set(int article, int price)` for calls in which `self._all` and `self._own` are different places -/
+def Compiled.Diesis.Samples.Prices.Set.when (self : Compiled.Diesis.Samples.Prices) (article price : BitVec 32) (_apart : Dotnet.DifferentPlaces "self._all" "self._own") : Dotnet.Outcome Compiled.Diesis.Samples.Prices :=
+  Compiled.Diesis.Samples.Prices.Set self article price
+
+/-- `int Diesis.Samples.Prices.Get(int article)` -/
+def Compiled.Diesis.Samples.Prices.Get (self : Compiled.Diesis.Samples.Prices) (article : BitVec 32) : Dotnet.Outcome (BitVec 32) :=
+  let v1 : Option (BitVec 32) := Dotnet.lookup self._own article
+  if v1.isNone then .throws (.other 50187065631821729246981082013072648210783852387718690828960582495283792354815730762668158535361832173380932562798 /- System.Collections.Generic.KeyNotFoundException -/)
+  else .value (v1.getD 0#32)
+
+/-- `int Diesis.Samples.Prices.Get(int article)` for calls in which every dictionary that is asked for a key was made without a comparer of its own -/
+def Compiled.Diesis.Samples.Prices.Get.when (self : Compiled.Diesis.Samples.Prices) (article : BitVec 32) (_keys : Dotnet.UsualKeys) : Dotnet.Outcome (BitVec 32) :=
+  Compiled.Diesis.Samples.Prices.Get self article

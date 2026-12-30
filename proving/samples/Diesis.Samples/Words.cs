@@ -67,6 +67,9 @@ public struct Search(int matches, int until)
         return best.Left();
     }
 
+    /// <summary>Lean takes these words for something else where the parameters of a definition stand.</summary>
+    public static int Sum(int given, int requires, int ensures, int throws) => given + requires + ensures + throws;
+
     /// <summary>Nobody outside sees the structure in this array.</summary>
     public static int Stacked(int[] numbers)
     {

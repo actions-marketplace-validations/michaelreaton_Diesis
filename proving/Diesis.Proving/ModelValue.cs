@@ -131,6 +131,9 @@ internal enum ModelOperation
     /// <summary>The array or object that is there. The last argument is the value that there would be in place of null.</summary>
     Content,
 
+    /// <summary>What a dictionary has for a key: the value of the last pair that was written with it, or null. The arguments are the pairs and the key.</summary>
+    Lookup,
+
     /// <summary>What a calculation with such numbers gives. Which one it is, the literal says: its place in <see cref="RealFunction.All"/>.</summary>
     Calculate,
 
@@ -590,6 +593,7 @@ internal sealed partial class ModelValues
             ModelOperation.Some => Some(arguments[0]),
             ModelOperation.IsNone => IsNone(arguments[0]),
             ModelOperation.Content => Content(arguments[0]),
+            ModelOperation.Lookup => Lookup(arguments[0], arguments[1]),
             _ => Make(value.Operation, value.Type, value.Literal, arguments),
         };
 

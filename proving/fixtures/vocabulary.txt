@@ -191,8 +191,10 @@ Dotnet.Text.isNull
 Dotnet.Text.null
 Dotnet.Text.of
 Dotnet.Text.units
+Dotnet.UsualKeys
 Dotnet.copy
 Dotnet.instDecidableEqText
+Dotnet.lookup
 Dotnet.loop
 Dotnet.recursion
 Eq
@@ -229,6 +231,7 @@ Unit
 Unit.unit
 instDecidableEqBitVec
 instDecidableEqBool
+instDecidableEqString
 instHAdd
 instHAndOfAndOp
 instHDiv

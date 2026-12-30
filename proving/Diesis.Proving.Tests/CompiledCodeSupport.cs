@@ -439,7 +439,7 @@ internal static class CompiledCodeSupport
     private static UInt128 BitsOf(decimal number)
         => decimal.GetBits(number) is [int low, int middle, int high, int flags] ? new UInt128((ulong)(uint)flags << 32 | (uint)high, (ulong)(uint)middle << 32 | (uint)low) : default;
 
-    private static LeanTerm Term(ModelValue value) => LeanSyntax.Of(value, [.. value.Arguments.Select(Term)]);
+    internal static LeanTerm Term(ModelValue value) => LeanSyntax.Of(value, [.. value.Arguments.Select(Term)]);
 
     private static Type Plain(Type type) => type.IsEnum ? Enum.GetUnderlyingType(type) : type;
 
@@ -656,7 +656,8 @@ internal static class CompiledCodeSupport
         if (IsPair(type))
         {
             (object?[] keys, object?[] kept) = (Edges(type.GetGenericArguments()[0]), Edges(type.GetGenericArguments()[1]));
-            return [.. Enumerable.Range(0, 6).Select(n => PairOf(type, keys[(n * 5 + 1) % keys.Length], kept[(n * 3 + 1) % kept.Length]))];
+            // The last two have the keys of the first two and other values.
+            return [.. Enumerable.Range(0, 6).Select(n => PairOf(type, keys[((n % 4 * 5) + 1) % keys.Length], kept[(n * 3 + 1) % kept.Length]))];
         }
         // An object in an array can have a list of its own.
         if (IsList(type)) return [.. Edges(ElementOf(type).MakeArrayType()).Select(elements => Activator.CreateInstance(type, elements))];

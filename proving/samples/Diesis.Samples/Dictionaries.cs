@@ -123,9 +123,19 @@ internal static class RefusedDictionaries
     public static void KeyOfOneWay(IDictionary<string, int> numbers, int n, int d) { string key = "a"; if (n > 3) { n /= d; key = "b"; } numbers[key] = n; }
     public static void HalfALetter(IDictionary<string, int> numbers) => numbers["\ud83d"] = 1;
     public static void ByDouble(IDictionary<double, int> numbers) => numbers[0.5] = 1;
-    public static bool IsThere(Dictionary<string, int> numbers) => numbers.ContainsKey("a");
-    public static int Get(Dictionary<string, int> numbers) => numbers["a"];
-    public static void AddOne(Dictionary<string, int> numbers) => numbers.Add("a", 1);
+    public static bool IsThereBehindTheInterface(IDictionary<string, int> numbers) => numbers.ContainsKey("a");
+    public static int GetBehindTheInterface(IDictionary<string, int> numbers) => numbers["a"];
+    public static void AddOneBehindTheInterface(IDictionary<string, int> numbers) => numbers.Add("a", 1);
+    public static int GetByAnyKey(Dictionary<string, int> numbers, string key) => numbers[key];
+    public static int GetFromAnArray(Dictionary<int, int[]> rows, int key) => rows[key][0];
+    public static int GetFromAnObject(Dictionary<int, Gauge> gauges, int key) => gauges.TryGetValue(key, out Gauge? one) ? one.Results.Count : 0;
+    public static int GetFromAFixedObject(Dictionary<int, Spot> spots, int key) => spots[key].Across;
+    public static bool Take(Dictionary<int, int> numbers, int key) => numbers.Remove(key);
+    public static int NobodyToSayIt() => InAField(new Holder());
+    private static int InAField(Holder of) => of.Numbers["a"];
+    internal sealed class Holder { public Dictionary<string, int> Numbers = new() { ["a"] = 1 }; }
+    private static readonly Dictionary<string, int> s_known = new(StringComparer.OrdinalIgnoreCase) { ["a"] = 1 };
+    public static int OfAStaticField() => s_known["A"];
     public static int All(IDictionary<string, int> numbers) => numbers.Count;
     public static Dictionary<string, int> WithComparer() => new(StringComparer.OrdinalIgnoreCase) { ["a"] = 1 };
     /// <summary>The dictionary may have the array already.</summary>
