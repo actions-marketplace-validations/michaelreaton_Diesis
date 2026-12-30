@@ -4,6 +4,7 @@
 using System;
 using System.Linq;
 using System.Reflection;
+using System.Reflection.Emit;
 using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
@@ -71,6 +72,35 @@ public class WatchedTestTests
         }
     }
 
+    /// <summary>Here .NET names the small method that became part of a dynamic one, but not the copy of the project that it is from. So it is counted, and the message says that it may not be the old test's.</summary>
+    [Fact]
+    public void A_method_that_another_test_may_have_called_is_named_as_such()
+    {
+        AppContext.SetData("Diesis.Samples.Others", static () =>
+        {
+            var others = new System.Runtime.Loader.AssemblyLoadContext("others", isCollectible: true);
+            MethodInfo midpoint = others.LoadFromAssemblyPath(CompiledCodeSupport.Samples(true)).GetType("Diesis.Samples.Integers", throwOnError: true)!.GetMethod("Midpoint")!;
+            var call = new DynamicMethod("call", typeof(int), [], typeof(WatchedTestTests).Module, skipVisibility: true);
+            ILGenerator code = call.GetILGenerator();
+            code.Emit(OpCodes.Ldc_I4_2);
+            code.Emit(OpCodes.Ldc_I4_4);
+            code.Emit(OpCodes.Call, midpoint);
+            code.Emit(OpCodes.Ret);
+            Assert.Equal(3, call.CreateDelegate<Func<int>>()());
+            others.Unload();
+        });
+        try
+        {
+            ClaimResult result = Run("SignWhileOthersRun");
+            Assert.Equal(["Diesis.Samples.Integers.Midpoint(int, int)"], LeftOut(result));
+            Assert.Contains("another test that ran at the same time and called Diesis.Samples.Integers.Midpoint(int, int)", result.Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            AppContext.SetData("Diesis.Samples.Others", null);
+        }
+    }
+
     /// <summary>.NET says of which module a method is when it has compiled it. When the old test ends, it may be in the middle of one that another test has called.</summary>
     [Fact]
     public async Task What_is_still_being_compiled_for_other_tests_is_not_counted()
@@ -105,6 +135,7 @@ public class WatchedTestTests
     {
         Assert.Equal(["Diesis.Samples.Counter.Next()", "Diesis.Samples.Counter.new()"], LeftOut(Run("SignAndHidden", Sample("Shelf"))));
         Assert.Equal(["Diesis.Samples.Shelf.ToString()", "Diesis.Samples.Shelf.new(int)"], LeftOut(Run("SignAndHidden", Sample("Counter"))));
+        Assert.DoesNotContain("Another test", Run("SignAndHidden", Sample("Shelf")).Message, StringComparison.Ordinal);
     }
 
     [Fact]
