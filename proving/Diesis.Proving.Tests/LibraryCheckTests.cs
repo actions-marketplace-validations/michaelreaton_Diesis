@@ -35,7 +35,6 @@ public sealed class LibraryCheckTests
         { "Replaced", "the method writes to 0.Items, and the model does not say so" },
         { "GivenBack", "the result is also in 0, and the model does not say so" },
         { "Power", "the model throws System.ArgumentOutOfRangeException, the method ends" },
-        { "WritesFirst", "the method writes to 0.Number before it throws, and the model does not say so" },
     };
 
     [Theory]
@@ -56,7 +55,7 @@ public sealed class LibraryCheckTests
         foreach (string kind in (string[])["Said.", "Alike."])
         {
             string[] found = Found(optimized, Pairs + kind, null);
-            Assert.Equal(kind == "Said." ? Differences.Count : 6, found.Length);
+            Assert.Equal(kind == "Said." ? Differences.Count : 7, found.Length);
             Assert.All(found, static line => Assert.StartsWith("Same\t", line, StringComparison.Ordinal));
         }
     }

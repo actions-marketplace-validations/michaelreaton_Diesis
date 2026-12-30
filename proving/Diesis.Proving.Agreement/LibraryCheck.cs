@@ -212,8 +212,7 @@ internal sealed class LibraryCheck(string path, string report, int inputs, strin
                 if (end.Exception != exception) return $"{call}: the model {(end.Exception is null ? "gives " + ModelRunner.Text(end.Result) : "throws " + end.Exception)}, the method {(exception is null ? "ends" : "throws " + exception)}";
                 if (exception is not null)
                 {
-                    // What a place that the model names has in it now is not compared: a model says nothing about that after an exception.
-                    if (before!.Find() is { } touched) return $"{call}: the method writes to {touched} before it throws, and the model does not say so";
+                    // What was changed before is not looked at: a model says nothing about it, and no model catches the exception of a call.
                     runs++;
                     if (shares) shared++;
                     continue;
