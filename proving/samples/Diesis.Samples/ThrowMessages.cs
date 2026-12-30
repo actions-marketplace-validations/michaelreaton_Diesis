@@ -180,9 +180,10 @@ public static class ThrowMessages
     {
         if (hour is < 0 or > 23)
             throw new ArgumentOutOfRangeException(nameof(hour));
-        var dt = new DateTime(2026, 1, 1, hour, 0, 0, DateTimeKind.Utc);
+        // With a time of day, the constructor asks Windows whether it counts leap seconds, and there is no model for that.
+        var dt = new DateTime(2026, 1, 1 + hour);
         var time = new TimeOnly(hour, 0);
-        var dto = new DateTimeOffset(2026, 1, 1, hour, 0, 0, TimeSpan.Zero);
+        var dto = new DateTimeOffset(dt.Ticks, TimeSpan.Zero);
         if (hour < 6)
             throw new ArgumentOutOfRangeException(nameof(hour), string.Format(CultureInfo.InvariantCulture, "{0} / {1} / {2}", dt, time, dto));
         return hour;

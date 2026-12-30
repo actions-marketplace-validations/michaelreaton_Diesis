@@ -142,7 +142,7 @@ internal static class WholeConstructors
     internal static class RefusedRowByAHelper { private static readonly int X; static RefusedRowByAHelper() { for (int i = 0; i < 1; i++) X += HasObjects.RowByAHelper[0][i]; } public static int Of() => X; }
 
     // ---- what is not in the constructor ----
-    internal static class RefusedTime { private static readonly long X; static RefusedTime() { for (int i = 0; i < 2; i++) X += Environment.TickCount64; } public static long Of() => X; }
+    internal static class RefusedMemory { private static readonly long X; static RefusedMemory() { for (int i = 0; i < 2; i++) X += GC.GetAllocatedBytesForCurrentThread(); } public static long Of() => X; }
     internal static class RefusedThread { [ThreadStatic] private static int s_own; private static readonly int X; static RefusedThread() { for (int i = 0; i < 2; i++) s_own += 3; X = s_own; } public static int Of() => X; public static int Own() => s_own; }
     internal static class RefusedStartsAThread { private static readonly int X; static RefusedStartsAThread() { var one = new Thread(static () => { }); one.Start(); X = 5; } public static int Of() => X; }
     internal static class RefusedFinalizer { private static readonly int[] Table = new int[2]; static RefusedFinalizer() { for (int i = 0; i < 2; i++) { _ = new Ending(); Table[i] = 5; } } public static int At(int i) => Table[i & 1]; }
