@@ -9,7 +9,7 @@ model that 2.1.1 had wrong is refused.
 
 **Please update if you prove C# methods with 2.1.1 or older.** For some objects a proof could say something false, because the model did not know that
 the object was not finished ([217](https://github.com/michaelreaton/Diesis/issues/217)). We found this ourselves. We asked for a model of 161,766 methods of 85
-public libraries, and none of the 33,206 that get one is of this kind:
+public libraries, and none of the 33,262 that get one is of this kind:
 
 - **A constructor or an `init` setter that calls a method which stores its object or gives it back.** Whoever has the object sees its `readonly` fields
   change after that, and the model had them as they were at the call. The same goes for a property of the object that runs in braces before the last
