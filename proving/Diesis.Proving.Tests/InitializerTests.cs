@@ -52,7 +52,7 @@ public class InitializerTests
     /// Why a constructor is not followed. Often a later step would refuse it as well, for a reason that says less, or only by chance: a method that the runtime replaces may have code that says something else.
     /// </summary>
     [Theory]
-    [InlineData("RefusedTime", "without code of its own")]
+    [InlineData("RefusedMemory", "without code of its own")]
     [InlineData("RefusedLock", "a method that takes a lock")]
     [InlineData("RefusedEstimate", "the method System.Math.ReciprocalEstimate(double) that the runtime replaces")]
     [InlineData("RefusedDeep", "many calls in each other")]
