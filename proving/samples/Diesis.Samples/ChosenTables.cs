@@ -3,6 +3,7 @@
 
 using System;
 using System.Buffers.Binary;
+using System.Linq;
 using System.Linq.Expressions;
 using System.Runtime.InteropServices;
 
@@ -66,6 +67,8 @@ internal static class TablesInSpans
     private static readonly int[] Handed = [5, 8, 9, 7];
     private static readonly byte[] Bytes = [9, 3, 2, 3, 8, 4, 6, 2];
     private static readonly char[] Letters = ['a', 'z', 'b', 'y'];
+    private static readonly DayOfWeek[] Days = [DayOfWeek.Monday, DayOfWeek.Friday, DayOfWeek.Sunday, DayOfWeek.Monday];
+    private static readonly Steady[] Settled = [new(4), new(2), new(8), new(1)];
 
     public static int OfWhole(int i) => Whole[i & 3];
     public static int OfPart(int i) => Part[i & 3];
@@ -73,6 +76,8 @@ internal static class TablesInSpans
     public static int OfHanded(int i) => Handed[i & 3];
     public static int OfBytes(int i) => Bytes[i & 7];
     public static int OfLetters(int i) => Letters[i & 3];
+    public static int OfDays(int i) => (int)Days[i & 3];
+    public static int OfSettled(int i) => Settled[i & 3].Number;
 
     /// <summary>They are looked at for what they do to the tables. Not all of them have a model.</summary>
     internal static class Readers
@@ -83,9 +88,31 @@ internal static class TablesInSpans
         public static int OfOneHanded() => TotalOf(Handed) + MemoryExtensions.IndexOf(Handed, 9);
         public static int OfOneWithBytes() { ReadOnlySpan<byte> all = Bytes; return BinaryPrimitives.ReadInt32LittleEndian(all) + BitConverter.ToInt16(all[2..]) + MemoryMarshal.Cast<byte, int>(all)[1] + Convert.ToHexString(all).Length; }
         public static bool IsWord(string word) { ReadOnlySpan<char> all = Letters; return all.SequenceEqual(word) || all.StartsWith(word.AsSpan()) || string.Concat(all, word) == "az" || int.TryParse(all, out _); }
+        public static int OfTheDay(DayOfWeek day) => Array.IndexOf(Days, day) + MemoryExtensions.LastIndexOf(Days, day) + (Days.Contains(day) ? 1 : 0);
+        public static int OfTheSettled(int number) => Array.IndexOf(Settled, new(number)) + Array.BinarySearch(Settled, new(number)) + new ReadOnlySpan<Steady>(Settled).IndexOf(new Steady(number));
         private static int TotalOf(ReadOnlySpan<int> all) { int sum = 0; for (int i = 0; i < all.Length; i++) sum += all[i]; return sum; }
         private static int TotalOf(in ReadOnlySpan<int> all) => all.Length > 1 ? all[1] : 0;
     }
+}
+
+/// <summary>A number that says of itself that it never changes.</summary>
+internal readonly struct Steady(int number) : IEquatable<Steady>, IComparable<Steady>
+{
+    public int Number { get; } = number;
+    public bool Equals(Steady other) => Number == other.Number;
+    public int CompareTo(Steady other) => Number.CompareTo(other.Number);
+    public override bool Equals(object? obj) => obj is Steady other && Equals(other);
+    public override int GetHashCode() => Number;
+}
+
+/// <summary>A number that changes when it is compared. .NET compares an element of an array or span where it stands.</summary>
+internal struct Wavering : IEquatable<Wavering>, IComparable<Wavering>
+{
+    public int Number;
+    public bool Equals(Wavering other) { Number = 99; return false; }
+    public int CompareTo(Wavering other) { Number = 99; return -1; }
+    public override readonly bool Equals(object? obj) => obj is Wavering other && other.Number == Number;
+    public override readonly int GetHashCode() => Number;
 }
 
 /// <summary>Here somebody gets a reference out of the span, through which anybody can write, or the table itself out of an expression tree.</summary>
@@ -98,6 +125,13 @@ internal static class RefusedTablesInSpans
     private static readonly int[] GivenBack = [3, 1, 2];
     private static readonly int[] AsBytes = [3, 1, 2];
     private static readonly int[] InATree = [3, 1, 2];
+    private static readonly int[] Compared = [3, 1, 2];
+    private static readonly Wavering[] ComparedToo = [new Wavering { Number = 3 }, new Wavering { Number = 1 }];
+    private static readonly Wavering[] Sought = [new Wavering { Number = 3 }, new Wavering { Number = 1 }];
+    private static readonly Wavering[] SoughtFromTheEnd = [new Wavering { Number = 3 }, new Wavering { Number = 1 }];
+    private static readonly Wavering[] SoughtInHalves = [new Wavering { Number = 3 }, new Wavering { Number = 1 }];
+    private static readonly Wavering[] Asked = [new Wavering { Number = 3 }, new Wavering { Number = 1 }];
+    private static readonly Wavering[] ByAnybody = [new Wavering { Number = 3 }, new Wavering { Number = 1 }];
 
     public static int OfTurned(int i) => Turned[i];
     public static void WriteTurned() { ReadOnlySpan<int> all = Turned; MemoryMarshal.GetReference(all) = 99; }
@@ -115,6 +149,21 @@ internal static class RefusedTablesInSpans
     public static void WriteAsBytes() { ReadOnlySpan<int> all = AsBytes; MemoryMarshal.GetReference(MemoryMarshal.AsBytes(all)) = 99; }
     public static int OfInATree(int i) => InATree[i];
     public static void WriteInATree() { Expression<Func<int[]>> tree = static () => InATree; tree.Compile()()[0] = 99; }
+    public static int OfCompared(int i) => Compared[i];
+    public static void WriteCompared() { ReadOnlySpan<int> all = Compared; _ = MemoryMarshal.Cast<int, Wavering>(all).SequenceCompareTo([default, default]); }
+    public static int OfComparedToo(int i) => ComparedToo[i].Number;
+    public static void WriteComparedToo() { ReadOnlySpan<Wavering> all = ComparedToo; _ = all.SequenceCompareTo([default, default]); }
+    public static int OfSought(int i) => Sought[i].Number;
+    public static void WriteSought() => _ = Array.IndexOf(Sought, default);
+    public static int OfSoughtFromTheEnd(int i) => SoughtFromTheEnd[i].Number;
+    public static void WriteSoughtFromTheEnd() => _ = Array.LastIndexOf(SoughtFromTheEnd, default);
+    public static int OfSoughtInHalves(int i) => SoughtInHalves[i].Number;
+    public static void WriteSoughtInHalves() => _ = Array.BinarySearch(SoughtInHalves, default);
+    public static int OfAsked(int i) => Asked[i].Number;
+    public static void WriteAsked() => _ = Enumerable.Contains(Asked, default);
+    public static int OfByAnybody(int i) => ByAnybody[i].Number;
+    public static void WriteByAnybody() => _ = Find(ByAnybody, default);
+    private static int Find<T>(T[] all, T one) => Array.IndexOf(all, one);
 }
 
 /// <summary>On one of the ways, a chosen table is changed or given away.</summary>

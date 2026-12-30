@@ -873,11 +873,11 @@ public class CompiledCodeTests
     public void A_table_that_is_read_through_a_span_has_its_values()
     {
         foreach (bool optimized in new[] { true, false })
-            foreach (string name in new[] { "Whole", "Part", "InPlace", "Handed", "Bytes", "Letters" })
+            foreach (string name in new[] { "Whole", "Part", "InPlace", "Handed", "Bytes", "Letters", "Days", "Settled" })
                 Assert.Single(ModelsOf(CompiledCodeSupport.Samples(optimized), "Diesis.Samples.TablesInSpans.Of" + name).Methods);
     }
 
-    /// <summary>The method that writes has no model, and so has the one that reads. .NET shows that a model would be wrong.</summary>
+    /// <summary>The method that reads has no model, since another one writes, or lets the elements write to themselves. .NET shows that a model would be wrong.</summary>
     [Theory]
     [InlineData("Turned")]
     [InlineData("New")]
@@ -886,6 +886,13 @@ public class CompiledCodeTests
     [InlineData("GivenBack")]
     [InlineData("AsBytes")]
     [InlineData("InATree")]
+    [InlineData("Compared")]
+    [InlineData("ComparedToo")]
+    [InlineData("Sought")]
+    [InlineData("SoughtFromTheEnd")]
+    [InlineData("SoughtInHalves")]
+    [InlineData("Asked")]
+    [InlineData("ByAnybody")]
     public void A_table_of_which_a_span_or_a_tree_gives_a_reference_can_change(string name)
     {
         foreach (bool optimized in new[] { true, false })

@@ -122,6 +122,14 @@ internal static class WholeConstructors
     internal static class RefusedComparerThatFails { private static readonly int X; static RefusedComparerThatFails() { var all = new HashSet<int>(new Hasty()); for (int i = 0; i < 2; i++) all.Add(i); X = 5; } public static int Of() => X; }
     internal static class RefusedComparerInARow { private static readonly HashSet<int> All = new(new Hasty()) { 1, 2 }; private static readonly int X = 5; public static int Of() => X; public static int Others() => All.Count; }
 
+    // ---- collections that are made in another way, or are a class of the program ----
+    internal static class CountsAnOwnList { private static readonly int X; static CountsAnOwnList() { var all = new OwnList(); for (int i = 0; i < 3; i++) all.Add(i); X = all.Count; } public static int Of() => X; }
+    internal static class RefusedSetWithRoomThatFails { private static readonly int X; static RefusedSetWithRoomThatFails() { var all = new HashSet<object>(0, new HastyOfObjects()); for (int i = 0; i < 2; i++) all.Add("a"); X = 5; } public static int Of() => X; }
+    internal static class RefusedSetWithRoomThatWrites { internal static int Seen; private static readonly int X; static RefusedSetWithRoomThatWrites() { var all = new HashSet<object>(0, new TellingOfObjects()); for (int i = 0; i < 2; i++) all.Add("a"); X = Seen; } public static int Of() => X; }
+    internal static class RefusedOwnListAsked { private static readonly bool X; static RefusedOwnListAsked() { var all = new OwnList(); for (int i = 0; i < 3; i++) all.Add(i); X = all.Contains(2); } public static bool Of() => X; }
+    internal static class RefusedOwnSet { private static readonly int X; static RefusedOwnSet() { var all = new OwnSet(); for (int i = 0; i < 3; i++) all.Add(i); X = all.Count; } public static int Of() => X; }
+    internal static class RefusedListOfAnother { private static readonly int X; static RefusedListOfAnother() { for (int i = 0; i < 2; i++) HasAList.All.Add(i); X = 5; } public static int Of() => X; }
+
     // ---- what is not in the constructor ----
     internal static class RefusedTime { private static readonly long X; static RefusedTime() { for (int i = 0; i < 2; i++) X += Environment.TickCount64; } public static long Of() => X; }
     internal static class RefusedThread { [ThreadStatic] private static int s_own; private static readonly int X; static RefusedThread() { for (int i = 0; i < 2; i++) s_own += 3; X = s_own; } public static int Of() => X; public static int Own() => s_own; }
@@ -158,6 +166,11 @@ internal static class WholeConstructors
     internal static class NothingThere { public static readonly int[] Numbers = Array.Empty<int>(); public static readonly char[] Letters = Array.Empty<char>(); }
     internal sealed class Telling : IEqualityComparer<int> { public bool Equals(int x, int y) => x == y; public int GetHashCode(int number) { RefusedComparerThatWrites.Seen += 50; return number; } }
     internal sealed class Hasty : IEqualityComparer<int> { public bool Equals(int x, int y) => throw new InvalidOperationException(); public int GetHashCode(int number) => throw new InvalidOperationException(); }
+    internal sealed class HastyOfObjects : IEqualityComparer<object> { public new bool Equals(object? x, object? y) => throw new InvalidOperationException(); public int GetHashCode(object one) => throw new InvalidOperationException(); }
+    internal sealed class TellingOfObjects : IEqualityComparer<object> { public new bool Equals(object? x, object? y) => object.Equals(x, y); public int GetHashCode(object one) { RefusedSetWithRoomThatWrites.Seen += 50; return 1; } }
+    internal sealed class OwnList : List<int> { }
+    internal sealed class OwnSet : HashSet<int> { }
+    internal static class HasAList { public static readonly OwnList All = new(); public static int Of() => All.Count; }
     internal static class ATable { public static readonly int[] All = new int[4]; internal static readonly Numbered Numbers = new(); static ATable() { for (int i = 0; i < 4; i++) All[i] = i * 3; } public static int Of(int i) => i * 11; }
     internal sealed class Numbered { private readonly int _step = 4; public int this[int i] => i * _step; }
     internal static class SizeOf<T> { public static readonly int Number; static SizeOf() { Number = typeof(T) == typeof(int) ? 4 : typeof(T).IsValueType ? 1 : 8; } }

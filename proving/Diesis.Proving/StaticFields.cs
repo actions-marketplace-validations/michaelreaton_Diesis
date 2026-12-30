@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Linq;
 using System.Numerics;
 using System.Reflection;
@@ -489,6 +490,29 @@ internal sealed partial class StaticFields
         "System.Linq.Enumerable.ToArray", "System.Linq.Enumerable.ToList", "System.Linq.Enumerable.SequenceEqual",
     ];
 
+    /// <summary>Those among them that compare. They call the method of a struct on the element where it stands, and such a method can write to the struct.</summary>
+    private static readonly HashSet<string> Comparers =
+    [
+        "System.Array.BinarySearch", "System.Array.IndexOf", "System.Array.LastIndexOf", "System.Linq.Enumerable.Contains", "System.Linq.Enumerable.SequenceEqual", "System.Linq.Enumerable.Max", "System.Linq.Enumerable.Min",
+    ];
+
+    /// <summary>
+    /// Whether a value stays as it is when .NET compares it with another one. A number does, and an object is not in the array. The method of a struct may write to its own fields, unless the struct says that it
+    /// never does. Those of .NET do not, but they may ask what is in them.
+    /// </summary>
+    private static bool StaysWhenCompared(CilType type)
+    {
+        type = CodeTypes.Underlying(type);
+        if (type.Kind == CilTypeKind.Primitive) return type.Primitive != PrimitiveTypeCode.TypedReference;
+        if (type.Kind == CilTypeKind.Array) return true;
+        // A type parameter can be any type.
+        if ((type.Kind == CilTypeKind.Generic ? type.Element! : type) is not { Kind: CilTypeKind.Named, Assembly: { } from } declared) return false;
+        (CodeAssembly assembly, TypeDefinitionHandle handle) = from.Resolve(declared.Handle);
+        if (!CodeTypes.IsStruct(assembly, handle)) return true;
+        return type.Arguments.All(StaysWhenCompared)
+            && (assembly.Name == "System.Private.CoreLib" || assembly.HasAttribute(assembly.Metadata.GetTypeDefinition(handle).GetCustomAttributes(), "System.Runtime.CompilerServices.IsReadOnlyAttribute"));
+    }
+
     /// <summary>
     /// Whether nothing ever writes to the array in a field: only code of its own assembly can reach the field, and wherever that code reads it, it only asks for the length or for elements.
     /// </summary>
@@ -617,15 +641,18 @@ internal sealed partial class StaticFields
 
         /// <summary>
         /// Whether a method of .NET that is handed a <c>ReadOnlySpan</c> only reads it. A span is kept in no object, so the method could only give it back, or hand it to code of a program. It gets nothing here that could be
-        /// such code: each of its parameters is a number, a text, a span or the place of a number.
+        /// such code: each of its parameters is a number, a text, a span, a value like those in the spans or the place of a number, and what is in the spans stays as it is when it is compared. A comparer is given
+        /// copies of two values and never the span.
         /// </summary>
         private bool OnlyReadsSpan(MethodDefinitionHandle method, List<CilInstruction> code, int at, CilMethod called, int number)
         {
-            if (!called.IsStatic || !IsSpan(called.Signature.ParameterTypes[number]) || !called.Signature.ParameterTypes.All(static p => IsSpan(p) || IsPlain(p.IsPlace ? p.Element! : p))) return false;
+            ImmutableArray<CilType> types = called.Signature.ParameterTypes;
+            if (!called.IsStatic || !IsSpan(types[number]) || !types.All(p => IsSpan(p) || IsPlain(p.IsPlace ? p.Element! : p) || IsComparer(p) || types.Any(s => IsSpan(s) && s.Arguments[0].SameAs(p)))) return false;
             CilType result = called.Signature.ReturnType;
             return IsPlain(result) || (result.Kind == CilTypeKind.Array && IsPlain(result.Element!)) || (IsSpan(result) && result.Element!.Text.StartsWith(Span, StringComparison.Ordinal) && IsOnlyRead(method, code, at, 0, Lead.Span));
 
-            static bool IsSpan(CilType type) => type is { Kind: CilTypeKind.Generic, Element.Text: "System.ReadOnlySpan`1" or "System.Span`1" };
+            static bool IsSpan(CilType type) => type is { Kind: CilTypeKind.Generic, Element.Text: "System.ReadOnlySpan`1" or "System.Span`1", Arguments: [var shown] } && StaysWhenCompared(shown);
+            static bool IsComparer(CilType type) => type is { Kind: CilTypeKind.Generic, Element.Text: "System.Collections.Generic.IEqualityComparer`1" or "System.Collections.Generic.IComparer`1" };
             static bool IsPlain(CilType type) => !type.IsPlace && CodeTypes.Underlying(type) is { Kind: CilTypeKind.Primitive, Primitive: not (PrimitiveTypeCode.Object or PrimitiveTypeCode.TypedReference) };
         }
 
@@ -660,10 +687,13 @@ internal sealed partial class StaticFields
                 if (name == Span + ".op_Implicit" || (type == Span && call.Operation == ILOpCode.Newobj)) return !isDeep && IsOnlyRead(method, code, at, 0, Lead.Span);
                 if (type == Span && called.IsConstructor) return !isDeep && IsMadeToRead(method, code, at, called.Signature.ParameterTypes.Length);
                 // These could hand on what is in the array.
-                return name == "System.Array.get_Length" || (!isDeep && (Readers.Contains(name) || (name == "System.Array.Copy" && number == 0)));
+                return name == "System.Array.get_Length" || (!isDeep && (Readers.Contains(name) ? !Comparers.Contains(name) || StaysInside(called.Signature.ParameterTypes[number]) : name == "System.Array.Copy" && number == 0));
             }
             if (called.Assembly != home || called.Address == 0 || called.IsVirtual || (call.Operation == ILOpCode.Newobj && number == 0)) return false;
             return IsVariableOnlyRead(called.Handle, CilCode.Read(home.BodyAt(called.Address).GetILReader(), ""), true, number, lead);
+
+            // `T[]` and `IEnumerable<T>`. Whoever is given an `Array` compares copies of its elements.
+            static bool StaysInside(CilType many) => many.Kind == CilTypeKind.Array ? StaysWhenCompared(many.Element!) : many.Text == "System.Array" || (many.Kind == CilTypeKind.Generic && many.Arguments.All(StaysWhenCompared));
         }
 
         /// <summary>The instructions that can take what another one has put on the stack, and how many values lie above it then. Code that branches on the way can have one for each way.</summary>

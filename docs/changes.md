@@ -18,10 +18,13 @@ libraries, and none of the 33,262 that get one is of this kind:
   `init` setter. All of these are refused now.
 - **An `init` setter that takes an array or object out of a `readonly` field and then calls another `init` setter, which puts a new one there.**
 
-**A `static readonly` array that is written through a span or an expression tree** ([222](https://github.com/michaelreaton/Diesis/issues/222)). When a
-program makes a reference of a `ReadOnlySpan` over such an array with `MemoryMarshal.GetReference`, or gets the array out of an `Expression<...>`, and
-writes there, the model still had the numbers that stand in the code. Diesis now follows the span to every place where it goes. Where a reference gets
-out, the array has no model.
+**A `static readonly` array that is written in a way that we did not see** ([222](https://github.com/michaelreaton/Diesis/issues/222)). The model still had
+the numbers that stand in the code. Diesis now follows such an array to every place where it goes, and gives it no model where one of these can happen:
+
+- A program makes a reference of a `ReadOnlySpan` over the array with `MemoryMarshal.GetReference`, or gets the array out of an `Expression<...>`, and
+  writes there.
+- The elements are structs whose own `Equals` or `CompareTo` writes to them, and `Array.IndexOf`, `Contains` or another search compares them where they
+  stand.
 
 **A tool that ended with an error:** a method that carries a number in an object over a loop, as in `object box = x`, has a model now
 ([223](https://github.com/michaelreaton/Diesis/issues/223)).

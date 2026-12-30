@@ -216,6 +216,8 @@ internal sealed partial class ConstructorRun
             answer = new SomeNumber(NumberKind.Double);
             return true;
         }
+        // Of an object whose fields are known, the code is followed: what it does to them is not known here. A class of the program that is a list has them, and so has a set that was made in another way than those above.
+        if (!called.IsStatic && given[0] is Thing) return false;
         // To put something into a collection that another type has would change it.
         if (!called.IsStatic && given[0] is Other of) RequireMine(of);
         object?[] seen = AsForNet(given);
