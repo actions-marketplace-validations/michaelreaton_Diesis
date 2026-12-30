@@ -1,3 +1,8 @@
 # Added to the file of the repository. Tests have sentences for names there too, and the reason stands there.
 [{Diesis.Proving.Tests,example/Shop.Tests}/*.cs]
 dotnet_diagnostic.CA1707.severity = none
+
+# CA2255 says that a library must not run code when it is loaded, since whoever uses it does not expect that. Nobody uses these samples: they stand for the test project of somebody else. Code that
+# runs before every test is one of the things that `diesis --changed-tests` has to know about, so one file has a [ModuleInitializer].
+[samples/Diesis.Samples.OldTests/*.cs]
+dotnet_diagnostic.CA2255.severity = none

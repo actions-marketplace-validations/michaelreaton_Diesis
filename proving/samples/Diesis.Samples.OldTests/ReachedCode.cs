@@ -10,9 +10,6 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 
-// How these are written is what the tests are about, also where it could be shorter or faster.
-#pragma warning disable CA1822, CA1852, CA1859, CA2255
-
 // Each number from 0x51A70000 on, and each word with "marker", is in the compiled file once. The tests change it there and ask which classes can reach it.
 namespace Diesis.Samples.OldTests.Reached;
 
@@ -32,9 +29,11 @@ internal interface IShape
 
 internal sealed class Square : IShape
 {
+    private readonly int _side = 1;
+
     public int Area() => 0x51A70004;
 
-    public int OnlyBySquare => 0x51A70005;
+    public int OnlyBySquare => _side + 0x51A70005;
 }
 
 internal sealed class Circle : IShape
@@ -91,7 +90,9 @@ internal sealed class CasesInAttribute(Type type) : Attribute
 [CollectionDefinition]
 internal sealed class SharedByAll
 {
-    public int Value => 0x51A7000B;
+    private readonly int _one = 1;
+
+    public int Value => _one + 0x51A7000B;
 }
 
 internal static class BeforeAll
@@ -118,7 +119,7 @@ internal sealed class InterfaceTests
 {
     public static int Area() => Measure(new Square());
 
-    private static int Measure(IShape shape) => shape.Area();
+    internal static int Measure(IShape shape) => shape.Area();
 }
 
 internal sealed class UnitTests
@@ -217,14 +218,16 @@ internal sealed class CalledAttribute(string name) : Attribute
     public string Name => name;
 }
 
-internal class Animal
+internal sealed class Animal
 {
+    private readonly int _one = 1;
+
     [Called("marker of legs")]
-    public int Legs => 0x51A70016;
+    public int Legs => _one + 0x51A70016;
 
-    public int MarkerOfEating() => 1;
+    public int MarkerOfEating() => _one;
 
-    public int MarkerOfMoving() => 1;
+    public int MarkerOfMoving() => _one;
 
     public static int Double(int markerOfParameter) => markerOfParameter * 2;
 }
