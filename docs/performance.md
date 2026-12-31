@@ -71,7 +71,12 @@ Times were taken on the machine named under 2.1.0, on eight of its cores, while 
 
 | Run, eight workers | Pairs | 2.1.0, median | 2.2.0, median | 2.2.0 was faster in |
 | --- | ---: | ---: | ---: | ---: |
-| Init | 8 | 1.82 s | 1.69 s | 7 of 8 |
+| Mathlib | 8 | 40.3 s | 32.3 s | 6 of 8 |
+| Init | 8 | 1.89 s | 1.72 s | 7 of 8 |
+| First 100,000 declarations | 8 | 11.6 s | 9.7 s | 4 of 8 |
+
+So 2.2.0 was faster in most pairs over Mathlib and `Init`. How much faster it is these runs cannot tell. The machine was much busier than for 2.1.0: runs of one
+version over Mathlib took between 26 and 48 seconds, and those over the first 100,000 declarations between 2.5 and 30. The latter say nothing about either version.
 
 2.1.1 has the kernel of 2.1.0. No rule for reusing a result was added, and no comparison is left out.
 

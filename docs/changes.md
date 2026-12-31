@@ -18,8 +18,8 @@ many there are. It guessed too many here, and the places that were left over sto
 - One worker refuses the file, and so does 1.7.4, the version before 2.0.0. The second kernel refuses it too, but 2.1.1 asks it about a file of this size only with `--second all`.
 - `diesis` in a project folder is not affected. It reads what Lean has compiled, without these numbers.
 
-We found this ourselves on 31 December 2026, in a review before this version, and a model of another maker found it independently. There are numbers for loaded terms only now, and
-`PlacesWithoutATermTests` checks such files with a right and with a false proof.
+We found this ourselves on 31 December 2026, in a review before this version. A model of another maker suspected the place, and two more made files that show it.
+There are numbers for loaded terms only now, and `PlacesWithoutATermTests` checks such files with a right and with a false proof.
 
 **If you prove C# methods:** in eleven cases a proof could say something false about the method. We found them ourselves, by
 looking for examples where a model and .NET differ; no user has reported one. Two more are known and not repaired yet. They are the last ones in this list.
