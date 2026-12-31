@@ -35,7 +35,7 @@ internal enum ValKind : byte
 /// never traces the value store.
 /// </summary>
 /// <remarks>
-/// V3 stores the binder word D in the parallel memo. A binder never unfolds by delta.
+/// The memo has the binder word D. A binder never unfolds by delta.
 /// Field layout by <see cref="ValKind"/>:
 /// - Dummy: A=0, B=0, C=0, D=0
 /// - Sort: A=LevelId
@@ -55,27 +55,19 @@ internal struct ValNode
 {
     // The kind has the lowest byte for itself, so a test for one kind compares a byte in memory.
     public const uint OpenBit = 0x100u;
-#if DIESIS_V3
     // A demand hint on an application, a constant or a projection that a
     // field was read from. Never part of the interning key.
     public const uint ProjectedBit = 0x200u;
-#endif
 
     public uint Meta;
     public uint A;
     public uint B;
     public uint C;
-#if !DIESIS_V3
-    public uint D;
-#endif
-#if DIESIS_V5
     // The value's memo sits beside its key in one 32-byte record. A new
     // node written whole starts with an empty memo, and one array index
     // reaches both. Read it through ValueStore.Memos.
     public ValMemo Memo;
-#endif
 
-#if DIESIS_V5
     // Inline even after a large caller has exhausted its inlining budget.
     public readonly ValKind Kind
     {
@@ -88,10 +80,6 @@ internal struct ValNode
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         get => (Meta & OpenBit) != 0;
     }
-#else
-    public readonly ValKind Kind => (ValKind)(byte)Meta;
-    public readonly bool IsOpen => (Meta & OpenBit) != 0;
-#endif
 }
 
 /// <summary>
@@ -103,13 +91,13 @@ internal struct ValMemo
     public uint Whnf;
     public uint Type;
     // For a neutral head, 0 means unknown, 1 means stuck and n+2 means
-    // unfolded to n. V3 reuses this word for product domains and for
+    // unfolded to n. The same word serves for product domains and for
     // forced lambda domains plus one. A domain belongs to its own store.
     public uint DeltaOrDomain;
 }
 
 /// <summary>
-/// Closure environment node, 16 bytes in V5 and 12 in earlier builds.
+/// Closure environment node, 16 bytes.
 /// </summary>
 internal struct EnvNode
 {
@@ -117,14 +105,12 @@ internal struct EnvNode
     public const uint OpenBit = 2u;
     public const uint SparseBit = 4u;
     public const uint OnePush = 8u;    // the bits above count the bindings since the frame
-#if DIESIS_V5
     // One child is stored here. Other pushes use the binding index.
     public uint FirstChild;
 
     // The other bits of a sparse frame index the first 29 positions.
     public const int SparseShift = 3;
     public const int SparseWidth = 32 - SparseShift;
-#endif
 
     public uint Meta; // bit 0: IsFrame, bit 1: IsOpen, bit 2: IsSparse (pairs of (idx, valId) in EnvPool)
     public uint A; // Push: ParentEnvId | Dense Frame: Start in EnvPool | Sparse Frame: Start in EnvPool
@@ -142,13 +128,13 @@ internal struct EnvNode
 internal readonly struct LevelSubNode
 {
     private readonly int _id;
-    public readonly int ParamCount;
+    // The number of its list of parameters, or zero if none was given (ValueStore.GroupOf).
+    public readonly uint Group;
 
     /// <summary>The number of this substitution in its store.</summary>
     public int Id => _id;
 
     public readonly uint LevelListId;
-#if DIESIS_V5
     public readonly int Param0;
     public readonly int Param1;
     public readonly int Param2;
@@ -159,10 +145,10 @@ internal readonly struct LevelSubNode
     // The substitution to use: this one, or the empty one if every parameter stands for itself.
     public readonly uint Use;
 
-    public LevelSubNode(int id, int paramCount, uint levelListId)
+    public LevelSubNode(int id, uint levelListId)
     {
         _id = id;
-        ParamCount = paramCount;
+        Group = 0;
         LevelListId = levelListId;
         Param0 = -1;
         Param1 = -1;
@@ -173,25 +159,17 @@ internal readonly struct LevelSubNode
         Use = 0;
     }
 
-    public LevelSubNode(int id, NameId[] levelParams, uint levelListId, ReadOnlySpan<LevelId> values, uint use)
+    public LevelSubNode(int id, NameId[] levelParams, uint levelListId, ReadOnlySpan<LevelId> values, uint use, uint group)
     {
         Use = use;
         _id = id;
-        ParamCount = levelParams.Length;
+        Group = group;
         LevelListId = levelListId;
         int n = levelParams.Length < values.Length ? levelParams.Length : values.Length;
         if (n > 0) { Param0 = levelParams[0].Value; Val0 = values[0]; } else { Param0 = -1; Val0 = default; }
         if (n > 1) { Param1 = levelParams[1].Value; Val1 = values[1]; } else { Param1 = -1; Val1 = default; }
         if (n > 2) { Param2 = levelParams[2].Value; Val2 = values[2]; } else { Param2 = -1; Val2 = default; }
     }
-#else
-    public LevelSubNode(int id, int paramCount, uint levelListId)
-    {
-        _id = id;
-        ParamCount = paramCount;
-        LevelListId = levelListId;
-    }
-#endif
 }
 
 /// <summary>
@@ -271,7 +249,7 @@ internal partial class ValueStore
         (RefLiterals, other.RefLiterals) = (other.RefLiterals, RefLiterals);
         (_refLitIntern, other._refLitIntern) = (other._refLitIntern, _refLitIntern);
         (_epoch, other._epoch) = (other._epoch, _epoch);
-#if DIESIS_V5
+        (_epochAbove, other._epochAbove) = (other._epochAbove, _epochAbove);
         (_valueMask, other._valueMask) = (other._valueMask, _valueMask);
         (_graphMask, other._graphMask) = (other._graphMask, _graphMask);
         (_frameMask, other._frameMask) = (other._frameMask, _frameMask);
@@ -286,14 +264,19 @@ internal partial class ValueStore
         (_exactMask, other._exactMask) = (other._exactMask, _exactMask);
         (_pushMask, other._pushMask) = (other._pushMask, _pushMask);
         (_trimMask, other._trimMask) = (other._trimMask, _trimMask);
-#endif
+        (_polyMost, other._polyMost) = (other._polyMost, _polyMost);
+        (_localMost, other._localMost) = (other._localMost, _localMost);
         (_levelEpoch, other._levelEpoch) = (other._levelEpoch, _levelEpoch);
+        (_levelEpochAbove, other._levelEpochAbove) = (other._levelEpochAbove, _levelEpochAbove);
         (_levelsKept, other._levelsKept) = (other._levelsKept, _levelsKept);
         (_declEpoch, other._declEpoch) = (other._declEpoch, _declEpoch);
         (_failuresFrom, other._failuresFrom) = (other._failuresFrom, _failuresFrom);
         (_valSlots, other._valSlots) = (other._valSlots, _valSlots);
         (_envFrameSlots, other._envFrameSlots) = (other._envFrameSlots, _envFrameSlots);
         (_envFrameCount, other._envFrameCount) = (other._envFrameCount, _envFrameCount);
+        (_envLimit, other._envLimit) = (other._envLimit, _envLimit);
+        (_pushLimit, other._pushLimit) = (other._pushLimit, _pushLimit);
+        (_frameLimit, other._frameLimit) = (other._frameLimit, _frameLimit);
         (_lvlListSlots, other._lvlListSlots) = (other._lvlListSlots, _lvlListSlots);
         (_lvlListTableCount, other._lvlListTableCount) = (other._lvlListTableCount, _lvlListTableCount);
         (_subSlots, other._subSlots) = (other._subSlots, _subSlots);
@@ -321,11 +304,11 @@ internal partial class ValueStore
         (_recRuleSlots, other._recRuleSlots) = (other._recRuleSlots, _recRuleSlots);
         (_checkedExprSlots, other._checkedExprSlots) = (other._checkedExprSlots, _checkedExprSlots);
         (_inferOnlySlots, other._inferOnlySlots) = (other._inferOnlySlots, _inferOnlySlots);
-#if DIESIS_V5
         (_nodesLimit, other._nodesLimit) = (other._nodesLimit, _nodesLimit);
         (_typeFacts, other._typeFacts) = (other._typeFacts, _typeFacts);
         (_growValuesAt, other._growValuesAt) = (other._growValuesAt, _growValuesAt);
         (_appLimit, other._appLimit) = (other._appLimit, _appLimit);
+        (_spineLimit, other._spineLimit) = (other._spineLimit, _spineLimit);
         (_smallNatVals, other._smallNatVals) = (other._smallNatVals, _smallNatVals);
         (_hasSmallNat, other._hasSmallNat) = (other._hasSmallNat, _hasSmallNat);
         (_constMonoSlots, other._constMonoSlots) = (other._constMonoSlots, _constMonoSlots);
@@ -333,6 +316,10 @@ internal partial class ValueStore
         (_constPolySlots, other._constPolySlots) = (other._constPolySlots, _constPolySlots);
         (_constPolyCount, other._constPolyCount) = (other._constPolyCount, _constPolyCount);
         (_lvlList1Slots, other._lvlList1Slots) = (other._lvlList1Slots, _lvlList1Slots);
+        (_listPicks, other._listPicks) = (other._listPicks, _listPicks);
+        (_picksMask, other._picksMask) = (other._picksMask, _picksMask);
+        (_groups, other._groups) = (other._groups, _groups);
+        (_groupCount, other._groupCount) = (other._groupCount, _groupCount);
         (_lambdaSlots, other._lambdaSlots) = (other._lambdaSlots, _lambdaSlots);
         (_sortSlots, other._sortSlots) = (other._sortSlots, _sortSlots);
         (_subFastSlots, other._subFastSlots) = (other._subFastSlots, _subFastSlots);
@@ -344,94 +331,51 @@ internal partial class ValueStore
         (_flatStride, other._flatStride) = (other._flatStride, _flatStride);
         (_flatPool, other._flatPool) = (other._flatPool, _flatPool);
         (_longSession, other._longSession) = (other._longSession, _longSession);
-#endif
-#if !DIESIS_V3
-        (DefEqNegMask, other.DefEqNegMask) = (other.DefEqNegMask, DefEqNegMask);
-        (_defEqPosSlots, other._defEqPosSlots) = (other._defEqPosSlots, _defEqPosSlots);
-        (_defEqNegSlots, other._defEqNegSlots) = (other._defEqNegSlots, _defEqNegSlots);
-#endif
-#if !DIESIS_V5
-        (EnvPushMask, other.EnvPushMask) = (other.EnvPushMask, EnvPushMask);
-        (Memos, other.Memos) = (other.Memos, Memos);
-        (_valTableCount, other._valTableCount) = (other._valTableCount, _valTableCount);
-        (_envPushSlots, other._envPushSlots) = (other._envPushSlots, _envPushSlots);
-        (_subFastSlots, other._subFastSlots) = (other._subFastSlots, _subFastSlots);
-        (_deepReads, other._deepReads) = (other._deepReads, _deepReads);
-#endif
-#if DIESIS_V5 && DIESIS_GRAPH
         (_evalOpenSlots, other._evalOpenSlots) = (other._evalOpenSlots, _evalOpenSlots);
         (_checkedOpenBits, other._checkedOpenBits) = (other._checkedOpenBits, _checkedOpenBits);
         (_checkedClosedBits, other._checkedClosedBits) = (other._checkedClosedBits, _checkedClosedBits);
         (_inferCheckOpenSupSlots, other._inferCheckOpenSupSlots) = (other._inferCheckOpenSupSlots, _inferCheckOpenSupSlots);
-#endif
-#if !(DIESIS_V5 && DIESIS_GRAPH)
-        (_evalOpenSlots, other._evalOpenSlots) = (other._evalOpenSlots, _evalOpenSlots);
-        (_checkedOpenBits, other._checkedOpenBits) = (other._checkedOpenBits, _checkedOpenBits);
-        (_inferCheckOpenSupSlots, other._inferCheckOpenSupSlots) = (other._inferCheckOpenSupSlots, _inferCheckOpenSupSlots);
-#endif
-#if DIESIS_V3
         (_conversions, other._conversions) = (other._conversions, _conversions);
-#endif
-#if DIESIS_GRAPH
         (ClosureUnits, other.ClosureUnits) = (other.ClosureUnits, ClosureUnits);
         (_graphIndex, other._graphIndex) = (other._graphIndex, _graphIndex);
         (_recentClosure, other._recentClosure) = (other._recentClosure, _recentClosure);
         (_lastClosure, other._lastClosure) = (other._lastClosure, _lastClosure);
-#endif
-#if DIESIS_GRAPH && DIESIS_V5
         (_exactClosures, other._exactClosures) = (other._exactClosures, _exactClosures);
         (_captures, other._captures) = (other._captures, _captures);
+        (_captureLimit, other._captureLimit) = (other._captureLimit, _captureLimit);
+        (_closureLimit, other._closureLimit) = (other._closureLimit, _closureLimit);
         (_captureCount, other._captureCount) = (other._captureCount, _captureCount);
         (Shapes, other.Shapes) = (other.Shapes, Shapes);
         (_pickedLanes, other._pickedLanes) = (other._pickedLanes, _pickedLanes);
         (_pushSlots, other._pushSlots) = (other._pushSlots, _pushSlots);
         (_pushCount, other._pushCount) = (other._pushCount, _pushCount);
         (_agreements, other._agreements) = (other._agreements, _agreements);
-#endif
-#if DIESIS_GRAPH && !DIESIS_V5
-        (_pushIndex, other._pushIndex) = (other._pushIndex, _pushIndex);
-        (_pushCount, other._pushCount) = (other._pushCount, _pushCount);
-#endif
 #if DIESIS_PLACES
         (MayGoBack, other.MayGoBack) = (other.MayGoBack, MayGoBack);
 #endif
     }
 
     private int _maxValues;
-#if DIESIS_V5
     private int _nodesLimit;
-#endif
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static bool NeedsGrowth(int count, int slots)
-#if DIESIS_V5
         => count >= slots / 2 && slots < MaxTableSlots;
-#else
-        => slots < MaxTableSlots && (long)count * 10 >= (long)slots * 7;
-#endif
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static bool HasRoom(int count, int slots) => count < slots - 1;
 
-#if DIESIS_V5
-    // Whether a table has to grow before it takes one more entry, or has no room for it. A method
+    // With so many entries a table has to grow before it takes one more, or has no room for it. A method
     // that adds entries asks this first and leaves by a jump to its cold form, which makes room and
     // starts the method again. So it keeps nothing over a call, and saves fewer registers at its
     // entry. It is not marked NoInlining, which would forbid the jump.
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static bool Crowded(int count, int slots)
-        => count + 1 >= slots / 2 && (slots < MaxTableSlots || !HasRoom(count, slots));
-#endif
+    private static int MostUncrowded(int slots) => slots < MaxTableSlots ? slots / 2 - 1 : slots - 1;
 
     private static int NextPoolCapacity(int current, int required)
     {
         if (required > Array.MaxLength)
             throw StoreFull("pool", Array.MaxLength);
-#if DIESIS_V5
         long next = current == 0 ? 16L : (current < 131_072 ? (long)current * 4L : (long)current * 2L);
-#else
-        long next = current == 0 ? 16L : (long)current * 2L;
-#endif
         while (next < required) next *= 2L;
         if (next > Array.MaxLength) next = Array.MaxLength;
         return (int)next;
@@ -450,9 +394,6 @@ internal partial class ValueStore
     private uint InferOnlyOpenSupMask;
     private uint LamCheckMask;
     private uint DefEqPosMask;    // doubled, for Table.AtDoubled
-#if !DIESIS_V3
-    private uint DefEqNegMask;
-#endif
     private uint ArgFailMask;
     private uint InstForallMask;
     private uint ConstCacheMask;    // doubled, for Table.AtDoubled
@@ -462,12 +403,13 @@ internal partial class ValueStore
     private uint LevelListSubstMask;    // doubled, for Table.AtDoubled
     private uint EvalConstMask;    // doubled, for Table.AtDoubled
     private uint IdentLevelListMask;
-#if DIESIS_V5
     // The masks of tables that grow or are cut back. Most questions end at the first place they look
     // at, and need nothing else of the array than its mask: read from here it takes neither the
     // length nor the header of the table. SetMasks follows every assignment of one of the arrays.
     private uint _valueMask, _graphMask, _frameMask, _monoMask, _sortMask, _lambdaMask, _recentMask, _openMask;
-    private uint _polyMask, _localMask, _closedMask, _exactMask, _pushMask, _trimMask;    // doubled, for Table.AtDoubled
+    private uint _pushMask;
+    private uint _polyMask;
+    private uint _localMask, _closedMask, _exactMask, _trimMask;    // doubled, for Table.AtDoubled
 
     // The mask of a table whose length is a power of two. Another length has none.
     internal static uint MaskOf<T>(T[] table)
@@ -486,21 +428,22 @@ internal partial class ValueStore
         _lambdaMask = MaskOf(_lambdaSlots);
         _recentMask = MaskOf(_recentClosure);
         _openMask = MaskOf(_checkedOpenBits);
-        _polyMask = MaskOf(_constPolySlots) * 2;
+        _polyMask = MaskOf(_constPolySlots);
         _localMask = MaskOf(_canonLocalSlots) * 2;
         _closedMask = MaskOf(_evalClosedSlots) * 2;
         _exactMask = MaskOf(_exactClosures) * 2;
-        _pushMask = MaskOf(_pushSlots) * 2;
+        _pushMask = MaskOf(_pushSlots);
         _trimMask = MaskOf(_trimSlots) * 2;
+        _polyMost = MostUncrowded(_constPolySlots.Length);
+        _localMost = MostUncrowded(_canonLocalSlots.Length);
     }
-#endif
-#if !DIESIS_V5
-    private uint EnvPushMask;
-#endif
+
+    // With so many entries the table has to grow before it takes another one.
+    private int _polyMost, _localMost;
 
     // ---- value storage ---------------------------------------------------
 
-    /// <summary>The values, eight bytes to a place in V5. The number of a value is the place of its first.</summary>
+    /// <summary>The values, eight bytes to a place. The number of a value is the place of its first.</summary>
     public NodeUnit[] NodeUnits;
 
     /// <summary>The values by their numbers.</summary>
@@ -539,17 +482,12 @@ internal partial class ValueStore
 
     /// <summary>The memo of the value with this number, as <see cref="ValueAt"/>.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-#if DIESIS_V5
     internal ref ValMemo MemoAt(uint id) => ref ValueAt(id).Memo;
 
     /// <summary>The same for a number that is extended already.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal ref ValMemo MemoAt(nuint id) => ref ValueAt(id).Memo;
-#else
-    internal ref ValMemo MemoAt(uint id) => ref Memos[id];
-#endif
 
-#if DIESIS_V5
     /// <summary>The memo half of each node, indexed like <see cref="Nodes"/>.</summary>
     public MemoView Memos
     {
@@ -573,9 +511,6 @@ internal partial class ValueStore
             get => ref _nodes[id].Memo;
         }
     }
-#else
-    public ValMemo[] Memos;
-#endif
 
     /// <summary>The number that the next value gets.</summary>
     public int NextValue;
@@ -588,7 +523,7 @@ internal partial class ValueStore
 
     // ---- environment storage ---------------------------------------------
 
-    /// <summary>The environments, eight bytes to a place in V5. The number of one is the place of its first.</summary>
+    /// <summary>The environments, eight bytes to a place. The number of one is the place of its first.</summary>
     public EnvUnit[] EnvUnits;
 
     /// <summary>The environments by their numbers.</summary>
@@ -628,7 +563,7 @@ internal partial class ValueStore
 
     // The parameters of each substitution, by its number. At least as long as Subs, and written only
     // together with the entry there.
-    private NameId[][] _subParams = new NameId[512][];
+    private NameId[][] _subParams;
 
     /// <summary>The parameters that a substitution of this store gives values to.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -638,12 +573,12 @@ internal partial class ValueStore
 
     public List<LiteralValue> RefLiterals = new(64);
     private Dictionary<RefLiteralKey, uint> _refLitIntern = new(64);
-    private readonly record struct RefLiteralKey(LiteralKind Kind, BigInteger Big, string? Str)
+    private readonly record struct RefLiteralKey(LiteralKind Kind, BigInteger Big, string? Str, int TextHash)
     {
         // Results of arithmetic reach millions of bits, and each is looked up
         // once. The hash only picks a bucket: equality compares every bit.
         public override int GetHashCode()
-            => Kind == LiteralKind.Nat ? HashNat(Big) : string.GetHashCode(Str);
+            => Kind == LiteralKind.Nat ? HashNat(Big) : TextHash;
     }
 
     // Beyond this size the copy of the digits would cost more memory than it is worth.
@@ -699,7 +634,6 @@ internal partial class ValueStore
 
     // ---- epoch stamps ----------------------------------------------------
 
-#if DIESIS_V5
     // Session facts about a type value: whether it is a proposition, and
     // whether every inhabitant is equal by unit-like eta. A value id names
     // the same value until the session epoch advances.
@@ -730,13 +664,20 @@ internal partial class ValueStore
 
     internal void PutTypeFact(uint val, byte kind, bool holds)
         => TypeFact(val, kind) = new TypeFactSlot { Epoch = _epoch, Key = val, Kind = kind, Holds = holds };
-#endif
 
     private uint _epoch = 1;
+    // The same in the upper half of a word, see Stamped.
+    private ulong _epochAbove = 1UL << 32;
+
+    // A substitution together with the session it belongs to. Who asks for many constants under one
+    // substitution makes this once, and then compares both at the same time.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal ulong Stamped(uint subId) => _epochAbove | subId;
 
     // Level lists, substitutions of levels and what they gave are facts about levels alone. They
     // have a stamp of their own and stay when the values go, unless the caller says otherwise.
     private uint _levelEpoch = 1;
+    private ulong _levelEpochAbove = 1UL << 32;
     private bool _levelsKept;
     private uint _declEpoch = 1;
     // An equality has the stamp of its session. A failure has the number of its declaration
@@ -744,28 +685,38 @@ internal partial class ValueStore
     // question from outside a declaration, which has no second attempt, it answers no more.
     private const uint FailureStamp = 1u << 31;
     private uint _failuresFrom = FailureStamp | 1;
-#if DIESIS_V5
     internal uint Epoch => _epoch;
-#endif
 
     // ---- exact interning tables ------------------------------------------
 
+    // Id zero is reserved for the empty environment, level list or substitution.
+    // None goes into these tables. Both reset paths clear the frame slots
+    // before giving out ids again, and DropLevels does so for both level tables.
     private struct Slot
     {
-        public uint Epoch;
         public uint Hash;
         public uint Id;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public readonly bool Empty(uint epoch)
+            => Id == 0;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void Set(uint epoch, uint hash, uint id)
+        {
+            Hash = hash;
+            Id = id;
+        }
     }
 
     // Id zero is the dummy and is never interned. Both reset paths clear this table
-    // before any id can be reused, so only the other tables need an epoch field.
+    // before any id can be reused, so the entries need no epoch field.
     private struct ValueSlot
     {
         public uint Hash;
         public uint Id;
     }
 
-#if DIESIS_V5
     // The top five bits of a hash in this table are a tag. It gives the
     // number of arguments of an application, or MoreArguments for the longer
     // ones, and KindTag plus the kind of any other value. Every constructor
@@ -784,13 +735,8 @@ internal partial class ValueStore
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static uint KindHash(ValKind kind, uint hash)
         => (hash & HashBits) | ((KindTag + (uint)kind) << TagShift);
-#endif
 
     private ValueSlot[] _valSlots;
-#if !DIESIS_V5
-    private int _valTableCount;
-#endif
-#if DIESIS_V5
     // All five value constructors insert at most one key per value id, and
     // id zero has none. The id count therefore bounds the table count.
     // Grow when it reaches 50%. At the final table size the node ceiling
@@ -800,6 +746,14 @@ internal partial class ValueStore
     // The first id a fixed-arity application cannot take without growing
     // the nodes or the table. Both setters below keep it current.
     private int _appLimit;
+
+    // The last place in the argument pool that has room behind it for the arguments of any
+    // fixed-arity application. Set whenever the pool is another array.
+    private int _spineLimit;
+
+    private void SetSpineLimit() => _spineLimit = SpinePool.Length - MostInlineArguments;
+
+    private const int MostInlineArguments = 8;
 
     private void SetValueThreshold()
     {
@@ -835,7 +789,7 @@ internal partial class ValueStore
     [MethodImpl(MethodImplOptions.NoInlining)]
     private void ReserveApplication(int arity)
     {
-        EnsureValAndSpine(NextValue, arity);
+        EnsureValAndSpine(NextValue, Math.Max(arity, MostInlineArguments));
         while (NextValue >= _growValuesAt) GrowValTable();
     }
 
@@ -860,17 +814,32 @@ internal partial class ValueStore
     private Key1EpochSlot[] _constMonoSlots;
     private int _constMonoCount;
 
-    // Exact epoch-stamped table for polymorphic constants ((NameId, LevelListId) -> ValId),
-    // keeping hot polymorphic constant heads out of _valSlots and avoiding ValueAt() chases.
-    private Key2ValSlot[] _constPolySlots;
+    // Exact index of polymorphic constants by name and level list. Keeping
+    // their ids here avoids putting those heads in the general value table.
+    // A nonzero entry names a constant with a nonempty list. Its name and list
+    // are immutable in the value itself. The index is cleared on both resets.
+    private uint[] _constPolySlots;
     private int _constPolyCount;
 
     // Direct-mapped epoch-stamped cache for 1-element level lists (LevelId -> ValLevelListId).
     private MonoSlot[] _lvlList1Slots;
-#endif
 
     private Slot[] _envFrameSlots;
     private int _envFrameCount;
+    // The first number of an environment for which there may be no room: past the array, or once the table of the
+    // bindings or that of the frames has to grow, if all numbers from now on go to entries of it. Any of them can be
+    // too low, and then the slow road finds the room and sets them again. They must never be too high.
+    private int _envLimit, _pushLimit, _frameLimit;
+
+    private void SetEnvLimits()
+    {
+        _envLimit = EnvUnits.Length;
+        _pushLimit = LimitFor(_pushCount, _pushSlots.Length);
+        _frameLimit = LimitFor(_envFrameCount, _envFrameSlots.Length);
+    }
+
+    private int LimitFor(int count, int slots)
+        => (int)Math.Min(_envLimit, NextEnv + Math.Max(MostUncrowded(slots) - count, 0) * (long)EnvNodes.Step);
 
     private Slot[] _lvlListSlots;
     private int _lvlListTableCount;
@@ -894,10 +863,21 @@ internal partial class ValueStore
 
     internal struct Key2ValSlot
     {
-        public uint Epoch;
         public uint KeyA;
+        // This and the next word together are what Stamped gives.
         public uint KeyB;
+        public uint Epoch;
         public uint Val;
+        internal readonly ulong StampedKey => Unsafe.As<uint, ulong>(ref Unsafe.AsRef(in KeyB));
+    }
+
+    // Two words of 64 bits. Sub and Epoch together are what Stamped gives.
+    private struct EvalConstSlot
+    {
+        public uint Expr;
+        public uint Val;
+        public uint Sub;
+        public uint Epoch;
     }
 
     private struct TripleKeySlot
@@ -916,7 +896,6 @@ internal partial class ValueStore
         public uint Hi;
     }
 
-#if DIESIS_V3
     // An unordered pair is one conversion obligation. Equality belongs to
     // the session, failure to the declaration, and speculative failure only
     // to speculative calls. Check the state before interpreting the stamp.
@@ -931,14 +910,6 @@ internal partial class ValueStore
         internal Conversion Result;
     }
 
-#else
-    private struct NegativePairSlot
-    {
-        public PairSlot Pair;
-        public bool SpeculativeOnly;
-    }
-
-#endif
     private struct RecRuleSlot
     {
         public uint Epoch;
@@ -1010,10 +981,8 @@ internal partial class ValueStore
     /// <summary>Whether the session has as many values, judgments or other answers as it may keep.</summary>
     internal bool IsFull(int budget)
         => ValueCount >= budget || _evalOpenExactCount >= budget || _inferCheckOpenExactCount >= budget
-#if DIESIS_V5
             // A closure holds one judgment and one value. They are not counted, as there cannot be more than closures.
             || _lastClosure / Closures.Step >= budget
-#endif
             ;
 
     // For tests. The judgments of open terms that the session holds.
@@ -1022,10 +991,8 @@ internal partial class ValueStore
         get
         {
             int count = _inferCheckOpenExactCount;
-#if DIESIS_V5
             for (int id = Closures.Step; id <= _lastClosure; id += Closures.Step)
                 if (Graph[id].CheckedType != 0) count++;
-#endif
             return count;
         }
     }
@@ -1035,46 +1002,25 @@ internal partial class ValueStore
     private InferCheckOpenSlot[] _inferCheckOpenExactSlots;
     private int _inferCheckOpenExactCount;
 
-#if DIESIS_V5
     private TripleKeySlot[] _lambdaSlots;
     private MonoSlot[] _sortSlots;
-#else
-    private Key2ValSlot[] _envPushSlots;
-#endif
-    private Key2ValSlot[] _evalConstSlots;
+    private EvalConstSlot[] _evalConstSlots;
     private MonoSlot[] _identLevelListSlots;
     private Key2ValSlot[] _lvlSubstSlots;
     private Key2ValSlot[] _lvlListSubstSlots;
     private Key2ValSlot[] _constValSlots;
     private Key2ValSlot[] _constTypeSlots;
-#if DIESIS_V5
     private ParameterSlot[] _subFastSlots;
-#else
-    private Key2ValSlot[] _subFastSlots;
-#endif
     private Key2ValSlot[] _instForallSlots;
-#if DIESIS_V5
     private Key2ValSlot[] _trimSlots;
-#endif
-#if DIESIS_V5 && DIESIS_GRAPH
     private TripleKeySlot[] _evalOpenSlots;
     private ulong[] _checkedOpenBits;
     private ulong[] _checkedClosedBits;
     private InferCheckOpenSlot[] _inferCheckOpenSupSlots;
-#else
-    private TripleKeySlot[] _evalOpenSlots;
-    private ulong[] _checkedOpenBits;
-    private InferCheckOpenSlot[] _inferCheckOpenSupSlots;
-#endif
     private InferOnlyOpenSlot[] _inferOnlyOpenSlots;
     private InferOnlyOpenSlot[] _inferOnlyOpenSupSlots;
     private LamCheckSlot[] _lamCheckSlots;
-#if DIESIS_V3
     private ConversionEntry[] _conversions;
-#else
-    private PairSlot[] _defEqPosSlots;
-    private NegativePairSlot[] _defEqNegSlots;
-#endif
     private PairSlot[] _argFailSlots;
     private RecRuleSlot[] _recRuleSlots;
     private CheckedExprSlot[] _checkedExprSlots;
@@ -1085,108 +1031,65 @@ internal partial class ValueStore
         _maxValues = maxValues > 0 ? Math.Min(maxValues, DefaultMaxValues) : DefaultMaxValues;
         int s = Math.Clamp(cacheShift, 0, 5);
         int sharedShift = s;
-#if DIESIS_V5
-        // Longer V5 sessions reuse conversions, constants and substitutions
+        // Longer sessions reuse conversions, constants and substitutions
         // across declarations. Keep the smaller scratch stores unchanged.
         if (s == 0) sharedShift = -3;
-#endif
         EvalOpenMask = (1u << (14 - s)) - 1;
-#if DIESIS_V5
         CheckedExprMask = (1u << (s == 0 ? 18 : 14 - sharedShift)) - 1;
-#else
-        CheckedExprMask = (1u << (14 - sharedShift)) - 1;
-#endif
         InferOnlyMask = (1u << (13 - s)) - 1;
         InferCheckOpenSupMask = (1u << (13 - s)) - 1;
         InferOnlyOpenMask = (1u << (12 - s)) - 1;
         InferOnlyOpenSupMask = (1u << (12 - s)) - 1;
         LamCheckMask = (1u << (11 - s)) - 1;
-#if DIESIS_V5
         // Longer sessions reuse conversions across declarations. Scratch
         // stores still use their original cache shift.
-        DefEqPosMask = ((1u << (s == 0 ? 20 : 15 - s)) - 1) * 2;
-#else
-        DefEqPosMask = ((1u << (15 - sharedShift)) - 1) * 2;
-#endif
-#if !DIESIS_V3
-        DefEqNegMask = (1u << (13 - s)) - 1;
-#endif
+        // A fork with room made ahead of time checks a share of the declarations.
+        // It needs fewer places for memo entries than one checker of the whole file.
+        // Short and scratch checks keep their own sizes.
+        int memoBits = sessionValues > 0 ? 19 : 20;
+        DefEqPosMask = ((1u << (s == 0 ? memoBits : 15 - s)) - 1) * 2;
         ArgFailMask = (1u << (12 - s)) - 1;
         InstForallMask = (1u << (s == 0 ? 15 : 13 - s)) - 1;
-#if DIESIS_V5
         ConstCacheMask = ((1u << (s == 0 ? 17 : 13 - sharedShift)) - 1) * 2;
         SubFastMask = (1u << (s == 0 ? 18 : 11 - sharedShift)) - 1;
         RecRuleMask = (1u << (10 - s)) - 1;
         LevelSubstMask = (1u << (s == 0 ? 17 : 12 - sharedShift)) - 1;
-        LevelListSubstMask = ((1u << (s == 0 ? 20 : 12 - sharedShift)) - 1) * 2;
+        LevelListSubstMask = ((1u << (s == 0 ? memoBits : 12 - sharedShift)) - 1) * 2;
         EvalConstMask = ((1u << (s == 0 ? 20 : 12 - sharedShift)) - 1) * 2;
         IdentLevelListMask = (1u << (s == 0 ? 18 : 12 - sharedShift)) - 1;
-#else
-        ConstCacheMask = ((1u << (13 - sharedShift)) - 1) * 2;
-        SubFastMask = (1u << (11 - sharedShift)) - 1;
-        RecRuleMask = (1u << (10 - s)) - 1;
-        LevelSubstMask = (1u << (12 - sharedShift)) - 1;
-        LevelListSubstMask = ((1u << (12 - sharedShift)) - 1) * 2;
-        EvalConstMask = ((1u << (12 - sharedShift)) - 1) * 2;
-        IdentLevelListMask = (1u << (12 - sharedShift)) - 1;
-#endif
 
-#if DIESIS_V5
         // Graph builds already intern every push in InternBinding.
         _lambdaSlots = new TripleKeySlot[1 << (s == 0 ? 14 : 12 - s)];
         _copiedLambdaSlots = new TripleKeySlot[1 << (12 - s)];
-#if DIESIS_GRAPH
         _exactClosures = LargePages.NewArray<ExactClosure>(1 << (s == 0 ? 19 : 10 - s));
-#endif
         _sortSlots = new MonoSlot[1 << (s == 0 ? 12 : 10 - s)];
-#if DIESIS_V5
         _typeFacts = new TypeFactSlot[1 << (s == 0 ? 14 : 12 - s)];
-#endif
-#else
-        EnvPushMask = (1u << (14 - s)) - 1;
-        _envPushSlots = new Key2ValSlot[(int)EnvPushMask + 1];
-#endif
-        _evalConstSlots = LargePages.NewArray<Key2ValSlot>((int)(EvalConstMask / 2) + 1);
+        _evalConstSlots = LargePages.NewArray<EvalConstSlot>((int)(EvalConstMask / 2) + 1);
         _identLevelListSlots = LargePages.NewArray<MonoSlot>((int)IdentLevelListMask + 1);
         _lvlSubstSlots = LargePages.NewArray<Key2ValSlot>((int)LevelSubstMask + 1);
         _lvlListSubstSlots = LargePages.NewArray<Key2ValSlot>((int)(LevelListSubstMask / 2) + 1);
+        _listPicks = LargePages.NewArray<ListPicks>(1 << (s == 0 ? 16 : 10 - s));
+        _picksMask = MaskOf(_listPicks) * 2;
+        _groups = new ParameterGroup[1 << (s == 0 ? 12 : 8 - s)];
         _constValSlots = LargePages.NewArray<Key2ValSlot>((int)(ConstCacheMask / 2) + 1);
         _constTypeSlots = LargePages.NewArray<Key2ValSlot>((int)(ConstCacheMask / 2) + 1);
-#if DIESIS_V5
         _subFastSlots = LargePages.NewArray<ParameterSlot>((int)SubFastMask + 1);
-#else
-        _subFastSlots = LargePages.NewArray<Key2ValSlot>((int)SubFastMask + 1);
-#endif
         _instForallSlots = LargePages.NewArray<Key2ValSlot>((int)InstForallMask + 1);
-#if DIESIS_V5
         _trimSlots = new Key2ValSlot[1 << (s == 0 ? 14 : 12 - s)];
-#endif
-#if DIESIS_V5 && DIESIS_GRAPH
         _evalOpenSlots = [];
         _checkedOpenBits = LargePages.NewArray<ulong>((int)InferCheckOpenSupMask + 1);
         _checkedClosedBits = new ulong[16384];
         _inferCheckOpenSupSlots = [];
-#else
-        _evalOpenSlots = new TripleKeySlot[(int)EvalOpenMask + 1];
-        _checkedOpenBits = LargePages.NewArray<ulong>((int)InferCheckOpenSupMask + 1);
-        _inferCheckOpenSupSlots = new InferCheckOpenSlot[(int)InferCheckOpenSupMask + 1];
-#endif
         _inferOnlyOpenSlots = new InferOnlyOpenSlot[(int)InferOnlyOpenMask + 1];
         _inferOnlyOpenSupSlots = new InferOnlyOpenSlot[(int)InferOnlyOpenSupMask + 1];
         _lamCheckSlots = new LamCheckSlot[(int)LamCheckMask + 1];
-#if DIESIS_V3
         _conversions = LargePages.NewArray<ConversionEntry>((int)(DefEqPosMask / 2) + 1);
-#else
-        _defEqPosSlots = new PairSlot[(int)(DefEqPosMask / 2) + 1];
-        _defEqNegSlots = new NegativePairSlot[(int)DefEqNegMask + 1];
-#endif
         _argFailSlots = LargePages.NewArray<PairSlot>((int)ArgFailMask + 1);
         _recRuleSlots = LargePages.NewArray<RecRuleSlot>((int)RecRuleMask + 1);
         _checkedExprSlots = LargePages.NewArray<CheckedExprSlot>((int)CheckedExprMask + 1);
         _inferOnlySlots = LargePages.NewArray<InferOnlySlot>((int)InferOnlyMask + 1);
 
         int cap = Math.Max(2_048, (int)BitOperations.RoundUpToPowerOf2((uint)initialCapacity));
-#if DIESIS_V5
         bool largeMain = s == 0 && cap >= 65_536;
         // The size the tables would reach within a session of this many values, taken at once.
         int room = largeMain ? Math.Max(cap, (int)BitOperations.RoundUpToPowerOf2((uint)Math.Clamp(sessionValues, 0, 1 << 20))) : cap;
@@ -1200,92 +1103,60 @@ internal partial class ValueStore
         NodeUnits = LargePages.NewArray<NodeUnit>(room * ValNodes.Step);
         SetNodesLimit();
         SpinePool = LargePages.NewArray<uint>(longSession ? room * 4 : room * 2);
+        SetSpineLimit();
         EnvUnits = LargePages.NewArray<EnvUnit>((longSession ? room / 2 : room) * EnvNodes.Step);
         EnvPool = LargePages.NewArray<uint>(longSession ? room * 2 : largeMain ? room * 4 : cap * 2);
-#else
-        NodeUnits = LargePages.NewArray<NodeUnit>(cap * ValNodes.Step);
-        Memos = new ValMemo[cap];
-        SpinePool = LargePages.NewArray<uint>(cap * 2);
-        EnvUnits = LargePages.NewArray<EnvUnit>(cap * EnvNodes.Step);
-        EnvPool = LargePages.NewArray<uint>(cap * 2);
-#endif
 
-        LevelPool = new LevelId[2048];
-        LevelListStart = new int[1024];
-        LevelListLen = new int[1024];
-        Subs = new LevelSubNode[512];
+        // A long session keeps its level lists and substitutions across resets of the values.
+        // Give them the room that most of those sessions reach, including four levels per
+        // list, rather than leaving behind all the smaller tables on the way there.
+        int lists = longSession ? room / 64 : 1024;
+        int substitutions = longSession ? room / 64 : 512;
+        LevelPool = LargePages.NewArray<LevelId>(longSession ? room / 16 : 2048);
+        LevelListStart = LargePages.NewArray<int>(lists);
+        LevelListLen = LargePages.NewArray<int>(lists);
+        Subs = LargePages.NewArray<LevelSubNode>(substitutions);
+        _subParams = new NameId[Subs.Length][];
 
-#if DIESIS_V5
         _valSlots = LargePages.NewArray<ValueSlot>(largeMain ? room == cap ? cap * 4 : room * 2 : cap * 2);
         SetValueThreshold();
         _constMonoSlots = new Key1EpochSlot[largeMain ? 4096 : 512];
-        _constPolySlots = LargePages.NewArray<Key2ValSlot>(longSession ? room / 8 : largeMain ? 16384 : 1024);
+        _constPolySlots = LargePages.NewArray<uint>(longSession ? room / 8 : largeMain ? 16384 : 1024);
         _lvlList1Slots = new MonoSlot[1 << (s == 0 ? 13 : 11 - s)];
-#else
-        _valSlots = LargePages.NewArray<ValueSlot>(cap * 2);
-#endif
-#if DIESIS_V5
         _envFrameSlots = LargePages.NewArray<Slot>(longSession ? room / 4 : cap);
-#else
-        _envFrameSlots = LargePages.NewArray<Slot>(cap);
-#endif
-        _lvlListSlots = new Slot[2048];
-        _subSlots = new Slot[1024];
-#if DIESIS_V5
+        _lvlListSlots = LargePages.NewArray<Slot>(LevelListStart.Length * 2);
+        _subSlots = LargePages.NewArray<Slot>(Subs.Length * 2);
         _canonLocalSlots = LargePages.NewArray<CanonLocalSlot>(longSession ? room / 8 : largeMain ? 16384 : 2048);
-#else
-        _canonLocalSlots = new CanonLocalSlot[2048];
-#endif
         _evalClosedSlots = LargePages.NewArray<Key2ValSlot>(cap * 2);
-#if DIESIS_GRAPH
-#if DIESIS_V5
         int closures = longSession ? room / 2 : largeMain ? room : 2048;
         ClosureUnits = LargePages.NewArray<ClosureUnit>(closures * Closures.Step);
         ClosureAt(0) = default;
         _graphIndex = LargePages.NewArray<int>(closures * 2);
-        _pushSlots = LargePages.NewArray<Key2ValSlot>(longSession ? room / 4 : largeMain ? 32768 : 2048);
+        _pushSlots = LargePages.NewArray<uint>(longSession ? room / 4 : largeMain ? 32768 : 2048);
         if (longSession) _captures = LargePages.NewArray<uint>(room * 2);
+        SetClosureLimits();
         _agreements = LargePages.NewArray<CaptureAgreement>(s == 0 ? 65536 : 4096);
-#else
-        ClosureUnits = new ClosureUnit[2048 * Closures.Step];
-        _graphIndex = new int[4096];
-        _pushIndex = new uint[2048];
-#endif
-#endif
-#if DIESIS_V5 && DIESIS_GRAPH
         _evalOpenExactSlots = [];
         _inferCheckOpenExactSlots = [];
-#else
-        _evalOpenExactSlots = new TripleKeySlot[cap];
-        _inferCheckOpenExactSlots = new InferCheckOpenSlot[cap];
-#endif
 
-#if DIESIS_GRAPH
         _recentClosure = LargePages.NewArray<int>(s == 0 ? 262_144 : 65_536);
-#endif
-#if DIESIS_V5
         SetMasks();
-#endif
         InitSentinels();
     }
 
-#if DIESIS_V5
     /// <summary>What a store reserves for each value of a <c>valueRoom</c>, in bytes.</summary>
     internal const int BytesReservedForValue = 120;
-#endif
 
     private void InitSentinels()
     {
         ValueAt(0) = new ValNode { Meta = (uint)ValKind.Dummy };
-#if !DIESIS_V5
-        MemoAt(0) = default;
-#endif
         NextValue = ValNodes.Step;
         SpinePoolCount = 0;
 
         EnvAt(0) = new EnvNode { Meta = EnvNode.FrameBit, A = 0, B = 0 };
         NextEnv = EnvNodes.Step;
         EnvPoolCount = 0;
+        SetEnvLimits();
 
         if (!_levelsKept)
         {
@@ -1294,7 +1165,7 @@ internal partial class ValueStore
             LevelListCount = 1;
             LevelPoolCount = 0;
 
-            Subs[0] = new LevelSubNode(0, 0, EmptyLevelList);
+            Subs[0] = new LevelSubNode(0, EmptyLevelList);
             _subParams[0] = [];
             SubCount = 1;
         }
@@ -1313,19 +1184,11 @@ internal partial class ValueStore
             || SpinePool.Length > trimCap * 2
             || Envs.Length > trimCap
             || EnvPool.Length > trimCap * 2
-#if DIESIS_V5
             || _constMonoSlots.Length > trimCap
             || _constPolySlots.Length > trimCap
-#endif
-#if DIESIS_GRAPH
             || Graph.Length > trimCap * 2
-#if DIESIS_V5
             || _pushSlots.Length > trimCap * 2
             || _captures.Length > trimCap * 2
-#else
-            || _pushIndex.Length > trimCap * 2
-#endif
-#endif
             || _evalOpenExactSlots.Length > trimCap * 2
             || _inferCheckOpenExactSlots.Length > trimCap * 2;
     }
@@ -1333,15 +1196,16 @@ internal partial class ValueStore
     /// <summary>Forgets every level list and substitution. Their ids are given out again.</summary>
     private void DropLevels()
     {
+        if (_lvlListTableCount != 0) Array.Clear(_lvlListSlots);
+        if (_subTableCount != 0) Array.Clear(_subSlots);
         _lvlListTableCount = 0;
         _subTableCount = 0;
-        if (++_levelEpoch != 0) return;
+        _levelEpoch++;
+        _levelEpochAbove = (ulong)_levelEpoch << 32;
+        if (_levelEpoch != 0) return;
         _levelEpoch = 1;
-        Array.Clear(_lvlListSlots);
-        Array.Clear(_subSlots);
-#if DIESIS_V5
+        _levelEpochAbove = 1UL << 32;
         Array.Clear(_lvlList1Slots);
-#endif
         Array.Clear(_identLevelListSlots);
         Array.Clear(_lvlSubstSlots);
         Array.Clear(_lvlListSubstSlots);
@@ -1350,19 +1214,16 @@ internal partial class ValueStore
 
     public void ResetSession(int maxRetainedValues = 131_072, bool compactNow = true, bool keepLevels = false)
     {
-#if DIESIS_GRAPH
         ResetGraph();
-#endif
         Array.Clear(_checkedOpenBits);
-#if DIESIS_V5 && DIESIS_GRAPH
         Array.Clear(_checkedClosedBits);
-#endif
         _epoch++;
         if (_epoch - 1 >= FailureStamp - 1)
         {
             _epoch = 1;
             ClearAllSessionTables();
         }
+        _epochAbove = (ulong)_epoch << 32;
 
         _declEpoch++;
         if (_declEpoch - 1 >= FailureStamp - 1)
@@ -1372,21 +1233,16 @@ internal partial class ValueStore
         }
         _failuresFrom = _declEpoch | FailureStamp;
 
-#if DIESIS_V5
         if (NextValue > ValNodes.Step) Array.Clear(_valSlots);
-#else
-        if (_valTableCount != 0) Array.Clear(_valSlots);
-        _valTableCount = 0;
-#endif
-#if DIESIS_V5
         if (_hasSmallNat)
         {
             Array.Clear(_smallNatVals);
             _hasSmallNat = false;
         }
         _constMonoCount = 0;
+        if (_constPolyCount != 0) Array.Clear(_constPolySlots);
         _constPolyCount = 0;
-#endif
+        if (_envFrameCount != 0) Array.Clear(_envFrameSlots);
         _envFrameCount = 0;
         _canonLocalCount = 0;
         _evalClosedCount = 0;
@@ -1401,26 +1257,15 @@ internal partial class ValueStore
         // spike was dropped so dead LOH segments do not stack up across declarations.
         if (Nodes.Length > trimCap)
         {
-#if DIESIS_V5
             releasedBytes += (long)Nodes.Length * System.Runtime.InteropServices.Marshal.SizeOf<ValNode>()
                 + (long)_valSlots.Length * 8;
             _retired.Add(NodeUnits);
             _retired.Add(_valSlots);
             NodeUnits = new NodeUnit[2_048 * ValNodes.Step];
             SetNodesLimit();
-#else
-            releasedBytes += (long)Nodes.Length * System.Runtime.InteropServices.Marshal.SizeOf<ValNode>()
-                + (long)Memos.Length * System.Runtime.InteropServices.Marshal.SizeOf<ValMemo>()
-                + (long)_valSlots.Length * 8;
-            NodeUnits = new NodeUnit[2_048 * ValNodes.Step];
-            Memos = new ValMemo[2_048];
-#endif
             _valSlots = new ValueSlot[4_096];
-#if DIESIS_V5
             SetValueThreshold();
-#endif
         }
-#if DIESIS_V5
         if (_constMonoSlots.Length > trimCap)
         {
             releasedBytes += (long)_constMonoSlots.Length * 12;
@@ -1428,40 +1273,36 @@ internal partial class ValueStore
         }
         if (_constPolySlots.Length > trimCap)
         {
-            releasedBytes += (long)_constPolySlots.Length * 16;
+            releasedBytes += (long)_constPolySlots.Length * 4;
             _retired.Add(_constPolySlots);
-            _constPolySlots = new Key2ValSlot[1024];
+            _constPolySlots = new uint[1024];
         }
-#endif
         if (SpinePool.Length > trimCap * 2)
         {
             releasedBytes += (long)SpinePool.Length * 4;
-#if DIESIS_V5
             _retired.Add(SpinePool);
-#endif
             SpinePool = new uint[4_096];
+            SetSpineLimit();
         }
         if (Envs.Length > trimCap)
         {
             releasedBytes += (long)Envs.Length * 16 + (long)_envFrameSlots.Length * 8;
-#if DIESIS_V5
             _retired.Add(EnvUnits);
             _retired.Add(_envFrameSlots);
-#endif
             EnvUnits = new EnvUnit[2_048 * EnvNodes.Step];
             _envFrameSlots = new Slot[2_048];
         }
         if (EnvPool.Length > trimCap * 2)
         {
             releasedBytes += (long)EnvPool.Length * 4;
-#if DIESIS_V5
             _retired.Add(EnvPool);
-#endif
             EnvPool = new uint[4_096];
         }
         bool longLevels = LevelPool.Length > Math.Max(16_384, trimCap);
         bool manyLists = LevelListStart.Length > Math.Max(8_192, trimCap / 2);
         bool manySubs = Subs.Length > Math.Max(4_096, trimCap / 4);
+        // The numbers of the lists in the terms can be given to other lists. No new group has the number of an old one.
+        if (!keepLevels) Array.Clear(_groups);
         _levelsKept = keepLevels && !(longLevels | manyLists | manySubs);
         if (!_levelsKept) DropLevels();
         if (longLevels) { releasedBytes += (long)LevelPool.Length * 4; LevelPool = new LevelId[2_048]; }
@@ -1487,46 +1328,31 @@ internal partial class ValueStore
 
         int tableTrim = trimCap * 2;
         if (_evalClosedSlots.Length > tableTrim) { releasedBytes += (long)_evalClosedSlots.Length * 16; _evalClosedSlots = new Key2ValSlot[4_096]; }
-#if DIESIS_GRAPH
-#if DIESIS_V5
         if (_pushSlots.Length > tableTrim)
         {
-            releasedBytes += (long)_pushSlots.Length * 16;
+            releasedBytes += (long)_pushSlots.Length * 4;
             _retired.Add(_pushSlots);
-            _pushSlots = new Key2ValSlot[2048];
+            _pushSlots = new uint[2048];
         }
-#else
-        if (_pushIndex.Length > tableTrim)
-        {
-            releasedBytes += (long)_pushIndex.Length * 4;
-            _pushIndex = new uint[2048];
-        }
-#endif
         if (Graph.Length > tableTrim)
         {
             releasedBytes += (long)Graph.Length * 36;
-#if DIESIS_V5
             _retired.Add(ClosureUnits);
             _retired.Add(_graphIndex);
-#endif
             ClosureUnits = new ClosureUnit[2048 * Closures.Step];
             _graphIndex = new int[4096];
         }
-#if DIESIS_V5
         if (_captures.Length > tableTrim)
         {
             releasedBytes += (long)_captures.Length * 4;
             _retired.Add(_captures);
             _captures = new uint[4096];
         }
-#endif
-#endif
+        SetClosureLimits();
         if (_evalOpenExactSlots.Length > tableTrim) { releasedBytes += (long)_evalOpenExactSlots.Length * 20; _evalOpenExactSlots = new TripleKeySlot[2_048]; }
         if (_inferCheckOpenExactSlots.Length > tableTrim) { releasedBytes += (long)_inferCheckOpenExactSlots.Length * 28; _inferCheckOpenExactSlots = new InferCheckOpenSlot[2_048]; }
 
-#if DIESIS_V5
         SetMasks();
-#endif
         if (releasedBytes > 0)
         {
             GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
@@ -1535,6 +1361,26 @@ internal partial class ValueStore
         }
 
         InitSentinels();
+        if (_longSession) ReturnPools();
+    }
+
+    // A value session has ended. The sentinel of each pool stays where it
+    // is and all further entries are written before their next use. An older
+    // session may have reached much farther, especially on a worker near
+    // the end of a file. The level lists and substitutions may still stand.
+    private void ReturnPools()
+    {
+        GiveBack(NodeUnits, ValNodes.Step);
+        GiveBack(SpinePool, 0);
+        GiveBack(EnvUnits, EnvNodes.Step);
+        GiveBack(EnvPool, 0);
+        GiveBack(ClosureUnits, Closures.Step);
+        GiveBack(_captures, 0);
+
+        static void GiveBack<T>(T[] items, int start) where T : unmanaged
+        {
+            LargePages.DiscardRange(items, start, items.Length - start);
+        }
     }
 
     /// <summary>
@@ -1544,19 +1390,16 @@ internal partial class ValueStore
     /// </summary>
     public void ResetForCompaction()
     {
-#if DIESIS_GRAPH
         ResetGraph();
-#endif
         Array.Clear(_checkedOpenBits);
-#if DIESIS_V5 && DIESIS_GRAPH
         Array.Clear(_checkedClosedBits);
-#endif
         _epoch++;
         if (_epoch - 1 >= FailureStamp - 1)
         {
             _epoch = 1;
             ClearAllSessionTables();
         }
+        _epochAbove = (ulong)_epoch << 32;
         _declEpoch++;
         if (_declEpoch - 1 >= FailureStamp - 1)
         {
@@ -1565,9 +1408,7 @@ internal partial class ValueStore
         }
         _failuresFrom = _declEpoch | FailureStamp;
 
-#if DIESIS_V5
         if (NextValue > ValNodes.Step) Array.Clear(_valSlots);
-#endif
         NextValue = 0;
         SpinePoolCount = 0;
         NextEnv = 0;
@@ -1578,21 +1419,18 @@ internal partial class ValueStore
         RefLiterals.Clear();
         _nextLocalId = 0;
 
-#if !DIESIS_V5
-        if (_valTableCount != 0) Array.Clear(_valSlots);
-        _valTableCount = 0;
-#endif
-#if DIESIS_V5
         if (_hasSmallNat)
         {
             Array.Clear(_smallNatVals);
             _hasSmallNat = false;
         }
         _constMonoCount = 0;
+        if (_constPolyCount != 0) Array.Clear(_constPolySlots);
         _constPolyCount = 0;
-#endif
+        if (_envFrameCount != 0) Array.Clear(_envFrameSlots);
         _envFrameCount = 0;
         DropLevels();
+        Array.Clear(_groups);
         _canonLocalCount = 0;
         _evalClosedCount = 0;
         _evalOpenExactCount = 0;
@@ -1601,7 +1439,6 @@ internal partial class ValueStore
         InitSentinels();
     }
 
-#if DIESIS_V5
     // Replaced arrays wait here: inside a declaration a span may still read one.
     private RetiredArrays _retired = new();
 
@@ -1632,6 +1469,17 @@ internal partial class ValueStore
         LargePages.Discard(_checkedExprSlots);
         LargePages.Discard(_conversions);
         LargePages.Discard(_identLevelListSlots);
+        LargePages.Discard(_listPicks);
+        LargePages.Discard(_lambdaSlots);
+        LargePages.Discard(_trimSlots);
+        LargePages.Discard(_typeFacts);
+        LargePages.Discard(_checkedClosedBits);
+        LargePages.Discard(LevelPool);
+        LargePages.Discard(LevelListStart);
+        LargePages.Discard(LevelListLen);
+        LargePages.Discard(_lvlListSlots);
+        LargePages.Discard(Subs);
+        LargePages.Discard(_subSlots);
         LargePages.Discard(_constPolySlots);
         LargePages.Discard(_evalClosedSlots);
         LargePages.Discard(_canonLocalSlots);
@@ -1640,7 +1488,6 @@ internal partial class ValueStore
         LargePages.Discard(_recRuleSlots);
         LargePages.Discard(_inferOnlySlots);
         LargePages.Discard(_checkedOpenBits);
-#if DIESIS_GRAPH
         LargePages.Discard(_agreements);
         LargePages.Discard(ClosureUnits);
         LargePages.Discard(_graphIndex);
@@ -1648,9 +1495,7 @@ internal partial class ValueStore
         LargePages.Discard(_pushSlots);
         LargePages.Discard(_exactClosures);
         LargePages.Discard(_recentClosure);
-#endif
     }
-#endif
 
     public void NextDeclaration(bool keepFailures = false)
     {
@@ -1662,52 +1507,30 @@ internal partial class ValueStore
             ClearAllDeclTables();
         }
         if (!keepFailures) _failuresFrom = _declEpoch | FailureStamp;
-#if DIESIS_V5
         ResetPrimaryFlatEnv();
-#endif
     }
 
     private void ClearAllDeclTables()
     {
         Array.Clear(_argFailSlots);
-#if DIESIS_V3
         Array.Clear(_conversions);
-#else
-        Array.Clear(_defEqNegSlots);
-#endif
     }
 
     private void ClearAllSessionTables()
     {
-#if DIESIS_V5
         Array.Clear(_typeFacts);
-#endif
-        Array.Clear(_envFrameSlots);
         Array.Clear(_canonLocalSlots);
-#if !DIESIS_V5
-        Array.Clear(_deepReads);
-#endif
-#if DIESIS_V5
         Array.Clear(_constMonoSlots);
-        Array.Clear(_constPolySlots);
         Array.Clear(_lambdaSlots);
         Array.Clear(_copiedLambdaSlots);
         Array.Clear(_sortSlots);
         Array.Clear(_agreements);
-#if DIESIS_GRAPH
         Array.Clear(_exactClosures);
-        Array.Clear(_pushSlots);
-#endif
-#else
-        Array.Clear(_envPushSlots);
-#endif
         Array.Clear(_evalConstSlots);
         Array.Clear(_constValSlots);
         Array.Clear(_constTypeSlots);
         Array.Clear(_instForallSlots);
-#if DIESIS_V5
         Array.Clear(_trimSlots);
-#endif
         Array.Clear(_evalClosedSlots);
         Array.Clear(_evalOpenExactSlots);
         Array.Clear(_evalOpenSlots);
@@ -1716,12 +1539,7 @@ internal partial class ValueStore
         Array.Clear(_inferOnlyOpenSlots);
         Array.Clear(_inferOnlyOpenSupSlots);
         Array.Clear(_lamCheckSlots);
-#if DIESIS_V3
         Array.Clear(_conversions);
-#else
-        Array.Clear(_defEqPosSlots);
-        Array.Clear(_defEqNegSlots);
-#endif
         Array.Clear(_recRuleSlots);
         Array.Clear(_checkedExprSlots);
         Array.Clear(_inferOnlySlots);
@@ -1733,35 +1551,20 @@ internal partial class ValueStore
     // Only the full id and epoch establish a hit.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static uint IdBucket(uint id, uint salt = 0)
-#if DIESIS_V5
         => id;
-#else
-        => Mix(id ^ salt);
-#endif
 
-#if DIESIS_V3
     // Use the upper half of the product for the bucket. Zero is valid.
     // Occupancy comes from the id or epoch, and every hit checks the key.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static uint BucketHash(ulong key)
         => (uint)(unchecked(key * 0x9E3779B97F4A7C15UL) >> 32);
-#endif
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static uint Mix(uint h)
     {
         unchecked
         {
-#if DIESIS_V3
             return BucketHash(h);
-#else
-            h ^= h >> 16;
-            h *= 0x85EBCA6Bu;
-            h ^= h >> 13;
-            h *= 0xC2B2AE35u;
-            h ^= h >> 16;
-            return h == 0 ? 1u : h;
-#endif
         }
     }
 
@@ -1770,16 +1573,7 @@ internal partial class ValueStore
     {
         unchecked
         {
-#if DIESIS_V5
             return StartHash(a, b);
-#elif DIESIS_V3
-            return BucketHash(((ulong)a << 32) | b);
-#else
-            uint h = (a * 0x9E3779B1u) ^ (b * 0x85EBCA77u);
-            h ^= h >> 15;
-            h *= 0x2C1B3C6Du;
-            return h ^ (h >> 12);
-#endif
         }
     }
 
@@ -1789,17 +1583,10 @@ internal partial class ValueStore
         unchecked
         {
             uint h = (a * 0x9E3779B1u) ^ (b * 0x85EBCA77u) ^ (c * 0xC2B2AE3Du);
-#if DIESIS_V3
             return Mix(h);
-#else
-            h ^= h >> 15;
-            h *= 0x2C1B3C6Du;
-            return h ^ (h >> 12);
-#endif
         }
     }
 
-#if DIESIS_V5
     // Feed one word per step to the runtime's portable CRC32C primitive.
     // Scale the seed first, since the initial update would otherwise mix
     // the first two words by XOR alone. Only the full key proves a hit.
@@ -1813,41 +1600,6 @@ internal partial class ValueStore
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static uint Hash5(uint a, uint b, uint c, uint d, uint e) => BitOperations.Crc32C(Hash4(a, b, c, d), e);
-#else
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static uint Hash4(uint a, uint b, uint c, uint d)
-    {
-        unchecked
-        {
-            uint h = (a * 0x9E3779B1u) ^ (b * 0x85EBCA77u) ^ (c * 0xC2B2AE3Du) ^ (d * 0x27D4EB2Fu);
-#if DIESIS_V3
-            return Mix(h);
-#else
-            h ^= h >> 15;
-            h *= 0x2C1B3C6Du;
-            h ^= h >> 12;
-            return h == 0 ? 1u : h;
-#endif
-        }
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static uint Hash5(uint a, uint b, uint c, uint d, uint e)
-    {
-        unchecked
-        {
-            uint h = (a * 0x9E3779B1u) ^ (b * 0x85EBCA77u) ^ (c * 0xC2B2AE3Du) ^ (d * 0x27D4EB2Fu) ^ (e * 0x165667B1u);
-#if DIESIS_V3
-            return Mix(h);
-#else
-            h ^= h >> 15;
-            h *= 0x2C1B3C6Du;
-            h ^= h >> 12;
-            return h == 0 ? 1u : h;
-#endif
-        }
-    }
-#endif
 
     // ---- value constructors (interned) -----------------------------------
 
@@ -1862,14 +1614,9 @@ internal partial class ValueStore
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal ref uint BinderWord(uint id)
     {
-#if DIESIS_V3
         return ref MemoAt(id).DeltaOrDomain;
-#else
-        return ref ValueAt(id).D;
-#endif
     }
 
-#if DIESIS_V5
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public uint MkSort(LevelId level)
     {
@@ -1909,26 +1656,19 @@ internal partial class ValueStore
         _sortSlots[key & (uint)(_sortSlots.Length - 1)] = new MonoSlot { Epoch = _epoch, Key = key, ValId = value };
         return value;
     }
-#else
-    public uint MkSort(LevelId level)
-        => InternSimple(ValKind.Sort, isOpen: false, (uint)level.Value, 0, 0, 0);
-#endif
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public uint MkNatSmall(ulong n)
     {
-#if DIESIS_V5
         if (n < SmallNatLimit)
         {
             uint cached = _smallNatVals[n];
             if (cached != 0) return cached;
             return InternSmallNat((uint)n);
         }
-#endif
         return InternSimple(ValKind.LitNatSmall, isOpen: false, (uint)n, (uint)(n >> 32), 0, 0);
     }
 
-#if DIESIS_V5
     // Zero if the number is not small or has no value yet.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal uint KnownSmallNat(ulong n) => n < SmallNatLimit ? _smallNatVals[n] : 0;
@@ -1946,7 +1686,6 @@ internal partial class ValueStore
         _hasSmallNat = true;
         return id;
     }
-#endif
 
     public uint MkLiteral(LiteralValue lit)
     {
@@ -1954,8 +1693,8 @@ internal partial class ValueStore
             return MkNatSmall(lit.Small);
 
         var key = lit.Kind == LiteralKind.Nat
-            ? new RefLiteralKey(LiteralKind.Nat, lit.AsBigInteger(), null)
-            : new RefLiteralKey(LiteralKind.Str, default, lit.Str);
+            ? new RefLiteralKey(LiteralKind.Nat, lit.AsBigInteger(), null, 0)
+            : new RefLiteralKey(LiteralKind.Str, default, lit.Str, lit.TextHash);
         // Hashing reads the whole numeral, so one search both finds and adds.
         // Room in the list comes first: nothing after the search can throw
         // and leave a key that names another literal.
@@ -1980,7 +1719,6 @@ internal partial class ValueStore
     public uint MkLam(ExprId lamExpr, uint trimmedEnvId, uint subId, bool namesVariable, bool canonical = false)
     {
         uint hash = Hash4((uint)ValKind.Lam, lamExpr.Value, trimmedEnvId, subId);
-#if DIESIS_V5
         hash = KindHash(ValKind.Lam, hash);
         ref ValueSlot slots = ref Table.Before(in _valSlots);
         uint slot = hash & _valueMask;
@@ -1997,23 +1735,20 @@ internal partial class ValueStore
     [MethodImpl(NativeCode.InlineOnlyThere)]
     private uint MkLamSlow(ExprId lamExpr, uint trimmedEnvId, uint subId, bool namesVariable, uint hash, bool canonical = false)
     {
-        ValueSlot[] slots = _valSlots;
-        ref ValueSlot slotsRef = ref MemoryMarshal.GetArrayDataReference(slots);
-        ref NodeUnit nodesRef = ref Table.Before(in NodeUnits);
-        nuint mask = (uint)slots.Length - 1;
-        nuint slot = hash & mask;
+        ref ValueSlot slots = ref Table.Before(in _valSlots);
+        nuint slot = hash & _valueMask;
         while (true)
         {
-            ref ValueSlot s = ref Unsafe.Add(ref slotsRef, slot);
-            uint sid = s.Id;
-            if (sid == 0) break;
-            if (s.Hash == hash)
+            // The hash of an entry is never zero, and that of a free place is.
+            if (Table.After(ref slots, (nint)slot).Hash == hash)
             {
-                ref readonly ValNode n = ref ValNodes.After(ref nodesRef, (nuint)sid);
+                uint sid = Table.After(ref slots, (nint)slot).Id;
+                ref readonly ValNode n = ref ValNodes.At(ref Table.First(in NodeUnits), (nint)sid);
                 if (n.A == lamExpr.Value && n.B == trimmedEnvId && n.C == subId)
                     return sid;
             }
-            slot = (slot + 1) & mask;
+            else if (Table.After(ref slots, (nint)slot).Id == 0) break;
+            slot = NextValuePlace(slot);
         }
         // A copy of the term with other indices has the same body over the
         // same values. Make both one function, so they compare by id.
@@ -2038,60 +1773,28 @@ internal partial class ValueStore
                 return value;
             }
         }
-        int id = NextValue;
-        if (id >= _nodesLimit)
+        nint id = NextValue;
+        if ((int)id >= _appLimit)
         {
-            GrowNodes(id);
-            nodesRef = ref Table.Before(in NodeUnits);
+            ReserveValue();
+            return MkLamSlow(lamExpr, trimmedEnvId, subId, namesVariable, hash, canonical);
         }
-        NextValue = id + ValNodes.Step;
-        bool open = namesVariable || EnvNodes.At(ref Table.First(in EnvUnits), (nuint)trimmedEnvId).IsOpen;
-        ValNodes.After(ref nodesRef, (nuint)id) = new ValNode
+        uint open = (EnvNodes.At(ref Table.First(in EnvUnits), (nint)trimmedEnvId).Meta & EnvNode.OpenBit) * (ValNode.OpenBit / EnvNode.OpenBit);
+        if (namesVariable) open = ValNode.OpenBit;
+        ValNodes.At(ref Table.First(in NodeUnits), id) = new ValNode
         {
-            Meta = (uint)ValKind.Lam | (open ? ValNode.OpenBit : 0u),
+            Meta = (uint)ValKind.Lam | open,
             A = lamExpr.Value,
             B = trimmedEnvId,
             C = subId,
         };
-        PublishValue(ref Unsafe.Add(ref slotsRef, slot), hash, (uint)id);
+        ref ValueSlot free = ref Table.Before(in _valSlots);
+        Table.After(ref free, (nint)slot).Hash = hash;
+        Table.After(ref free, (nint)slot).Id = (uint)id;
+        NextValue += ValNodes.Step;
         return (uint)id;
-#else
-        uint mask = (uint)_valSlots.Length - 1;
-        uint slot = hash & mask;
-        while (true)
-        {
-            ref ValueSlot s = ref _valSlots[slot];
-            if (s.Id == 0)
-            {
-                if (!HasRoom(_valTableCount, _valSlots.Length))
-                    throw StoreFull("value table", _valSlots.Length);
-                uint id = AllocVal();
-                bool open = namesVariable || EnvAt(trimmedEnvId).IsOpen;
-                ValueAt(id) = new ValNode
-                {
-                    Meta = (uint)ValKind.Lam | (open ? ValNode.OpenBit : 0u),
-                    A = lamExpr.Value,
-                    B = trimmedEnvId,
-                    C = subId,
-                };
-                MemoAt(id) = default;
-                s.Hash = hash;
-                s.Id = id;
-                if (NeedsGrowth(++_valTableCount, _valSlots.Length)) GrowValTable();
-                return id;
-            }
-            if (s.Hash == hash)
-            {
-                ref readonly ValNode n = ref ValueAt(s.Id);
-                if (n.Kind == ValKind.Lam && n.A == lamExpr.Value && n.B == trimmedEnvId && n.C == subId)
-                    return s.Id;
-            }
-            slot = (slot + 1) & mask;
-        }
-#endif
     }
 
-#if DIESIS_V5
     // Every id in an entry is one of this session, and so is the value.
     private TripleKeySlot[] _copiedLambdaSlots;
 
@@ -2126,7 +1829,6 @@ internal partial class ValueStore
         };
         return value;
     }
-#endif
 
     public uint MkForall(uint domValId, ExprId bodyExpr, uint trimmedBodyEnvId, uint subId, bool namesVariable)
     {
@@ -2137,11 +1839,7 @@ internal partial class ValueStore
     public uint MkForallConst(uint domValId, uint codValId)
     {
         bool open = ValueAt(domValId).IsOpen || ValueAt(codValId).IsOpen;
-#if DIESIS_V5
         return InternSimple2(ValKind.ForallConst, open, domValId, codValId);
-#else
-        return InternSimple(ValKind.ForallConst, open, domValId, codValId, 0, 0);
-#endif
     }
 
     public uint MkForallLam(uint domValId, ExprId bodyExpr, uint trimmedBodyEnvId, uint subId, bool namesVariable)
@@ -2155,29 +1853,30 @@ internal partial class ValueStore
     {
         if (valLevelListId == EmptyLevelList)
             return MkConstMono(name);
-#if DIESIS_V5
         uint keyA = (uint)name.Value;
-        uint epoch = _epoch;
-        Key2ValSlot[] slots = _constPolySlots;
-        uint slot = Hash2(keyA, valLevelListId) & _polyMask;
-        ref Key2ValSlot first = ref Table.AtDoubled(slots, slot);
-        if (first.Epoch == epoch)
+        uint slot = (Hash2(keyA, valLevelListId) >> 1) & _polyMask;
+        uint id = Table.AtField(in _constPolySlots, (nint)slot);
+        if (id != 0)
         {
-            if (first.KeyA == keyA && first.KeyB == valLevelListId) return first.Val;
-            slot += 2;
+            if (SameConstant(id, keyA, valLevelListId)) return id;
+            slot++;
         }
         return InternConstPolySlow(keyA, valLevelListId, slot);
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private bool SameConstant(uint id, uint name, uint levels)
+    {
+        ref readonly ValNode n = ref ValNodes.At(ref Table.First(in NodeUnits), (nuint)id);
+        return n.A == name && n.B == levels;
+    }
+
     // The first place MkConst looks at. No entry has an empty list.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal bool TryGetConstPoly(uint name, uint levels, out uint value)
+    internal uint ConstPolyAt(uint name, uint levels)
     {
-        ref Key2ValSlot slots = ref Table.Before(in _constPolySlots);
-        nint place = (nint)(Hash2(name, levels) & _polyMask);
-        value = Table.AfterDoubled(ref slots, place).Val;
-        return Table.AfterDoubled(ref slots, place).KeyA == name && Table.AfterDoubled(ref slots, place).KeyB == levels
-            && Table.AfterDoubled(ref slots, place).Epoch == _epoch;
+        uint id = Table.AtField(in _constPolySlots, (nint)((Hash2(name, levels) >> 1) & _polyMask));
+        return id != 0 && SameConstant(id, name, levels) ? id : 0;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -2186,26 +1885,24 @@ internal partial class ValueStore
         ref Key2ValSlot slots = ref Table.Before(in _lvlListSubstSlots);
         nint place = (nint)(Hash2(subId, srcListId) & LevelListSubstMask);
         levels = Table.AfterDoubled(ref slots, place).Val;
-        return Table.AfterDoubled(ref slots, place).KeyB == srcListId && Table.AfterDoubled(ref slots, place).KeyA == subId
-            && Table.AfterDoubled(ref slots, place).Epoch == _levelEpoch;
+        return Table.AfterDoubled(ref slots, place).KeyA == subId && Table.AfterDoubled(ref slots, place).StampedKey == (_levelEpochAbove | srcListId);
     }
 
     internal uint LevelEpoch => _levelEpoch;
 
     // The list is not empty, and the first place holds another constant or none.
+    [MethodImpl(MethodImplOptions.NoInlining)]
     internal uint PutNewEvalConst(ExprId expr, uint subId, uint name, uint levels)
     {
-        uint slot = Hash2(name, levels);    // twice the place
-        uint epoch = _epoch;
-        Key2ValSlot[] slots = _constPolySlots;
-        uint mask = (uint)slots.Length * 2 - 2;
+        nint place = (nint)((Hash2(name, levels) >> 1) & _polyMask);
+        ref uint slots = ref Table.Before(in _constPolySlots);
         while (true)
         {
-            ref Key2ValSlot s = ref Table.AtDoubled(slots, slot & mask);
-            if (s.Epoch != epoch)
+            ref uint s = ref Table.After(ref slots, place);
+            if (s == 0)
             {
                 uint id = (uint)NextValue;
-                if ((int)id >= _nodesLimit || Crowded(_constPolyCount, slots.Length))
+                if ((int)id >= _nodesLimit || _constPolyCount >= _polyMost)
                     return GrowNewEvalConst(expr, subId, name, levels);
                 NextValue = (int)id + ValNodes.Step;
                 ValueAt(id) = new ValNode
@@ -2214,32 +1911,28 @@ internal partial class ValueStore
                     A = name,
                     B = levels,
                 };
-                s.Epoch = epoch;
-                s.KeyA = name;
-                s.KeyB = levels;
-                s.Val = id;
+                s = id;
                 _constPolyCount++;
                 return PutEvalConst(expr, subId, id);
             }
-            if (s.KeyA == name && s.KeyB == levels) return PutEvalConst(expr, subId, s.Val);
-            slot += 2;
+            if (SameConstant(s, name, levels)) return PutEvalConst(expr, subId, s);
+            place = (place + 1) & (nint)_polyMask;
         }
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     private uint GrowNewEvalConst(ExprId expr, uint subId, uint name, uint levels)
-        => PutEvalConst(expr, subId, InternConstPolySlow(name, levels, Hash2(name, levels)));
+        => PutEvalConst(expr, subId, InternConstPolySlow(name, levels, Hash2(name, levels) >> 1));
 
     [MethodImpl(NativeCode.InlineOnlyThere)]
-    private uint InternConstPolySlow(uint keyA, uint keyB, uint slot)    // twice the place
+    private uint InternConstPolySlow(uint keyA, uint keyB, uint slot)
     {
-        uint epoch = _epoch;
-        Key2ValSlot[] slots = _constPolySlots;
-        uint mask = (uint)slots.Length * 2 - 2;
+        uint[] slots = _constPolySlots;
+        uint mask = (uint)slots.Length - 1;
         while (true)
         {
-            ref Key2ValSlot s = ref Table.AtDoubled(slots, slot & mask);
-            if (s.Epoch != epoch)
+            ref uint s = ref Table.At(slots, (nint)(slot & mask));
+            if (s == 0)
             {
                 if (!HasRoom(_constPolyCount, slots.Length))
                     throw StoreFull("polymorphic constant table", slots.Length);
@@ -2250,15 +1943,12 @@ internal partial class ValueStore
                     A = keyA,
                     B = keyB,
                 };
-                s.Epoch = epoch;
-                s.KeyA = keyA;
-                s.KeyB = keyB;
-                s.Val = id;
+                s = id;
                 if (NeedsGrowth(++_constPolyCount, slots.Length)) GrowConstPolyTable();
                 return id;
             }
-            if (s.KeyA == keyA && s.KeyB == keyB) return s.Val;
-            slot += 2;
+            if (SameConstant(s, keyA, keyB)) return s;
+            slot++;
         }
     }
 
@@ -2266,29 +1956,25 @@ internal partial class ValueStore
     private void GrowConstPolyTable()
     {
         int newLen = _constPolySlots.Length * 2;
-        var next = LargePages.NewArray<Key2ValSlot>(newLen);
+        var next = LargePages.NewArray<uint>(newLen);
         uint mask = (uint)newLen - 1;
-        uint epoch = _epoch;
-        Key2ValSlot[] old = _constPolySlots;
+        uint[] old = _constPolySlots;
         for (int i = 0; i < old.Length; i++)
         {
-            if (old[i].Epoch != epoch) continue;
-            uint j = (Hash2(old[i].KeyA, old[i].KeyB) >> 1) & mask;
-            while (next[j].Epoch == epoch) j = (j + 1) & mask;
-            next[j] = old[i];
+            uint id = old[i];
+            if (id == 0) continue;
+            ref readonly ValNode n = ref ValNodes.At(ref Table.First(in NodeUnits), (nuint)id);
+            uint j = (Hash2(n.A, n.B) >> 1) & mask;
+            while (next[j] != 0) j = (j + 1) & mask;
+            next[j] = id;
         }
         _retired.Add(old);
         _constPolySlots = next;
         SetMasks();
     }
-#else
-        return InternSimple(ValKind.NeuConst, isOpen: false, (uint)name.Value, valLevelListId, 0, 0);
-    }
-#endif
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public uint MkConstMono(NameId name)
-#if DIESIS_V5
     {
         uint key = (uint)name.Value;
         ref Key1EpochSlot slots = ref Table.Before(in _constMonoSlots);
@@ -2348,38 +2034,34 @@ internal partial class ValueStore
         _constMonoSlots = next;
         SetMasks();
     }
-#else
-        => InternSimple(ValKind.NeuConst, isOpen: false, (uint)name.Value, EmptyLevelList, 0, 0);
-#endif
 
     // Where a constant head lies among the values of heads. The ids of the heads are spread by the
     // file, and one head has few substitutions at a time, so their ids serve as they are. Every
     // hit compares the full key.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-#if DIESIS_V5
     private static uint EvalConstPlace(uint expr, uint subId) => unchecked(expr + subId * 8);
-#else
-    private static uint EvalConstPlace(uint expr, uint subId) => Hash2(expr, subId);
-#endif
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public bool TryGetEvalConst(ExprId expr, uint subId, out uint value)
+    public bool TryGetEvalConst(ExprId expr, uint subId, out uint value) => TryGetEvalConst(expr, Stamped(subId), out value);
+
+    // The same for a substitution from Stamped.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal bool TryGetEvalConst(ExprId expr, ulong stamped, out uint value)
     {
-        ref Key2ValSlot slots = ref Table.Before(in _evalConstSlots);
-        nint place = (nint)(EvalConstPlace(expr.Value, subId) & EvalConstMask);
+        ref EvalConstSlot slots = ref Table.Before(in _evalConstSlots);
+        nint place = (nint)(EvalConstPlace(expr.Value, (uint)stamped) & EvalConstMask);
         value = Table.AfterDoubled(ref slots, place).Val;
-        return Table.AfterDoubled(ref slots, place).Epoch == _epoch && Table.AfterDoubled(ref slots, place).KeyA == expr.Value
-            && Table.AfterDoubled(ref slots, place).KeyB == subId;
+        return Unsafe.As<uint, ulong>(ref Table.AfterDoubled(ref slots, place).Sub) == stamped
+            && Table.AfterDoubled(ref slots, place).Expr == expr.Value;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public uint PutEvalConst(ExprId expr, uint subId, uint value)
     {
-        ref Key2ValSlot slots = ref Table.Before(in _evalConstSlots);
+        ref EvalConstSlot slots = ref Table.Before(in _evalConstSlots);
         nint place = (nint)(EvalConstPlace(expr.Value, subId) & EvalConstMask);
-        Table.AfterDoubled(ref slots, place).Epoch = _epoch;
-        Table.AfterDoubled(ref slots, place).KeyA = expr.Value;
-        Table.AfterDoubled(ref slots, place).KeyB = subId;
+        Table.AfterDoubled(ref slots, place).Expr = expr.Value;
+        Unsafe.As<uint, ulong>(ref Table.AfterDoubled(ref slots, place).Sub) = Stamped(subId);
         Table.AfterDoubled(ref slots, place).Val = value;
         return value;
     }
@@ -2409,23 +2091,14 @@ internal partial class ValueStore
     }
 
     public uint MkMVar(uint mvarId)
-#if DIESIS_V5
         => InternSimple2(ValKind.NeuMVar, isOpen: true, mvarId, 0);
-#else
-        => InternSimple(ValKind.NeuMVar, isOpen: true, mvarId, 0, 0, 0);
-#endif
 
     public uint MkProj(NameId structName, uint projIndex, uint targetValId)
-#if DIESIS_V5
         => InternSimple3(ValKind.NeuProj, ValueAt(targetValId).IsOpen, (uint)structName.Value, projIndex, targetValId);
-#else
-        => InternSimple(ValKind.NeuProj, ValueAt(targetValId).IsOpen, (uint)structName.Value, projIndex, targetValId, 0);
-#endif
 
     [MethodImpl(NativeCode.Inline)]
     public uint MkApp1(uint headValId, uint arg0)
     {
-#if DIESIS_V5
         if (ValueAt(headValId).Kind == ValKind.NeuApp) return ExtendApp1(headValId, arg0);
         return InternApp1(headValId, arg0);
     }
@@ -2433,7 +2106,7 @@ internal partial class ValueStore
     // Up to RowWords arguments in all, as in ConstantRow: the ones there are hashed in pairs, and
     // compared and copied as one block. Everything rare is left to the method below by a jump,
     // before anything has been written.
-    private uint ExtendApp1(uint partial, uint arg0)
+    internal uint ExtendApp1(uint partial, uint arg0)
     {
         ref NodeUnit nodes = ref Table.Before(in NodeUnits);
         ref ValNode p = ref ValNodes.After(ref nodes, (nuint)partial);
@@ -2651,58 +2324,44 @@ internal partial class ValueStore
         var key = new SpineHash(headValId, 1);
         key.Add(arg0);
         uint hash = key.Finish();
-#else
-        if (ValueAt(headValId).Kind == ValKind.NeuApp)
-        {
-            Span<uint> one = stackalloc uint[1];
-            one[0] = arg0;
-            return MkApp(headValId, one);
-        }
-
-        uint hash;
-        unchecked
-        {
-            uint h = ((uint)ValKind.NeuApp * 0x9E3779B1u) ^ (headValId * 0x85EBCA77u) ^ 0xC2B2AE3Du;
-            h = (h ^ arg0) * 0x9E3779B1u;
-            hash = Mix(h);
-        }
-
-#endif
-#if DIESIS_V5
         ref ValueSlot slots = ref Table.Before(in _valSlots);
         nuint slot = hash & _valueMask;
         while (true)
         {
             if (Table.After(ref slots, (nint)slot).Hash == hash)
             {
-                ref readonly ValNode n = ref ValNodes.At(ref Table.First(in NodeUnits), (nint)Table.After(ref slots, (nint)slot).Id);
-                if (n.A == headValId
-                    && Table.AtField(in SpinePool, (nint)n.B) == arg0)
-                    return Table.After(ref slots, (nint)slot).Id;
+                nint known = (nint)Table.After(ref slots, (nint)slot).Id;
+                ref NodeUnit nodes = ref Table.Before(in NodeUnits);
+                if (ValNodes.After(ref nodes, known).A == headValId
+                    && Table.AtField(in SpinePool, (nint)ValNodes.After(ref nodes, known).B) == arg0)
+                    return (uint)known;
             }
             else if (Table.After(ref slots, (nint)slot).Id == 0) break;
             slot = NextValuePlace(slot);
         }
-        int id = NextValue;
-        int start = SpinePoolCount;
-        if (id >= _appLimit || SpinePool.Length - start < 1)
+        // Each value is written as soon as it is known, so that few of them are alive at a time.
+        nint id = NextValue;
+        nint start = SpinePoolCount;
+        if ((int)id >= _appLimit || (int)start > _spineLimit)
             return GrowApp1(headValId, arg0, headClosed);
+        Debug.Assert(SpinePool.Length - start >= 1);
         ref NodeUnit nodesRef = ref Table.Before(in NodeUnits);
-        ref uint poolRef = ref Table.First(in SpinePool);
-        NextValue = id + ValNodes.Step;
-        SpinePoolCount = start + 1;
         uint open = ((headClosed ? 0u : ValNodes.After(ref nodesRef, (nuint)headValId).Meta)
             | ValNodes.After(ref nodesRef, (nuint)arg0).Meta) & ValNode.OpenBit;
-        Unsafe.Add(ref poolRef, (nuint)start) = arg0;
-        ValNodes.After(ref nodesRef, (nuint)id) = new ValNode
+        ValNodes.After(ref nodesRef, id) = new ValNode
         {
             Meta = (uint)ValKind.NeuApp | open,
             A = headValId,
             B = (uint)start,
             C = 1u,
         };
-        Table.After(ref slots, (nint)slot).Hash = hash;
-        Table.After(ref slots, (nint)slot).Id = (uint)id;
+        ref uint dst = ref Table.AtField(in SpinePool, start);
+        dst = arg0;
+        ref ValueSlot free = ref Table.Before(in _valSlots);
+        Table.After(ref free, (nint)slot).Hash = hash;
+        Table.After(ref free, (nint)slot).Id = (uint)id;
+        NextValue += ValNodes.Step;
+        SpinePoolCount += 1;
         return (uint)id;
     }
 
@@ -2712,52 +2371,10 @@ internal partial class ValueStore
         ReserveApplication(1);
         return InternApp1(headValId, arg0, headClosed);
     }
-#else
-        uint mask = (uint)_valSlots.Length - 1;
-        uint slot = hash & mask;
-        while (true)
-        {
-            ref ValueSlot s = ref _valSlots[slot];
-            if (s.Id == 0)
-            {
-                if (!HasRoom(_valTableCount, _valSlots.Length))
-                    throw StoreFull("value table", _valSlots.Length);
-                uint open = (ValueAt(headValId).Meta | ValueAt(arg0).Meta) & ValNode.OpenBit;
-                EnsureSpineCapacity(SpinePoolCount + 1);
-                uint id = AllocVal();
-                int start = SpinePoolCount;
-                SpinePool[start] = arg0;
-                SpinePoolCount = start + 1;
-                ValueAt(id) = new ValNode
-                {
-                    Meta = (uint)ValKind.NeuApp | open,
-                    A = headValId,
-                    B = (uint)start,
-                    C = 1u,
-                };
-                MemoAt(id) = default;
-                s.Hash = hash;
-                s.Id = id;
-                if (NeedsGrowth(++_valTableCount, _valSlots.Length)) GrowValTable();
-                return id;
-            }
-
-            if (s.Hash == hash)
-            {
-                ref readonly ValNode n = ref ValueAt(s.Id);
-                if (n.Kind == ValKind.NeuApp && n.A == headValId && n.C == 1u && SpinePool[n.B] == arg0)
-                    return s.Id;
-            }
-
-            slot = (slot + 1) & mask;
-        }
-    }
-#endif
 
     [MethodImpl(NativeCode.Inline)]
     public uint MkApp2(uint headValId, uint arg0, uint arg1)
     {
-#if DIESIS_V5
         if (ValueAt(headValId).Kind == ValKind.NeuApp) return ExtendApp2(headValId, arg0, arg1);
         return InternApp2(headValId, arg0, arg1);
     }
@@ -2776,40 +2393,44 @@ internal partial class ValueStore
         {
             if (Table.After(ref slots, (nint)slot).Hash == hash)
             {
-                ref readonly ValNode n = ref ValNodes.At(ref Table.First(in NodeUnits), (nint)Table.After(ref slots, (nint)slot).Id);
-                if (n.A == headValId)
+                nint known = (nint)Table.After(ref slots, (nint)slot).Id;
+                ref NodeUnit nodes = ref Table.Before(in NodeUnits);
+                if (ValNodes.After(ref nodes, known).A == headValId)
                 {
-                    ref uint p = ref Table.AtField(in SpinePool, (nint)n.B);
-                    if (p == arg0 && Unsafe.Add(ref p, 1) == arg1)
-                        return Table.After(ref slots, (nint)slot).Id;
+                    nint row = (nint)ValNodes.After(ref nodes, known).B;
+                    ref uint pool = ref Table.Before(in SpinePool);
+                    if (Table.After(ref pool, row) == arg0 && Table.After(ref pool, row + 1) == arg1)
+                        return (uint)known;
                 }
             }
             else if (Table.After(ref slots, (nint)slot).Id == 0) break;
             slot = NextValuePlace(slot);
         }
-        int id = NextValue;
-        int start = SpinePoolCount;
-        if (id >= _appLimit || SpinePool.Length - start < 2)
+        // Each value is written as soon as it is known, so that few of them are alive at a time.
+        nint id = NextValue;
+        nint start = SpinePoolCount;
+        if ((int)id >= _appLimit || (int)start > _spineLimit)
             return GrowApp2(headValId, arg0, arg1, headClosed);
+        Debug.Assert(SpinePool.Length - start >= 2);
         ref NodeUnit nodesRef = ref Table.Before(in NodeUnits);
-        ref uint poolRef = ref Table.First(in SpinePool);
-        NextValue = id + ValNodes.Step;
-        SpinePoolCount = start + 2;
         uint open = ((headClosed ? 0u : ValNodes.After(ref nodesRef, (nuint)headValId).Meta)
             | ValNodes.After(ref nodesRef, (nuint)arg0).Meta
             | ValNodes.After(ref nodesRef, (nuint)arg1).Meta) & ValNode.OpenBit;
-        ref uint dst = ref Unsafe.Add(ref poolRef, (nuint)start);
-        dst = arg0;
-        Unsafe.Add(ref dst, 1) = arg1;
-        ValNodes.After(ref nodesRef, (nuint)id) = new ValNode
+        ValNodes.After(ref nodesRef, id) = new ValNode
         {
             Meta = (uint)ValKind.NeuApp | open,
             A = headValId,
             B = (uint)start,
             C = 2u,
         };
-        Table.After(ref slots, (nint)slot).Hash = hash;
-        Table.After(ref slots, (nint)slot).Id = (uint)id;
+        ref uint dst = ref Table.AtField(in SpinePool, start);
+        dst = arg0;
+        Unsafe.Add(ref dst, 1) = arg1;
+        ref ValueSlot free = ref Table.Before(in _valSlots);
+        Table.After(ref free, (nint)slot).Hash = hash;
+        Table.After(ref free, (nint)slot).Id = (uint)id;
+        NextValue += ValNodes.Step;
+        SpinePoolCount += 2;
         return (uint)id;
     }
 
@@ -2819,97 +2440,16 @@ internal partial class ValueStore
         ReserveApplication(2);
         return InternApp2(headValId, arg0, arg1, headClosed);
     }
-#else
-        if (ValueAt(headValId).Kind == ValKind.NeuApp)
-        {
-            Span<uint> two = stackalloc uint[2];
-            two[0] = arg0;
-            two[1] = arg1;
-            return MkApp(headValId, two);
-        }
-
-        uint hash;
-        unchecked
-        {
-            uint h = ((uint)ValKind.NeuApp * 0x9E3779B1u) ^ (headValId * 0x85EBCA77u) ^ (2u * 0xC2B2AE3Du);
-            h = (h ^ arg0) * 0x9E3779B1u;
-            h = (h ^ arg1) * 0x9E3779B1u;
-            hash = Mix(h);
-        }
-
-        uint mask = (uint)_valSlots.Length - 1;
-        uint slot = hash & mask;
-        while (true)
-        {
-            ref ValueSlot s = ref _valSlots[slot];
-            if (s.Id == 0)
-            {
-                if (!HasRoom(_valTableCount, _valSlots.Length))
-                    throw StoreFull("value table", _valSlots.Length);
-                uint open = (ValueAt(headValId).Meta | ValueAt(arg0).Meta | ValueAt(arg1).Meta) & ValNode.OpenBit;
-                EnsureSpineCapacity(SpinePoolCount + 2);
-                uint id = AllocVal();
-                int start = SpinePoolCount;
-                SpinePool[start] = arg0;
-                SpinePool[start + 1] = arg1;
-                SpinePoolCount = start + 2;
-                ValueAt(id) = new ValNode
-                {
-                    Meta = (uint)ValKind.NeuApp | open,
-                    A = headValId,
-                    B = (uint)start,
-                    C = 2u,
-                };
-                MemoAt(id) = default;
-                s.Hash = hash;
-                s.Id = id;
-                if (NeedsGrowth(++_valTableCount, _valSlots.Length)) GrowValTable();
-                return id;
-            }
-
-            if (s.Hash == hash)
-            {
-                ref readonly ValNode n = ref ValueAt(s.Id);
-                if (n.Kind == ValKind.NeuApp && n.A == headValId && n.C == 2u
-                    && SpinePool[n.B] == arg0 && SpinePool[n.B + 1] == arg1)
-                    return s.Id;
-            }
-
-            slot = (slot + 1) & mask;
-        }
-    }
-#endif
 
     public uint MkApp(uint headValId, ReadOnlySpan<uint> args)
     {
         if (args.Length == 0) return headValId;
 
-#if DIESIS_V5
         if (ValueAt(headValId).Kind == ValKind.NeuApp) return ExtendSpine(headValId, args);
-#else
-        if (ValueAt(headValId).Kind == ValKind.NeuApp)
-        {
-            ref readonly ValNode hn = ref ValueAt(headValId);
-            int total = (int)hn.C + args.Length;
-            uint[]? rented = total <= 32 ? null : System.Buffers.ArrayPool<uint>.Shared.Rent(total);
-            Span<uint> combined = rented is null ? stackalloc uint[total] : rented.AsSpan(0, total);
-            SpinePool.AsSpan((int)hn.B, (int)hn.C).CopyWords(combined);
-            args.CopyWords(combined[(int)hn.C..]);
-            try
-            {
-                return MkAppFlat(hn.A, combined);
-            }
-            finally
-            {
-                if (rented is not null) System.Buffers.ArrayPool<uint>.Shared.Return(rented);
-            }
-        }
-#endif
 
         return MkAppFlat(headValId, args);
     }
 
-#if DIESIS_V5
     // The caller has already established that the head is flat.
     // Three and four arguments share SpineHash and _valSlots with ExtendSpine
     // while avoiding stack buffers, Span creation, SameWords and CopyTo.
@@ -2927,42 +2467,45 @@ internal partial class ValueStore
         {
             if (Table.After(ref slots, (nint)slot).Hash == hash)
             {
-                ref readonly ValNode n = ref ValNodes.At(ref Table.First(in NodeUnits), (nint)Table.After(ref slots, (nint)slot).Id);
-                if (n.A == headValId)
+                nint known = (nint)Table.After(ref slots, (nint)slot).Id;
+                ref NodeUnit nodes = ref Table.Before(in NodeUnits);
+                if (ValNodes.After(ref nodes, known).A == headValId)
                 {
-                    ref uint p = ref Table.AtField(in SpinePool, (nint)n.B);
+                    ref uint p = ref Table.AtField(in SpinePool, (nint)ValNodes.After(ref nodes, known).B);
                     if (p == arg0 && Unsafe.Add(ref p, 1) == arg1 && Unsafe.Add(ref p, 2) == arg2)
-                        return Table.After(ref slots, (nint)slot).Id;
+                        return (uint)known;
                 }
             }
             else if (Table.After(ref slots, (nint)slot).Id == 0) break;
             slot = NextValuePlace(slot);
         }
-        int id = NextValue;
-        int start = SpinePoolCount;
-        if (id >= _appLimit || SpinePool.Length - start < 3)
+        // Each value is written as soon as it is known, so that few of them are alive at a time.
+        nint id = NextValue;
+        nint start = SpinePoolCount;
+        if ((int)id >= _appLimit || (int)start > _spineLimit)
             return GrowApp3(headValId, arg0, arg1, arg2, headClosed);
+        Debug.Assert(SpinePool.Length - start >= 3);
         ref NodeUnit nodesRef = ref Table.Before(in NodeUnits);
-        ref uint poolRef = ref Table.First(in SpinePool);
-        NextValue = id + ValNodes.Step;
-        SpinePoolCount = start + 3;
         uint open = ((headClosed ? 0u : ValNodes.After(ref nodesRef, (nuint)headValId).Meta)
             | ValNodes.After(ref nodesRef, (nuint)arg0).Meta
             | ValNodes.After(ref nodesRef, (nuint)arg1).Meta
             | ValNodes.After(ref nodesRef, (nuint)arg2).Meta) & ValNode.OpenBit;
-        ref uint dst = ref Unsafe.Add(ref poolRef, (nuint)start);
-        dst = arg0;
-        Unsafe.Add(ref dst, 1) = arg1;
-        Unsafe.Add(ref dst, 2) = arg2;
-        ValNodes.After(ref nodesRef, (nuint)id) = new ValNode
+        ValNodes.After(ref nodesRef, id) = new ValNode
         {
             Meta = (uint)ValKind.NeuApp | open,
             A = headValId,
             B = (uint)start,
             C = 3u,
         };
-        Table.After(ref slots, (nint)slot).Hash = hash;
-        Table.After(ref slots, (nint)slot).Id = (uint)id;
+        ref uint dst = ref Table.AtField(in SpinePool, start);
+        dst = arg0;
+        Unsafe.Add(ref dst, 1) = arg1;
+        Unsafe.Add(ref dst, 2) = arg2;
+        ref ValueSlot free = ref Table.Before(in _valSlots);
+        Table.After(ref free, (nint)slot).Hash = hash;
+        Table.After(ref free, (nint)slot).Id = (uint)id;
+        NextValue += ValNodes.Step;
+        SpinePoolCount += 3;
         return (uint)id;
     }
 
@@ -2988,45 +2531,48 @@ internal partial class ValueStore
         {
             if (Table.After(ref slots, (nint)slot).Hash == hash)
             {
-                ref readonly ValNode n = ref ValNodes.At(ref Table.First(in NodeUnits), (nint)Table.After(ref slots, (nint)slot).Id);
-                if (n.A == headValId)
+                nint known = (nint)Table.After(ref slots, (nint)slot).Id;
+                ref NodeUnit nodes = ref Table.Before(in NodeUnits);
+                if (ValNodes.After(ref nodes, known).A == headValId)
                 {
-                    ref uint p = ref Table.AtField(in SpinePool, (nint)n.B);
+                    ref uint p = ref Table.AtField(in SpinePool, (nint)ValNodes.After(ref nodes, known).B);
                     if (p == arg0 && Unsafe.Add(ref p, 1) == arg1
                         && Unsafe.Add(ref p, 2) == arg2 && Unsafe.Add(ref p, 3) == arg3)
-                        return Table.After(ref slots, (nint)slot).Id;
+                        return (uint)known;
                 }
             }
             else if (Table.After(ref slots, (nint)slot).Id == 0) break;
             slot = NextValuePlace(slot);
         }
-        int id = NextValue;
-        int start = SpinePoolCount;
-        if (id >= _appLimit || SpinePool.Length - start < 4)
+        // Each value is written as soon as it is known, so that few of them are alive at a time.
+        nint id = NextValue;
+        nint start = SpinePoolCount;
+        if ((int)id >= _appLimit || (int)start > _spineLimit)
             return GrowApp4(headValId, arg0, arg1, arg2, arg3, headClosed);
+        Debug.Assert(SpinePool.Length - start >= 4);
         ref NodeUnit nodesRef = ref Table.Before(in NodeUnits);
-        ref uint poolRef = ref Table.First(in SpinePool);
-        NextValue = id + ValNodes.Step;
-        SpinePoolCount = start + 4;
         uint open = ((headClosed ? 0u : ValNodes.After(ref nodesRef, (nuint)headValId).Meta)
             | ValNodes.After(ref nodesRef, (nuint)arg0).Meta
             | ValNodes.After(ref nodesRef, (nuint)arg1).Meta
             | ValNodes.After(ref nodesRef, (nuint)arg2).Meta
             | ValNodes.After(ref nodesRef, (nuint)arg3).Meta) & ValNode.OpenBit;
-        ref uint dst = ref Unsafe.Add(ref poolRef, (nuint)start);
-        dst = arg0;
-        Unsafe.Add(ref dst, 1) = arg1;
-        Unsafe.Add(ref dst, 2) = arg2;
-        Unsafe.Add(ref dst, 3) = arg3;
-        ValNodes.After(ref nodesRef, (nuint)id) = new ValNode
+        ValNodes.After(ref nodesRef, id) = new ValNode
         {
             Meta = (uint)ValKind.NeuApp | open,
             A = headValId,
             B = (uint)start,
             C = 4u,
         };
-        Table.After(ref slots, (nint)slot).Hash = hash;
-        Table.After(ref slots, (nint)slot).Id = (uint)id;
+        ref uint dst = ref Table.AtField(in SpinePool, start);
+        dst = arg0;
+        Unsafe.Add(ref dst, 1) = arg1;
+        Unsafe.Add(ref dst, 2) = arg2;
+        Unsafe.Add(ref dst, 3) = arg3;
+        ref ValueSlot free = ref Table.Before(in _valSlots);
+        Table.After(ref free, (nint)slot).Hash = hash;
+        Table.After(ref free, (nint)slot).Id = (uint)id;
+        NextValue += ValNodes.Step;
+        SpinePoolCount += 4;
         return (uint)id;
     }
 
@@ -3053,48 +2599,51 @@ internal partial class ValueStore
         {
             if (Table.After(ref slots, (nint)slot).Hash == hash)
             {
-                ref readonly ValNode n = ref ValNodes.At(ref Table.First(in NodeUnits), (nint)Table.After(ref slots, (nint)slot).Id);
-                if (n.A == headValId)
+                nint known = (nint)Table.After(ref slots, (nint)slot).Id;
+                ref NodeUnit nodes = ref Table.Before(in NodeUnits);
+                if (ValNodes.After(ref nodes, known).A == headValId)
                 {
-                    ref uint p = ref Table.AtField(in SpinePool, (nint)n.B);
+                    ref uint p = ref Table.AtField(in SpinePool, (nint)ValNodes.After(ref nodes, known).B);
                     if (p == arg0 && Unsafe.Add(ref p, 1) == arg1
                         && Unsafe.Add(ref p, 2) == arg2 && Unsafe.Add(ref p, 3) == arg3
                         && Unsafe.Add(ref p, 4) == arg4)
-                        return Table.After(ref slots, (nint)slot).Id;
+                        return (uint)known;
                 }
             }
             else if (Table.After(ref slots, (nint)slot).Id == 0) break;
             slot = NextValuePlace(slot);
         }
-        int id = NextValue;
-        int start = SpinePoolCount;
-        if (id >= _appLimit || SpinePool.Length - start < 5)
+        // Each value is written as soon as it is known, so that few of them are alive at a time.
+        nint id = NextValue;
+        nint start = SpinePoolCount;
+        if ((int)id >= _appLimit || (int)start > _spineLimit)
             return GrowApp5(headValId, arg0, arg1, arg2, arg3, arg4, headClosed);
+        Debug.Assert(SpinePool.Length - start >= 5);
         ref NodeUnit nodesRef = ref Table.Before(in NodeUnits);
-        ref uint poolRef = ref Table.First(in SpinePool);
-        NextValue = id + ValNodes.Step;
-        SpinePoolCount = start + 5;
         uint open = ((headClosed ? 0u : ValNodes.After(ref nodesRef, (nuint)headValId).Meta)
             | ValNodes.After(ref nodesRef, (nuint)arg0).Meta
             | ValNodes.After(ref nodesRef, (nuint)arg1).Meta
             | ValNodes.After(ref nodesRef, (nuint)arg2).Meta
             | ValNodes.After(ref nodesRef, (nuint)arg3).Meta
             | ValNodes.After(ref nodesRef, (nuint)arg4).Meta) & ValNode.OpenBit;
-        ref uint dst = ref Unsafe.Add(ref poolRef, (nuint)start);
-        dst = arg0;
-        Unsafe.Add(ref dst, 1) = arg1;
-        Unsafe.Add(ref dst, 2) = arg2;
-        Unsafe.Add(ref dst, 3) = arg3;
-        Unsafe.Add(ref dst, 4) = arg4;
-        ValNodes.After(ref nodesRef, (nuint)id) = new ValNode
+        ValNodes.After(ref nodesRef, id) = new ValNode
         {
             Meta = (uint)ValKind.NeuApp | open,
             A = headValId,
             B = (uint)start,
             C = 5u,
         };
-        Table.After(ref slots, (nint)slot).Hash = hash;
-        Table.After(ref slots, (nint)slot).Id = (uint)id;
+        ref uint dst = ref Table.AtField(in SpinePool, start);
+        dst = arg0;
+        Unsafe.Add(ref dst, 1) = arg1;
+        Unsafe.Add(ref dst, 2) = arg2;
+        Unsafe.Add(ref dst, 3) = arg3;
+        Unsafe.Add(ref dst, 4) = arg4;
+        ref ValueSlot free = ref Table.Before(in _valSlots);
+        Table.After(ref free, (nint)slot).Hash = hash;
+        Table.After(ref free, (nint)slot).Id = (uint)id;
+        NextValue += ValNodes.Step;
+        SpinePoolCount += 5;
         return (uint)id;
     }
 
@@ -3122,27 +2671,27 @@ internal partial class ValueStore
         {
             if (Table.After(ref slots, (nint)slot).Hash == hash)
             {
-                ref readonly ValNode n = ref ValNodes.At(ref Table.First(in NodeUnits), (nint)Table.After(ref slots, (nint)slot).Id);
-                if (n.A == headValId)
+                nint known = (nint)Table.After(ref slots, (nint)slot).Id;
+                ref NodeUnit nodes = ref Table.Before(in NodeUnits);
+                if (ValNodes.After(ref nodes, known).A == headValId)
                 {
-                    ref uint p = ref Table.AtField(in SpinePool, (nint)n.B);
+                    ref uint p = ref Table.AtField(in SpinePool, (nint)ValNodes.After(ref nodes, known).B);
                     if (p == arg0 && Unsafe.Add(ref p, 1) == arg1
                         && Unsafe.Add(ref p, 2) == arg2 && Unsafe.Add(ref p, 3) == arg3
                         && Unsafe.Add(ref p, 4) == arg4 && Unsafe.Add(ref p, 5) == arg5)
-                        return Table.After(ref slots, (nint)slot).Id;
+                        return (uint)known;
                 }
             }
             else if (Table.After(ref slots, (nint)slot).Id == 0) break;
             slot = NextValuePlace(slot);
         }
-        int id = NextValue;
-        int start = SpinePoolCount;
-        if (id >= _appLimit || SpinePool.Length - start < 6)
+        // Each value is written as soon as it is known, so that few of them are alive at a time.
+        nint id = NextValue;
+        nint start = SpinePoolCount;
+        if ((int)id >= _appLimit || (int)start > _spineLimit)
             return GrowApp6(headValId, arg0, arg1, arg2, arg3, arg4, arg5, headClosed);
+        Debug.Assert(SpinePool.Length - start >= 6);
         ref NodeUnit nodesRef = ref Table.Before(in NodeUnits);
-        ref uint poolRef = ref Table.First(in SpinePool);
-        NextValue = id + ValNodes.Step;
-        SpinePoolCount = start + 6;
         uint open = ((headClosed ? 0u : ValNodes.After(ref nodesRef, (nuint)headValId).Meta)
             | ValNodes.After(ref nodesRef, (nuint)arg0).Meta
             | ValNodes.After(ref nodesRef, (nuint)arg1).Meta
@@ -3150,22 +2699,25 @@ internal partial class ValueStore
             | ValNodes.After(ref nodesRef, (nuint)arg3).Meta
             | ValNodes.After(ref nodesRef, (nuint)arg4).Meta
             | ValNodes.After(ref nodesRef, (nuint)arg5).Meta) & ValNode.OpenBit;
-        ref uint dst = ref Unsafe.Add(ref poolRef, (nuint)start);
-        dst = arg0;
-        Unsafe.Add(ref dst, 1) = arg1;
-        Unsafe.Add(ref dst, 2) = arg2;
-        Unsafe.Add(ref dst, 3) = arg3;
-        Unsafe.Add(ref dst, 4) = arg4;
-        Unsafe.Add(ref dst, 5) = arg5;
-        ValNodes.After(ref nodesRef, (nuint)id) = new ValNode
+        ValNodes.After(ref nodesRef, id) = new ValNode
         {
             Meta = (uint)ValKind.NeuApp | open,
             A = headValId,
             B = (uint)start,
             C = 6u,
         };
-        Table.After(ref slots, (nint)slot).Hash = hash;
-        Table.After(ref slots, (nint)slot).Id = (uint)id;
+        ref uint dst = ref Table.AtField(in SpinePool, start);
+        dst = arg0;
+        Unsafe.Add(ref dst, 1) = arg1;
+        Unsafe.Add(ref dst, 2) = arg2;
+        Unsafe.Add(ref dst, 3) = arg3;
+        Unsafe.Add(ref dst, 4) = arg4;
+        Unsafe.Add(ref dst, 5) = arg5;
+        ref ValueSlot free = ref Table.Before(in _valSlots);
+        Table.After(ref free, (nint)slot).Hash = hash;
+        Table.After(ref free, (nint)slot).Id = (uint)id;
+        NextValue += ValNodes.Step;
+        SpinePoolCount += 6;
         return (uint)id;
     }
 
@@ -3194,28 +2746,28 @@ internal partial class ValueStore
         {
             if (Table.After(ref slots, (nint)slot).Hash == hash)
             {
-                ref readonly ValNode n = ref ValNodes.At(ref Table.First(in NodeUnits), (nint)Table.After(ref slots, (nint)slot).Id);
-                if (n.A == headValId)
+                nint known = (nint)Table.After(ref slots, (nint)slot).Id;
+                ref NodeUnit nodes = ref Table.Before(in NodeUnits);
+                if (ValNodes.After(ref nodes, known).A == headValId)
                 {
-                    ref uint p = ref Table.AtField(in SpinePool, (nint)n.B);
+                    ref uint p = ref Table.AtField(in SpinePool, (nint)ValNodes.After(ref nodes, known).B);
                     if (p == arg0 && Unsafe.Add(ref p, 1) == arg1
                         && Unsafe.Add(ref p, 2) == arg2 && Unsafe.Add(ref p, 3) == arg3
                         && Unsafe.Add(ref p, 4) == arg4 && Unsafe.Add(ref p, 5) == arg5
                         && Unsafe.Add(ref p, 6) == arg6)
-                        return Table.After(ref slots, (nint)slot).Id;
+                        return (uint)known;
                 }
             }
             else if (Table.After(ref slots, (nint)slot).Id == 0) break;
             slot = NextValuePlace(slot);
         }
-        int id = NextValue;
-        int start = SpinePoolCount;
-        if (id >= _appLimit || SpinePool.Length - start < 7)
+        // Each value is written as soon as it is known, so that few of them are alive at a time.
+        nint id = NextValue;
+        nint start = SpinePoolCount;
+        if ((int)id >= _appLimit || (int)start > _spineLimit)
             return GrowApp7(headValId, arg0, arg1, arg2, arg3, arg4, arg5, arg6, headClosed);
+        Debug.Assert(SpinePool.Length - start >= 7);
         ref NodeUnit nodesRef = ref Table.Before(in NodeUnits);
-        ref uint poolRef = ref Table.First(in SpinePool);
-        NextValue = id + ValNodes.Step;
-        SpinePoolCount = start + 7;
         uint open = ((headClosed ? 0u : ValNodes.After(ref nodesRef, (nuint)headValId).Meta)
             | ValNodes.After(ref nodesRef, (nuint)arg0).Meta
             | ValNodes.After(ref nodesRef, (nuint)arg1).Meta
@@ -3224,7 +2776,14 @@ internal partial class ValueStore
             | ValNodes.After(ref nodesRef, (nuint)arg4).Meta
             | ValNodes.After(ref nodesRef, (nuint)arg5).Meta
             | ValNodes.After(ref nodesRef, (nuint)arg6).Meta) & ValNode.OpenBit;
-        ref uint dst = ref Unsafe.Add(ref poolRef, (nuint)start);
+        ValNodes.After(ref nodesRef, id) = new ValNode
+        {
+            Meta = (uint)ValKind.NeuApp | open,
+            A = headValId,
+            B = (uint)start,
+            C = 7u,
+        };
+        ref uint dst = ref Table.AtField(in SpinePool, start);
         dst = arg0;
         Unsafe.Add(ref dst, 1) = arg1;
         Unsafe.Add(ref dst, 2) = arg2;
@@ -3232,15 +2791,11 @@ internal partial class ValueStore
         Unsafe.Add(ref dst, 4) = arg4;
         Unsafe.Add(ref dst, 5) = arg5;
         Unsafe.Add(ref dst, 6) = arg6;
-        ValNodes.After(ref nodesRef, (nuint)id) = new ValNode
-        {
-            Meta = (uint)ValKind.NeuApp | open,
-            A = headValId,
-            B = (uint)start,
-            C = 7u,
-        };
-        Table.After(ref slots, (nint)slot).Hash = hash;
-        Table.After(ref slots, (nint)slot).Id = (uint)id;
+        ref ValueSlot free = ref Table.Before(in _valSlots);
+        Table.After(ref free, (nint)slot).Hash = hash;
+        Table.After(ref free, (nint)slot).Id = (uint)id;
+        NextValue += ValNodes.Step;
+        SpinePoolCount += 7;
         return (uint)id;
     }
 
@@ -3270,28 +2825,28 @@ internal partial class ValueStore
         {
             if (Table.After(ref slots, (nint)slot).Hash == hash)
             {
-                ref readonly ValNode n = ref ValNodes.At(ref Table.First(in NodeUnits), (nint)Table.After(ref slots, (nint)slot).Id);
-                if (n.A == headValId)
+                nint known = (nint)Table.After(ref slots, (nint)slot).Id;
+                ref NodeUnit nodes = ref Table.Before(in NodeUnits);
+                if (ValNodes.After(ref nodes, known).A == headValId)
                 {
-                    ref uint p = ref Table.AtField(in SpinePool, (nint)n.B);
+                    ref uint p = ref Table.AtField(in SpinePool, (nint)ValNodes.After(ref nodes, known).B);
                     if (p == arg0 && Unsafe.Add(ref p, 1) == arg1
                         && Unsafe.Add(ref p, 2) == arg2 && Unsafe.Add(ref p, 3) == arg3
                         && Unsafe.Add(ref p, 4) == arg4 && Unsafe.Add(ref p, 5) == arg5
                         && Unsafe.Add(ref p, 6) == arg6 && Unsafe.Add(ref p, 7) == arg7)
-                        return Table.After(ref slots, (nint)slot).Id;
+                        return (uint)known;
                 }
             }
             else if (Table.After(ref slots, (nint)slot).Id == 0) break;
             slot = NextValuePlace(slot);
         }
-        int id = NextValue;
-        int start = SpinePoolCount;
-        if (id >= _appLimit || SpinePool.Length - start < 8)
+        // Each value is written as soon as it is known, so that few of them are alive at a time.
+        nint id = NextValue;
+        nint start = SpinePoolCount;
+        if ((int)id >= _appLimit || (int)start > _spineLimit)
             return GrowApp8(headValId, arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, headClosed);
+        Debug.Assert(SpinePool.Length - start >= 8);
         ref NodeUnit nodesRef = ref Table.Before(in NodeUnits);
-        ref uint poolRef = ref Table.First(in SpinePool);
-        NextValue = id + ValNodes.Step;
-        SpinePoolCount = start + 8;
         uint open = ((headClosed ? 0u : ValNodes.After(ref nodesRef, (nuint)headValId).Meta)
             | ValNodes.After(ref nodesRef, (nuint)arg0).Meta
             | ValNodes.After(ref nodesRef, (nuint)arg1).Meta
@@ -3301,7 +2856,14 @@ internal partial class ValueStore
             | ValNodes.After(ref nodesRef, (nuint)arg5).Meta
             | ValNodes.After(ref nodesRef, (nuint)arg6).Meta
             | ValNodes.After(ref nodesRef, (nuint)arg7).Meta) & ValNode.OpenBit;
-        ref uint dst = ref Unsafe.Add(ref poolRef, (nuint)start);
+        ValNodes.After(ref nodesRef, id) = new ValNode
+        {
+            Meta = (uint)ValKind.NeuApp | open,
+            A = headValId,
+            B = (uint)start,
+            C = 8u,
+        };
+        ref uint dst = ref Table.AtField(in SpinePool, start);
         dst = arg0;
         Unsafe.Add(ref dst, 1) = arg1;
         Unsafe.Add(ref dst, 2) = arg2;
@@ -3310,15 +2872,11 @@ internal partial class ValueStore
         Unsafe.Add(ref dst, 5) = arg5;
         Unsafe.Add(ref dst, 6) = arg6;
         Unsafe.Add(ref dst, 7) = arg7;
-        ValNodes.After(ref nodesRef, (nuint)id) = new ValNode
-        {
-            Meta = (uint)ValKind.NeuApp | open,
-            A = headValId,
-            B = (uint)start,
-            C = 8u,
-        };
-        Table.After(ref slots, (nint)slot).Hash = hash;
-        Table.After(ref slots, (nint)slot).Id = (uint)id;
+        ref ValueSlot free = ref Table.Before(in _valSlots);
+        Table.After(ref free, (nint)slot).Hash = hash;
+        Table.After(ref free, (nint)slot).Id = (uint)id;
+        NextValue += ValNodes.Step;
+        SpinePoolCount += 8;
         return (uint)id;
     }
 
@@ -3408,43 +2966,41 @@ internal partial class ValueStore
                 break;
             default: goto Other;
         }
-        uint key = ((uint)hash & HashBits) | SpineTag(count);
-        ValueSlot[] slots = _valSlots;
-        uint[] pool = SpinePool;
-        nuint mask = (uint)slots.Length - 1;
-        nuint slot = key & mask;
+        // The tag of so few arguments is their number.
+        Debug.Assert(SpineTag(count) == (uint)count << TagShift);
+        uint key = ((uint)hash & HashBits) | (uint)count << TagShift;
+        ref ValueSlot slots = ref Table.Before(in _valSlots);
+        nuint slot = key & _valueMask;
         while (true)
         {
-            ref ValueSlot entry = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(slots), slot);
-            if (entry.Hash == key)
+            if (Table.After(ref slots, (nint)slot).Hash == key)
             {
-                ref readonly ValNode n = ref ValNodes.At(ref nodes, (nuint)entry.Id);
+                ref readonly ValNode n = ref ValNodes.At(ref nodes, (nuint)Table.After(ref slots, (nint)slot).Id);
                 if (n.A == head)
                 {
                     // The last row of a full pool has no room behind it.
-                    if (n.B + RowWords > (uint)pool.Length) goto Other;
-                    if (SameRow(ref Table.At(pool, (nint)n.B), ref args, count)) return entry.Id;
+                    if ((int)n.B > _spineLimit) goto Other;
+                    if (SameRow(ref Table.AtField(in SpinePool, (nint)n.B), ref args, count)) return Table.After(ref slots, (nint)slot).Id;
                 }
             }
-            else if (entry.Id == 0) break;
-            slot = (slot + 1) & mask;
+            else if (Table.After(ref slots, (nint)slot).Id == 0) break;
+            slot = NextValuePlace(slot);
         }
-        int id = NextValue;
-        int start = SpinePoolCount;
-        if (id >= _appLimit || pool.Length - start < RowWords) goto Other;
-        NextValue = id + ValNodes.Step;
-        SpinePoolCount = start + count;
-        Unsafe.WriteUnaligned(ref Unsafe.As<uint, byte>(ref Table.At(pool, start)), Unsafe.ReadUnaligned<Vector256<uint>>(ref Unsafe.As<uint, byte>(ref args)));
-        ValNodes.At(ref nodes, (nuint)id) = new ValNode
+        nint id = NextValue;
+        nint start = SpinePoolCount;
+        if ((int)id >= _appLimit || (int)start > _spineLimit) goto Other;
+        Unsafe.WriteUnaligned(ref Unsafe.As<uint, byte>(ref Table.AtField(in SpinePool, start)), Unsafe.ReadUnaligned<Vector256<uint>>(ref Unsafe.As<uint, byte>(ref args)));
+        ValNodes.At(ref nodes, id) = new ValNode
         {
             Meta = (uint)ValKind.NeuApp | (open & ValNode.OpenBit),
             A = head,
             B = (uint)start,
             C = (uint)count,
         };
-        ref ValueSlot added = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(slots), slot);
-        added.Hash = key;
-        added.Id = (uint)id;
+        Table.After(ref slots, (nint)slot).Hash = key;
+        Table.After(ref slots, (nint)slot).Id = (uint)id;
+        NextValue += ValNodes.Step;
+        SpinePoolCount += count;
         return (uint)id;
 
         // Nothing has been written yet on any way that leads here.
@@ -3504,6 +3060,10 @@ internal partial class ValueStore
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal void Add(uint arg) => _hash = BitOperations.Crc32C(_hash, arg);
 
+        // The same as adding the lower half and then the upper one.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal void AddPair(ulong args) => _hash = BitOperations.Crc32C(_hash, args);
+
         internal readonly uint Finish() => (_hash & HashBits) | _tag;
     }
 
@@ -3517,6 +3077,13 @@ internal partial class ValueStore
         if (args.Length == 6) return InternApp6(headValId, args[0], args[1], args[2], args[3], args[4], args[5]);
         if (args.Length == 7) return InternApp7(headValId, args[0], args[1], args[2], args[3], args[4], args[5], args[6]);
         if (args.Length == 8) return InternApp8(headValId, args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7]);
+        return MkAppLong(headValId, args);
+    }
+
+    // Its references would be cleared on each call of the method above.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private uint MkAppLong(uint headValId, ReadOnlySpan<uint> args)
+    {
         var key = new SpineHash(headValId, args.Length);
         foreach (uint arg in args) key.Add(arg);
         return InternSpine(headValId, args, key);
@@ -3590,77 +3157,7 @@ internal partial class ValueStore
         PublishValue(ref Unsafe.Add(ref slotsRef, slot), hash, (uint)id);
         return (uint)id;
     }
-#else
-    private uint MkAppFlat(uint headValId, ReadOnlySpan<uint> args)
-    {
-        uint h;
-        unchecked
-        {
-            h = ((uint)ValKind.NeuApp * 0x9E3779B1u) ^ (headValId * 0x85EBCA77u) ^ ((uint)args.Length * 0xC2B2AE3Du);
-            for (int i = 0; i < args.Length; i++)
-            {
-                uint a = args[i];
-                h = (h ^ a) * 0x9E3779B1u;
-            }
-        }
-        uint hash = Mix(h);
 
-        uint mask = (uint)_valSlots.Length - 1;
-        uint slot = hash & mask;
-        while (true)
-        {
-            ref ValueSlot s = ref _valSlots[slot];
-            if (s.Id == 0)
-            {
-                if (!HasRoom(_valTableCount, _valSlots.Length))
-                    throw StoreFull("value table", _valSlots.Length);
-                bool open = ValueAt(headValId).IsOpen;
-                for (int i = 0; !open && i < args.Length; i++)
-                    open = ValueAt(args[i]).IsOpen;
-                EnsureSpineCapacity(SpinePoolCount + args.Length);
-                uint id = AllocVal();
-                int start = AllocSpine(args);
-                ValueAt(id) = new ValNode
-                {
-                    Meta = (uint)ValKind.NeuApp | (open ? ValNode.OpenBit : 0u),
-                    A = headValId,
-                    B = (uint)start,
-                    C = (uint)args.Length,
-                };
-                MemoAt(id) = default;
-                s.Hash = hash;
-                s.Id = id;
-                if (NeedsGrowth(++_valTableCount, _valSlots.Length)) GrowValTable();
-                return id;
-            }
-
-            if (s.Hash == hash)
-            {
-                ref readonly ValNode n = ref ValueAt(s.Id);
-                if (n.Kind == ValKind.NeuApp && n.A == headValId && n.C == (uint)args.Length)
-                {
-                    int b = (int)n.B;
-                    if (args.Length == 1)
-                    {
-                        if (SpinePool[b] == args[0]) return s.Id;
-                    }
-                    else if (args.Length == 2)
-                    {
-                        if (SpinePool[b] == args[0] && SpinePool[b + 1] == args[1]) return s.Id;
-                    }
-                    else if (SpinePool.AsSpan(b, args.Length).SequenceEqual(args))
-                    {
-                        return s.Id;
-                    }
-                }
-            }
-
-            slot = (slot + 1) & mask;
-        }
-    }
-#endif
-
-#if DIESIS_V5
     // Compare two equal-length slices. Overlapping the first and last
     // vector covers all four to eight words without reading past either end.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -3755,8 +3252,6 @@ internal partial class ValueStore
         }
     }
 
-#endif
-#if DIESIS_V5
     // Specialized 2-word and 3-word simple value interners avoid hashing
     // trailing zero fields and skip binder-word checks on every probe.
     private uint InternSimple2(ValKind kind, bool isOpen, uint a, uint b)
@@ -3773,6 +3268,7 @@ internal partial class ValueStore
         return InternSimple2Behind(kind, isOpen, a, b, hash);
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private uint InternSimple2Behind(ValKind kind, bool isOpen, uint a, uint b, uint hash)
     {
         ValueSlot[] slots = _valSlots;
@@ -3872,21 +3368,17 @@ internal partial class ValueStore
         ReserveValue();
         return InternSimple3Slow(kind, isOpen, a, b, c, hash);
     }
-#endif
-#if DIESIS_V5
     [MethodImpl(MethodImplOptions.NoInlining)]
     private uint GrowSimple(ValKind kind, bool isOpen, uint a, uint b, uint c, uint d)
     {
         ReserveValue();
         return InternSimple(kind, isOpen, a, b, c, d);
     }
-#endif
 
     private uint InternSimple(ValKind kind, bool isOpen, uint a, uint b, uint c, uint d)
     {
         uint keyD = kind == ValKind.Lam ? 0u : d;
         uint hash = Hash5((uint)kind, a, b, c, keyD);
-#if DIESIS_V5
         hash = KindHash(kind, hash);
         ValueSlot[] slots = _valSlots;
         ref ValueSlot slotsRef = ref MemoryMarshal.GetArrayDataReference(slots);
@@ -3927,79 +3419,17 @@ internal partial class ValueStore
 
             slot = (slot + 1) & mask;
         }
-#else
-        uint mask = (uint)_valSlots.Length - 1;
-        uint slot = hash & mask;
-
-        while (true)
-        {
-            ref ValueSlot s = ref _valSlots[slot];
-            if (s.Id == 0)
-            {
-                if (!HasRoom(_valTableCount, _valSlots.Length))
-                    throw StoreFull("value table", _valSlots.Length);
-                uint id = AllocVal();
-                ValueAt(id) = new ValNode
-                {
-                    Meta = (uint)kind | (isOpen ? ValNode.OpenBit : 0u),
-                    A = a,
-                    B = b,
-                    C = c,
-#if !DIESIS_V3
-                    D = d,
-#endif
-                };
-#if DIESIS_V3
-                MemoAt(id) = new ValMemo { DeltaOrDomain = d };
-#else
-                MemoAt(id) = default;
-#endif
-                s.Hash = hash;
-                s.Id = id;
-                if (NeedsGrowth(++_valTableCount, _valSlots.Length)) GrowValTable();
-                return id;
-            }
-
-            if (s.Hash == hash)
-            {
-                ref readonly ValNode n = ref ValueAt(s.Id);
-                if (n.Kind == kind && n.A == a && n.B == b && n.C == c
-#if DIESIS_V3
-                    && (kind is not (ValKind.Forall or ValKind.ForallLam) || BinderWord(s.Id) == keyD))
-#else
-                    && (kind == ValKind.Lam || n.D == keyD))
-#endif
-                {
-                    return s.Id;
-                }
-            }
-
-            slot = (slot + 1) & mask;
-        }
-#endif
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private uint AllocVal()
     {
         int id = NextValue;
-#if DIESIS_V5
         if (id >= _nodesLimit) GrowNodes(id);
-#else
-        if (id >= _maxValues)
-            throw StoreFull("nodes", _maxValues);
-        if (id >= Nodes.Length)
-        {
-            int next = Math.Min(_maxValues, NextPoolCapacity(Nodes.Length, id + 1));
-            Array.Resize(ref NodeUnits, next);
-            Array.Resize(ref Memos, next);
-        }
-#endif
         NextValue = id + ValNodes.Step;
         return (uint)id;
     }
 
-#if DIESIS_V5
     [MethodImpl(MethodImplOptions.NoInlining)]
     private void GrowNodes(int id)
     {
@@ -4025,6 +3455,7 @@ internal partial class ValueStore
         if (required > Array.MaxLength) throw StoreFull("spine pool", Array.MaxLength);
         _retired.Add(SpinePool);
         SpinePool = GrownPrefix(SpinePool, NextPoolCapacity(SpinePool.Length, (int)required), SpinePoolCount);
+        SetSpineLimit();
     }
 
     /// <summary>
@@ -4046,20 +3477,13 @@ internal partial class ValueStore
         LargePages.DiscardRange(next, used, length - used);
         return next;
     }
-#endif
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private void EnsureSpineCapacity(long required)
     {
         if (required > SpinePool.Length)
         {
-#if DIESIS_V5
             GrowSpine(required);
-#else
-            if (required > Array.MaxLength)
-                throw StoreFull("spine pool", Array.MaxLength);
-            Array.Resize(ref SpinePool, NextPoolCapacity(SpinePool.Length, (int)required));
-#endif
         }
     }
 
@@ -4068,9 +3492,6 @@ internal partial class ValueStore
     {
         int start = SpinePoolCount;
         // The caller reserved this slice before allocating its value id.
-#if !DIESIS_V5
-        EnsureSpineCapacity((long)start + args.Length);
-#endif
         args.CopyTo(SpinePool.AsSpan(start, args.Length));
         SpinePoolCount = start + args.Length;
         return start;
@@ -4078,19 +3499,14 @@ internal partial class ValueStore
 
     private void GrowValTable()
     {
-#if DIESIS_V5
         int oldLen = _valSlots.Length;
         // Skip an intermediate rehash while growing into a long session.
         // Keep small scratch tables on the original growth schedule.
         int newLen = oldLen < 65_536 ? oldLen * 4 : oldLen < 524_288 ? oldLen * 8 : oldLen * 2;
         if (newLen > MaxTableSlots || newLen <= 0) newLen = MaxTableSlots;
-#else
-        int newLen = _valSlots.Length * 2;
-#endif
         var next = LargePages.NewArray<ValueSlot>(newLen);
         uint mask = (uint)newLen - 1;
         ValueSlot[] old = _valSlots;
-#if DIESIS_V5
         ref ValueSlot oldBase = ref MemoryMarshal.GetArrayDataReference(old);
         ref ValueSlot nextBase = ref MemoryMarshal.GetArrayDataReference(next);
         int oldCount = old.Length;
@@ -4102,35 +3518,17 @@ internal partial class ValueStore
             while (Unsafe.Add(ref nextBase, (nint)j).Id != 0) j = (j + 1) & mask;
             Unsafe.Add(ref nextBase, (nint)j) = entry;
         }
-#else
-        for (int i = 0; i < old.Length; i++)
-        {
-            if (old[i].Id == 0) continue;
-            uint j = old[i].Hash & mask;
-            while (next[j].Id != 0) j = (j + 1) & mask;
-            next[j] = old[i];
-        }
-#endif
-#if DIESIS_V5
         _retired.Add(old);
-#endif
         _valSlots = next;
-#if DIESIS_V5
         SetMasks();
         SetValueThreshold();
-#endif
     }
 
     // ---- canonical locals ------------------------------------------------
 
     // Tag the type key so all 32 bits of the index remain available to the caller. The two
-    // low bits of a number are free in V5, the two high ones in the other builds, where a
-    // number is below 2^29. No number has one of them, so no key of one kind is another's.
-#if DIESIS_V5
+    // low bits of a number are free. No number has one of them, so no key of one kind is another's.
     internal const uint LooseTag = 1u, ExternalTag = 2u;
-#else
-    internal const uint LooseTag = 0x4000_0000u, ExternalTag = 0x8000_0000u;
-#endif
 
     public uint GetOrCreateCanonicalLocal(uint depth, uint typeValId)
         => InternLocal(depth, typeValId, typeValId);
@@ -4144,7 +3542,6 @@ internal partial class ValueStore
     [MethodImpl(NativeCode.Inline)]
     private uint InternLocal(uint index, uint typeValId, uint typeKey)
     {
-#if DIESIS_V5
         uint epoch = _epoch;
         CanonLocalSlot[] slots = _canonLocalSlots;
         uint slot = Hash2(index, typeKey) & _localMask;
@@ -4165,7 +3562,7 @@ internal partial class ValueStore
             if (s.Epoch != epoch)
             {
                 uint valId = (uint)NextValue;
-                if ((int)valId >= _nodesLimit || Crowded(_canonLocalCount, slots.Length))
+                if ((int)valId >= _nodesLimit || _canonLocalCount >= _localMost)
                     return GrowLocal(index, typeValId, typeKey);
                 NextValue = (int)valId + ValNodes.Step;
                 uint localId = _nextLocalId++;
@@ -4199,44 +3596,6 @@ internal partial class ValueStore
         if (NeedsGrowth(_canonLocalCount + 1, _canonLocalSlots.Length)) GrowCanonLocals();
         return InternLocal(index, typeValId, typeKey);
     }
-#else
-        uint hash = Hash4(0x4C4F4341u, index, typeKey, 0);
-        uint mask = (uint)_canonLocalSlots.Length - 1;
-        uint slot = hash & mask;
-        uint epoch = _epoch;
-
-        while (true)
-        {
-            ref CanonLocalSlot s = ref _canonLocalSlots[slot];
-            if (s.Epoch != epoch)
-            {
-                if (!HasRoom(_canonLocalCount, _canonLocalSlots.Length))
-                    throw StoreFull("canonical local table", _canonLocalSlots.Length);
-                uint valId = AllocVal();
-                uint localId = _nextLocalId++;
-                ValueAt(valId) = new ValNode
-                {
-                    Meta = (uint)ValKind.NeuLocal | ValNode.OpenBit,
-                    A = localId,
-                    B = typeValId,
-                    C = 0,
-                };
-                MemoAt(valId) = new ValMemo { Type = typeValId };
-                s.Epoch = epoch;
-                s.Index = index;
-                s.TypeKey = typeKey;
-                s.LocalVal = valId;
-                if (NeedsGrowth(++_canonLocalCount, _canonLocalSlots.Length)) GrowCanonLocals();
-                return valId;
-            }
-
-            if (s.Index == index && s.TypeKey == typeKey)
-                return s.LocalVal;
-
-            slot = (slot + 1) & mask;
-        }
-    }
-#endif
 
     private void GrowCanonLocals()
     {
@@ -4248,21 +3607,13 @@ internal partial class ValueStore
         for (int i = 0; i < old.Length; i++)
         {
             if (old[i].Epoch != epoch) continue;
-#if DIESIS_V5
             uint j = (Hash2(old[i].Index, old[i].TypeKey) >> 1) & mask;
-#else
-            uint j = Hash4(0x4C4F4341u, old[i].Index, old[i].TypeKey, 0) & mask;
-#endif
             while (next[j].Epoch == epoch) j = (j + 1) & mask;
             next[j] = old[i];
         }
-#if DIESIS_V5
         _retired.Add(old);
-#endif
         _canonLocalSlots = next;
-#if DIESIS_V5
         SetMasks();
-#endif
     }
 
     // ---- environments (direct-mapped Push & exact trimmed Frame) ---------
@@ -4270,31 +3621,9 @@ internal partial class ValueStore
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public uint EnvPush(uint parentEnvId, uint valId)
     {
-#if DIESIS_GRAPH
         return InternBinding(parentEnvId, valId);
-#else
-        uint epoch = _epoch;
-        ref Key2ValSlot s = ref _envPushSlots[Hash2(parentEnvId, valId) & EnvPushMask];
-        if (s.Epoch == epoch && s.KeyA == parentEnvId && s.KeyB == valId)
-            return s.Val;
-
-        bool open = EnvAt(parentEnvId).IsOpen || ValueAt(valId).IsOpen;
-        uint id = AllocEnv();
-        EnvAt(id) = new EnvNode
-        {
-            Meta = open ? EnvNode.OpenBit : 0u,
-            A = parentEnvId,
-            B = valId,
-        };
-        s.Epoch = epoch;
-        s.KeyA = parentEnvId;
-        s.KeyB = valId;
-        s.Val = id;
-        return id;
-#endif
     }
 
-#if DIESIS_V5
     // The live frames occupy EnvPool[..EnvPoolCount]. Prepare a candidate
     // in the unused tail and publish those words only on an exact miss.
     // Neither path can reenter the store between staging and interning.
@@ -4344,7 +3673,7 @@ internal partial class ValueStore
         for (uint slot = hash; ; slot++)
         {
             ref Slot s = ref Table.After(ref slots, (nint)(slot & mask));
-            if (s.Epoch != epoch) return AddFrame(ref s, hash, MemoryMarshal.CreateReadOnlySpan(ref frame, length), staged: true);
+            if (s.Empty(epoch)) return AddFrame(ref s, hash, MemoryMarshal.CreateReadOnlySpan(ref frame, length), staged: true);
             if (s.Hash != hash) continue;
             ref readonly EnvNode n = ref EnvNodes.At(ref Table.First(in EnvUnits), (nint)s.Id);
             // The staged words follow every frame, so a block of either one lies in the pool.
@@ -4363,7 +3692,7 @@ internal partial class ValueStore
         for (uint slot = hash; ; slot++)
         {
             ref Slot s = ref Table.After(ref slots, (nint)(slot & mask));
-            if (s.Epoch != epoch) return AddFrame(ref s, hash, MemoryMarshal.CreateReadOnlySpan(ref frame, length), staged: true);
+            if (s.Empty(epoch)) return AddFrame(ref s, hash, MemoryMarshal.CreateReadOnlySpan(ref frame, length), staged: true);
             if (s.Hash != hash) continue;
             ref readonly EnvNode n = ref EnvNodes.At(ref Table.First(in EnvUnits), (nint)s.Id);
             if ((n.Meta & (EnvNode.FrameBit | EnvNode.SparseBit)) == EnvNode.FrameBit && n.B == (uint)length
@@ -4625,14 +3954,12 @@ internal partial class ValueStore
 
         return InternSparseFrame(MemoryMarshal.CreateReadOnlySpan(ref dst, pairsLen), popCount, support, key, staged: true);
     }
-#endif
 
     [MethodImpl(NativeCode.Inline)]
     public uint EnvFrame(ReadOnlySpan<uint> slots)
     {
         if (slots.Length == 0) return EmptyEnv;
 
-#if DIESIS_V5
         if (slots.Length == 1) return EnvPush(EmptyEnv, slots[0]);
         var key = new FrameKey(slots.Length);
         foreach (uint value in slots) key.Add(value);
@@ -4653,21 +3980,6 @@ internal partial class ValueStore
     {
         // TryRegisterFrame hashes two words at a time, an odd one with a zero.
         uint hash = (slots.Length & 1) == 0 ? key.Hash : BitOperations.Crc32C(key.Hash, 0u);
-#else
-        uint h;
-        bool open = false;
-        unchecked
-        {
-            h = (uint)slots.Length * 0x9E3779B1u;
-            for (int i = 0; i < slots.Length; i++)
-            {
-                uint v = slots[i];
-                h = (h ^ v) * 0x85EBCA77u;
-                if (ValueAt(v).IsOpen) open = true;
-            }
-        }
-        uint hash = Mix(h);
-#endif
         Slot[] frameSlots = _envFrameSlots;
         nuint mask = (uint)frameSlots.Length - 1;
         nuint slot = hash & mask;
@@ -4677,38 +3989,16 @@ internal partial class ValueStore
         while (true)
         {
             ref Slot s = ref Unsafe.Add(ref frameBase, slot);
-            if (s.Epoch != epoch)
+            if (s.Empty(epoch))
             {
-#if DIESIS_V5
                 return AddFrame(ref s, hash, slots, staged);
-#else
-                if (!HasRoom(_envFrameCount, _envFrameSlots.Length))
-                    throw StoreFull("environment frame table", _envFrameSlots.Length);
-                int start = AllocEnvPool(slots);
-                uint id = AllocEnv();
-                EnvAt(id) = new EnvNode
-                {
-                    Meta = EnvNode.FrameBit | (open ? EnvNode.OpenBit : 0u),
-                    A = (uint)start,
-                    B = (uint)slots.Length,
-                };
-                s.Epoch = epoch;
-                s.Hash = hash;
-                s.Id = id;
-                if (NeedsGrowth(++_envFrameCount, _envFrameSlots.Length)) GrowEnvFrame();
-                return id;
-#endif
             }
 
             if (s.Hash == hash)
             {
                 ref readonly EnvNode n = ref EnvNodes.At(ref Table.First(in EnvUnits), (nint)s.Id);
                 if (n.IsFrame && !n.IsSparse && n.B == (uint)slots.Length
-#if DIESIS_V5
                     && SameWords(MemoryMarshal.CreateReadOnlySpan(ref Table.AtField(in EnvPool, (nint)n.A), slots.Length), slots))
-#else
-                    && EnvPool.AsSpan((int)n.A, (int)n.B).SequenceEqual(slots))
-#endif
                 {
                     return s.Id;
                 }
@@ -4718,12 +4008,11 @@ internal partial class ValueStore
         }
     }
 
-#if DIESIS_V5
     // The free slot stays where it is until the entry is written.
     [MethodImpl(NativeCode.InlineOnlyThere)]
     private uint AddFrame(ref Slot s, uint hash, ReadOnlySpan<uint> slots, bool staged)
     {
-        return NextEnv >= EnvUnits.Length || Crowded(_envFrameCount, _envFrameSlots.Length)
+        return NextEnv >= _frameLimit
             ? GrowFrames(ref s, hash, ref MemoryMarshal.GetReference(slots), slots.Length, staged)
             : WriteFrame(ref s, hash, slots, staged);
     }
@@ -4737,6 +4026,7 @@ internal partial class ValueStore
         if (NextEnv >= EnvUnits.Length) GrowEnvs(NextEnv);
         uint id = WriteFrame(ref s, hash, MemoryMarshal.CreateReadOnlySpan(ref first, length), staged);
         if (NeedsGrowth(_envFrameCount, _envFrameSlots.Length)) GrowEnvFrame();
+        SetEnvLimits();
         return id;
     }
 
@@ -4745,21 +4035,21 @@ internal partial class ValueStore
     private uint WriteFrame(ref Slot s, uint hash, ReadOnlySpan<uint> slots, bool staged)
     {
         // A hit already carries its openness. Only retained slots
-        // can make a new frame open.
-        ref NodeUnit nodesBase = ref Table.Before(in NodeUnits);
-        ref uint slotSrc = ref MemoryMarshal.GetReference(slots);
-        uint openBits = 0u;
-        int checkedSlots = 0;
-        for (; checkedSlots <= slots.Length - 4; checkedSlots += 4)
+        // can make a new frame open. Counted from the end down, so that the
+        // subtraction is the test as well.
+        ref NodeUnit nodes = ref Table.First(in NodeUnits);
+        ref uint first = ref MemoryMarshal.GetReference(slots);
+        uint open = 0;
+        nint left = slots.Length;
+        while ((left -= 4) >= 0)
         {
-            openBits |= ValNodes.After(ref nodesBase, (nint)Unsafe.Add(ref slotSrc, checkedSlots)).Meta
-                | ValNodes.After(ref nodesBase, (nint)Unsafe.Add(ref slotSrc, checkedSlots + 1)).Meta
-                | ValNodes.After(ref nodesBase, (nint)Unsafe.Add(ref slotSrc, checkedSlots + 2)).Meta
-                | ValNodes.After(ref nodesBase, (nint)Unsafe.Add(ref slotSrc, checkedSlots + 3)).Meta;
+            open |= ValNodes.At(ref nodes, (nint)Unsafe.Add(ref first, left)).Meta;
+            open |= ValNodes.At(ref nodes, (nint)Unsafe.Add(ref first, left + 1)).Meta;
+            open |= ValNodes.At(ref nodes, (nint)Unsafe.Add(ref first, left + 2)).Meta;
+            open |= ValNodes.At(ref nodes, (nint)Unsafe.Add(ref first, left + 3)).Meta;
         }
-        for (; checkedSlots < slots.Length; checkedSlots++)
-            openBits |= ValNodes.After(ref nodesBase, (nint)Unsafe.Add(ref slotSrc, checkedSlots)).Meta;
-        bool open = (openBits & ValNode.OpenBit) != 0;
+        left += 4;
+        while (--left >= 0) open |= ValNodes.At(ref nodes, (nint)Unsafe.Add(ref first, left)).Meta;
         int start = EnvPoolCount;
         if (staged) EnvPoolCount += slots.Length;
         else start = AllocEnvPool(slots);
@@ -4767,17 +4057,14 @@ internal partial class ValueStore
         NextEnv = (int)id + EnvNodes.Step;
         EnvNodes.At(ref Table.First(in EnvUnits), (nint)id) = new EnvNode
         {
-            Meta = EnvNode.FrameBit | (open ? EnvNode.OpenBit : 0u),
+            Meta = EnvNode.FrameBit | ((open / (ValNode.OpenBit / EnvNode.OpenBit)) & EnvNode.OpenBit),
             A = (uint)start,
             B = (uint)slots.Length,
         };
-        s.Epoch = _epoch;
-        s.Hash = hash;
-        s.Id = id;
+        s.Set(_epoch, hash, id);
         _envFrameCount++;
         return id;
     }
-#endif
 
     /// <summary>
     /// Interns a sparse environment frame storing strictly ascending <c>(bvarIdx, valId)</c> pairs
@@ -4789,7 +4076,6 @@ internal partial class ValueStore
     {
         int pairCount = pairs.Length >> 1;
         if (pairCount == 0) return EmptyEnv;
-#if DIESIS_V5
         uint support = 0;
         var key = new SparseFrameKey(pairCount);
         ref uint pairBase = ref MemoryMarshal.GetReference(pairs);
@@ -4822,7 +4108,7 @@ internal partial class ValueStore
         while (true)
         {
             ref Slot s = ref Unsafe.Add(ref frameBase, slot);
-            if (s.Epoch != epoch)
+            if (s.Empty(epoch))
             {
                 if (!HasRoom(_envFrameCount, _envFrameSlots.Length))
                     throw StoreFull("environment frame table", _envFrameSlots.Length);
@@ -4843,9 +4129,7 @@ internal partial class ValueStore
                     A = (uint)start,
                     B = (uint)pairCount,
                 };
-                s.Epoch = epoch;
-                s.Hash = hash;
-                s.Id = id;
+                s.Set(epoch, hash, id);
                 if (NeedsGrowth(++_envFrameCount, _envFrameSlots.Length)) GrowEnvFrame();
                 return id;
             }
@@ -4863,70 +4147,11 @@ internal partial class ValueStore
 
             slot = (slot + 1) & mask;
         }
-#else
-        uint h;
-        bool open = false;
-        unchecked
-        {
-            h = 0x53504152u ^ ((uint)pairCount * 0x9E3779B1u);
-            for (int i = 0; i < pairs.Length; i += 2)
-            {
-                uint idx = pairs[i];
-                uint v = pairs[i + 1];
-                h = (h ^ idx) * 0x85EBCA77u;
-                h = (h ^ v) * 0xC2B2AE3Du;
-                if (ValueAt(v).IsOpen) open = true;
-            }
-        }
-        uint hash = Mix(h);
-
-        Slot[] frameSlots = _envFrameSlots;
-        uint mask = (uint)frameSlots.Length - 1;
-        uint slot = hash & mask;
-        uint epoch = _epoch;
-        ref Slot frameBase = ref MemoryMarshal.GetArrayDataReference(frameSlots);
-
-        while (true)
-        {
-            ref Slot s = ref Unsafe.Add(ref frameBase, slot);
-            if (s.Epoch != epoch)
-            {
-                if (!HasRoom(_envFrameCount, _envFrameSlots.Length))
-                    throw StoreFull("environment frame table", _envFrameSlots.Length);
-                int start = AllocEnvPool(pairs);
-                uint id = AllocEnv();
-                EnvAt(id) = new EnvNode
-                {
-                    Meta = EnvNode.FrameBit | EnvNode.SparseBit | (open ? EnvNode.OpenBit : 0u),
-                    A = (uint)start,
-                    B = (uint)pairCount,
-                };
-                s.Epoch = epoch;
-                s.Hash = hash;
-                s.Id = id;
-                if (NeedsGrowth(++_envFrameCount, _envFrameSlots.Length)) GrowEnvFrame();
-                return id;
-            }
-
-            if (s.Hash == hash)
-            {
-                ref readonly EnvNode n = ref EnvAt(s.Id);
-                if (n.IsFrame && n.IsSparse && n.B == (uint)pairCount
-                    && EnvPool.AsSpan((int)n.A, pairs.Length).SequenceEqual(pairs))
-                {
-                    return s.Id;
-                }
-            }
-
-            slot = (slot + 1) & mask;
-        }
-#endif
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool TryLookupSparseFrame(in EnvNode n, uint bvarIdx, out uint val)
     {
-#if DIESIS_V5
         // Pairs are sorted by index. Count the lower occupied positions
         // to locate the value, even when the frame also has wide entries.
         if (bvarIdx < EnvNode.SparseWidth)
@@ -4935,38 +4160,27 @@ internal partial class ValueStore
             uint bit = 1u << (int)bvarIdx;
             if ((support & bit) == 0) { val = 0; return false; }
             int rank = BitOperations.PopCount(support & (bit - 1));
-            val = EnvPool[(int)n.A + 2 * rank + 1];
+            val = Table.AtField(in EnvPool, (nint)n.A + 2 * rank + 1);
             return true;
         }
-#endif
-        int start = (int)n.A;
-        int count = (int)n.B;
-        if (count <= 8)
+        // The pairs of the wide positions come after those that the mask counts. One round halves
+        // what is left, and only the last pair is compared for being the one.
+        nint low = BitOperations.PopCount(n.Meta >> EnvNode.SparseShift), left = (nint)n.B - low;
+        if (left > 0)
         {
-            for (int i = 0; i < count; i++)
+            ref uint pairs = ref Table.AtField(in EnvPool, (nint)n.A);
+            while (left > 1)
             {
-                uint k = EnvPool[start + (i << 1)];
-                if (k == bvarIdx) { val = EnvPool[start + (i << 1) + 1]; return true; }
-                if (k > bvarIdx) break;
+                nint half = left >>> 1, middle = low + half;
+                if (Unsafe.Add(ref pairs, 2 * middle) <= bvarIdx) low = middle;
+                left -= half;
             }
-            val = 0;
-            return false;
-        }
-
-        int lo = 0, hi = count - 1;
-        while (lo <= hi)
-        {
-            int mid = (lo + hi) >> 1;
-            uint k = EnvPool[start + (mid << 1)];
-            if (k == bvarIdx) { val = EnvPool[start + (mid << 1) + 1]; return true; }
-            if (k < bvarIdx) lo = mid + 1;
-            else hi = mid - 1;
+            if (Unsafe.Add(ref pairs, 2 * low) == bvarIdx) { val = Unsafe.Add(ref pairs, 2 * low + 1); return true; }
         }
         val = 0;
         return false;
     }
 
-#if DIESIS_V5
     // Both primary and secondary flat views live in halves of one _flatPool array
     // so swapping views only exchanges integer offsets without GC write barriers.
     // _flatPool[_flat.Top - k] == BVar(k) for k < _flat.PushLen.
@@ -5587,6 +4801,13 @@ internal partial class ValueStore
         return TryLookupSparseFrame(in n, last, out v1);
     }
 
+    // Whether the variable was bound since the flat environment was begun, and the value it has then.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal bool IsPushed(uint envId, uint bvarIdx) => envId == _flat.EnvId && bvarIdx < (uint)_flat.PushLen;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal uint Pushed(uint bvarIdx) => Table.AtField(in _flatPool, (nint)(uint)_flat.Top - (nint)bvarIdx);
+
     // Value ids fit in 29 bits (< 2^31). Returning a non-negative packed long
     // avoids out-parameter stack locals and prolog zeroing in DemandNode.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -5809,6 +5030,7 @@ internal partial class ValueStore
         return TryLookupSparseFrame(in parent, idx, out uint value) ? value : LooseVariable(idx);
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     private uint EnvLookupSync(uint envId, uint bvarIdx)
     {
         SyncFlatEnv(envId);
@@ -5820,54 +5042,7 @@ internal partial class ValueStore
             return Table.AtField(in EnvPool, (nint)(uint)(_flat.BaseStart + (int)baseIdx));
         return FollowEnv(_flat.BaseEnv, baseIdx);
     }
-#else
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public bool TryEnvLookup(uint envId, uint bvarIdx, out uint val)
-    {
-        uint cur = envId;
-        while (true)
-        {
-            ref readonly EnvNode n = ref EnvAt(cur);
-            if (!n.IsFrame)
-            {
-                if (bvarIdx == 0) { val = n.B; return true; }
-                bvarIdx--;
-                cur = n.A;
-            }
-            else if (!n.IsSparse)
-            {
-                if (bvarIdx >= n.B) { val = 0; return false; }
-                val = EnvPool[(int)(n.A + bvarIdx)];
-                return true;
-            }
-            else
-            {
-                return TryLookupSparseFrame(in n, bvarIdx, out val);
-            }
-        }
-    }
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public uint EnvLookup(uint envId, uint bvarIdx)
-    {
-        if (bvarIdx < 2 || EnvAt(envId).IsFrame)
-            return FollowEnv(envId, bvarIdx);
-        // The slot is just a candidate. Both ids must match within this
-        // store's current epoch, including after scratch compaction.
-        ref Key2ValSlot hit = ref _deepReads[((envId * 31) + bvarIdx) & (_deepReads.Length - 1)];
-        if (hit.Epoch == _epoch && hit.KeyA == envId && hit.KeyB == bvarIdx)
-            return hit.Val;
-        uint val = FollowEnv(envId, bvarIdx);
-        hit = new Key2ValSlot { Epoch = _epoch, KeyA = envId, KeyB = bvarIdx, Val = val };
-        return val;
-    }
-
-    private Key2ValSlot[] _deepReads = new Key2ValSlot[1024];
-#endif
-
-#if !DIESIS_V5
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-#endif
     private uint FollowEnv(uint envId, uint bvarIdx)
     {
         uint cur = envId;
@@ -5894,11 +5069,7 @@ internal partial class ValueStore
         }
     }
 
-#if DIESIS_V5
     [System.Diagnostics.CodeAnalysis.DoesNotReturn]
-#else
-    [MethodImpl(MethodImplOptions.NoInlining)]
-#endif
     private static uint LooseVariable(uint bvarIdx)
         => throw new TypeCheckException($"Loose bound variable #{bvarIdx} reached inference; the term is not closed.");
 
@@ -5913,7 +5084,6 @@ internal partial class ValueStore
         if (supportMask == 0u) return true;
         if ((supportMask & ExprArena.SupportWideBit) != 0) return false;
 
-#if DIESIS_V5
         if ((envA == _flat.EnvId && envB == _alt.EnvId && envB != 0)
             || (envB == _flat.EnvId && envA == _alt.EnvId && envA != 0))
         {
@@ -5926,14 +5096,13 @@ internal partial class ValueStore
                 uint m = supportMask;
                 do
                 {
-                    nuint k = (nuint)(uint)BitOperations.TrailingZeroCount(m);
+                    nuint k = (nuint)Bits.Lowest(m);
                     if (Unsafe.Add(ref fTop, -(nint)k) != Unsafe.Add(ref aTop, -(nint)k)) return false;
                     m &= m - 1;
                 } while (m != 0);
                 return true;
             }
         }
-#endif
         ref EnvUnit envBase = ref Table.Before(in EnvUnits);
         // Consume one support bit for each common push, stopping as soon
         // as the remaining environments are identical.
@@ -5961,14 +5130,13 @@ internal partial class ValueStore
     {
         int high = BitOperations.Log2(mask);
         if (other.B <= (uint)high) return false;
-#if DIESIS_V5
         if (env == _flat.EnvId && high < _flat.PushLen)
         {
             ref uint bufTop = ref Table.AtField(in _flatPool, _flat.Top);
             ref uint poolStart = ref Table.AtField(in EnvPool, (nint)other.A);
             do
             {
-                nuint k = (nuint)(uint)BitOperations.TrailingZeroCount(mask);
+                nuint k = (nuint)Bits.Lowest(mask);
                 if (Unsafe.Add(ref bufTop, -(nint)k) != Unsafe.Add(ref poolStart, k)) return false;
                 mask &= mask - 1;
             } while (mask != 0);
@@ -5980,13 +5148,12 @@ internal partial class ValueStore
             ref uint poolStart = ref Table.AtField(in EnvPool, (nint)other.A);
             do
             {
-                nuint k = (nuint)(uint)BitOperations.TrailingZeroCount(mask);
+                nuint k = (nuint)Bits.Lowest(mask);
                 if (Unsafe.Add(ref bufTop, -(nint)k) != Unsafe.Add(ref poolStart, k)) return false;
                 mask &= mask - 1;
             } while (mask != 0);
             return true;
         }
-#endif
         ref EnvUnit envBase = ref Table.Before(in EnvUnits);
         ref uint poolWalkStart = ref Table.AtField(in EnvPool, (nint)other.A);
         int offset = 0;
@@ -6025,7 +5192,7 @@ internal partial class ValueStore
         ref uint second = ref Unsafe.Add(ref poolBase, (nint)b.A + offsetB);
         do
         {
-            nuint k = (nuint)(uint)BitOperations.TrailingZeroCount(mask);
+            nuint k = (nuint)Bits.Lowest(mask);
             if (Unsafe.Add(ref first, k) != Unsafe.Add(ref second, k)) return false;
             mask &= mask - 1;
         } while (mask != 0);
@@ -6046,7 +5213,6 @@ internal partial class ValueStore
         return true;
     }
 
-#if DIESIS_V5
     private bool EnvsAgreeOnSupportDiff(uint envA, uint envB, uint supportMask, out int diffBit)
     {
         diffBit = -1;
@@ -6268,9 +5434,7 @@ internal partial class ValueStore
         }
         return true;
     }
-#endif
 
-#if DIESIS_V5
     // EnvsAgreeOnSupport for the first 64 variables.
     private bool EnvsAgreeOnWord(uint envA, uint envB, ulong support)
     {
@@ -6318,7 +5482,6 @@ internal partial class ValueStore
         }
         return true;
     }
-#endif
 
     /// <summary>
     /// Arbitrary-width counterpart to <see cref="EnvsAgreeOnSupport"/> for expressions with
@@ -6329,9 +5492,7 @@ internal partial class ValueStore
     public bool EnvsAgreeOnWideSupport(uint envA, uint envB, ReadOnlySpan<ulong> bits)
     {
         if (envA == envB) return true;
-#if DIESIS_V5
         if (bits.Length == 1) return EnvsAgreeOnWord(envA, envB, bits[0]);
-#endif
         int lastWord = bits.Length - 1;
         while (lastWord >= 0 && bits[lastWord] == 0) lastWord--;
         if (lastWord < 0) return true;
@@ -6381,19 +5542,12 @@ internal partial class ValueStore
     private uint AllocEnv()
     {
         int id = NextEnv;
-#if DIESIS_V5
         // The array never exceeds EnvNodes.Most, so one compare covers both.
-        if (id >= EnvUnits.Length) GrowEnvs(id);
-#else
-        if (id >= Array.MaxLength)
-            throw StoreFull("environments", Array.MaxLength);
-        if (id >= EnvUnits.Length) Array.Resize(ref EnvUnits, NextPoolCapacity(EnvUnits.Length, id + 1));
-#endif
+        if (id >= _envLimit) GrowEnvs(id);
         NextEnv = id + EnvNodes.Step;
         return (uint)id;
     }
 
-#if DIESIS_V5
     // The next length of a full array with room for so many environments.
     internal static int GrownEnvs(int count)
         => count < EnvNodes.Most ? Math.Min(EnvNodes.Most, NextPoolCapacity(count, count + 1)) : throw StoreFull("environments", EnvNodes.Most);
@@ -6405,6 +5559,7 @@ internal partial class ValueStore
         int room = GrownEnvs(count) * EnvNodes.Step;
         _retired.Add(EnvUnits);
         EnvUnits = GrownPrefix(EnvUnits, room, id);
+        SetEnvLimits();
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -6415,7 +5570,6 @@ internal partial class ValueStore
         _retired.Add(EnvPool);
         EnvPool = GrownPrefix(EnvPool, NextPoolCapacity(EnvPool.Length, (int)required), start);
     }
-#endif
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private int AllocEnvPool(ReadOnlySpan<uint> slots)
@@ -6424,13 +5578,7 @@ internal partial class ValueStore
         long required = (long)start + slots.Length;
         if (required > EnvPool.Length)
         {
-#if DIESIS_V5
             GrowEnvPool(required, start);
-#else
-            if (required > Array.MaxLength)
-                throw StoreFull("environment pool", Array.MaxLength);
-            Array.Resize(ref EnvPool, NextPoolCapacity(EnvPool.Length, (int)required));
-#endif
         }
         slots.CopyWords(EnvPool.AsSpan(start, slots.Length));
         EnvPoolCount = (int)required;
@@ -6446,18 +5594,14 @@ internal partial class ValueStore
         Slot[] old = _envFrameSlots;
         for (int i = 0; i < old.Length; i++)
         {
-            if (old[i].Epoch != epoch) continue;
+            if (old[i].Empty(epoch)) continue;
             uint j = old[i].Hash & mask;
-            while (next[j].Epoch == epoch) j = (j + 1) & mask;
+            while (!next[j].Empty(epoch)) j = (j + 1) & mask;
             next[j] = old[i];
         }
-#if DIESIS_V5
         _retired.Add(old);
-#endif
         _envFrameSlots = next;
-#if DIESIS_V5
         SetMasks();
-#endif
     }
 
     // ---- level lists & substitutions -------------------------------------
@@ -6466,7 +5610,97 @@ internal partial class ValueStore
     public ReadOnlySpan<LevelId> LevelListSpan(uint listId)
         => LevelPool.AsSpan(LevelListStart[listId], LevelListLen[listId]);
 
-#if DIESIS_V5
+    private const uint ListSeed = 0x9E3779B1u;
+
+    // Where the parameters of a written list stand among those of a substitution, one more than the place in
+    // a byte for each, the first lowest. Zero says that the list has another level, or more than eight.
+    // It depends on two lists of names only, so it is found once for all substitutions of these parameters.
+    internal struct ListPicks
+    {
+        internal uint Group, List;
+        internal ulong Picks;
+    }
+
+    /// <summary>The list has the parameters themselves in their order, so the substitution's list is the answer.</summary>
+    internal const ulong AllInOrder = ulong.MaxValue;
+
+    private ListPicks[] _listPicks;
+    private uint _picksMask;    // doubled, for Table.AfterDoubled
+
+    // Lists of parameters that were given a number. One that lost its place gets another number next time.
+    private struct ParameterGroup
+    {
+        internal NameId[]? Names;
+        internal uint Number;
+    }
+
+    private ParameterGroup[] _groups;
+    private uint _groupCount;
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private uint GroupOf(NameId[] names)
+    {
+        uint hash = ListSeed;
+        foreach (NameId name in names) hash = BitOperations.Crc32C(hash, (uint)name.Value);
+        ref ParameterGroup group = ref _groups[hash & (uint)(_groups.Length - 1)];
+        if (group.Names is { } known && SameNames(known, names)) return group.Number;
+        group = new ParameterGroup { Names = names, Number = checked(++_groupCount) };
+        return group.Number;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private nint PicksPlace(uint group, uint list) => (nint)(Hash2(group, list) & _picksMask);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal bool TryGetPicks(uint group, uint list, out ulong picks)
+    {
+        ref ListPicks slots = ref Table.Before(in _listPicks);
+        nint place = PicksPlace(group, list);
+        picks = Table.AfterDoubled(ref slots, place).Picks;
+        return Table.AfterDoubled(ref slots, place).List == list && Table.AfterDoubled(ref slots, place).Group == group;
+    }
+
+    internal void RememberPicks(uint group, uint list, ulong picks)
+        => Table.AfterDoubled(ref Table.Before(in _listPicks), PicksPlace(group, list)) = new ListPicks { Group = group, List = list, Picks = picks };
+
+    // Finds the list of the levels that picks names in another list. They are written behind all lists only to be
+    // compared, and nothing refers to that room. False if there is no such list yet: this method does not make one.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal bool TryPickLevels(uint from, ulong picks, out uint list)
+    {
+        nint end = LevelPoolCount;
+        list = 0;
+        if (LevelPool.Length - (int)end < sizeof(ulong)) return false;
+        ref LevelId pool = ref Table.Before(in LevelPool);
+        nint first = Table.AtField(in LevelListStart, (nint)from) - 1;
+        nint count = 0;
+        uint hash = ListSeed;
+        do
+        {
+            LevelId level = Table.After(ref pool, first + (nint)(byte)picks);
+            Table.After(ref pool, end + count) = level;
+            hash = BitOperations.Crc32C(hash, (uint)level.Value);
+            count++;
+        } while ((picks >>= 8) != 0);
+
+        uint epoch = _levelEpoch;
+        for (uint slot = hash; ; slot++)
+        {
+            ref readonly Slot s = ref Table.AtField(in _lvlListSlots, (nint)(slot & ((uint)_lvlListSlots.Length - 1)));
+            if (s.Empty(epoch)) return false;
+            if (s.Hash != hash || Table.AtField(in LevelListLen, (nint)s.Id) != (int)count) continue;
+            nint known = Table.AtField(in LevelListStart, (nint)s.Id);
+            nint left = count;
+            do
+            {
+                if (Table.After(ref pool, known + left - 1) != Table.After(ref pool, end + left - 1)) goto next;
+            } while (--left != 0);
+            list = s.Id;
+            return true;
+        next:;
+        }
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public uint InternLevelList1(LevelId level)
     {
@@ -6480,14 +5714,14 @@ internal partial class ValueStore
     private uint InternLevelList1Slow(LevelId level, ref MonoSlot fastSlot)
     {
         uint key = (uint)level.Value;
-        uint hash = BitOperations.Crc32C(0x9E3779B1u, key);
+        uint hash = BitOperations.Crc32C(ListSeed, key);
         uint mask = (uint)_lvlListSlots.Length - 1;
         uint slot = hash & mask;
         uint epoch = _levelEpoch;
         while (true)
         {
             ref Slot s = ref _lvlListSlots[slot];
-            if (s.Epoch != epoch)
+            if (s.Empty(epoch))
             {
                 if (!HasRoom(_lvlListTableCount, _lvlListSlots.Length))
                     throw StoreFull("level list table", _lvlListSlots.Length);
@@ -6513,9 +5747,7 @@ internal partial class ValueStore
                 LevelListCount = id + 1;
                 LevelListStart[id] = start;
                 LevelListLen[id] = 1;
-                s.Epoch = epoch;
-                s.Hash = hash;
-                s.Id = (uint)id;
+                s.Set(epoch, hash, (uint)id);
                 if (NeedsGrowth(++_lvlListTableCount, _lvlListSlots.Length)) GrowLevelLists();
                 fastSlot = new MonoSlot { Epoch = epoch, Key = key, ValId = (uint)id };
                 return (uint)id;
@@ -6528,30 +5760,16 @@ internal partial class ValueStore
             slot = (slot + 1) & mask;
         }
     }
-#endif
 
     [MethodImpl(NativeCode.Inline)]
     public uint InternLevelList(ReadOnlySpan<LevelId> levels)
     {
         int len = levels.Length;
         if (len == 0) return EmptyLevelList;
-#if DIESIS_V5
         if (len == 1) return InternLevelList1(levels[0]);
-#endif
 
-#if DIESIS_V5
-        uint hash = unchecked((uint)len * 0x9E3779B1u);
+        uint hash = ListSeed;
         foreach (LevelId level in levels) hash = BitOperations.Crc32C(hash, (uint)level.Value);
-#else
-        uint h;
-        unchecked
-        {
-            h = (uint)len * 0x9E3779B1u;
-            for (int i = 0; i < len; i++)
-                h = (h ^ (uint)levels[i].Value) * 0x85EBCA77u;
-        }
-        uint hash = Mix(h);
-#endif
 
         uint mask = (uint)_lvlListSlots.Length - 1;
         uint slot = hash & mask;
@@ -6560,7 +5778,7 @@ internal partial class ValueStore
         while (true)
         {
             ref Slot s = ref _lvlListSlots[slot];
-            if (s.Epoch != epoch)
+            if (s.Empty(epoch))
             {
                 if (!HasRoom(_lvlListTableCount, _lvlListSlots.Length))
                     throw StoreFull("level list table", _lvlListSlots.Length);
@@ -6589,9 +5807,7 @@ internal partial class ValueStore
                 LevelListStart[id] = start;
                 LevelListLen[id] = len;
 
-                s.Epoch = epoch;
-                s.Hash = hash;
-                s.Id = (uint)id;
+                s.Set(epoch, hash, (uint)id);
                 if (NeedsGrowth(++_lvlListTableCount, _lvlListSlots.Length)) GrowLevelLists();
                 return (uint)id;
             }
@@ -6609,11 +5825,7 @@ internal partial class ValueStore
                     if (LevelPool[start] == levels[0] && LevelPool[start + 1] == levels[1] && LevelPool[start + 2] == levels[2])
                         return s.Id;
                 }
-#if DIESIS_V5
                 else if (SameWords(MemoryMarshal.Cast<LevelId, uint>(LevelPool.AsSpan(start, len)), MemoryMarshal.Cast<LevelId, uint>(levels)))
-#else
-                else if (LevelPool.AsSpan(start, len).SequenceEqual(levels))
-#endif
                 {
                     return s.Id;
                 }
@@ -6632,9 +5844,9 @@ internal partial class ValueStore
         Slot[] old = _lvlListSlots;
         for (int i = 0; i < old.Length; i++)
         {
-            if (old[i].Epoch != epoch) continue;
+            if (old[i].Empty(epoch)) continue;
             uint j = old[i].Hash & mask;
-            while (next[j].Epoch == epoch) j = (j + 1) & mask;
+            while (!next[j].Empty(epoch)) j = (j + 1) & mask;
             next[j] = old[i];
         }
         _lvlListSlots = next;
@@ -6643,7 +5855,6 @@ internal partial class ValueStore
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public uint InternSubForConst(NameId constName, NameId[] levelParams, uint levelListId)
     {
-#if DIESIS_V5
         // One or two parameters are the key themselves, so all constants with the same ones
         // share an entry. More are named by the constant, and Count is zero for those.
         ulong names;
@@ -6670,20 +5881,6 @@ internal partial class ValueStore
         internal ulong Names;
         internal uint Epoch, List, Count, Sub;
     }
-#else
-        if (levelParams.Length == 0) return EmptySub;
-        ref Key2ValSlot s = ref _subFastSlots[Hash2((uint)constName.Value, levelListId) & SubFastMask];
-        uint epoch = _levelEpoch;
-        if (s.Epoch == epoch && s.KeyA == (uint)constName.Value && s.KeyB == levelListId)
-            return s.Val;
-        uint subId = InternSub(levelParams, levelListId);
-        s.Epoch = epoch;
-        s.KeyA = (uint)constName.Value;
-        s.KeyB = levelListId;
-        s.Val = subId;
-        return subId;
-    }
-#endif
 
     public uint InternSub(NameId[] levelParams, uint levelListId)
     {
@@ -6705,7 +5902,7 @@ internal partial class ValueStore
         while (true)
         {
             ref Slot s = ref _subSlots[slot];
-            if (s.Epoch != epoch)
+            if (s.Empty(epoch))
             {
                 if (!HasRoom(_subTableCount, _subSlots.Length))
                     throw StoreFull("level substitution table", _subSlots.Length);
@@ -6715,24 +5912,15 @@ internal partial class ValueStore
                 if (id >= Subs.Length) GrowSubstitutions(id + 1);
                 _subParams[id] = levelParams;
                 SubCount = id + 1;
-#if DIESIS_V5
                 ReadOnlySpan<LevelId> levels = LevelListSpan(levelListId);
                 // Then it gives every term the value that the empty one gives, and
                 // what was found under either serves the other.
                 bool same = Shapes is { } checker && checker.StandForThemselves(levelParams, levels);
-                Subs[id] = new LevelSubNode(id, levelParams, levelListId, levels, same ? EmptySub : (uint)id);
-#else
-                Subs[id] = new LevelSubNode(id, levelParams.Length, levelListId);
-#endif
-                s.Epoch = epoch;
-                s.Hash = hash;
-                s.Id = (uint)id;
+                Subs[id] = new LevelSubNode(id, levelParams, levelListId, levels, same ? EmptySub : (uint)id,
+                    levels.Length == levelParams.Length ? GroupOf(levelParams) : 0);
+                s.Set(epoch, hash, (uint)id);
                 if (NeedsGrowth(++_subTableCount, _subSlots.Length)) GrowSubs();
-#if DIESIS_V5
                 return Subs[id].Use;
-#else
-                return (uint)id;
-#endif
             }
 
             if (s.Hash == hash)
@@ -6740,11 +5928,7 @@ internal partial class ValueStore
                 ref readonly LevelSubNode existing = ref Subs[s.Id];
                 if (existing.LevelListId == levelListId
                     && SameNames(ParamsOf(in existing), levelParams))
-#if DIESIS_V5
                     return existing.Use;
-#else
-                    return s.Id;
-#endif
             }
 
             slot = (slot + 1) & mask;
@@ -6780,9 +5964,9 @@ internal partial class ValueStore
         Slot[] old = _subSlots;
         for (int i = 0; i < old.Length; i++)
         {
-            if (old[i].Epoch != epoch) continue;
+            if (old[i].Empty(epoch)) continue;
             uint j = old[i].Hash & mask;
-            while (next[j].Epoch == epoch) j = (j + 1) & mask;
+            while (!next[j].Empty(epoch)) j = (j + 1) & mask;
             next[j] = old[i];
         }
         _subSlots = next;
@@ -6790,14 +5974,12 @@ internal partial class ValueStore
 
     // ---- direct-mapped memos (1 probe, exact key check) ------------------
 
-#if DIESIS_V5
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal ref Key2ValSlot LevelSubstSlot(uint subId, LevelId src, out uint epoch)
     {
         epoch = _levelEpoch;
         return ref _lvlSubstSlots[Hash2(subId, (uint)src.Value) & LevelSubstMask];
     }
-#endif
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool TryGetLevelSubst(uint subId, LevelId src, out LevelId dst)
@@ -6864,7 +6046,6 @@ internal partial class ValueStore
         else { lo = b; hi = a; }
     }
 
-#if DIESIS_V3
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static ulong ConversionKey(uint a, uint b)
         => a < b ? ((ulong)a << 32) | b : ((ulong)b << 32) | a;
@@ -6880,7 +6061,6 @@ internal partial class ValueStore
         return e.Pair == pair && (e.Stamp == _epoch || e.Stamp >= _failuresFrom) ? e.Result : Conversion.Unknown;
     }
 
-#if DIESIS_V5
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal Conversion LookupConversion(ulong pair, out int slot)
     {
@@ -6900,7 +6080,6 @@ internal partial class ValueStore
             Stamp = result is Conversion.Equal or Conversion.EqualByProofs ? _epoch : _declEpoch | FailureStamp,
         };
     }
-#endif
 
     internal void RememberConversion(ulong pair, Conversion result)
     {
@@ -6911,7 +6090,6 @@ internal partial class ValueStore
         };
     }
 
-#if DIESIS_V5
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal int FirstDiffCongruent(in ValNode left, in ValNode right)
     {
@@ -6936,11 +6114,6 @@ internal partial class ValueStore
         ref readonly ConversionEntry entry = ref Entry(pair);
         return entry.Pair == pair && entry.Result == Conversion.Equal && entry.Stamp == _epoch;
     }
-#else
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public bool HasDefEqPos(uint a, uint b)
-        => LookupConversion(ConversionKey(a, b)) == Conversion.Equal;
-#endif
 
     public void PutDefEqPos(uint a, uint b)
         => RememberConversion(ConversionKey(a, b), Conversion.Equal);
@@ -6954,47 +6127,6 @@ internal partial class ValueStore
     public void PutDefEqNeg(uint a, uint b, bool speculative = false)
         => RememberConversion(ConversionKey(a, b), speculative ? Conversion.Speculative : Conversion.Failed);
 
-#else
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public bool HasDefEqPos(uint a, uint b)
-    {
-        OrderPair(a, b, out uint lo, out uint hi);
-        ref readonly PairSlot s = ref _defEqPosSlots[(Hash2(lo, hi) & DefEqPosMask) / 2];
-        bool hit = s.Epoch == _epoch && s.Lo == lo && s.Hi == hi;
-        return hit;
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void PutDefEqPos(uint a, uint b)
-    {
-        OrderPair(a, b, out uint lo, out uint hi);
-        ref PairSlot s = ref _defEqPosSlots[(Hash2(lo, hi) & DefEqPosMask) / 2];
-        s.Epoch = _epoch;
-        s.Lo = lo;
-        s.Hi = hi;
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public bool HasDefEqNeg(uint a, uint b, bool speculative = false)
-    {
-        OrderPair(a, b, out uint lo, out uint hi);
-        ref readonly NegativePairSlot s = ref _defEqNegSlots[Hash2(lo, hi) & DefEqNegMask];
-        return s.Pair.Epoch == _declEpoch && s.Pair.Lo == lo && s.Pair.Hi == hi
-            && (speculative || !s.SpeculativeOnly);
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void PutDefEqNeg(uint a, uint b, bool speculative = false)
-    {
-        OrderPair(a, b, out uint lo, out uint hi);
-        ref NegativePairSlot s = ref _defEqNegSlots[Hash2(lo, hi) & DefEqNegMask];
-        s.Pair.Epoch = _declEpoch;
-        s.Pair.Lo = lo;
-        s.Pair.Hi = hi;
-        s.SpeculativeOnly = speculative;
-    }
-
-#endif
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool HasArgFail(uint a, uint b)
     {
@@ -7065,30 +6197,20 @@ internal partial class ValueStore
     internal ref readonly Key2ValSlot EvalClosedFirst(ExprId expr, uint subId)
     {
         Key2ValSlot[] slots = _evalClosedSlots;
-#if DIESIS_V5
         uint mask = _closedMask;
-#else
-        uint mask = (uint)slots.Length * 2 - 2;
-#endif
         return ref Table.AtDoubled(slots, Hash2(expr.Value, subId) & mask);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal uint KnownClosed(ExprId expr, uint subId)
     {
-#if DIESIS_V5
         uint slot = Hash2(expr.Value, subId) & _closedMask;
         ref readonly Key2ValSlot first = ref Table.AtDoubledField(in _evalClosedSlots, slot);
-        if (first.Epoch != _epoch) return 0;
-        if (first.KeyA == expr.Value && first.KeyB == subId) return first.Val;
-        return KnownClosedFurther(expr.Value, subId, slot);
-#else
-        return TryGetEvalClosed(expr, subId, out uint val) ? val : DummyVal;
-#endif
+        if (first.KeyA == expr.Value && first.StampedKey == Stamped(subId)) return first.Val;
+        return first.Epoch != _epoch ? 0 : KnownClosedFurther(expr.Value, subId, slot);
     }
 
-#if DIESIS_V5
-    [MethodImpl(MethodImplOptions.NoInlining)]
+    [MethodImpl(NativeCode.MayInlineOnlyThere)]
     private uint KnownClosedFurther(uint exprVal, uint subId, uint slot)
     {
         Key2ValSlot[] slots = _evalClosedSlots;
@@ -7102,23 +6224,21 @@ internal partial class ValueStore
             if (s.KeyA == exprVal && s.KeyB == subId) return s.Val;
         }
     }
-#endif
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool TryGetEvalClosed(ExprId expr, uint subId, out uint val)
     {
-#if DIESIS_V5
         uint slot = Hash2(expr.Value, subId) & _closedMask;
         ref readonly Key2ValSlot first = ref Table.AtDoubledField(in _evalClosedSlots, slot);
+        if (first.KeyA == expr.Value && first.StampedKey == Stamped(subId))
+        {
+            val = first.Val;
+            return true;
+        }
         if (first.Epoch != _epoch)
         {
             val = 0;
             return false;
-        }
-        if (first.KeyA == expr.Value && first.KeyB == subId)
-        {
-            val = first.Val;
-            return true;
         }
         // No value has the number zero.
         val = FindEvalClosedFurther(expr.Value, subId, slot);
@@ -7138,31 +6258,10 @@ internal partial class ValueStore
             if (s.Epoch != epoch) return 0;
             if (s.KeyA == exprVal && s.KeyB == subId) return s.Val;
         }
-#else
-        uint mask = (uint)_evalClosedSlots.Length * 2 - 2;
-        uint slot = Hash2(expr.Value, subId) & mask;
-        uint epoch = _epoch;
-        while (true)
-        {
-            ref readonly Key2ValSlot s = ref _evalClosedSlots[slot >> 1];
-            if (s.Epoch != epoch)
-            {
-                val = 0;
-                return false;
-            }
-            if (s.KeyA == expr.Value && s.KeyB == subId)
-            {
-                val = s.Val;
-                return true;
-            }
-            slot = (slot + 2) & mask;
-        }
-#endif
     }
 
     public void PutEvalClosed(ExprId expr, uint subId, uint val)
     {
-#if DIESIS_V5
         Key2ValSlot[] slots = _evalClosedSlots;
         uint mask = (uint)slots.Length * 2 - 2;
         uint slot = Hash2(expr.Value, subId) & mask;
@@ -7188,32 +6287,6 @@ internal partial class ValueStore
             }
             slot = (slot + 2) & mask;
         }
-#else
-        uint mask = (uint)_evalClosedSlots.Length * 2 - 2;
-        uint slot = Hash2(expr.Value, subId) & mask;
-        uint epoch = _epoch;
-        while (true)
-        {
-            ref Key2ValSlot s = ref _evalClosedSlots[slot >> 1];
-            if (s.Epoch != epoch)
-            {
-                if (!HasRoom(_evalClosedCount, _evalClosedSlots.Length))
-                    return;
-                s.Epoch = epoch;
-                s.KeyA = expr.Value;
-                s.KeyB = subId;
-                s.Val = val;
-                if (NeedsGrowth(++_evalClosedCount, _evalClosedSlots.Length)) GrowEvalClosed();
-                return;
-            }
-            if (s.KeyA == expr.Value && s.KeyB == subId)
-            {
-                s.Val = val;
-                return;
-            }
-            slot = (slot + 2) & mask;
-        }
-#endif
     }
 
     private void GrowEvalClosed()
@@ -7230,24 +6303,15 @@ internal partial class ValueStore
             while (next[j].Epoch == epoch) j = (j + 1) & mask;
             next[j] = old[i];
         }
-#if DIESIS_V5
         _retired.Add(old);
-#endif
         _evalClosedSlots = next;
-#if DIESIS_V5
         SetMasks();
-#endif
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static uint OpenGroup(uint expr, uint sub)
     {
-#if DIESIS_V5
         return StartHash(expr, sub);
-#else
-        uint key = unchecked(expr * 0x9E3779B1u ^ sub * 0xC2B2AE3Du);
-        return key ^ (key >> 16);
-#endif
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -7263,9 +6327,7 @@ internal partial class ValueStore
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool TryGetEvalOpenCandidate(ExprId expr, uint envId, uint subId, out uint val, out uint candidateEnvId)
     {
-#if DIESIS_V5 && DIESIS_GRAPH
         if (_evalOpenExactSlots.Length == 0) { val = 0; candidateEnvId = 0; return false; }
-#endif
         uint mask = (uint)_evalOpenExactSlots.Length - 1;
         uint slot = OpenExact(expr.Value, envId, subId) & mask;
         uint epoch = _epoch;
@@ -7296,13 +6358,11 @@ internal partial class ValueStore
 
     public void PutEvalOpen(ExprId expr, uint envId, uint subId, uint val)
     {
-#if DIESIS_V5 && DIESIS_GRAPH
         if (_evalOpenExactSlots.Length == 0)
         {
             _evalOpenExactSlots = new TripleKeySlot[2_048];
             _evalOpenSlots = new TripleKeySlot[(int)EvalOpenMask + 1];
         }
-#endif
         uint epoch = _epoch;
         uint mask = (uint)_evalOpenExactSlots.Length - 1;
         uint slot = OpenExact(expr.Value, envId, subId) & mask;
@@ -7359,9 +6419,7 @@ internal partial class ValueStore
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool TryGetInferCheckOpenCandidate(ExprId expr, uint envId, uint subId, out InferCheckOpenSlot found)
     {
-#if DIESIS_V5 && DIESIS_GRAPH
         if (_inferCheckOpenExactSlots.Length == 0) { found = default; return false; }
-#endif
         uint epoch = _epoch;
         uint mask = (uint)_inferCheckOpenExactSlots.Length - 1;
         uint slot = OpenExact(expr.Value, envId, subId) & mask;
@@ -7391,13 +6449,8 @@ internal partial class ValueStore
     // Collisions only cause an extra lookup with the full key and scope checks.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool MayHaveCheckedOpen(ExprId expr)
-#if DIESIS_V5
         => (CheckedOpenWord(expr) & (1UL << (int)expr.Value)) != 0;
-#else
-        => (Table.AtField(in _checkedOpenBits, (nint)((expr.Value >> 6) & InferCheckOpenSupMask)) & (1UL << (int)expr.Value)) != 0;
-#endif
 
-#if DIESIS_V5
     // A term whose bit another one has set is numbered and looked up before its
     // first check instead of being staged, which costs far more than the bit.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -7436,21 +6489,14 @@ internal partial class ValueStore
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal void MarkCheckedOpen(ExprId expr) => CheckedOpenWord(expr) |= 1UL << (int)expr.Value;
 
-#endif
     public void PutInferCheckOpen(ExprId expr, uint envId, uint subId, uint typeVal, int maxConstOrder, uint uparamSetId)
     {
-#if DIESIS_V5
         MarkCheckedOpen(expr);
-#else
-        _checkedOpenBits[(expr.Value >> 6) & InferCheckOpenSupMask] |= 1UL << (int)expr.Value;
-#endif
-#if DIESIS_V5 && DIESIS_GRAPH
         if (_inferCheckOpenExactSlots.Length == 0)
         {
             _inferCheckOpenExactSlots = new InferCheckOpenSlot[2_048];
             _inferCheckOpenSupSlots = new InferCheckOpenSlot[(int)InferCheckOpenSupMask + 1];
         }
-#endif
         uint epoch = _epoch;
         uint mask = (uint)_inferCheckOpenExactSlots.Length - 1;
         uint slot = OpenExact(expr.Value, envId, subId) & mask;
@@ -7622,7 +6668,6 @@ internal partial class ValueStore
         return false;
     }
 
-#if DIESIS_V5 && DIESIS_GRAPH
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool MayHaveCheckedClosed(ExprId expr)
         => (Table.AtField(in _checkedClosedBits, (nint)((expr.Value >> 6) & 16383u)) & (1UL << (int)expr.Value)) != 0;
@@ -7630,14 +6675,11 @@ internal partial class ValueStore
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void MarkCheckedClosed(ExprId expr)
         => _checkedClosedBits[(expr.Value >> 6) & 16383u] |= 1UL << (int)expr.Value;
-#endif
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void PutCheckedExpr(ExprId expr, uint typeVal, int maxConstOrder, uint uparamSetId)
     {
-#if DIESIS_V5 && DIESIS_GRAPH
         _checkedClosedBits[(expr.Value >> 6) & 16383u] |= 1UL << (int)expr.Value;
-#endif
         ref CheckedExprSlot s = ref _checkedExprSlots[IdBucket(expr.Value) & CheckedExprMask];
 #if DIESIS_PLACES
         if (s.Epoch == _epoch && s.ExprId == expr.Value && typeVal != DummyVal) Places.FoundAgain(s.TypeVal, typeVal);

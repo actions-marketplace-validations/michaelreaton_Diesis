@@ -547,7 +547,6 @@ public sealed partial class TypeChecker
         if (FuelBurned > _earlyDeadline)
             throw EarlyComparisonAbandoned.Instance;
 
-#if DIESIS_V5
         // No long exceeds NoLimit, so without a ceiling the comparison is
         // always false. Skip the thread-local counter read it needs. The
         // message is formatted out of line: inline, its handler was a local
@@ -562,13 +561,6 @@ public sealed partial class TypeChecker
         => throw new BudgetExceededException(
             $"The type checker reached the traversal ceiling set for this run, " +
             $"{ceiling:N0} nodes.");
-#else
-        if (Subst.TraverseSteps - _traverseBase > MaxTraverseStepsPerDeclaration)
-            throw new BudgetExceededException(
-                $"The type checker reached the traversal ceiling set for this run, " +
-                $"{MaxTraverseStepsPerDeclaration:N0} nodes.");
-    }
-#endif
 
     /// <summary>
     /// Traversal nodes one declaration may visit before it is declined.
@@ -781,11 +773,6 @@ public sealed partial class TypeChecker
         {
             ValueChecker vc = GetDirectValueChecker();
             long prevFuel = vc.FuelBurned;
-            long prevPi = vc.ProofIrrelevanceChecks;
-            long prevShc = vc.SameHeadArgumentChecks;
-            long prevShe = vc.SameHeadArgumentsEqual;
-            long prevSha = vc.SameHeadArgumentsAbandoned;
-            long prevPnc = vc.ProofArgumentsNotCompared;
             ValueCheckerDirectCalls++;
             if (!_isFork) _threadValueCheckerOps++;
             try
@@ -809,11 +796,6 @@ public sealed partial class TypeChecker
                 _valueTraverseSteps = vc.TraverseStepsThisDeclaration;
                 _lastUsedValueChecker = true;
                 FuelBurned += vc.FuelBurned - prevFuel;
-                ProofIrrelevanceChecks += vc.ProofIrrelevanceChecks - prevPi;
-                SameHeadArgumentChecks += vc.SameHeadArgumentChecks - prevShc;
-                SameHeadArgumentsEqual += vc.SameHeadArgumentsEqual - prevShe;
-                SameHeadArgumentsAbandoned += vc.SameHeadArgumentsAbandoned - prevSha;
-                ProofArgumentsNotCompared += vc.ProofArgumentsNotCompared - prevPnc;
             }
         }
 
@@ -1487,11 +1469,6 @@ public sealed partial class TypeChecker
         {
             ValueChecker vc = GetDirectValueChecker();
             long prevFuel = vc.FuelBurned;
-            long prevPi = vc.ProofIrrelevanceChecks;
-            long prevShc = vc.SameHeadArgumentChecks;
-            long prevShe = vc.SameHeadArgumentsEqual;
-            long prevSha = vc.SameHeadArgumentsAbandoned;
-            long prevPnc = vc.ProofArgumentsNotCompared;
             ValueCheckerDirectCalls++;
             if (!_isFork) _threadValueCheckerOps++;
             try
@@ -1515,11 +1492,6 @@ public sealed partial class TypeChecker
                 _valueTraverseSteps = vc.TraverseStepsThisDeclaration;
                 _lastUsedValueChecker = true;
                 FuelBurned += vc.FuelBurned - prevFuel;
-                ProofIrrelevanceChecks += vc.ProofIrrelevanceChecks - prevPi;
-                SameHeadArgumentChecks += vc.SameHeadArgumentChecks - prevShc;
-                SameHeadArgumentsEqual += vc.SameHeadArgumentsEqual - prevShe;
-                SameHeadArgumentsAbandoned += vc.SameHeadArgumentsAbandoned - prevSha;
-                ProofArgumentsNotCompared += vc.ProofArgumentsNotCompared - prevPnc;
             }
         }
 
@@ -1845,7 +1817,6 @@ public sealed partial class TypeChecker
 
     // ---- definitional equality -------------------------------------------
 
-#if DIESIS_V5
     /// <summary>
     /// Whether two terms asked about from outside a declaration are one term up to the names and
     /// annotations of their binders, which neither typing nor reduction reads.
@@ -1861,7 +1832,6 @@ public sealed partial class TypeChecker
            && MaxTraverseStepsPerDeclaration == NoLimit
            && _a.StructurallyEqualMatch(x, y) != ExprArena.StructuralMatch.Different;
 
-#endif
     /// <summary>Decides definitional equality, as far as the algorithm is able.</summary>
     /// <remarks>
     /// Sound but incomplete, and not transitive. This is not a shortcoming of the
@@ -1875,16 +1845,9 @@ public sealed partial class TypeChecker
         if (_runIdle) EndRun();
         if (UseValueChecker && _classicDepth == 0)
         {
-#if DIESIS_V5
             if (SameButForAnnotations(x, y)) return true;
-#endif
             ValueChecker vc = GetDirectValueChecker();
             long prevFuel = vc.FuelBurned;
-            long prevPi = vc.ProofIrrelevanceChecks;
-            long prevShc = vc.SameHeadArgumentChecks;
-            long prevShe = vc.SameHeadArgumentsEqual;
-            long prevSha = vc.SameHeadArgumentsAbandoned;
-            long prevPnc = vc.ProofArgumentsNotCompared;
             ValueCheckerDirectCalls++;
             if (!_isFork) _threadValueCheckerOps++;
             try
@@ -1909,11 +1872,6 @@ public sealed partial class TypeChecker
                 _valueTraverseSteps = vc.TraverseStepsThisDeclaration;
                 _lastUsedValueChecker = true;
                 FuelBurned += vc.FuelBurned - prevFuel;
-                ProofIrrelevanceChecks += vc.ProofIrrelevanceChecks - prevPi;
-                SameHeadArgumentChecks += vc.SameHeadArgumentChecks - prevShc;
-                SameHeadArgumentsEqual += vc.SameHeadArgumentsEqual - prevShe;
-                SameHeadArgumentsAbandoned += vc.SameHeadArgumentsAbandoned - prevSha;
-                ProofArgumentsNotCompared += vc.ProofArgumentsNotCompared - prevPnc;
             }
         }
 
@@ -2142,7 +2100,6 @@ public sealed partial class TypeChecker
 
     internal ValueChecker? ValueCheckerForTesting => _valueChecker;
 
-#if DIESIS_V5
     // A file of more terms than this keeps each of its forks busy for whole sessions of values.
     // Their tables start at the size of one, where those of a short round start small and grow.
     internal const int TermsOfLongRounds = 1 << 20;
@@ -2181,9 +2138,7 @@ public sealed partial class TypeChecker
 
     private int ValuesToMakeRoomFor
         => _isFork && !ShortRounds && _a.LoadedCount > TermsOfLongRounds ? ValueSessionBudget : 0;
-#endif
 
-#if DIESIS_V5
     // Called with the room before it is made, to test what follows when there is not enough memory.
     internal Action<int>? MakingRoomForTesting { get; set; }
 
@@ -2223,22 +2178,16 @@ public sealed partial class TypeChecker
             LargePages.AdvisesTables = false;
         }
     }
-#endif
 
     private ValueChecker GetValueChecker()
     {
-#if DIESIS_V5
         // The budget is read after the checker is made, which may have to lower it.
         ValueChecker checker = _valueChecker ??= NewValueChecker();
-#else
-        ValueChecker checker = _valueChecker ??= new ValueChecker(this, _env, _a, _lv, maxValues: ValueStoreMaxValuesForTesting);
-#endif
         checker.SessionValueBudget = ValueSessionBudget;
         checker.UseClosedBoolMachine = UseClosedBoolMachine;
         return checker;
     }
 
-#if DIESIS_V5
     // Whnf, Infer and IsDefEq asked of this checker from outside a declaration evaluate with
     // the caller's local context, so they cannot share values with the declarations checked
     // in order. Their sessions live in a checker of their own: the run of declarations is
@@ -2263,9 +2212,6 @@ public sealed partial class TypeChecker
         }
         return _directChecker;
     }
-#else
-    private ValueChecker GetDirectValueChecker() => GetValueChecker();
-#endif
 
     /// <summary>
     /// Evaluates a closed arena expression <paramref name="expr"/> to weak head normal form using
@@ -2388,7 +2334,6 @@ public sealed partial class TypeChecker
         return AddChecked(kind, name, levelParams, type, value, reducibility, hintHeight);
     }
 
-#if DIESIS_V5
     // The definitions, theorems and opaque constants this checker has checked, by their type
     // and value. Auxiliary declarations often repeat an earlier one in all but the name, and
     // an export writes equal terms once, so the repeat states the very same two terms.
@@ -2584,7 +2529,6 @@ public sealed partial class TypeChecker
         }
     }
 
-#endif
     /// <summary>
     /// What <see cref="AddDeclaration"/> does, for the kinds it takes and for a quotient
     /// constant whose type <see cref="AddQuot"/> has compared with the one it must have.
@@ -2611,7 +2555,6 @@ public sealed partial class TypeChecker
             && RollbackScratchPerDeclaration)
         {
             if (_runIdle) EndRun();
-#if DIESIS_V5
             int place = -1;
             if (value is { } stated && kind != ConstantKind.Axiom
                 && FindCheckedTerms(kind, levelParams, type, stated, int.MaxValue, out place) is not null)
@@ -2622,14 +2565,8 @@ public sealed partial class TypeChecker
                 AdmitOrdinary(repeated);
                 return repeated;
             }
-#endif
             ValueChecker vc = GetValueChecker();
             long prevFuel = vc.FuelBurned;
-            long prevPi = vc.ProofIrrelevanceChecks;
-            long prevShc = vc.SameHeadArgumentChecks;
-            long prevShe = vc.SameHeadArgumentsEqual;
-            long prevSha = vc.SameHeadArgumentsAbandoned;
-            long prevPnc = vc.ProofArgumentsNotCompared;
             long prevRuns = vc.RunsOfDeclarations;
             long prevCont = vc.DeclarationsContinuingARun;
             ValueCheckerDeclarationsChecked++;
@@ -2650,13 +2587,11 @@ public sealed partial class TypeChecker
                     natName: NatName,
                     stringName: StringName);
             }
-#if DIESIS_V5
             catch
             {
                 ForgetCheckedTerms();
                 throw;
             }
-#endif
             finally
             {
                 _earlyStepsSpent = 0;
@@ -2664,11 +2599,6 @@ public sealed partial class TypeChecker
                 _valueTraverseSteps = vc.TraverseStepsThisDeclaration;
                 _lastUsedValueChecker = true;
                 FuelBurned += vc.FuelBurned - prevFuel;
-                ProofIrrelevanceChecks += vc.ProofIrrelevanceChecks - prevPi;
-                SameHeadArgumentChecks += vc.SameHeadArgumentChecks - prevShc;
-                SameHeadArgumentsEqual += vc.SameHeadArgumentsEqual - prevShe;
-                SameHeadArgumentsAbandoned += vc.SameHeadArgumentsAbandoned - prevSha;
-                ProofArgumentsNotCompared += vc.ProofArgumentsNotCompared - prevPnc;
                 RunsOfDeclarations += vc.RunsOfDeclarations - prevRuns;
                 DeclarationsContinuingARun += vc.DeclarationsContinuingARun - prevCont;
             }
@@ -2676,9 +2606,7 @@ public sealed partial class TypeChecker
             uint vcHeight = HeightFor(kind, reducibility, type, value, hintHeight);
             var vcInfo = new ConstantInfo(kind, name, levelParams, type, value, reducibility, vcHeight);
             AdmitOrdinary(vcInfo);
-#if DIESIS_V5
             if (place >= 0) EnterCheckedTerms(place, name, levelParams, type, value.GetValueOrDefault());
-#endif
             RecordAcceptedWork(name);
             return vcInfo;
         }
@@ -3003,22 +2931,22 @@ public sealed partial class TypeChecker
     /// and it is tried on every pair that survives the cheaper rules. If abstraction work is
     /// concentrated in inference, this is the likeliest caller.
     /// </remarks>
-    public long ProofIrrelevanceChecks { get; private set; }
+    public long ProofIrrelevanceChecks { get; internal set; }
 
     /// <summary>
     /// How often the arguments of two applications of the same definition were compared
     /// before any other rule was tried.
     /// </summary>
-    public long SameHeadArgumentChecks { get; private set; }
+    public long SameHeadArgumentChecks { get; internal set; }
 
     /// <summary>How many of those comparisons found the arguments equal and so the terms.</summary>
-    public long SameHeadArgumentsEqual { get; private set; }
+    public long SameHeadArgumentsEqual { get; internal set; }
 
     /// <summary>
     /// How many of those comparisons were given up, for the steps they took or the stack they
     /// needed.
     /// </summary>
-    public long SameHeadArgumentsAbandoned { get; private set; }
+    public long SameHeadArgumentsAbandoned { get; internal set; }
 
     /// <summary>
     /// Total bytes allocated inside <see cref="AddDeclaration"/>, phases included.

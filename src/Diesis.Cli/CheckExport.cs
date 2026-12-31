@@ -75,7 +75,6 @@ public static class CheckExport
     /// </summary>
     internal static Action<string>? BeforeDeclarationForTesting { get; set; }
 
-#if DIESIS_V5
     /// <summary>
     /// Called before each round on several threads: whether it is the last, and the checker whose
     /// forks do the work.
@@ -84,7 +83,11 @@ public static class CheckExport
 
     /// <summary>The room of a worker, when set, in place of the one that follows from the size of the file.</summary>
     internal static int? ValueRoomForTesting { get; set; }
-#endif
+
+    /// <summary>
+    /// Set by a test in place of <see cref="FirstThreadMs"/>, so that its answer does not depend on how busy the computer is.
+    /// </summary>
+    internal static long? FirstThreadMsForTesting { get; set; }
 
     /// <summary>
     /// The largest the reader's term table may grow, when set. Tests use a small table to reach
@@ -620,7 +623,6 @@ public static class CheckExport
     // longer is begun again after those checks, without a limit.
     private const long AheadMs = 3_000;
 
-#if DIESIS_V5
     // How many steps a check may take in a last round that is not in file order, before it is
     // put off to the end of the round. In all of Mathlib none takes that many, and two take a quarter.
     internal const long DefaultStepsBeforePostponed = 1 << 20;
@@ -689,7 +691,6 @@ public static class CheckExport
         return ResourceGuard.TryReadMachineAvailableBytes(out long available)
             ? Math.Max(used, last.TotalAvailableMemoryBytes - available) : used;
     }
-#endif
 
     // Up to this many terms a file is swept for what its admissions can reach, and begins on the
     // first thread. A larger one needs the threads, so its admissions do not wait for checks.
@@ -946,11 +947,16 @@ public static class CheckExport
         public long HeartbeatBase;
         public readonly object Reporting = new();
 
-        /// <summary>Counts one declaration checked and says so every 25,000.</summary>
-        public void Count(Stopwatch sw, int jobs, TextWriter output)
+        /// <summary>How many declarations a thread checks before it counts them for all.</summary>
+        public const int CountedTogether = 64;
+
+        /// <summary>Counts declarations checked, fewer than 25,000, and says so every 25,000.</summary>
+        public void Count(int more, Stopwatch sw, int jobs, TextWriter output)
         {
-            int done = System.Threading.Interlocked.Increment(ref Checked);
-            if (done % HeartbeatEvery != 0) return;
+            int done = System.Threading.Interlocked.Add(ref Checked, more);
+            int past = done % HeartbeatEvery;
+            if (past >= more) return;
+            done -= past;
             lock (Reporting)
             {
                 long now = sw.ElapsedMilliseconds;
@@ -1116,7 +1122,6 @@ public static class CheckExport
     /// </summary>
     private sealed class OrderAhead
     {
-#if DIESIS_V5
         public OrderAhead(ExportFile file)
         {
             int known = file.Names.Count;
@@ -1128,7 +1133,6 @@ public static class CheckExport
 
         /// <summary><see cref="TypeChecker.NamesOnlyEarlierConstants"/>, once all is registered.</summary>
         public Ahead<bool>? GoesBack { get; set; }
-#endif
     }
 
     /// <summary>Holds the threads of one check on several threads, so that they end with it
@@ -1266,7 +1270,6 @@ public static class CheckExport
         // The value kernel keeps what it finds over a long run of declarations.
         // The last round of the Arena's mode is cut as rarely as it can be.
         uint[]? work = null;
-#if DIESIS_V5
         long stepsEach = long.MaxValue;
         bool anyPlace = false;
         // Related declarations together, and then not in file order.
@@ -1280,7 +1283,6 @@ public static class CheckExport
         var postponed = new List<ConstantInfo>();
         // Freezing is the next that writes to what this reads.
         ahead?.GoesBack?.Wait();
-#endif
         RoundPieces pieces = last && fewCuts
             ? new RoundPieces(work ?? TermsUpTo(round), jobs)
             : new RoundPieces(round.Count, jobs, maxChunk, tc.UseValueChecker, halve: last && tc.UseValueChecker);
@@ -1301,7 +1303,6 @@ public static class CheckExport
         try
         {
             CheckPieces(round);
-#if DIESIS_V5
             // What took too long is checked now, without a limit and in file order. All
             // else has passed, so what comes before the earliest invalid one is valid here
             // too, and that one is reached.
@@ -1312,7 +1313,6 @@ public static class CheckExport
                 pieces = new RoundPieces(postponed.Count, jobs, int.MaxValue, wholeShares: true, halve: true);
                 CheckPieces(postponed);
             }
-#endif
         }
         finally
         {
@@ -1341,29 +1341,29 @@ public static class CheckExport
                     forks[worker] = fork;
                 }
 
-                // The end of one check is the start of the next.
-                long endMs = sw.ElapsedMilliseconds;
+                // The end of one check is the start of the next. The clock that ticks every few
+                // milliseconds is enough to see what takes a second, and costs less to read.
+                long endMs = Environment.TickCount64;
                 while (!cancellation.Requested && pieces.TryTake(worker, out int i))
                 {
                     ConstantInfo info = toCheck[i];
                     long startMs = endMs;
-#if DIESIS_V5
                     if (stepsEach != long.MaxValue)
                     {
                         if (!fork.TryCheckRegistered(info, stepsEach, anyPlace))
                         {
                             lock (postponed) postponed.Add(info);
-                            endMs = sw.ElapsedMilliseconds;
+                            endMs = Environment.TickCount64;
                             continue;
                         }
                     }
                     else
-#endif
                         fork.CheckRegistered(info);
-                    endMs = sw.ElapsedMilliseconds;
+                    endMs = Environment.TickCount64;
                     long ms = endMs - startMs;
                     mine++;
-                    progress.Count(sw, jobs, host.Out);
+                    if (mine % RoundProgress.CountedTogether == 0)
+                        progress.Count(RoundProgress.CountedTogether, sw, jobs, host.Out);
 
                     if (ms < slowMs) continue;
                     lock (progress.Reporting)
@@ -1376,6 +1376,8 @@ public static class CheckExport
                             file.Declarations.Count);
                     }
                 }
+                // It writes a line, which can fail like the rest, so this is not left for the end below.
+                if (mine % RoundProgress.CountedTogether is not 0 and int rest) progress.Count(rest, sw, jobs, host.Out);
             }
             catch (Exception)
             {
@@ -1601,9 +1603,7 @@ public static class CheckExport
         // Consecutive declarations keep their terms and memos for one another up to this many
         // terms (TypeChecker.RunTerms). It chooses what is remembered and no answer.
         int defaultTerms = DefaultRunTerms;
-#if DIESIS_V5
         if (useValueChecker) defaultTerms *= 7;
-#endif
         tc.RunTerms = defaultTerms;
         if (limits.RunTerms is long runValue)
         {
@@ -1619,9 +1619,7 @@ public static class CheckExport
             report.WriteLine($"  polymorphic instance cache threshold set to {polyCacheValue:N0} (DIESIS_POLY_CACHE)");
         }
 
-#if DIESIS_V5
         if (jobs > 1 && useValueChecker) tc.ShareFinishedChecks();
-#endif
         int forkChunk = useValueChecker ? int.MaxValue : TermKernelForkChunk;
         if (jobs > 1)
         {
@@ -1630,7 +1628,6 @@ public static class CheckExport
             tc.ForkRunTerms = limits.ForkRunTerms is long forkRunValue
                 ? (int)forkRunValue
                 : useValueChecker && limits.RunTerms is null ? defaultTerms : tc.RunTerms / jobs;
-#if DIESIS_V5
             // A session ends at seven eighths of its room, so that the room is enough for it. A
             // ceiling on memory or a length somebody asked for leaves it as it is.
             if (useValueChecker && resourceBudget is null && limits.RunTerms is null && limits.ForkRunTerms is null)
@@ -1641,7 +1638,6 @@ public static class CheckExport
                     ?? LongSessionRoom(file.Exprs.Count, jobs, memory.TotalAvailableMemoryBytes, memory.HighMemoryLoadThresholdBytes, used);
                 if (tc.ValueRoom != 0) tc.ForkRunTerms = 7 * tc.ValueRoom;
             }
-#endif
             if (limits.ForkRunTerms is long explicitForkRun)
             {
                 report.WriteLine(explicitForkRun == 0
@@ -1806,6 +1802,8 @@ public static class CheckExport
         if (onThreads)
             report.WriteLine($"  checking on {jobs:N0} threads; a file that is not accepted is checked again on one");
         int declarationIndex = 0;
+        // When the admission in full began on several threads, or -1. All else is only registered there.
+        long inFullFromMs = -1;
 
         // The threads and their checkers cost more than checking a small file does. Rounds
         // therefore start here, on the thread that admits, until they have taken this many
@@ -1818,7 +1816,7 @@ public static class CheckExport
             tc.UseValueChecker ? RoundFirstSteps : RoundFirstStepsOfTermKernel);
         long roundFirstMs = tc.UseValueChecker ? RoundFirstMs : RoundFirstMsOfTermKernel;
         bool timed = limits.FirstThreadSteps is null;
-        long firstThreadMs = FirstThreadMs;
+        long firstThreadMs = FirstThreadMsForTesting ?? FirstThreadMs;
         bool threadsStarted = firstThreadSteps == 0;
 
         // Where the threads are needed anyway, what is admitted in full is admitted before all
@@ -1826,22 +1824,18 @@ public static class CheckExport
         // share them in file order. A small file never gets there.
         bool mayAdmitAhead = arena && onThreads && tc.UseValueChecker && roundFirstSteps > 0;
         bool largeFile = file.Exprs.Count > SweptTerms;
-#if DIESIS_V5
         // The Arena's mode has no round before the last on a large file. Where no session is longer
         // than the default one, all rounds go on in the same tables.
         tc.ShortRounds = onThreads && !arena && tc.ValueRoom != 0;
-#endif
         OrderAhead? orderAhead = null;
         if (mayAdmitAhead && largeFile)
         {
             threadsStarted = true;
             tc.MakeRoomToRegister(file.Declarations.Count, file.Names.Count);
             declarationOfOrder = new int[(int)Math.Min(file.Names.Count, 2L * file.Declarations.Count)];
-#if DIESIS_V5
             // Not where the last round may be too short to be ordered: that is known only when it begins.
             if (forkChunk == int.MaxValue && file.Exprs.Count >= 2 * RelatedOrder.FewestChunks * RelatedChunkTerms(tc.ForkRunTerms))
                 orderAhead = new OrderAhead(file);
-#endif
         }
 
         // One round of scheduled declarations. A round of fewer declarations than there are
@@ -1867,7 +1861,7 @@ public static class CheckExport
                 tc.CheckRegistered(info);
                 long took = sw.ElapsedMilliseconds - startMs;
                 steps -= tc.FuelBurned - startSteps;
-                rounds.Count(sw, jobs, report);
+                rounds.Count(1, sw, jobs, report);
                 if (took >= slowMs)
                     slowDeclarations.Report(
                         took,
@@ -1895,10 +1889,8 @@ public static class CheckExport
                 if (last) tc.ReleaseIdleCheckers();
             }
 
-#if DIESIS_V5
             if (last) tc.ShortRounds = false;
             BeforeRoundForTesting?.Invoke(last, tc);
-#endif
             if (!CheckRoundOnThreads(
                     file, env, tc, round, last, mayAdmitAhead && forkChunk == int.MaxValue, declarationOfOrder, StartedThreads(), jobs, forkChunk,
                     slowMs, slowDeclarations, sw, rounds, host, last ? orderAhead : null))
@@ -1968,13 +1960,78 @@ public static class CheckExport
             }
             else
             {
-                bool awaited = reached is not null && (reached[declarationIndex >> 6] >> (declarationIndex & 63) & 1) != 0;
-                ConstantInfo info = tc.Register(kind, name, levelParams, type, value, reducibility, hintHeight, awaited);
-                if (info.Order >= declarationOfOrder.Length)
-                    Array.Resize(ref declarationOfOrder, checked((info.Order + 1) * 2));
-                declarationOfOrder[info.Order] = declarationIndex;
-                registeredCount++;
+                RegisterOne(tc, kind, name, levelParams, type, value, reducibility, hintHeight);
             }
+        }
+
+        void RegisterOne(
+            TypeChecker kernel, ConstantKind kind, NameId name, NameId[] levelParams, ExprId type, ExprId? value,
+            ReducibilityKind reducibility, uint? hintHeight)
+        {
+            bool awaited = reached is not null && (reached[declarationIndex >> 6] >> (declarationIndex & 63) & 1) != 0;
+            ConstantInfo info = kernel.Register(kind, name, levelParams, type, value, reducibility, hintHeight, awaited);
+            if (info.Order >= declarationOfOrder.Length)
+                Array.Resize(ref declarationOfOrder, checked((info.Order + 1) * 2));
+            declarationOfOrder[info.Order] = declarationIndex;
+            registeredCount++;
+        }
+
+        // Registers the declarations from this one on, up to the first that is admitted in full or
+        // to the end given, and returns the number of that one. Negative if one was refused.
+        // What the loop below does around a declaration serves the checks made there, and a
+        // declaration that is only registered has none.
+        int RegisterRun(int from, int end)
+        {
+            TypeChecker kernel = tc;
+            List<ExportedDeclaration> declarations = file.Declarations;
+            int at = from, axioms = 0;
+            try
+            {
+                for (; at < end; at++)
+                {
+                    ExportedDeclaration decl = declarations[at];
+                    if (kernel.IsReservedName(decl.Name)) break;
+                    ConstantKind kind;
+                    ExprId type;
+                    ExprId? value;
+                    ReducibilityKind reducibility = ReducibilityKind.Regular;
+                    uint? height = null;
+                    if (decl is ExportedTheorem thm)
+                    {
+                        (kind, type, value) = (ConstantKind.Theorem, thm.Type, thm.Value);
+                        checkedTheorems.Add(thm.Name);
+                    }
+                    else if (decl is ExportedDefinition def)
+                    {
+                        (kind, type, value) = (ConstantKind.Definition, def.Type, def.Value);
+                        reducibility = ReducibilityOf(def.Hints);
+                        height = HeightOf(def.Hints);
+                    }
+                    else if (decl is ExportedOpaque op)
+                    {
+                        (kind, type, value) = (ConstantKind.Opaque, op.Type, op.Value);
+                        reducibility = ReducibilityKind.Opaque;
+                    }
+                    else if (decl is ExportedAxiom ax)
+                    {
+                        (kind, type, value) = (ConstantKind.Axiom, ax.Type, null);
+                        axioms++;
+                    }
+                    else break;
+
+                    host.ThrowIfStopped();
+                    declarationIndex = at;
+                    RegisterOne(kernel, kind, decl.Name, decl.LevelParams, type, value, reducibility, height);
+                }
+            }
+            catch (Exception)
+            {
+                // As in the loop below: what this is, is for the single-threaded check to say.
+                return -1;
+            }
+            assumed += axioms;
+            checkedOk += at - from - axioms;
+            return at;
         }
 
         // Each in a function of its own: what a lambda captures is allocated where the function
@@ -1983,6 +2040,7 @@ public static class CheckExport
             ConstantKind kind, NameId name, NameId[] levelParams, ExprId type, ExprId? value,
             ReducibilityKind reducibility, uint? hintHeight)
         {
+            if (inFullFromMs < 0) inFullFromMs = Environment.TickCount64;
             AdmitInFull(
                 value is { } v ? [type, v] : [type],
                 () => tc.AddDeclaration(kind, name, levelParams, type, value, reducibility, hintHeight));
@@ -1991,6 +2049,7 @@ public static class CheckExport
 
         void AdmitQuot(ExportedQuot q)
         {
+            if (inFullFromMs < 0) inFullFromMs = Environment.TickCount64;
             RequireQuotientLevels(q, file.Names);
             AdmitInFull(
                 [q.Type],
@@ -2200,10 +2259,21 @@ public static class CheckExport
             rounds.SchedulingMs += sw.ElapsedMilliseconds - startMs;
         }
 
-        // The end of one declaration is the start of the next.
-        long lastDeclEndMs = sw.ElapsedMilliseconds;
-        foreach (ExportedDeclaration decl in file.Declarations)
+        // The end of one declaration is the start of the next, by the clock that costs least to read.
+        long lastDeclEndMs = Environment.TickCount64;
+        // The last declaration always takes the way of the loop, which ends there. (A limit means one thread.)
+        bool registersInRuns = onThreads && !hasTargetHooks && gate is null && BeforeDeclarationForTesting is null;
+        int lastOfRuns = file.Declarations.Count - 1;
+        for (int next = 0; next < file.Declarations.Count; next++)
         {
+            if (registersInRuns && next < lastOfRuns)
+            {
+                int reachedNow = RegisterRun(next, lastOfRuns);
+                if (reachedNow < 0) return null;
+                if (reachedNow != next && allocOfInductives) CountAllocation(false);
+                next = processed = seen = reachedNow;
+            }
+            ExportedDeclaration decl = file.Declarations[next];
             long declStartMs = lastDeclEndMs;
             string? declarationName = hasTargetHooks ? file.Names.Format(decl.Name) : null;
             string DeclName() => declarationName ??= file.Names.Format(decl.Name);
@@ -2248,6 +2318,7 @@ public static class CheckExport
             // is invisible without this, and 44% of the run's allocation was unattributed.
             bool isInductive = decl is ExportedInductive;
             if (isInductive != allocOfInductives) CountAllocation(isInductive);
+            if (isInductive && onThreads) inFullFromMs = Environment.TickCount64;
 
             try
             {
@@ -2500,12 +2571,20 @@ public static class CheckExport
             // the full traversal budget — is something these two lines would have said in the
             // first ten minutes.
             //
-            // It costs one clock read and one subtraction per DECLARATION. The kernel's per-node
+            // It costs one clock read and one subtraction per DECLARATION, and nothing for one that
+            // is only registered here and checked later on another thread. The kernel's per-node
             // path is untouched: everything printed here comes from counters the kernel already
             // maintains for its own budgeting, so observability rides along on work that was
             // being done anyway rather than adding any.
-            lastDeclEndMs = sw.ElapsedMilliseconds;
-            long declMs = lastDeclEndMs - declStartMs;
+            if (onThreads && inFullFromMs < 0 && !hasTargetHooks)
+            {
+                seen++;
+                continue;
+            }
+
+            lastDeclEndMs = Environment.TickCount64;
+            long declMs = lastDeclEndMs - (inFullFromMs >= 0 ? inFullFromMs : declStartMs);
+            inFullFromMs = -1;
             if (declMs >= slowMs)
             {
                 slowDeclarations.Report(
@@ -2558,9 +2637,7 @@ public static class CheckExport
                 {
                     CheckRound(tc.ScheduleRestWithoutRepeats(onThreads: work => StartedThreads().Run(work), scheduled: () =>
                     {
-#if DIESIS_V5
                         if (orderAhead is not null) orderAhead.GoesBack = new(tc.NamesOnlyEarlierConstants);
-#endif
                     }), last: true, onForksOnly: true);
                     tc.ConfirmRepeats();
                 }

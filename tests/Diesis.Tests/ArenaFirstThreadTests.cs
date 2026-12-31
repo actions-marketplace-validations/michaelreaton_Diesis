@@ -40,10 +40,9 @@ public abstract class ArenaFirstThreadTestsBase(ValueKernelClassGuard guard) : D
 
     protected override void DisposeCore()
     {
-#if DIESIS_V5
         CheckExport.BeforeRoundForTesting = null;
         CheckExport.ValueRoomForTesting = null;
-#endif
+        CheckExport.FirstThreadMsForTesting = null;
         Environment.SetEnvironmentVariable(Steps, null);
         Directory.Delete(_dir, recursive: true);
     }
@@ -153,6 +152,7 @@ public abstract class ArenaFirstThreadTestsBase(ValueKernelClassGuard guard) : D
     public void Only_the_arena_mode_starts_on_one_thread()
     {
         string path = WriteDefinitions(bad: -1);
+        CheckExport.FirstThreadMsForTesting = long.MaxValue;
 
         int before = CheckExport.RoundThreadsStarted;
         Assert.Equal(0, Run(null, "--check-export", path, "--jobs", "4").Exit);
@@ -162,7 +162,6 @@ public abstract class ArenaFirstThreadTestsBase(ValueKernelClassGuard guard) : D
         Assert.Equal(between, CheckExport.RoundThreadsStarted);
     }
 
-#if DIESIS_V5
     /// <summary>
     /// A worker clears its whole table of values after each round. With the tables of a long session,
     /// the short rounds before the last cost Mathlib a quarter more processor time.
@@ -200,7 +199,6 @@ public abstract class ArenaFirstThreadTestsBase(ValueKernelClassGuard guard) : D
         Assert.NotEmpty(rounds);
         Assert.All(rounds, r => Assert.False(r.Short));
     }
-#endif
 
     [Theory]
     [InlineData("-1")]

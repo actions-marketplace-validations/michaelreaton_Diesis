@@ -28,7 +28,7 @@ METHODS = 202185  # in the 99 libraries of proving/docs/progress.md
 MODELS = [
     ("2.0.0", "26 December", 30648),
     ("2.1.1", "28 December", 39636),
-    ("2.2.0", "not released yet", 47873),
+    ("2.2.0", "31 December", 47873),
 ]
 KERNEL = 2629  # methods of Diesis.Core of 2.2.0 for Lean 4.38.0-rc1, as proving/docs/progress.md has them
 KERNEL_STEPS = [
