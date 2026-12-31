@@ -14,6 +14,7 @@
 
 **[Prove a C# method](#prove-a-c-method)** ·
 **[Bugs it found](#bugs-found-with-diesis)** ·
+**[Progress](#what-it-can-read)** ·
 **[Check a Lean project](#check-a-lean-project)** ·
 **[Speed](#speed)** ·
 **[What it does not tell you](#what-it-does-not-tell-you)** ·
@@ -88,7 +89,15 @@ tests needs no Lean.
 ### What it can read
 
 Before Diesis can prove anything about a method, it needs a *model* of it: what the compiled code does, written in Lean.
-In 99 public .NET libraries, version 2.1.0 has one for **39,682 of 202,185 methods, about one in five**. Version 2.0.0 had 30,648.
+We want one for all C# code that has a definite meaning. This is how far we are, in 99 public .NET libraries:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/progress-dark.svg">
+  <img alt="Methods with a model, of 202,185 in 99 public .NET libraries. Version 2.0.0: 30,648, 15 %. Version 2.1.1: 39,636, 20 %. Version 2.2.0, not released yet: 47,873, 24 %." src="docs/images/progress-light.svg" width="816">
+</picture>
+
+**[The progress report](proving/docs/progress.md)** has the count for each library, what stops the other methods, and what comes next. We count again for
+each release.
 
 | | What has a model |
 |---|---|
@@ -252,7 +261,7 @@ have no wrong verdict either and use fewer instructions; by time on the clock, f
 
 | | |
 |---|---|
-| **Prove C#** | [Your first proof](proving/docs/first-proof.md) · [Compiled code and its models](proving/docs/compiled-code.md) · [A calendar proved for every tick](proving/docs/calendar.md) · [Two example projects](proving/example/README.md) |
+| **Prove C#** | [Your first proof](proving/docs/first-proof.md) · [Compiled code and its models](proving/docs/compiled-code.md) · [How much C# it can read](proving/docs/progress.md) · [A calendar proved for every tick](proving/docs/calendar.md) · [Two example projects](proving/example/README.md) |
 | **Check Lean** | [All commands](docs/commands.md) · [GitHub Action](docs/github-action.md) · [Lean versions](docs/lean-versions.md) · [The tools on NuGet](docs/nuget.md) |
 | **For AI agents** | [llms.txt](llms.txt), to use Diesis · [AGENTS.md](AGENTS.md), to work on it |
 | **Build on it** | [.NET library](docs/library.md) · [Build from source](docs/building.md) · [Contributing](CONTRIBUTING.md) · [Changes in each release](docs/changes.md) |
@@ -279,7 +288,8 @@ that Diesis cannot read, or a right proof that it refuses? [Open an issue](https
 *accepts* something wrong, please [tell us in private](SECURITY.md). To change something yourself, begin with
 [CONTRIBUTING.md](CONTRIBUTING.md) and the [good first issues](https://github.com/michaelreaton/Diesis/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22).
 
-If Diesis is useful to you, you can also [sponsor the work on it](https://github.com/sponsors/michaelreaton).
+<a id="sponsor-the-work"></a>**[Sponsor the work](https://github.com/sponsors/michaelreaton).** Diesis is free for everybody, companies too, under Apache-2.0. If it saved
+you a bug, or if you want more C# code to become provable, a sponsorship helps us to go on.
 
 ## How this was written
 

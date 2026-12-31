@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 # Copyright 2026 The Diesis contributors, https://github.com/michaelreaton/Diesis
 # SPDX-License-Identifier: Apache-2.0
-"""Draws the pictures of the README: the banner, the way of a proof and the times, each for a light and for a dark page, and the badges.
+"""Draws the pictures of the README: the banner, the way of a proof, the progress of the translation and the times, each for a light and for a dark page, and the badges.
 
   python3 docs/images/draw.py
 
-The times are those of docs/arena.md. Change them here when they change there.
+The times are those of docs/arena.md, and the counts of methods those of proving/docs/progress.md. Change them here when they change there.
 """
 import html
 from pathlib import Path
@@ -23,6 +23,12 @@ SECONDS = [  # Mathlib on Lean 4.38.0-rc1
     ("Lean's kernel", "one thread", 649.23, "649 s"),
     ("Diesis", "processor time of its eight threads", 59.68, "60 s"),
     ("Diesis", "on the clock", 13.53, "14 s"),
+]
+METHODS = 202185  # in the 99 libraries of proving/docs/progress.md
+MODELS = [
+    ("2.0.0", "26 December", 30648),
+    ("2.1.1", "28 December", 39636),
+    ("2.2.0", "not released yet", 47873),
 ]
 BADGES = [  # file, words on the left and on the right with their widths, colour
     ("nuget", "NuGet", 34, "Diesis", 35, "#6d4aff"),
@@ -94,6 +100,24 @@ def times(c):
                                 "eight threads, and 14 on the clock.", out)
 
 
+def progress(c):
+    left, whole, y, out = 200, 440, 22, [text(0, 18, "Methods that Diesis can read, in 99 public .NET libraries", 16, c["ink"], 600)]
+    for version, when, models in MODELS:
+        y += 34
+        length = round(whole * models / METHODS, 1)
+        out.append(f'<text x="0" y="{y}" font-family="{SANS}" font-size="14" fill="{c["soft"]}"><tspan fill="{c["ink"]}" '
+                   f'font-weight="600">{version}</tspan>, {when}</text>')
+        out.append(f'<path d="M{left} {y - 14}h{length:.1f}v18h-{length:.1f}z" fill="{c["accent"]}"/>')
+        rest = whole - length - 2
+        out.append(f'<path d="M{left + length + 2:.1f} {y - 14}h{rest - 4:.1f}a4 4 0 0 1 4 4v10a4 4 0 0 1 -4 4h-{rest - 4:.1f}z" fill="{c["line"]}"/>')
+        out.append(text(left + whole + 10, y, f"{models:,}", 14, c["ink"], 600))
+        out.append(text(left + whole + 66, y, f"{100 * models / METHODS:.0f} %", 14, c["soft"]))
+    y += 28
+    out.append(text(left + whole, y, f"all {METHODS:,} methods", 13, c["soft"], anchor="end"))
+    said = ", ".join(f"{version} {models:,}" for version, _, models in MODELS)
+    return picture(816, y + 8, f"Methods with a model, of {METHODS:,} in 99 public .NET libraries: {said}.", out)
+
+
 def badge(left, left_width, right, right_width, colour):
     """Drawn here, so that the README needs no other site for it."""
     middle, wide = left_width + 10, left_width + right_width + 20
@@ -108,7 +132,7 @@ def badge(left, left_width, right, right_width, colour):
 
 def main():
     for theme, colours in THEMES.items():
-        for name, draw in (("banner", banner), ("how-it-works", way), ("mathlib", times)):
+        for name, draw in (("banner", banner), ("how-it-works", way), ("progress", progress), ("mathlib", times)):
             (OUT / f"{name}-{theme}.svg").write_text(draw(colours), encoding="utf-8")
     for name, *parts in BADGES:
         (OUT / f"badge-{name}.svg").write_text(badge(*parts), encoding="utf-8")
