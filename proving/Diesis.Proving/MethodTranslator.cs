@@ -221,7 +221,7 @@ internal sealed partial class MethodTranslator
     private readonly CodeAssembly _assembly;
     private readonly CodeBlocks _blocks;
     private readonly IReadOnlyList<CodeParameter> _parameters;
-    private readonly CilType[] _localTypes;
+    private CilType[] _localTypes;
     private readonly Func<CilMethod, MethodModel> _models;
     private readonly bool _localsAreZero;
     private readonly StepPlace _root = new(null);

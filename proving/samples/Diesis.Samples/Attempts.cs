@@ -275,8 +275,6 @@ internal static class RefusedAttempts
 {
     private static int Quotient(int a, int b) => a / b;
     private static void Sets(int[] into, int b) { into[0] = 1; into[1] = 1 / b; }
-    public static int WithACondition(int a, int b) { try { return a / b; } catch (DivideByZeroException) when (a > 0) { return 0; } }
-    public static int Again(int a, int b, ref int calls) { try { return a / b; } catch (DivideByZeroException) { calls++; throw; } }
     public static int CallsWhatFails(int a, int b) { try { return Quotient(a, b); } catch (DivideByZeroException) { return 0; } }
     public static int CallsWhatChanges(int[] into, int b) { try { Sets(into, b); } catch (DivideByZeroException) { return into[0]; } return 0; }
     public static int CallsThenFinally(int a, int b, ref int calls) { try { return Quotient(a, b); } finally { calls++; } }

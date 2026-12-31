@@ -114,6 +114,7 @@ compares with `==`. Before, a claim could take the place of such a test without 
 
 - Calls of `virtual` methods. Where the code does not say which class the object has, the theorem states it: `(exact : ExactClass "Shop.Invoice")`.
 - A choice between two arrays, objects, places or delegates, as in `(isLeap ? Leap : Usual)[month]`.
+- `catch (X) when (...)` and `throw;`, also in a loop that tries again ([140](https://github.com/michaelreaton/Diesis/issues/140)).
 - `goto` into the middle of a loop and out of several loops ([176](https://github.com/michaelreaton/Diesis/issues/176)).
 - `DateTime.AddDays` and its relatives, and `TimeSpan.FromDays` and its relatives, with a whole number
   ([177](https://github.com/michaelreaton/Diesis/issues/177)).

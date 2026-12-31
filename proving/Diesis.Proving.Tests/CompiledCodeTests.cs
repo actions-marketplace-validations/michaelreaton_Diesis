@@ -53,6 +53,7 @@ public class CompiledCodeTests
     private const string Recursions = "Diesis.Samples.Recursions";
     private const string Records = "Diesis.Samples.Records";
     private const string Attempts = "Diesis.Samples.Attempts Diesis.Samples.Tank";
+    private const string Conditions = "Diesis.Samples.Conditions Diesis.Samples.Valve";
     /// <summary>LINQ over arrays and lists.</summary>
     private const string Queries = "Diesis.Samples.Queries Diesis.Samples.Cart Diesis.Samples.Busy.Add Diesis.Samples.Busy.ReadsItsOwnList Diesis.Samples.Busy.TakesAnotherArray Diesis.Samples.Busy.CountsItsCalls";
     private const string QueriesOfReals = "Diesis.Samples.QueriesOfReals";
@@ -150,6 +151,8 @@ public class CompiledCodeTests
     [InlineData(Functions, false, 24, 1000)]
     [InlineData(Attempts, true, 40, 1200)]
     [InlineData(Attempts, false, 40, 1200)]
+    [InlineData(Conditions, true, 40, 900)]
+    [InlineData(Conditions, false, 40, 900)]
     [InlineData(Records, true, 40, 500)]
     [InlineData(Records, false, 40, 500)]
     [InlineData(Recursions, true, 24, 300)]
@@ -248,6 +251,8 @@ public class CompiledCodeTests
     [InlineData(Functions, false, 200, 7000)]
     [InlineData(Attempts, true, 1000, 25000)]
     [InlineData(Attempts, false, 1000, 25000)]
+    [InlineData(Conditions, true, 1000, 20000)]
+    [InlineData(Conditions, false, 1000, 20000)]
     [InlineData("Diesis.Samples.RecordsOfReals", true, 1000, 3000)]
     [InlineData("Diesis.Samples.RecordsOfReals", false, 1000, 3000)]
     [InlineData(Records, true, 1000, 12000)]
@@ -314,7 +319,7 @@ public class CompiledCodeTests
     [Fact]
     public void Lean_reads_the_text_of_each_model_as_the_term_that_is_compared()
     {
-        CodeModels models = ModelsOf(CompiledCodeSupport.Samples(true), $"{Integers} {Corners} {Wide} {Bits} {Loops} {LoopNests} Diesis.Samples.Endless {Arrays} {Places} {Lists} {Generics} {Derived} {Functions} {Attempts} {Records} Diesis.Samples.RecordsOfReals {Recursions} Diesis.Samples.DeepRecursions {ArrayMethods} {Statics} {Reals} {Processors} {Spans} {Texts} {Words} {Placed} {LongSwitch} {Nulls} {Equality} {OfOneType} {InTwoWays} {Handed}", $"{BigIntegers} {Written} {Lookups}");
+        CodeModels models = ModelsOf(CompiledCodeSupport.Samples(true), $"{Integers} {Corners} {Wide} {Bits} {Loops} {LoopNests} Diesis.Samples.Endless {Arrays} {Places} {Lists} {Generics} {Derived} {Functions} {Attempts} {Conditions} {Records} Diesis.Samples.RecordsOfReals {Recursions} Diesis.Samples.DeepRecursions {ArrayMethods} {Statics} {Reals} {Processors} {Spans} {Texts} {Words} {Placed} {LongSwitch} {Nulls} {Equality} {OfOneType} {InTwoWays} {Handed}", $"{BigIntegers} {Written} {Lookups}");
         if (Environment.GetEnvironmentVariable("DIESIS_SAMPLE_MODELS") is { Length: > 0 } write)
         {
             File.WriteAllText(write, models.Write());
@@ -346,6 +351,7 @@ public class CompiledCodeTests
     [InlineData(Equality)]
     [InlineData(Functions)]
     [InlineData(Attempts)]
+    [InlineData(Conditions)]
     [InlineData(Recursions)]
     [InlineData(Records)]
     [InlineData(Texts)]
@@ -762,8 +768,6 @@ public class CompiledCodeTests
     }
 
     [Theory]
-    [InlineData("WithACondition", "a catch block with a condition")]
-    [InlineData("Again", "the instruction rethrow")]
     [InlineData("CallsWhatFails", "a call that can fail in a try block")]
     [InlineData("CallsWhatChanges", "a call that can fail in a try block")]
     [InlineData("CallsThenFinally", "a call that can fail in a try block")]
