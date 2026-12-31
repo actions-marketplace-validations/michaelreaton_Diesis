@@ -5,7 +5,7 @@ all C# code that has a definite meaning. This page says how far we are. We count
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../../docs/images/progress-dark.svg">
-  <img alt="Methods with a model, of 202,185 in 99 public .NET libraries. Version 2.0.0: 30,648, 15 %. Version 2.1.1: 39,636, 20 %. Version 2.2.0, not released yet: 47,873, 24 %." src="../../docs/images/progress-light.svg" width="816">
+  <img alt="Methods with a model, of 202,185 in 99 public .NET libraries. Version 2.0.0: 30,648, 15 %. Version 2.1.1: 39,636, 20 %. Version 2.2.0: 47,873, 24 %." src="../../docs/images/progress-light.svg" width="816">
 </picture>
 
 | Version | Out on | Methods with a model | Of all 202,185 | Without the generic ones |
@@ -13,9 +13,9 @@ all C# code that has a definite meaning. This page says how far we are. We count
 | 2.0.0 | 26 December 2026 | 30,648 | 15.2 % | 18.9 % |
 | 2.1.0 | 27 December 2026 | 39,682 | 19.6 % | 24.5 % |
 | 2.1.1 | 28 December 2026 | 39,636 | 19.6 % | 24.5 % |
-| 2.2.0 | not released yet | 47,873 | 23.7 % | 29.6 % |
+| 2.2.0 | 31 December 2026 | 47,873 | 23.7 % | 29.6 % |
 
-Last counted on 31 December 2026.
+Last counted for version 2.2.0, on 31 December 2026.
 
 - Version 2.1.1 has fewer than 2.1.0, because we took models away that [did not say what .NET does](../../docs/changes.md#changes-in-211). A smaller
   number is better than a wrong model, and that will happen again.
@@ -60,7 +60,7 @@ And because the step from compiled code to Lean is [tested and not proved](compi
 | Have a model | 535 | 31 December 2026 |
 | Have a proof about their answers | 7 | 31 December 2026 |
 
-The count is for the kernel of version 2.2.0, which is not released yet, built for Lean 4.38.0-rc1. 26 of the 535 have a model under a condition. The seven are in
+The count is for the kernel of version 2.2.0, built for Lean 4.38.0-rc1. 26 of the 535 have a model under a condition. The seven are in
 [four proofs about Diesis itself](../kernel/README.md). It takes three steps to the goal, and the first one is not done: a model of every method, a statement of what the kernel as a whole must never
 do, and its proof.
 
@@ -87,8 +87,8 @@ model. We chose the libraries for the kinds of code in them: calculations, dates
 It is no random choice, and your own code will have another share.
 
 Having a model says nothing about whether it is right. So where we can make the inputs, we also run a method in .NET and in its model, and compare.
-In the last such run these were 36,591 methods of 85 of the libraries, with 2,355,388 inputs, and no answer was different. That run was made with
-the version that is not released yet. [`Diesis.Proving.Agreement`](../Diesis.Proving.Agreement) makes such runs.
+In the last such run these were 36,591 methods of 85 of the libraries, with 2,355,392 inputs, and no answer was different. That run was made with
+version 2.2.0 on .NET 11. [`Diesis.Proving.Agreement`](../Diesis.Proving.Agreement) makes such runs.
 
 <details>
 <summary><b>All 99 libraries</b></summary>

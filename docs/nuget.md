@@ -24,6 +24,15 @@ that a file does not choose the rules it is checked by. A file of another versio
 with commands such as `diesis-4.37.1`. All of them can be installed side by side. Lean 4.38.0-rc1 uses `lean4export` format 3.2.0, the
 earlier versions 3.1.0.
 
+**New in 2.2:**
+
+- A repair: 2.0.0 to 2.1.1 can accept a proof of `False` from a large file that was made by hand, when more than one worker checks it.
+  [What was wrong](https://github.com/michaelreaton/Diesis/blob/main/docs/changes.md#changes-in-220). Some models of C# methods were wrong, too.
+- `diesis --model` reads more C#: `float`, more of texts, objects that keep an array, loops in static constructors and more.
+  [How much it can read](https://github.com/michaelreaton/Diesis/blob/main/proving/docs/progress.md).
+- `diesis --changed-tests` runs only the tests that a change can reach. `diesis --slow-tests` finds the tests that a proof could replace.
+- The kernel needs 6.7% fewer instructions than 2.1.1 on Mathlib with eight workers.
+
 **New in 2.1:**
 
 - Many more C# methods can be proved: texts, spans, `BigInteger`, the rounding of `decimal`, LINQ over arrays and lists, `try` with `catch`, dates and flags.
@@ -41,8 +50,8 @@ earlier versions 3.1.0.
 - `diesis mcp` answers an AI agent's questions about a project and checks one new file at a time.
 - 19% fewer instructions than 1.7.4 on Mathlib with eight threads, in the native program that enters the Lean Kernel Arena.
 
-**Please update from any version before 1.7.4.** They accept some invalid files that were made by hand, those before 1.7.1
-even [proofs of `False`](https://github.com/michaelreaton/Diesis/blob/main/docs/changes.md#changes-in-171).
+**Please update from any earlier version.** Those before 1.7.4 accept other invalid files that were made by hand, and those before 1.7.1
+even [proofs of `False`](https://github.com/michaelreaton/Diesis/blob/main/docs/changes.md#changes-in-171) with one worker.
 Up to 1.7.4 the kernels for Lean 4.35 and 4.36 also accept some equations that Lean refuses. No false statement is known to follow from them.
 [All changes](https://github.com/michaelreaton/Diesis/blob/main/docs/changes.md) are listed.
 
