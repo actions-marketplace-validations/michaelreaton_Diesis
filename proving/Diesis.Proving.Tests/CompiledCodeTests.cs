@@ -91,8 +91,8 @@ public class CompiledCodeTests
     /// <summary>Structs and an object that say where their fields lie.</summary>
     private const string Placed = "Diesis.Samples.LongKey Diesis.Samples.KeyRange Diesis.Samples.PlacedCounter";
 
-    /// <summary>Calculations with <c>double</c> and <c>decimal</c>.</summary>
-    private const string Reals = "Diesis.Samples.Doubles Diesis.Samples.Decimals Diesis.Samples.Batch Diesis.Samples.Mean Diesis.Samples.SortedNumbers Diesis.Samples.StaticReals Diesis.Samples.Rounding Diesis.Samples.SpansOfReals";
+    /// <summary>Calculations with <c>double</c>, <c>float</c> and <c>decimal</c>.</summary>
+    private const string Reals = "Diesis.Samples.Doubles Diesis.Samples.Decimals Diesis.Samples.Batch Diesis.Samples.Mean Diesis.Samples.SortedNumbers Diesis.Samples.StaticReals Diesis.Samples.Rounding Diesis.Samples.SpansOfReals Diesis.Samples.Floats Diesis.Samples.Dot";
     private const string BigIntegers = "Diesis.Samples.BigIntegers";
 
     /// <summary>What a dictionary has for a key. The model of a method that is given the dictionary has a condition.</summary>
@@ -444,16 +444,20 @@ public class CompiledCodeTests
         });
     }
 
-    /// <summary>Many bits stand for no number, and in Lean they are different values. Only those that C# writes for <c>double.NaN</c> are shown so.</summary>
+    /// <summary>Many bits stand for no number, and in Lean they are different values. Only those that C# writes for <c>double.NaN</c> and <c>float.NaN</c> are shown so.</summary>
     [Theory]
-    [InlineData(0x3ff4000000000000UL, "1.25d")]
-    [InlineData(0xfff8000000000000UL, "NaNd")]
-    [InlineData(0x7ff8000000000000UL, null)]
-    [InlineData(0x7ff0000000000001UL, null)]
-    public void A_double_is_shown_as_the_number_that_its_bits_stand_for(ulong bits, string? shown)
+    [InlineData("Double", 0x3ff4000000000000UL, "1.25d")]
+    [InlineData("Double", 0xfff8000000000000UL, "NaNd")]
+    [InlineData("Double", 0x7ff8000000000000UL, null)]
+    [InlineData("Double", 0x7ff0000000000001UL, null)]
+    [InlineData("Single", 0x3fa00000UL, "1.25f")]
+    [InlineData("Single", 0xffc00000UL, "NaNf")]
+    [InlineData("Single", 0x7fc00000UL, null)]
+    [InlineData("Single", 0x7f800001UL, null)]
+    public void A_double_or_float_is_shown_as_the_number_that_its_bits_stand_for(string type, ulong bits, string? shown)
         => CompiledCodeSupport.WithExport(CompiledCodeSupport.LibraryExport, export =>
         {
-            LeanTerm number = LeanTerm.Apply(LeanTerm.Const("Dotnet.Double.mk"), LeanTerm.Apply(LeanTerm.Const("BitVec.ofNat"), LeanSyntax.Nat(64), LeanSyntax.Nat((System.Numerics.BigInteger)bits)));
+            LeanTerm number = LeanTerm.Apply(LeanTerm.Const($"Dotnet.{type}.mk"), LeanTerm.Apply(LeanTerm.Const("BitVec.ofNat"), LeanSyntax.Nat(type == "Double" ? 64 : 32), LeanSyntax.Nat((System.Numerics.BigInteger)bits)));
             string text = new StatementText(export.File.Exprs, export.File.Names, static _ => null).Of(new KernelTerms(export.File.Exprs, export.File.Names).Of(number));
             if (shown is null) Assert.DoesNotContain("NaN", text, StringComparison.Ordinal);
             else Assert.Equal(shown, text);
@@ -515,7 +519,7 @@ public class CompiledCodeTests
 
     [Theory]
     [InlineData("Itself", "a method that calls itself")]
-    [InlineData("Short", "the type float")]
+    [InlineData("Short", "the instruction conv.u4 with a float")]
     [InlineData("Static", "a static field that can change")]
     [InlineData("Try", "a catch block with a condition")]
     [InlineData("Generic", "a generic method or type without its type arguments")]

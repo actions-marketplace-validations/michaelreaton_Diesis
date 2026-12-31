@@ -254,6 +254,9 @@ internal sealed class StatementText(ExprArena terms, NameTable names, Func<NameI
             case "Dotnet.Double.mk" when arguments.Count == 1 && NumberIn(arguments[0]) is { } bits && bits <= ulong.MaxValue && (!double.IsNaN(BitConverter.UInt64BitsToDouble((ulong)bits)) || bits == BitConverter.DoubleToUInt64Bits(double.NaN)):
                 _text.Append(BitConverter.UInt64BitsToDouble((ulong)bits).ToString("R", CultureInfo.InvariantCulture)).Append('d');
                 return;
+            case "Dotnet.Single.mk" when arguments.Count == 1 && NumberIn(arguments[0]) is { } bits && bits <= uint.MaxValue && (!float.IsNaN(BitConverter.UInt32BitsToSingle((uint)bits)) || bits == BitConverter.SingleToUInt32Bits(float.NaN)):
+                _text.Append(BitConverter.UInt32BitsToSingle((uint)bits).ToString("R", CultureInfo.InvariantCulture)).Append('f');
+                return;
             case "Dotnet.Decimal.of" or "Dotnet.Decimal.negative" when arguments.Count == 2 && NumberIn(arguments[0]) is { } digits && NumberIn(arguments[1]) is { } scale && scale <= 28:
             {
                 string all = digits.ToString(CultureInfo.InvariantCulture).PadLeft((int)scale + 1, '0');

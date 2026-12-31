@@ -438,6 +438,7 @@ internal static class CompiledCodeSupport
             return all;
         }
         if (value is double real) return values.Real(model, BitConverter.DoubleToUInt64Bits(real));
+        if (value is float small) return values.Real(model, BitConverter.SingleToUInt32Bits(small));
         if (value is decimal exact) return values.Real(model, BitsOf(exact));
         if (value is BigInteger whole) return values.Big(whole);
         return value is bool truth ? values.Bool(truth) : values.Literal(model.Width, Bits(value));
@@ -582,7 +583,7 @@ internal static class CompiledCodeSupport
         => type == typeof(string) ? AnyText(random) : Nullable.GetUnderlyingType(type) is { } maybe ? (random.Next(4) == 0 ? null : Any(maybe, random)) : type.IsArray ? ArrayOf(type, [.. Enumerable.Range(0, random.Next(6)).Select(_ => Any(type.GetElementType()!, random))])
             : IsPair(type) && type.GetGenericArguments() is var arguments ? PairOf(type, arguments[0] == typeof(string) ? "text" + random.Next(9) : Any(arguments[0], random), Any(arguments[1], random))
             : IsMemory(type) ? PartOf(type, (Array)Any(type.GetGenericArguments()[0].MakeArrayType(), random)!, random.Next(3))
-            : IsList(type) ? Activator.CreateInstance(type, Any(ElementOf(type).MakeArrayType(), random)) : IsStruct(type) ? Filled(type, _ => t => Any(t, random)) : type == typeof(double) ? AnyDouble(random) : type == typeof(decimal) ? AnyDecimal(random) : type == typeof(BigInteger) ? AnyBigInteger(random) : IsWide(type) ? AnyWide(type, random) : Of(type, (ulong)random.NextInt64(long.MinValue, long.MaxValue) >> (random.Next(4) == 0 ? random.Next(64) : 0));
+            : IsList(type) ? Activator.CreateInstance(type, Any(ElementOf(type).MakeArrayType(), random)) : IsStruct(type) ? Filled(type, _ => t => Any(t, random)) : type == typeof(double) ? AnyDouble(random) : type == typeof(float) ? (float)AnyDouble(random) : type == typeof(decimal) ? AnyDecimal(random) : type == typeof(BigInteger) ? AnyBigInteger(random) : IsWide(type) ? AnyWide(type, random) : Of(type, (ulong)random.NextInt64(long.MinValue, long.MaxValue) >> (random.Next(4) == 0 ? random.Next(64) : 0));
 
     /// <summary>Null, short ones of few letters so that two of them are often equal or differ in one place, and any characters at all, also halves of letters.</summary>
     private static string? AnyText(Random random) => random.Next(8) switch
@@ -622,6 +623,8 @@ internal static class CompiledCodeSupport
         ? new decimal(random.Next(), random.Next(), random.Next(), random.Next(2) == 0, (byte)random.Next(29))
         : new decimal(random.Next(-100000, 100000)) / 100m;
 
+    private static readonly object?[] FloatEdges = [0f, -0f, 1f, -1.5f, 2.5f, 3.5f, 0.1f, 1e30f, -1e30f, 16777217f, 2147483648f, 9.3e18f, float.Epsilon, float.PositiveInfinity, float.NegativeInfinity, float.NaN];
+
     private static readonly object?[] DoubleEdges = [0.0, -0.0, 1.0, -1.5, 2.5, 3.5, 0.1, 1e300, -1e300, 2147483648.0, 9.3e18, double.Epsilon, double.PositiveInfinity, double.NegativeInfinity, double.NaN];
     private static readonly object?[] DecimalEdges = [0m, 0.00m, -0.0m, 1m, 1.0m, -1.00m, 2.5m, 3.5m, -2.5m, 0.005m, 0.0000000000000000000000000001m, 2147483648m, 9223372036854775808m, decimal.MaxValue, decimal.MinValue];
     /// <summary>Of any length up to some hundred bits, often beside a power of two.</summary>
@@ -648,6 +651,7 @@ internal static class CompiledCodeSupport
         if (Nullable.GetUnderlyingType(type) is { } maybe) return [null, .. Edges(maybe)];
         if (type == typeof(bool)) return [false, true];
         if (type == typeof(double)) return DoubleEdges;
+        if (type == typeof(float)) return FloatEdges;
         if (type == typeof(decimal)) return DecimalEdges;
         if (type == typeof(BigInteger)) return BigIntegerEdges;
         if (IsWide(type))

@@ -72,6 +72,8 @@ internal static class DoublesOfBits
 {
     public static double Of(ulong bits) => BitConverter.UInt64BitsToDouble(bits);
     public static double OfSigned(long bits) => BitConverter.Int64BitsToDouble(bits);
+    public static float Short(uint bits) => BitConverter.UInt32BitsToSingle(bits);
+    public static float ShortOfSigned(int bits) => BitConverter.Int32BitsToSingle(bits);
     public static double Sum(ulong a, double b) => BitConverter.UInt64BitsToDouble(a) + b;
     public static double PowerOfOne() => Math.Pow(2, BitConverter.Int64BitsToDouble(0x3ff0000000000000));
 }
@@ -82,7 +84,8 @@ internal static class OtherBits
     /// <summary>There are many bit patterns for "not a number", and a model has one.</summary>
     public static ulong Of(double x) => BitConverter.DoubleToUInt64Bits(x);
     public static long SignedOf(double x) => BitConverter.DoubleToInt64Bits(x);
-    public static float Single(uint x) => BitConverter.UInt32BitsToSingle(x);
+    public static uint OfShort(float x) => BitConverter.SingleToUInt32Bits(x);
+    public static int SignedOfShort(float x) => BitConverter.SingleToInt32Bits(x);
     public static uint Checksum(uint so, ulong x) => BitOperations.Crc32C(so, x);
     public static int OfNative(nuint x) => BitOperations.PopCount(x);
 
@@ -94,4 +97,8 @@ internal static class OtherBits
     public static double PowerOfAField() => Math.Pow(1, s_signalling);
     private static readonly double s_signalling = BitConverter.Int64BitsToDouble(0x7ff0000000000001);
     private static double Raised(double x, double y) => Math.Pow(x, y);
+    public static float PowerOfShort(uint bits) => MathF.Pow(1, BitConverter.UInt32BitsToSingle(bits));
+    public static float PowerOfAShortField() => MathF.Pow(1, s_short);
+    public static double PowerOfAShortAsLong(int bits) => Math.Pow(BitConverter.Int32BitsToSingle(bits), 0);
+    private static readonly float s_short = BitConverter.UInt32BitsToSingle(0x7f800001);
 }

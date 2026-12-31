@@ -606,6 +606,7 @@ public class CoreLibAgreementTests(Xunit.Abstractions.ITestOutputHelper output)
             return values.Elements(model.Element!, elems);
         }
         if (value is double real) return values.Real(model, BitConverter.DoubleToUInt64Bits(real));
+        if (value is float small) return values.Real(model, BitConverter.SingleToUInt32Bits(small));
         if (value is decimal exact) return values.Real(model, BitsOf(exact));
         if (value is BigInteger whole) return values.Big(whole);
         return value is bool truth ? values.Bool(truth) : values.Literal(model.Width, Bits(value));

@@ -124,6 +124,9 @@ internal static class Shown
     public static int NumbersOfCharacters(char[] all, Span<byte> shown) { if (all.Length == 0 || shown.Length == 0) return 0; all[0] = 'a'; shown[0] = 2; return all[0]; }
     public static int BytesOfTruth(bool[] all, Span<byte> shown) { if (all.Length == 0 || shown.Length == 0) return 0; all[0] = true; shown[0] = 0; return all[0] ? 1 : 0; }
     public static long BytesOfDoubles(double[] all, Span<long> shown) { if (all.Length == 0 || shown.Length == 0) return 0; shown[0] = 2; all[0] = 1; return shown[0]; }
+    public static float BytesOfFloats(float[] all, Span<byte> shown) { if (all.Length == 0 || shown.Length == 0) return 0; all[0] = 1; shown[0] = 2; return all[0]; }
+    public static int NumbersOfFloats(float[] all, Span<int> shown) { if (all.Length == 0 || shown.Length == 0) return 0; shown[0] = 2; all[0] = 1; return shown[0]; }
+    public static double FloatsOfDoubles(double[] all, Span<float> shown) { if (all.Length == 0 || shown.Length == 0) return 0; all[0] = 1; shown[0] = 2; return all[0]; }
     public static int BytesOfHiddenFields(ShownMaybe[] all, Span<byte> shown) { if (all.Length == 0 || shown.Length == 0) return 0; all[0].Set(1); shown[0] = 2; return all[0].Get(); }
     public static int InParameter(in ShownPair pair, Span<int> shown) { if (shown.Length == 0) return 0; shown[0] = 2; return pair.First; }
     public static int Numbers(ShownBox box, params ReadOnlySpan<int> shown) { if (shown.Length == 0) return 0; box.Count = 7; return shown[0]; }
@@ -141,8 +144,7 @@ internal static class Shown
     // Nobody knows which object of an array it would be.
     public static int FieldOfAnObjectInAnArray(ShownInner[] all, Span<int> shown) { if (all.Length == 0 || shown.Length == 0) return 0; shown[0] = 2; return all[0].Count; }
 
-    // A float, a struct with a span or a reference, and a row of values have no model at all.
-    public static float BytesOfFloats(float[] all, Span<byte> shown) { if (all.Length == 0 || shown.Length == 0) return 0; all[0] = 1; shown[0] = 2; return all[0]; }
+    // A struct with a span or a reference, and a row of values have no model at all.
     public static int InAStruct(int[] all, ShownBySpan shown) { all[0] = 1; shown.Some[0] = 2; return all[0]; }
     public static int InAStructAsReference(int[] all, ShownByReference shown) { all[0] = 1; shown.One = 2; return all[0]; }
     public static int MemoryInAStruct(int[] all, ShownByMemory shown) { all[0] = 1; shown.Some.Span[0] = 2; return all[0]; }

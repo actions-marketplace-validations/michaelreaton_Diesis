@@ -9,7 +9,7 @@ using System.Linq;
 namespace Diesis.Proving;
 
 /// <summary>
-/// A calculation with <c>double</c>, <c>decimal</c> or <c>BigInteger</c>, a count of bits, or a question about the processor. Of those with <c>double</c>, and of <c>/</c> and <c>%</c> with <c>decimal</c>, the Lean library
+/// A calculation with <c>double</c>, <c>float</c>, <c>decimal</c> or <c>BigInteger</c>, a count of bits, or a question about the processor. Of those with <c>double</c> and <c>float</c>, and of <c>/</c> and <c>%</c> with <c>decimal</c>, the Lean library
 /// knows no more than that they are calculations, and of the processor no more than that the answer is always the same. The others are written out there.
 /// </summary>
 /// <param name="Name">Its name in Lean.</param>
@@ -20,16 +20,11 @@ internal sealed record RealFunction(string Name, ImmutableArray<ModelType> Argum
 {
     public static readonly ImmutableArray<RealFunction> All =
     [
-        .. Same(ModelType.Double, 2, false, "add", "sub", "mul", "div", "rem", "max", "min", "pow", "atan2"),
-        .. Same(ModelType.Double, 1, false, "neg", "abs", "sqrt", "floor", "ceiling", "truncate", "round", "exp", "log", "log10", "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "cbrt", "log2"),
-        new("Dotnet.Double.sort", [ModelType.ArrayOf(ModelType.Double)], ModelType.ArrayOf(ModelType.Double), false),
-        .. new[] { "eq", "lt", "unordered" }.Select(static n => new RealFunction("Dotnet.Double." + n, [ModelType.Double, ModelType.Double], ModelType.Bool, false)),
-        new("Dotnet.Double.isFinite", [ModelType.Double], ModelType.Bool, false),
-        new("Dotnet.Double.roundTo", [ModelType.Double, ModelType.Bits32], ModelType.Double, true),
-        new("Dotnet.Double.ofInt64", [ModelType.Bits64], ModelType.Double, false),
-        new("Dotnet.Double.ofUInt64", [ModelType.Bits64], ModelType.Double, false),
-        new("Dotnet.Double.toInt32", [ModelType.Double], ModelType.Bits32, false),
-        new("Dotnet.Double.toInt64", [ModelType.Double], ModelType.Bits64, false),
+        .. Floating(ModelType.Double),
+        .. Floating(ModelType.Single),
+        new("Dotnet.Double.ofSingle", [ModelType.Single], ModelType.Double, false),
+        new("Dotnet.Single.ofDouble", [ModelType.Double], ModelType.Single, false),
+        new("Dotnet.Single.ofBits", [ModelType.Bits32], ModelType.Single, false),
         .. Same(ModelType.Decimal, 2, true, "add", "sub", "mul", "div", "rem"),
         .. Same(ModelType.Decimal, 1, false, "neg", "abs", "floor", "ceiling", "truncate", "round"),
         .. new[] { "eq", "lt" }.Select(static n => new RealFunction("Dotnet.Decimal." + n, [ModelType.Decimal, ModelType.Decimal], ModelType.Bool, false)),
@@ -74,6 +69,23 @@ internal sealed record RealFunction(string Name, ImmutableArray<ModelType> Argum
 
     /// <summary>A count of bits: <c>popCount</c>, <c>leadingZeros</c> or <c>trailingZeros</c> of a number with 32 or 64 bits.</summary>
     public static RealFunction OfBits(string name, int width) => ByName[$"Dotnet.BitOperations.{name}{width}"];
+
+    /// <summary>What is calculated with a <c>double</c> and in the same way with a <c>float</c>.</summary>
+    private static IEnumerable<RealFunction> Floating(ModelType type) =>
+    [
+        .. Same(type, 2, false, "add", "sub", "mul", "div", "rem", "max", "min", "pow", "atan2"),
+        .. Same(type, 1, false, "neg", "abs", "sqrt", "floor", "ceiling", "truncate", "round", "exp", "log", "log10", "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "cbrt", "log2"),
+        new($"{type.Name}.sort", [ModelType.ArrayOf(type)], ModelType.ArrayOf(type), false),
+        new($"{type.Name}.eq", [type, type], ModelType.Bool, false),
+        new($"{type.Name}.lt", [type, type], ModelType.Bool, false),
+        new($"{type.Name}.unordered", [type, type], ModelType.Bool, false),
+        new($"{type.Name}.isFinite", [type], ModelType.Bool, false),
+        new($"{type.Name}.roundTo", [type, ModelType.Bits32], type, true),
+        new($"{type.Name}.ofInt64", [ModelType.Bits64], type, false),
+        new($"{type.Name}.ofUInt64", [ModelType.Bits64], type, false),
+        new($"{type.Name}.toInt32", [type], ModelType.Bits32, false),
+        new($"{type.Name}.toInt64", [type], ModelType.Bits64, false),
+    ];
 
     private static IEnumerable<RealFunction> Same(ModelType type, int count, bool canFail, params string[] names)
         => names.Select(n => new RealFunction($"{type.Name}.{n}", [.. Enumerable.Repeat(type, count)], type, canFail));

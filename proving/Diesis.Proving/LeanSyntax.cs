@@ -508,18 +508,18 @@ internal static class LeanSyntax
     /// <summary>A value without variables.</summary>
     public static LeanTerm OfKnown(ModelValue value) => Of(value, [.. value.Arguments.Select(OfKnown)]);
 
-    /// <summary>A <c>double</c> by its bits, with the number itself in a comment, and a <c>decimal</c> by its digits and how many of them stand behind the point.</summary>
+    /// <summary>A <c>double</c> or <c>float</c> by its bits, with the number itself in a comment, and a <c>decimal</c> by its digits and how many of them stand behind the point.</summary>
     private static LeanTerm NumberOf(ModelValue value)
     {
         if (value.Type == ModelType.BigInteger)
             return ModelValues.BigOf(value) is var whole && whole.Sign < 0 ? LeanTerm.Apply(LeanTerm.Const("Dotnet.BigInteger.negative"), Nat(-whole)) : LeanTerm.Apply(LeanTerm.Const("Dotnet.BigInteger.of"), Nat(whole));
         UInt128 bits = value.Arguments[1].Literal << 64 | value.Arguments[0].Literal;
-        if (value.Type == ModelType.Double)
+        if (value.Type.IsFloating)
         {
-            LeanTerm number = Nat((BigInteger)bits), width = Nat(64);
+            LeanTerm number = Nat((BigInteger)bits), width = Nat(value.Type.Width);
             LeanTerm pattern = LeanTerm.Written(LeanTerm.Apply(LeanTerm.Const("BitVec.ofNat"), width, number), "{0}#{1}", LeanTightness.Atom, (number, LeanTightness.Atom), (width, LeanTightness.Atom));
-            string shown = BitConverter.UInt64BitsToDouble((ulong)bits).ToString("R", CultureInfo.InvariantCulture);
-            return LeanTerm.Written(LeanTerm.Apply(LeanTerm.Const("Dotnet.Double.mk"), pattern), $"Dotnet.Double.mk {{0}} /- {shown} -/", LeanTightness.Application, (pattern, LeanTightness.Atom));
+            string shown = value.Type == ModelType.Double ? BitConverter.UInt64BitsToDouble((ulong)bits).ToString("R", CultureInfo.InvariantCulture) : BitConverter.UInt32BitsToSingle((uint)bits).ToString("R", CultureInfo.InvariantCulture);
+            return LeanTerm.Written(LeanTerm.Apply(LeanTerm.Const($"{value.Type.Name}.mk"), pattern), $"{value.Type.Name}.mk {{0}} /- {shown} -/", LeanTightness.Application, (pattern, LeanTightness.Atom));
         }
         // The sign is the highest bit, the scale stands in the eight bits from the 113th on, and the digits are the lowest 96.
         bool isNegative = bits >> 127 != 0;
@@ -572,7 +572,7 @@ internal static class LeanSyntax
             values.EmptyArray(ModelType.Bits32), values.Push(array, some), values.Elements(ModelType.Bits32, [some]), values.Fill(array, some), values.Append(array, array), values.Reverse(array), values.Copy(array, some, array, some, some) })
             yield return Of(value, [.. value.Arguments.Select(_ => zero)]);
         yield return LeanTerm.Apply(TypeOf(array.Type), IfInRange(outcome, array.Type, zero, zero, zero, zero));
-        foreach (ModelType real in new[] { ModelType.Double, ModelType.Decimal }) yield return LeanTerm.Apply(TypeOf(real), Of(values.Real(real, 0), []));
+        foreach (ModelType real in new[] { ModelType.Double, ModelType.Single, ModelType.Decimal }) yield return LeanTerm.Apply(TypeOf(real), Of(values.Real(real, 0), []));
         yield return Of(values.Real(ModelType.Decimal, UInt128.One << 127), []);
         foreach (int whole in new[] { 0, -1 }) yield return LeanTerm.Apply(TypeOf(ModelType.BigInteger), Of(values.Big(whole), []));
         foreach (RealFunction function in RealFunction.All) yield return LeanTerm.Const(function.Name);
@@ -592,6 +592,7 @@ internal static class LeanSyntax
         }
         // What is known of it.
         yield return LeanTerm.Const("Dotnet.Double.sort_perm");
+        yield return LeanTerm.Const("Dotnet.Single.sort_perm");
         yield return DifferentPlaces("", "");
         yield return SteadyProperties("");
         yield return BigIntegersFit;

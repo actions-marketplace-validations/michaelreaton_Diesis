@@ -159,11 +159,11 @@ internal sealed record OperandsLeftOut(IReadOnlyList<ModelValue> Beside, IReadOn
                     ModelOperation.Literal => value.Literal == 0 ? Knowledge.Nil : Knowledge.OtherWhole,
                     ModelOperation.False => Knowledge.Nil,
                     ModelOperation.True => Knowledge.OtherWhole,
-                    ModelOperation.Real => value.Type == ModelType.Double ? KindOf(value.Arguments[0]) : Knowledge.All,
+                    ModelOperation.Real => value.Type.IsFloating ? KindOf(value.Type, value.Arguments[0]) : Knowledge.All,
                     ModelOperation.Constant => value.Content is { } content ? Of(content) : Knowledge.All,
                     ModelOperation.Calculate => OfCalculation(RealFunction.All[(int)value.Literal], value.Arguments, parts),
                     // Two ways through the code have come together there. For whole numbers, Math.Max and Math.Abs give one, too, and .NET can calculate these.
-                    ModelOperation.Select => value.Type == ModelType.Double && !isOneOfAll ? Knowledge.Nothing : parts[1] | parts[2],
+                    ModelOperation.Select => value.Type.IsFloating && !isOneOfAll ? Knowledge.Nothing : parts[1] | parts[2],
                     // Their last argument is there for what no code asks for.
                     ModelOperation.Element or ModelOperation.Content => parts[0],
                     ModelOperation.SetElement => parts[0] | parts[2],
@@ -175,7 +175,7 @@ internal sealed record OperandsLeftOut(IReadOnlyList<ModelValue> Beside, IReadOn
                     _ => parts.Aggregate(parts.Length == 0 ? Knowledge.All : value.Operation is ModelOperation.Some or ModelOperation.Elements ? Knowledge.Thing : Knowledge.Nothing, static (all, part) => all | part),
                 };
                 // What is in an array does not say how long it is, and the length nothing about what is in it.
-                if (value.Type == ModelType.Double) known &= Knowledge.AnyNumber;
+                if (value.Type.IsFloating) known &= Knowledge.AnyNumber;
                 else if (value.Type.IsBits || value.Type == ModelType.Bool) known &= Knowledge.AnyWhole;
                 values.Add(value, known);
                 return known;
@@ -203,18 +203,18 @@ internal sealed record OperandsLeftOut(IReadOnlyList<ModelValue> Beside, IReadOn
 
         private static Knowledge OfCalculation(RealFunction function, IReadOnlyList<ModelValue> arguments, Knowledge[] given)
         {
-            if (function.Result != ModelType.Double) return given.Length == 0 || given.Any(static k => k != Knowledge.Nothing) ? Knowledge.All : Knowledge.Nothing;
+            if (!function.Result.IsFloating) return given.Length == 0 || given.Any(static k => k != Knowledge.Nothing) ? Knowledge.All : Knowledge.Nothing;
             string name = function.Name[(function.Name.LastIndexOf('.') + 1)..];
             if (name is "ofInt64" or "ofUInt64")
                 return ((given[0] & Knowledge.Nil) != 0 ? Knowledge.Zero : Knowledge.Nothing) | ((given[0] & Knowledge.OtherWhole) == 0 ? Knowledge.Nothing : name == "ofUInt64" ? Knowledge.Positive : Knowledge.Positive | Knowledge.Negative);
-            if (name == "ofBits") return arguments[0].IsLiteral ? KindOf(arguments[0]) : given[0] == Knowledge.Nothing ? Knowledge.Nothing : Knowledge.AnyNumber;
+            if (name == "ofBits") return arguments[0].IsLiteral ? KindOf(function.Result, arguments[0]) : given[0] == Knowledge.Nothing ? Knowledge.Nothing : Knowledge.AnyNumber;
             // With one part that is no number, the result is none either, and .NET need not know the others for that.
             Knowledge result = given.Aggregate(Knowledge.Nothing, static (all, k) => all | (k & Knowledge.IsNoNumber));
             if (given.Contains(Knowledge.Nothing)) return result;
             foreach (Knowledge a in KindsIn(given[0]))
             {
                 if (given.Length == 1) result |= OfOne(name, a);
-                else if (function.Arguments[1] != ModelType.Double) result |= name == "roundTo" ? a | Knowledge.Zero : Knowledge.AnyNumber;
+                else if (!function.Arguments[1].IsFloating) result |= name == "roundTo" ? a | Knowledge.Zero : Knowledge.AnyNumber;
                 else foreach (Knowledge b in KindsIn(given[1])) result |= OfTwo(name, a, b);
             }
             return result;
@@ -230,6 +230,9 @@ internal sealed record OperandsLeftOut(IReadOnlyList<ModelValue> Beside, IReadOn
         private static Knowledge OfOne(string name, Knowledge a) => name switch
         {
             "neg" => Opposite(a),
+            "ofSingle" => a,
+            // A float has fewer numbers: what is too large for it is infinite there, and what is too small is zero.
+            "ofDouble" => a | (a switch { Knowledge.Positive => Knowledge.PositiveInfinity, Knowledge.Negative => Knowledge.NegativeInfinity, _ => Knowledge.Nothing }) | ((a & Knowledge.Infinity) == 0 ? Knowledge.Zero : Knowledge.Nothing),
             "abs" => (a & (Knowledge.Negative | Knowledge.NegativeInfinity)) != 0 ? Opposite(a) : a,
             "sqrt" => (a & (Knowledge.Negative | Knowledge.NegativeInfinity)) != 0 ? Knowledge.IsNoNumber : a,
             "floor" or "ceiling" or "truncate" or "round" or "cbrt" => a | Knowledge.Zero,
@@ -241,7 +244,7 @@ internal sealed record OperandsLeftOut(IReadOnlyList<ModelValue> Beside, IReadOn
             _ => Knowledge.AnyNumber,
         };
 
-        /// <summary>The same for two numbers. A result can be too large for a <c>double</c>, or so small that it is zero.</summary>
+        /// <summary>The same for two numbers. A result can be too large for a <c>double</c> or a <c>float</c>, or so small that it is zero.</summary>
         private static Knowledge OfTwo(string name, Knowledge a, Knowledge b)
         {
             const Knowledge isBelow = Knowledge.Negative | Knowledge.NegativeInfinity;
@@ -284,9 +287,9 @@ internal sealed record OperandsLeftOut(IReadOnlyList<ModelValue> Beside, IReadOn
             _ => a,
         };
 
-        private static Knowledge KindOf(ModelValue bits)
+        private static Knowledge KindOf(ModelType type, ModelValue bits)
         {
-            double number = BitConverter.UInt64BitsToDouble((ulong)bits.Literal);
+            double number = MethodTranslator.NumberOf(type, (ulong)bits.Literal);
             return double.IsNaN(number) ? Knowledge.IsNoNumber : number == 0 ? Knowledge.Zero : number > 0 ? double.IsInfinity(number) ? Knowledge.PositiveInfinity : Knowledge.Positive
                 : double.IsInfinity(number) ? Knowledge.NegativeInfinity : Knowledge.Negative;
         }

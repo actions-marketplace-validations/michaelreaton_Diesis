@@ -32,6 +32,7 @@ internal sealed partial class ClaimSearch
         {
             if (value.IsLiteral) numbers.Add(value.Literal);
             else if (value.Operation == ModelOperation.Real && value.Type == ModelType.Double) _reals.Add(BitConverter.UInt64BitsToDouble((ulong)value.Arguments[0].Literal));
+            else if (value.Operation == ModelOperation.Real && value.Type == ModelType.Single) _reals.Add(BitConverter.UInt32BitsToSingle((uint)value.Arguments[0].Literal));
             else if (value is { Operation: ModelOperation.Text, Name: { } text } && value.Type == ModelType.Characters) _texts.Add(text);
         }
         foreach (ClaimLimit limit in claim.Limits)
@@ -95,6 +96,8 @@ internal sealed partial class ClaimSearch
         {
             case ModelTypeKind.Bool:
                 return _random.Next(2) == 0;
+            case ModelTypeKind.Real when type == ModelType.Single:
+                return (float)(double)Any(ModelType.Double, size, number, before);
             case ModelTypeKind.Real when type == ModelType.Double:
                 return _random.Next(4) switch { 0 => _reals[_random.Next(_reals.Count)], 1 => _random.NextDouble() * 200 - 100, _ => (double)_random.Next(-10, 100) };
             case ModelTypeKind.Real when type == ModelType.BigInteger:

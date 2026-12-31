@@ -42,9 +42,9 @@ internal sealed class ShoutingRow
 /// <summary>Methods whose exceptions have a message with values in it. They are read in their compiled form.</summary>
 internal static class ProposedTextsOfValues
 {
-    public static int OfValues(int x) { if (x < 0) throw new ArgumentException($"{x} is not {nameof(x)} {x + 1L} {(byte)x} {x > 3} {(char)x} {(ulong)x} {(double)x} {(decimal)x} {(Int128)x}"); return x; }
+    public static int OfValues(int x) { if (x < 0) throw new ArgumentException($"{x} is not {nameof(x)} {x + 1L} {(byte)x} {x > 3} {(char)x} {(ulong)x} {(double)x} {(float)x} {(decimal)x} {(Int128)x}"); return x; }
     public static int OfTexts(int x) { string? none = x < -5 ? null : "some"; if (x < 0) throw new ArgumentException($"{none}: {x} {none,8}"); return x; }
-    public static int WithFormats(int x) { if (x < 0) throw new ArgumentException($"{x:X8} {x:d3} {x:N0} {x,5} {x,-7:x2} {(decimal)x:0.00} {(double)x:E3} {(DayOfWeek)x:G} {(DayOfWeek)x:D}"); return x; }
+    public static int WithFormats(int x) { if (x < 0) throw new ArgumentException($"{x:X8} {x:d3} {x:N0} {x,5} {x,-7:x2} {(decimal)x:0.00} {(double)x:E3} {(float)x:F2} {(DayOfWeek)x:G} {(DayOfWeek)x:D}"); return x; }
     public static int OfPerhapsNothing(int x) { int? some = x < -5 ? null : x; if (x < 0) throw new ArgumentException($"{some} " + some); return x; }
     public static int InCultures(int x) { if (x < 0) throw new ArgumentException(string.Create(CultureInfo.InvariantCulture, $"{x:N2}") + x.ToString(CultureInfo.CurrentCulture) + x.ToString("X", CultureInfo.InvariantCulture)); return x; }
     public static int WithPlus(int x) { if (x < 0) throw new ArgumentException("not " + x + "!" + (DayOfWeek)x); return x; }
@@ -94,6 +94,7 @@ internal static class ProposedTextsOfValues
     public static int OfTwo(int x) { if (x < 0) throw new ArgumentException($"{(x, x)}"); return x; }
     public static int OfALargeNumber(BigInteger x) { if (x.IsOne) throw new ArgumentException($"{x}"); return 1; }
     public static int WithAnotherFormat(int x) { if (x < 0) throw new ArgumentException($"{x:Q}"); return x; }
+    public static int WithAnotherFormatOfAFloat(float x) { if (x < 0) throw new ArgumentException($"{x:X}"); return 1; }
     public static int WithAnotherFormatOfADecimal(decimal x) { if (x < 0) throw new ArgumentException($"{x:X}"); return 1; }
     public static int WithAnotherFormatOfADay(DayOfWeek x) { if (x < 0) throw new ArgumentException($"{x:N}"); return 1; }
     public static int WithAnotherToString(int x) { if (x < 0) throw new ArgumentException(x.ToString("Q")); return x; }
@@ -159,6 +160,7 @@ public class WrittenTextTests
     [InlineData(nameof(ProposedTextsOfValues.OfTwo), "the text of a value of the type System.ValueTuple<int, int>")]
     [InlineData(nameof(ProposedTextsOfValues.OfALargeNumber), "the text of a value of the type System.Numerics.BigInteger")]
     [InlineData(nameof(ProposedTextsOfValues.WithAnotherFormat), "a text with a format that is not known")]
+    [InlineData(nameof(ProposedTextsOfValues.WithAnotherFormatOfAFloat), "a text with a format that is not known")]
     [InlineData(nameof(ProposedTextsOfValues.WithAnotherFormatOfADecimal), "a text with a format that is not known")]
     [InlineData(nameof(ProposedTextsOfValues.WithAnotherFormatOfADay), "a text with a format that is not known")]
     [InlineData(nameof(ProposedTextsOfValues.WithAnotherToString), "a text with a format that is not known")]
@@ -193,6 +195,7 @@ public class WrittenTextTests
             + Whole(int.MinValue, -1, 0, 12345, int.MaxValue) + Whole(0u, 9u, uint.MaxValue) + Whole(long.MinValue, -1L, 0L, long.MaxValue) + Whole(0ul, ulong.MaxValue) + Whole(nint.MinValue, 0, nint.MaxValue) + Whole((nuint)0, nuint.MaxValue)
             + Whole(Int128.MinValue, Int128.Zero, Int128.MaxValue) + Whole(UInt128.Zero, UInt128.MaxValue)
             + Real(double.NaN, double.PositiveInfinity, double.NegativeInfinity, -0.0, 0.0, double.Epsilon, -1.5, double.MinValue, double.MaxValue)
+            + Real(float.NaN, float.PositiveInfinity, float.NegativeInfinity, -0f, 0f, float.Epsilon, -1.5f, float.MinValue, float.MaxValue)
             + Real(decimal.MinValue, new decimal(0, 0, 0, true, 28), 0m, 0.0000000000000000000000000001m, -1.50m, decimal.MaxValue)
             + Write(DayOfWeek.Sunday, false, false, true) + Write((DayOfWeek)(-3), false, false, true) + Write(BindingFlags.Public | BindingFlags.Static, false, false, true) + Write((BindingFlags)int.MinValue, false, false, true)
             + Write(true, false, false, false) + Write('\0', false, false, false) + Write('\ud800', false, false, false) + Write<string?>(null, false, false, false) + Write("text", false, false, false) + Write<int?>(null, true, true, false) + Write<int?>(-3, true, true, false);

@@ -211,9 +211,9 @@ internal sealed partial class MethodTranslator
                 Write(state, list, _values.Append(content, others), instruction);
                 return true;
             }
-            case "Sort" when count == 0 && element == ModelType.Double:
+            case "Sort" when count == 0 && element.IsFloating:
                 Pop(state, instruction);
-                Write(state, list, _values.Calculate(RealFunction.Of(ModelType.Double, "sort"), content), instruction);
+                Write(state, list, _values.Calculate(RealFunction.Of(element, "sort"), content), instruction);
                 return true;
             case "Clear":
                 Pop(state, instruction);
@@ -367,9 +367,9 @@ internal sealed partial class MethodTranslator
                 Pop(state, instruction);
                 return CopyElements(first, _values.Literal(32, 0), into, at, _values.Length(Elements(first)), ref place);
             }
-            case ("Sort", 1) when callee.TypeArguments is [var element] && element.Is(PrimitiveTypeCode.Double):
+            case ("Sort", 1) when callee.TypeArguments is [{ Kind: CilTypeKind.Primitive, Primitive: PrimitiveTypeCode.Double or PrimitiveTypeCode.Single } element]:
                 Pop(state, instruction);
-                Write(state, first, _values.Calculate(RealFunction.Of(ModelType.Double, "sort"), Elements(first)), instruction);
+                Write(state, first, _values.Calculate(RealFunction.Of(CodeTypes.Of(element), "sort"), Elements(first)), instruction);
                 return true;
             case ("Fill" or "Clear" or "Copy" or "CopyTo" or "Sort" or "IndexOf" or "LastIndexOf", _):
                 throw Refuse($"the method {callee.Display}", instruction);

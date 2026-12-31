@@ -123,6 +123,8 @@ compares with `==`. Before, a claim could take the place of such a test without 
   your own that implement `IEquatable` of themselves ([146](https://github.com/michaelreaton/Diesis/issues/146)).
 - `Array.IndexOf` and `Array.Reverse`, the same for a list, `List.Contains`, and `Array.Clear` of a part of an array
   ([122](https://github.com/michaelreaton/Diesis/issues/122)).
+- `float`, in the same way as `double`: a model says which calculations are made, in which order and in which size
+  ([125](https://github.com/michaelreaton/Diesis/issues/125)).
 - An object that keeps an array, a list or another object that it is given.
 - `Equals(object? obj)` and other methods that test an object for one type.
 - Texts with values in them, such as `$"no row {row}"`, as the message of an exception. What such a text says is still not in a model

@@ -276,6 +276,7 @@ internal sealed partial class ConstructorRun
             case int number when type.IsBits && type.Width <= 32: return values.Literal(type.Width, (uint)number & (uint.MaxValue >> (32 - type.Width)));
             case long number when type == ModelType.Bits64: return values.Literal(64, (ulong)number);
             case double number when type == ModelType.Double: return values.Real(type, BitConverter.DoubleToUInt64Bits(number));
+            case float number when type == ModelType.Single: return values.Real(type, BitConverter.SingleToUInt32Bits(number));
             case string text when type == ModelType.Characters: return values.Characters(text);
             case Exactly known when known.Value.Type == type: return known.Value;
             // Nobody else has it. That nobody writes to it is asked by whoever reads the field.

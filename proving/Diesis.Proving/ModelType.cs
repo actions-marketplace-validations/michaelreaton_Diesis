@@ -17,7 +17,7 @@ internal enum ModelTypeKind
 
     Bool,
 
-    /// <summary>A <c>double</c> or a <c>decimal</c>. A model does not say what a calculation with it gives, only which calculation it is.</summary>
+    /// <summary>A <c>double</c>, a <c>float</c> or a <c>decimal</c>. A model does not say what a calculation with it gives, only which calculation it is.</summary>
     Real,
 
     /// <summary>A text that stands in the code, as a key of a dictionary.</summary>
@@ -77,6 +77,7 @@ internal sealed record ModelType(ModelTypeKind Kind, int Width = 0, ModelRecord?
     public static readonly ModelType Bits128 = new(ModelTypeKind.Bits, 128);
 
     public static readonly ModelType Double = new(ModelTypeKind.Real, 64, null, "Dotnet.Double");
+    public static readonly ModelType Single = new(ModelTypeKind.Real, 32, null, "Dotnet.Single");
     public static readonly ModelType Decimal = new(ModelTypeKind.Real, 128, null, "Dotnet.Decimal");
 
     /// <summary>A whole number of any size. Its width stands for none.</summary>
@@ -109,6 +110,9 @@ internal sealed record ModelType(ModelTypeKind Kind, int Width = 0, ModelRecord?
 
     /// <summary>Whether a value of this type is an array or object, or the null that a model speaks about.</summary>
     public bool IsOptional => Kind == ModelTypeKind.Optional;
+
+    /// <summary>Whether it is a <c>double</c> or a <c>float</c>: a calculation with them is rounded, and one that is no number is unlike itself.</summary>
+    public bool IsFloating => this == Double || this == Single;
 
     /// <summary>
     /// Whether a variable of this type has a reference, and what is changed through another variable with the same one is seen in this one. An object that nothing can change is
