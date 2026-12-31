@@ -128,18 +128,18 @@ The machine has smaller limits of its own. The numbers that it calculates with, 
 
 The rules calculate no further than Lean's own kernel: no exponent of more than 32 bits, even for a power of 1, and no number of more than 128 MiB. Beyond that the numbers decide, with con-leche's limits. That a result is right is proved. That the rules stop where Lean does is only tested.
 
-Measured on 28 December 2026 with the tests of the [Lean Kernel Arena](https://arena.lean-lang.org): all 514 published ones, and 50 that were offered in open pull requests. They had the Arena's own limits of time and 16 GB of memory, and the checker ran with one thread. 551 answers are right, none is wrong, and 13 files are declined. None ran out of time.
+Measured on 30 and 31 December 2026 with the tests of the [Lean Kernel Arena](https://arena.lean-lang.org): all 514 published ones, and 50 that were offered in open pull requests. They had the Arena's own limits of time and 16 GB of memory, and the checker ran with one thread. 551 answers are right, none is wrong, and 13 files are declined. None ran out of time.
 
 Libraries that it accepts:
 
 | library | declarations | time | limit | memory |
 |---|---|---|---|---|
-| init | 68,493 | 120 s | 370 s | 1.2 GB |
-| std | 120,898 | 199 s | 600 s | 1.7 GB |
-| con-leche | 36,747 | 250 s | 920 s | 3.0 GB |
-| cslib | 476,170 | 707 s | 1,600 s | 4.6 GB |
-| navier-stokes-euler | 126,468 | 1,047 s | 1,840 s | 4.9 GB |
-| mathlib | 820,355 | 3,040 s | 4,120 s | 11.9 GB |
+| init | 68,493 | 89 s | 370 s | 1.2 GB |
+| std | 120,898 | 152 s | 600 s | 1.7 GB |
+| con-leche | 46,386 | 309 s | 920 s | 7.1 GB |
+| cslib | 476,170 | 866 s | 1,600 s | 4.6 GB |
+| navier-stokes-euler | 126,468 | 1,250 s | 1,840 s | 4.9 GB |
+| mathlib | 820,355 | 2,580 s | 4,120 s | 11.9 GB |
 
 These times were taken on a busy computer.
 

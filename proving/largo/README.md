@@ -47,7 +47,7 @@ This makes the model of the compiled machine again, compares it with [Compiled.l
 
 ## Numbers
 
-Measured on 28 December 2026 with all 514 tests of the [Lean Kernel Arena](https://arena.lean-lang.org) and 50 more that were offered to it, with the Arena's own limits of time and 16 GB of memory. One thread:
+Measured on 30 and 31 December 2026 with all 514 tests of the [Lean Kernel Arena](https://arena.lean-lang.org) and 50 more that were offered to it, with the Arena's own limits of time and 16 GB of memory. One thread:
 
 | | |
 |---|---|
@@ -55,6 +55,6 @@ Measured on 28 December 2026 with all 514 tests of the [Lean Kernel Arena](https
 | wrong | 0 |
 | declined | 13 |
 | out of time | 0 |
-| Mathlib, 820,355 declarations | accepted in 3,040 s with 11.9 GB, limit 4,120 s |
+| Mathlib, 820,355 declarations | accepted in 2,580 s with 11.9 GB, limit 4,120 s |
 
 The 13 declined files are `cedar` and 12 tests with a changed basic library. con-leche declines them as well. [All numbers, and why files are declined](DETAILS.md#what-it-accepts)
