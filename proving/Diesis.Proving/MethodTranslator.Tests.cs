@@ -165,7 +165,7 @@ internal sealed partial class MethodTranslator
         ModelValue within;
         if (drawn.Kind == ModelTypeKind.Real)
         {
-            ModelValue zero = _values.Real(drawn, 0), one = _values.Real(drawn, BitConverter.DoubleToUInt64Bits(1));
+            ModelValue zero = _values.Real(drawn, 0), one = _values.Real(drawn, drawn == ModelType.Double ? BitConverter.DoubleToUInt64Bits(1) : throw Refuse($"the random {callee.Name}", instruction));
             within = _values.And(_values.Not(_values.Calculate(RealFunction.Of(drawn, "lt"), number, zero)), _values.Calculate(RealFunction.Of(drawn, "lt"), number, one));
         }
         else

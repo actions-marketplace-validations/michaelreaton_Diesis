@@ -99,10 +99,13 @@ internal enum ModelOperation
     /// <summary>The elements of one array and then those of another.</summary>
     Append,
 
+    /// <summary>An array with its elements in the other order.</summary>
+    Reverse,
+
     /// <summary>An array into which a part of another was copied: that one, the number of the first element there, the array, the number of the first element here, and how many.</summary>
     Copy,
 
-    /// <summary>A <c>double</c> or <c>decimal</c> that stands in the code: its bits, the highest 64 last.</summary>
+    /// <summary>A <c>double</c>, <c>float</c> or <c>decimal</c> that stands in the code: its bits, the highest 64 last.</summary>
     Real,
 
     /// <summary>
@@ -466,6 +469,12 @@ internal sealed partial class ModelValues
         return other.Operation == ModelOperation.EmptyArray ? array : array.Operation == ModelOperation.EmptyArray ? other : Make(ModelOperation.Append, array.Type, 0, array, other);
     }
 
+    public ModelValue Reverse(ModelValue array)
+    {
+        Require(array.Type.Kind == ModelTypeKind.Array);
+        return Make(ModelOperation.Reverse, array.Type, 0, array);
+    }
+
     /// <summary>An array after a part of another was copied into it. The caller has made sure that both have that many elements there.</summary>
     public ModelValue Copy(ModelValue source, ModelValue start, ModelValue into, ModelValue place, ModelValue count)
     {
@@ -473,11 +482,12 @@ internal sealed partial class ModelValues
         return Make(ModelOperation.Copy, into.Type, 0, source, start, into, place, count);
     }
 
-    /// <summary>A number by its bits. For a <c>double</c> that is no number there is one value, since no calculation tells one from another. Only <c>Math.Pow</c> does that with those that are called signalling, and no code has them as a constant.</summary>
+    /// <summary>A number by its bits. For a <c>double</c> or <c>float</c> that is no number there is one value, since no calculation tells one from another. Only <c>Math.Pow</c> does that with those that are called signalling, and no code has them as a constant.</summary>
     public ModelValue Real(ModelType type, UInt128 bits)
     {
         Require(type.Kind == ModelTypeKind.Real && type != ModelType.BigInteger);
         if (type == ModelType.Double && double.IsNaN(BitConverter.UInt64BitsToDouble((ulong)bits))) bits = BitConverter.DoubleToUInt64Bits(double.NaN);
+        if (type == ModelType.Single && float.IsNaN(BitConverter.UInt32BitsToSingle((uint)bits))) bits = BitConverter.SingleToUInt32Bits(float.NaN);
         return Make(ModelOperation.Real, type, 0, Literal(64, bits), Literal(64, bits >> 64));
     }
 

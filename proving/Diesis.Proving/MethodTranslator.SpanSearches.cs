@@ -9,23 +9,29 @@ using System.Reflection.Metadata;
 namespace Diesis.Proving;
 
 /// <remarks>
-/// Exact loop models for <c>System.MemoryExtensions</c> search and comparison methods over primitive integral, <c>bool</c>, <c>char</c>, and enum spans.
+/// Exact loop models for <c>System.MemoryExtensions</c> search and comparison methods over primitive integral, <c>bool</c>, <c>char</c>, <c>string</c>, and enum spans, and for <c>Array.IndexOf</c> and <c>LastIndexOf</c>.
 /// The runtime implementations rely on <c>MemoryMarshal</c>, <c>Unsafe</c>, and SIMD vectorization, so each supported overload gets a direct <c>Dotnet.loop</c> model with identical semantics.
-/// Floating-point types (<c>double</c>, <c>float</c>, <c>Half</c>), <c>decimal</c>, reference types, and custom <c>IEquatable&lt;T&gt;</c> structs stay refused.
+/// Floating-point types (<c>double</c>, <c>float</c>, <c>Half</c>), <c>decimal</c>, other reference types, and custom <c>IEquatable&lt;T&gt;</c> structs stay refused.
 /// </remarks>
 internal sealed partial class MethodTranslator
 {
     private const ulong NotFound = 0xFFFF_FFFFul;
+    private const string ArrayType = "System.Array";
 
     /// <summary>Returns a direct model for a supported <c>System.MemoryExtensions</c> search/comparison method, or null to translate normally (which refuses intrinsics/unsafe IL).</summary>
     private static MethodModel? SpanSearchModel(CilMethod method)
     {
-        if (!method.IsStatic || method.Assembly.Name != "System.Private.CoreLib" || method.TypeName != "System.MemoryExtensions")
+        if (!method.IsStatic || method.Assembly.Name != "System.Private.CoreLib" || method.TypeName is not ("System.MemoryExtensions" or ArrayType))
             return null;
         if (method.TypeArguments is not [var elemArg] || TrySearchElement(elemArg) is not { } elemModel)
             return null;
 
         CilType[] types = [.. method.Signature.ParameterTypes];
+        if (method.TypeName == ArrayType)
+        {
+            return method.Name is "IndexOf" or "LastIndexOf" && types is [{ Kind: CilTypeKind.Array } searched, var one] && searched.Element!.SameAs(elemArg) && one.SameAs(elemArg)
+                ? BuildScanValues(method, ModelType.ArrayOf(elemModel), elemModel, 1, except: false, fromEnd: method.Name == "LastIndexOf", returnBool: false) : null;
+        }
         if (types.Length < 2 || CodeTypes.ElementOfSpan(types[0]) is not { } s0 || !s0.SameAs(elemArg))
             return null;
 
@@ -83,6 +89,41 @@ internal sealed partial class MethodTranslator
         return null;
     }
 
+    /// <summary>A step that calls a method of .NET with such a model, and what it returns.</summary>
+    private ModelValue Search(CilMethod search, ModelValue[] arguments, CilInstruction instruction, ref StepPlace place)
+    {
+        MethodModel model = ModelOfOneThatKeepsNothing(search, instruction);
+        if (_handled.Count > 0) RequireNothingCaught(ThrownBy(model), instruction);
+        if (_handled.Count > 0) RequireRoom(model, instruction);
+        _callIsHarmless = !HasEffect(model);
+        ModelValue result = _values.Variable(model.Result, null);
+        StepPlace rest = place.Below();
+        place.Step = new CallStep(search, arguments, result, rest);
+        place = rest;
+        return result;
+    }
+
+    /// <summary>
+    /// The number of the first or last element with a value, or -1. <c>Array.IndexOf</c> and the methods of <c>List</c> ask the default comparer of .NET, and for the types here that is equality.
+    /// </summary>
+    /// <param name="name"><c>IndexOf</c> or <c>LastIndexOf</c>.</param>
+    /// <param name="callee">The method that the code calls.</param>
+    /// <param name="element">The type of the elements.</param>
+    /// <param name="content">The elements.</param>
+    /// <param name="wanted">The value.</param>
+    /// <param name="instruction">The call.</param>
+    /// <param name="place">Where the step goes.</param>
+    private ModelValue NumberOf(string name, CilMethod callee, CilType element, ModelValue content, ModelValue wanted, CilInstruction instruction, ref StepPlace place)
+    {
+        CodeAssembly core = callee.Assembly;
+        if (content.Type.Element != wanted.Type || TrySearchElement(element) != wanted.Type || !core.TryFindType(ArrayType, out TypeDefinitionHandle type)) throw Refuse($"the method {callee.Display}", instruction);
+        var context = new CilContext([], [element]);
+        CilMethod search = core.Metadata.GetTypeDefinition(type).GetMethods()
+            .Where(m => core.Metadata.StringComparer.Equals(core.Metadata.GetMethodDefinition(m).Name, name) && core.Metadata.GetMethodDefinition(m).GetGenericParameters().Count == 1)
+            .Select(m => new CilMethod(core, m, context)).Single(static m => m.Signature.ParameterTypes.Length == 2);
+        return Search(search, [content, wanted], instruction, ref place);
+    }
+
     private static ModelType? TrySearchElement(CilType type)
     {
         CilType under = CodeTypes.Underlying(type);
@@ -92,7 +133,7 @@ internal sealed partial class MethodTranslator
             or PrimitiveTypeCode.Int32 or PrimitiveTypeCode.UInt32
             or PrimitiveTypeCode.Int64 or PrimitiveTypeCode.UInt64)
             return CodeTypes.Of(under);
-        return IsWideType(under) ? ModelType.Bits128 : null;
+        return IsWideType(under) ? ModelType.Bits128 : IsString(under) ? ModelType.Characters : null;
     }
 
     private static MethodModel BuildEdgeSingle(CilMethod method, ModelType spanType, ModelType elemType, bool atEnd)

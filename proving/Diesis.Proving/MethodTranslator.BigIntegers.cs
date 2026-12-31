@@ -380,7 +380,7 @@ internal sealed partial class MethodTranslator
         ModelOperation.Elements => bytes.Arguments.Count,
         ModelOperation.Constant => bytes.Content is not null ? KnownExactByteLength(bytes.Content) : null,
         ModelOperation.NewArray when bytes.Arguments[0].IsLiteral => (int)(uint)bytes.Arguments[0].Literal,
-        ModelOperation.SetElement or ModelOperation.Fill => KnownExactByteLength(bytes.Arguments[0]),
+        ModelOperation.SetElement or ModelOperation.Fill or ModelOperation.Reverse => KnownExactByteLength(bytes.Arguments[0]),
         ModelOperation.Copy => KnownExactByteLength(bytes.Arguments[2]),
         ModelOperation.Push => KnownExactByteLength(bytes.Arguments[0]) is >= 0 and < long.MaxValue and long prior ? prior + 1 : null,
         ModelOperation.Append => KnownExactByteLength(bytes.Arguments[0]) is >= 0 and long a && KnownExactByteLength(bytes.Arguments[1]) is >= 0 and long b && a <= long.MaxValue - b ? a + b : null,
@@ -395,7 +395,7 @@ internal sealed partial class MethodTranslator
             ModelOperation.Elements => bytes.Arguments.Count,
             ModelOperation.Constant => bytes.Content is not null ? KnownMaxByteLength(bytes.Content, place, fromToUnsignedBytes) : null,
             ModelOperation.NewArray => KnownSignedRange(bytes.Arguments[0], place, nonNegative: true).Max,
-            ModelOperation.SetElement or ModelOperation.Fill => KnownMaxByteLength(bytes.Arguments[0], place, fromToUnsignedBytes),
+            ModelOperation.SetElement or ModelOperation.Fill or ModelOperation.Reverse => KnownMaxByteLength(bytes.Arguments[0], place, fromToUnsignedBytes),
             ModelOperation.Copy => KnownMaxByteLength(bytes.Arguments[2], place, fromToUnsignedBytes),
             ModelOperation.Push => KnownMaxByteLength(bytes.Arguments[0], place, fromToUnsignedBytes) is >= 0 and < long.MaxValue and long prior ? prior + 1 : null,
             ModelOperation.Append => KnownMaxByteLength(bytes.Arguments[0], place, fromToUnsignedBytes) is >= 0 and long a && KnownMaxByteLength(bytes.Arguments[1], place, fromToUnsignedBytes) is >= 0 and long b && a <= long.MaxValue - b ? a + b : null,
@@ -404,7 +404,7 @@ internal sealed partial class MethodTranslator
             _ => null,
         };
         ModelValue baseArray = bytes;
-        while (baseArray.Operation is ModelOperation.SetElement or ModelOperation.Fill) baseArray = baseArray.Arguments[0];
+        while (baseArray.Operation is ModelOperation.SetElement or ModelOperation.Fill or ModelOperation.Reverse) baseArray = baseArray.Arguments[0];
         long guardMax = KnownGuardRange(v => v.Operation == ModelOperation.Length && v.Arguments[0] == baseArray, place, 0, int.MaxValue).Max;
         long? bounded = guardMax < int.MaxValue ? guardMax : null;
         return structural is long s && bounded is long g ? Math.Min(s, g) : structural ?? bounded;

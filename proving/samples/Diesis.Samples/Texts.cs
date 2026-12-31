@@ -41,6 +41,7 @@ public static class Texts
 
     // ---- a text as a value ----------------------------------------------------------------
 
+    public static bool Alike(Payment a, Payment b) => a.Equals(b);
     public static string Level(int level) => level switch { 1 => "low", 2 => "mid", _ => "high" };
     public static string? Maybe(int x) => x > 0 ? "yes" : null;
     public static string? Null() => null;
@@ -154,7 +155,6 @@ public static class RefusedTexts
     public static string FromObject(object a) => (string)a;
     public static int LengthOfMade(int x) => $"{x}".Length;
     public static bool ByObject(string a, string b) => a.Equals((object)b);
-    public static bool Alike(Payment a, Payment b) => a.Equals(b);
     public static bool HashOf(Payment a, Payment b) => a.GetHashCode() == b.GetHashCode();
     public static string Shown(Payment a) => a.ToString();
 }

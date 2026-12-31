@@ -28,7 +28,7 @@ internal sealed partial class MethodTranslator
 
     /// <summary>The types with a <c>ToString</c> that is that of a number.</summary>
     private static readonly HashSet<string> Numbers = ["System.SByte", "System.Byte", "System.Int16", "System.UInt16", "System.Int32", "System.UInt32", "System.Int64", "System.UInt64", "System.IntPtr", "System.UIntPtr",
-        "System.Int128", "System.UInt128", "System.Double", "System.Decimal"];
+        "System.Int128", "System.UInt128", "System.Double", "System.Single", "System.Decimal"];
 
     [GeneratedRegex("^[BDXbdx][0-9]{0,2}\\z", RegexOptions.CultureInvariant)]
     private static partial Regex FormatOfWholeNumber();
@@ -255,7 +255,7 @@ internal sealed partial class MethodTranslator
     {
         // The code of a number's own method has the number behind a name, and not as the type that an instruction knows.
         bool isNumber = IsNumber(type) || Numbers.Contains(type.Text);
-        return HasFormat(isNumber, type.Text is not ("double" or "System.Double" or "System.Decimal"), !CodeTypes.Underlying(type).SameAs(type), format);
+        return HasFormat(isNumber, type.Text is not ("double" or "float" or "System.Double" or "System.Single" or "System.Decimal"), !CodeTypes.Underlying(type).SameAs(type), format);
     }
 
     /// <summary>Of an <c>int?</c> the <c>int</c>. Without a value its text is empty.</summary>
@@ -287,5 +287,5 @@ internal sealed partial class MethodTranslator
 
     private static bool IsNumber(CilType type)
         => type.Text is "System.Decimal" or "System.Int128" or "System.UInt128" ? type.Kind == CilTypeKind.Named && type.Assembly is { } from && from.Resolve(type.Handle).Assembly.Name == "System.Private.CoreLib"
-            : type.Kind == CilTypeKind.Primitive && type.Primitive is (>= PrimitiveTypeCode.SByte and <= PrimitiveTypeCode.UInt64) or PrimitiveTypeCode.Double or PrimitiveTypeCode.IntPtr or PrimitiveTypeCode.UIntPtr;
+            : type.Kind == CilTypeKind.Primitive && type.Primitive is (>= PrimitiveTypeCode.SByte and <= PrimitiveTypeCode.UInt64) or PrimitiveTypeCode.Double or PrimitiveTypeCode.Single or PrimitiveTypeCode.IntPtr or PrimitiveTypeCode.UIntPtr;
 }

@@ -20,6 +20,7 @@ public class ElementTests
     private static readonly string[] AnsweredByAMethod =
     [
         "IsNothing", "IsSomething", "ThereIsNothing", "ThereIsSomething", "AreEqual", "AreNotEqual", "AreEqualOrNull", "EqualsAnother", "Changed", "Copied", "ReadsWhatOthersCanWrite", "CallsWhatOthersCanWrite",
+        "ByTheComparer",
     ];
 
     [Theory]
@@ -182,8 +183,7 @@ public class ElementTests
         string[] expected = [.. ((string[])["EqualsNull", "EqualsAnyNull", "EqualsAny"]).Select(static name => $"{name}: an argument that is null"),
             "AreEqualOrNullBelowPlain: a comparison of objects", "EqualsOfTwo: the type object", "AreOne: a comparison of objects",
             // The class is known here, but neither the hash code nor the text of a record has a model.
-            "Hash: the method System.Collections.Generic.EqualityComparer<System.Type>.get_Default()", "Text: the method System.String.GetRawStringData()", "InAText: the text of a value of the type Diesis.Samples.OpenDot",
-            "ByTheComparer: the method System.Collections.Generic.EqualityComparer<Diesis.Samples.OpenDot>.get_Default()"];
+            "Hash: the method System.Collections.Generic.EqualityComparer<System.Type>.get_Default()", "Text: the method System.String.GetRawStringData()", "InAText: the text of a value of the type Diesis.Samples.OpenDot"];
         Assert.True(expected.Order(StringComparer.Ordinal).SequenceEqual(refused.Order(StringComparer.Ordinal)), $"not refused: {string.Join("; ", expected.Except(refused))}\nrefused: {string.Join("; ", refused.Except(expected))}");
     }
 
