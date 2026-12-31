@@ -41,7 +41,7 @@ Diesis is two things in one tool: **a prover for C# methods**, and the **indepen
 [Lean 4](https://lean-lang.org/)** that it stands on, which checks all of Mathlib in 13 seconds.
 
 > [!IMPORTANT]
-> Please update to 2.2.0. Versions 2.0.0 to 2.1.1 can accept a proof of `False` from a large file made by hand, [when several workers check it](docs/changes.md#changes-in-220),
+> Please update to 2.2.0. Versions 2.0.0 to 2.1.1 can accept a proof of `False` from a large file made for it, [when several workers check it](docs/changes.md#changes-in-220),
 > and some of their models of C# methods did not say what .NET does. Versions before 1.7.4 accept [other invalid files made by hand](docs/changes.md#changes-in-171).
 
 <a id="is-your-c-method-right-for-every-input"></a>

@@ -26,7 +26,7 @@ earlier versions 3.1.0.
 
 **New in 2.2:**
 
-- A repair: 2.0.0 to 2.1.1 can accept a proof of `False` from a large file that was made by hand, when more than one worker checks it.
+- A repair: 2.0.0 to 2.1.1 can accept a proof of `False` from a large file that was made for it, when more than one worker checks it.
   [What was wrong](https://github.com/michaelreaton/Diesis/blob/main/docs/changes.md#changes-in-220). Some models of C# methods were wrong, too.
 - `diesis --model` reads more C#: `float`, more of texts, objects that keep an array, loops in static constructors and more.
   [How much it can read](https://github.com/michaelreaton/Diesis/blob/main/proving/docs/progress.md).
