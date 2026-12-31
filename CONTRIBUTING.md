@@ -176,6 +176,23 @@ After the last change of a `.cs` file run `scripts/arena-profile.sh EXPORT...` a
 `scripts/arena-profile.sh --check` has to pass before the tag. An old compiler profile changes no answer, but it can cost
 more than it gains.
 
+## Before a release or a new entry in the Arena: bring our reports up to date
+
+Three things that we say about ourselves grow old: how much C# Diesis reads, how far it is with its own kernel, and what became of the bugs that
+it found in other libraries. So each release, and each new entry in the Lean Kernel Arena, brings them up to date:
+
+1. **How much C# it reads.** Ask `diesis --model` for each method of the 99 libraries, and for each method of `Diesis.Core.dll`. The numbers go into
+   [the progress report](proving/docs/progress.md), into `docs/images/draw.py`, which makes the pictures, and into the words for them in the README.
+   The report says *Last counted for version X, on DATE*.
+2. **The bugs.** `python3 proving/scripts/bug-reports.py` prints for each report what its page on GitHub says now, and the newest versions of the
+   library. Try a repair that is out with the example of its report before you write *released* into [the list](proving/docs/bugs-found.md).
+   The list says *Last looked at for version X, on DATE*. The table in the README and the sentences below it follow the list.
+3. **The Arena.** The place, the speed and the memory in the README, in [docs/arena.md](docs/arena.md) and in [docs/nuget.md](docs/nuget.md) come
+   from the newest published run, and name the version that ran in it.
+
+`python3 scripts/check-reports.py --release` fails if the first two are not for the version in the project files. The workflow that publishes the
+packages runs it before anything else. CI runs it without `--release` for each change, and asks only whether all places say the same.
+
 ## Everything else
 
 [`docs/what-it-checks.md`](docs/what-it-checks.md) has the known gaps, and [`docs/arena.md`](docs/arena.md) the measured state.
