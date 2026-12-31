@@ -20,6 +20,7 @@ namespace Diesis.Proving;
 internal sealed partial class CodeAssembly : IDisposable
 {
     private readonly PEReader _file;
+    private MetadataReader? _metadata;
     private Dictionary<string, TypeDefinitionHandle>? _types;
 
     private CodeAssembly(CodeLibrary library, PEReader file, string path)
@@ -27,7 +28,7 @@ internal sealed partial class CodeAssembly : IDisposable
         Library = library;
         _file = file;
         Path = path;
-        Metadata = file.GetMetadataReader();
+        _metadata = file.GetMetadataReader();
         Name = Metadata.GetString(Metadata.GetAssemblyDefinition().Name);
         Types = new CilTypeReader(this);
     }
@@ -36,7 +37,9 @@ internal sealed partial class CodeAssembly : IDisposable
 
     public string Path { get; }
 
-    public MetadataReader Metadata { get; }
+    /// <summary>The reader itself does not know when its memory is given back, and would go on with what stands there then.</summary>
+    /// <exception cref="ObjectDisposedException">The library is closed.</exception>
+    public MetadataReader Metadata => _metadata ?? throw new ObjectDisposedException(nameof(CodeAssembly));
 
     public CilTypeReader Types { get; }
 
@@ -220,7 +223,11 @@ internal sealed partial class CodeAssembly : IDisposable
     /// <summary>An assembly that was written here and is in no file.</summary>
     public static CodeAssembly Written(CodeLibrary library, byte[] file) => new(library, new PEReader(new MemoryStream(file)), "");
 
-    public void Dispose() => _file.Dispose();
+    public void Dispose()
+    {
+        _metadata = null;
+        _file.Dispose();
+    }
 
     private HashSet<FieldDefinitionHandle> FindReferredFields() => [.. FieldsNamedBy(static o => o is ILOpCode.Ldflda or ILOpCode.Ldsflda).Keys];
 

@@ -127,8 +127,10 @@ public sealed class HandWrittenCodeTests
         }, (path, loaded) =>
         {
             Assert.Equal((1, 2), (Run(loaded, "Use", New("Bill")), Run(loaded, "Use", New("Abroad"))));
-            MethodModel model = CompiledCodeTests.ModelsWithConditionsOf(path, "User.Use").Methods.Single(static m => m.Model.Method.Name == "Use").Model;
-            Assert.Equal("Bill", MethodTranslator.NameOf(Assert.Single(model.ExactClasses)));
+            using CodeLibrary library = CodeLibrary.Beside(path);
+            var models = new CodeModels();
+            models.AddWithCondition(Assert.Single(CodeModels.Find(library.Open(path), "User.Use")));
+            Assert.Equal("Bill", MethodTranslator.NameOf(Assert.Single(models.Methods.Single(static m => m.Model.Method.Name == "Use").Model.ExactClasses)));
 
             object New(string type) => Activator.CreateInstance(loaded.GetType(type)!, nonPublic: true)!;
         });
