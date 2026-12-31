@@ -8,6 +8,7 @@ using System.Linq;
 using System.Numerics;
 using System.Reflection;
 using System.Threading;
+using System.Threading.Tasks;
 using Diesis.Cli;
 using Xunit;
 
@@ -701,6 +702,88 @@ public sealed class ProposeTests
         Assert.Contains("(values.toList.drop k).foldl", ArrayWalk.Theorem(Of("SumEach"), "t"), StringComparison.Ordinal);
         Assert.Null(ArrayWalk.Theorem(Of("Up8"), "t"));
         Assert.Null(ArrayWalk.Theorem(Of("Running"), "t"));
+    }
+
+    /// <summary>Several ways to prove a claim are tried side by side, and all read the library with the methods. Whoever asked closes it afterwards, also when the disk is full.</summary>
+    [Theory]
+    [InlineData("a proof")]
+    [InlineData("a failure")]
+    [InlineData("a failure before the last try begins")]
+    [InlineData("a failure, and another one while it stops")]
+    [InlineData("nothing")]
+    public void No_try_runs_any_more_when_the_search_ends(string first)
+    {
+        using var stop = new CancellationTokenSource();
+        int running = 0;
+        if (first.StartsWith("a failure", StringComparison.Ordinal))
+            Assert.Equal("the disk is full", Assert.Throws<IOException>(() => ClaimProof.FirstOf(Tries(), stop)).Message);
+        else Assert.Equal(first == "nothing" ? null : first, ClaimProof.FirstOf(Tries(), stop));
+        Assert.Equal(0, Volatile.Read(ref running));
+        // The caller asks afterwards whether the time was over, and that is known by the same mark.
+        Assert.Equal(first != "nothing", stop.IsCancellationRequested);
+
+        IEnumerable<Task<string?>> Tries()
+        {
+            if (first != "nothing") yield return Other();
+            if (first.EndsWith("begins", StringComparison.Ordinal)) throw new IOException("the disk is full");
+            yield return first.StartsWith("a failure", StringComparison.Ordinal) ? Task.FromException<string?>(new IOException("the disk is full")) : Task.FromResult(first == "nothing" ? null : first);
+        }
+
+        async Task<string?> Other()
+        {
+            Interlocked.Increment(ref running);
+            try
+            {
+                await Task.Delay(Timeout.Infinite, stop.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                // It still has to put something away. Whoever does not wait for that is faster.
+                await Task.Delay(100);
+            }
+            Interlocked.Decrement(ref running);
+            return first.EndsWith("stops", StringComparison.Ordinal) ? throw new InvalidOperationException() : null;
+        }
+    }
+
+    /// <summary>A part of the library of the framework is built in advance, beside the search. When that fails and no try needed it, nobody has to hear of it, and the library stays open until it has ended.</summary>
+    [Fact]
+    public void What_runs_beside_the_search_has_ended_afterwards_and_does_not_change_its_answer()
+    {
+        using var stop = new CancellationTokenSource();
+        ClaimProof.StopAndWait(stop, Task.FromException(new InvalidOperationException()));
+        Assert.True(stop.IsCancellationRequested);
+
+        using var other = new CancellationTokenSource();
+        using CancellationTokenRegistration fails = other.Token.Register(static () => throw new InvalidOperationException("one process cannot be ended"));
+        bool hasEnded = false;
+        Task running = End();
+        Assert.Throws<AggregateException>(() => ClaimProof.StopAndWait(other, running));
+        Assert.True(hasEnded);
+
+        async Task End()
+        {
+            await Task.Delay(Timeout.Infinite, other.Token).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            await Task.Delay(100);
+            hasEnded = true;
+        }
+    }
+
+    [Fact]
+    public void A_folder_that_cannot_be_written_is_named_and_not_the_library()
+    {
+        string file = Path.GetTempFileName();
+        try
+        {
+            (int exit, string text) = Propose(".HasRoom", "--given", "0 <= used", "--given", "used <= capacity", "--out", file);
+            Assert.Equal(CheckExport.ExitNoInput, exit);
+            Assert.Contains($"diesis: the proof cannot be tried in {file}: ", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("cannot read", text, StringComparison.Ordinal);
+        }
+        finally
+        {
+            File.Delete(file);
+        }
     }
 
     private static MethodClaim Claim(ClaimKind kind, string first, string? second, string? given)
