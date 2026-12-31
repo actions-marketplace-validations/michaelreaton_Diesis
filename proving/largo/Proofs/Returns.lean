@@ -44,7 +44,7 @@ theorem return_ok (fixed : Fixed C K D r) (tables : Tables T0 K D r) {g n : BitV
   · rename_i e
     have : r._frame.toNat = 4 := by rw [e]; rfl
     rw [below_bottom h.below this] at good
-    exact ⟨fixed.of_same rfl rfl rfl, ⟨tables.constants, tables.trees, tables.old, answers, st⟩, .inl ⟨rfl, w, is, good⟩⟩
+    exact ⟨fixed.of_same rfl rfl rfl, ⟨tables.constants, tables.trees, tables.old, answers, st, tables.index⟩, .inl ⟨rfl, w, is, good⟩⟩
   rename_i ne
   have ne : r._frame.toNat ≠ 4 := fun h => ne (BitVec.eq_of_toNat_eq h)
   obtain ⟨fr, g', n', at', l', V, e, h1, h2, h3, h4, h5, h6, h7, h8, h9, rfl⟩ := below_call h.below ne
@@ -57,7 +57,7 @@ theorem return_ok (fixed : Fixed C K D r) (tables : Tables T0 K D r) {g n : BitV
   case isFalse => trivial
   rw [p2, p1, getD_of h7, getD_of h6]
   rw [p1] at i
-  refine ⟨fixed.of_same rfl rfl rfl, ⟨tables.constants, tables.trees, tables.old, answers, by simpa using st⟩, .inr ⟨g', n', l' ++ [w], V, ⟨h1, ?_, h3, by simp; omega, ?_, ?_, ?_, by rw [take_append h4]; exact h9⟩, ?_⟩⟩
+  refine ⟨fixed.of_same rfl rfl rfl, ⟨tables.constants, tables.trees, tables.old, answers, by simpa using st, tables.index⟩, .inr ⟨g', n', l' ++ [w], V, ⟨h1, ?_, h3, by simp; omega, ?_, ?_, ?_, by rw [take_append h4]; exact h9⟩, ?_⟩⟩
   · dsimp only; rw [Array.getElem?_setIfInBounds_ne (by omega)]; exact h2
   · dsimp only; rw [p2]; simp; omega
   · refine h5.push (c := c) (fun p k => ?_) ?_ is
@@ -125,7 +125,7 @@ theorem enter_ok (fixed : Fixed C K D r) (tables : Tables T0 K D r) {g n : BitVe
   have s0 : s[r._top.toNat]? = some to := by rw [← hs, Array.getElem?_setIfInBounds_ne (by omega), Array.getElem?_setIfInBounds_ne (by omega)]; simp [i0]
   have s1 : s[r._top.toNat + 1]? = some r._frame := by rw [← hs, Array.getElem?_setIfInBounds_ne (by omega)]; simp [i1]
   have s2 : s[r._top.toNat + 2]? = some f := by rw [← hs]; simp [i2]
-  refine ⟨fixed.of_same rfl rfl rfl, ⟨tables.constants, tables.trees, tables.old, tables.answers, by dsimp only; omega⟩, .inr ⟨f, count, vs, fun w => ∀ u, Rest C K D to.toNat (l ++ [w]) u → D g.toNat (l.take n.toNat) u,
+  refine ⟨fixed.of_same rfl rfl rfl, ⟨tables.constants, tables.trees, tables.old, tables.answers, by dsimp only; omega, tables.index⟩, .inr ⟨f, count, vs, fun w => ∀ u, Rest C K D to.toNat (l ++ [w]) u → D g.toNat (l.take n.toNat) u,
     ⟨by dsimp only; omega, by dsimp only; rw [p3]; exact s2, counts, by omega, by dsimp only; rw [BitVec.toNat_add, p3]; omega, ?_, ?_, by rw [all]; exact back⟩, ?_⟩⟩
   · dsimp only; rw [p3]; intro j k; rw [other _ (by omega)]; exact args j k
   · dsimp only; rw [p3]
@@ -166,7 +166,7 @@ theorem call_ok (s : State T0 C K D W0 r) {g n : BitVec 32} {l : List Val} {W : 
   rw [p3] at opds
   have p4 : (r._at + 3#32 + count).toNat = r._at.toNat + 3 + vs.length := by rw [BitVec.toNat_add, p3]; omega
   have h' := h.of_stack (s := a) fun p k => same p (by omega)
-  have tables' : Tables T0 K D { r with _stack := a } := ⟨s.tables.constants, s.tables.trees, s.tables.old, s.tables.answers, by dsimp only; omega⟩
+  have tables' : Tables T0 K D { r with _stack := a } := ⟨s.tables.constants, s.tables.trees, s.tables.old, s.tables.answers, by dsimp only; omega, s.tables.index⟩
   refine Outcome.ifReturns_mono (know_ok fixed' s.tables.answers (f := f) (count := count) listed len.symm (by omega) (by omega)) ?_
   rintro c ⟨counts, known⟩
   dsimp only at counts known ⊢
@@ -186,7 +186,7 @@ theorem call_ok (s : State T0 C K D W0 r) {g n : BitVec 32} {l : List Val} {W : 
       have := getElem?_of_getD (a := a) (i := p) (by omega) 0#32
       rw [this]; exact old p _ this
     rw [t3] at listed
-    exact enter_ok (r := { r with _stack := b }) (s.fixed.of_same rfl rfl rfl) ⟨s.tables.constants, s.tables.trees, s.tables.old, s.tables.answers, size'⟩ (h'.of_stack eq) (fun j k => (listed j k).imp fun _ ⟨x, y⟩ => ⟨old _ _ x, y⟩) counts len.symm back
+    exact enter_ok (r := { r with _stack := b }) (s.fixed.of_same rfl rfl rfl) ⟨s.tables.constants, s.tables.trees, s.tables.old, s.tables.answers, size', s.tables.index⟩ (h'.of_stack eq) (fun j k => (listed j k).imp fun _ ⟨x, y⟩ => ⟨old _ _ x, y⟩) counts len.symm back
   · rw [t3] at listed
     exact enter_ok (r := { r with _stack := a }) fixed' tables' h' listed counts len.symm back
 
@@ -254,7 +254,7 @@ theorem lastCall_ok (s : State T0 C K D W0 r) {g n : BitVec 32} {l : List Val} {
   obtain ⟨vs, len, opds, listed⟩ := listed (by omega)
   rw [p3] at opds
   have h' := h.of_stack (s := a) same
-  have tables' : Tables T0 K D { r with _stack := a } := ⟨s.tables.constants, s.tables.trees, s.tables.old, s.tables.answers, by dsimp only; omega⟩
+  have tables' : Tables T0 K D { r with _stack := a } := ⟨s.tables.constants, s.tables.trees, s.tables.old, s.tables.answers, by dsimp only; omega, s.tables.index⟩
   refine Outcome.ifReturns_mono (know_ok fixed' s.tables.answers (f := f) (start := r._top) (count := count) listed len.symm (by omega) (by omega)) ?_
   rintro c ⟨counts, known⟩
   dsimp only at counts known ⊢
@@ -275,7 +275,7 @@ theorem lastCall_ok (s : State T0 C K D W0 r) {g n : BitVec 32} {l : List Val} {
   case isFalse => trivial
   rename_i i4
   have all : vs.take count.toNat = vs := by rw [← len, List.take_length]
-  refine ⟨s.fixed.of_same rfl rfl rfl, ⟨s.tables.constants, s.tables.trees, s.tables.old, s.tables.answers, by simp only [Array.size_setIfInBounds]; omega⟩, .inr ⟨f, count, vs, W, ⟨b, by simp [i3], counts, by omega, by dsimp only; rw [BitVec.toNat_add]; omega, ?_, ?_, by rw [all]; exact fun w x => h.gives w (last w x)⟩, ?_⟩⟩
+  refine ⟨s.fixed.of_same rfl rfl rfl, ⟨s.tables.constants, s.tables.trees, s.tables.old, s.tables.answers, by simp only [Array.size_setIfInBounds]; omega, s.tables.index⟩, .inr ⟨f, count, vs, W, ⟨b, by simp [i3], counts, by omega, by dsimp only; rw [BitVec.toNat_add]; omega, ?_, ?_, by rw [all]; exact fun w x => h.gives w (last w x)⟩, ?_⟩⟩
   · intro j k; dsimp only; rw [Array.getElem?_setIfInBounds_ne (by omega)]; exact listed' j k
   · refine h'.below.more (.refl _) fun p k => ?_
     dsimp only at k ⊢; rw [Array.getElem?_setIfInBounds_ne (by omega)]; exact same' p (by omega)

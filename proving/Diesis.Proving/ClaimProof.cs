@@ -13,19 +13,19 @@ using System.Threading.Tasks;
 
 namespace Diesis.Proving;
 
-/// <summary>One way to prove a claim: the tactics, how they are called in a message, and theorems of their own that they need.</summary>
-internal sealed record ProofWay(string Name, string Tactics, string Before = "");
+/// <summary>One way to prove a claim: the tactics, how they are called in a message, theorems of their own that they need, and whether they need <see cref="CodeModels.WalkModule"/>.</summary>
+internal sealed record ProofWay(string Name, string Tactics, string Before = "", bool IsWalk = false);
 
 /// <summary>
 /// Tries to prove a claim without a person: several ways side by side, each in a file of its own, and the first that Lean accepts is taken. That Lean accepts it is only the
 /// reason to write it down. Whether it is a proof, the kernels say later about the exported file.
 /// </summary>
-internal sealed partial class ClaimProof(MethodClaim claim, ProofFolder folder)
+internal sealed partial class ClaimProof(MethodClaim claim, ProofFolder folder, Task<bool>? walk = null)
 {
     /// <summary>How many ways are tried at the same time.</summary>
     private static int AtOnce => Math.Clamp(Environment.ProcessorCount / 2, 1, 6);
 
-    /// <summary>For the two ways through loops: the time given by the caller is the limit, also for what Lean does with a long proof after its last tactic.</summary>
+    /// <summary>For the ways through loops and the walk: the time given by the caller is the limit, also for what Lean does with a long proof after its last tactic.</summary>
     private const string Unlimited = "set_option maxHeartbeats 0\n";
 
     /// <summary>The proof as a file for the folder, or null when none was found within the time.</summary>
@@ -33,13 +33,23 @@ internal sealed partial class ClaimProof(MethodClaim claim, ProofFolder folder)
     {
         string work = folder.In(Path.Combine(".lake", "diesis", "tries"));
         Directory.CreateDirectory(work);
-        using var stop = new CancellationTokenSource(most);
+        using var stop = new CancellationTokenSource();
+        using var time = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+        time.CancelAfter(most);
+        // The time of the walk begins when Lean has read its module.
+        using var walkTime = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
         using var places = new SemaphoreSlim(AtOnce);
-        Task<ProofWay?>[] tries = [.. Ways().Select((way, number) => Task.Run(async () =>
+        ProofWay? found = FirstOf(Ways().Where(way => !way.IsWalk || walk is not null).Select((way, number) => Task.Run(async () =>
         {
+            CancellationToken end = way.IsWalk ? walkTime.Token : time.Token;
             try
             {
-                await places.WaitAsync(stop.Token).ConfigureAwait(false);
+                if (way.IsWalk)
+                {
+                    if (!await walk!.WaitAsync(end).ConfigureAwait(false)) return null;
+                    walkTime.CancelAfter(most);
+                }
+                await places.WaitAsync(end).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
@@ -48,27 +58,54 @@ internal sealed partial class ClaimProof(MethodClaim claim, ProofFolder folder)
             try
             {
                 string file = Path.Combine(work, $"{claim.Theorem}_{number}.lean");
-                File.WriteAllText(file, Text(way.Tactics, way.Before) + $"#print axioms {claim.Theorem}\n");
-                if (!Accepted(file, stop.Token)) return null;
+                File.WriteAllText(file, Text(way) + $"#print axioms {claim.Theorem}\n");
+                if (!Accepted(file, end)) return null;
                 return way;
             }
             finally
             {
                 places.Release();
             }
-        }))];
-        var open = tries.ToList();
-        while (open.Count > 0)
-        {
-            Task<ProofWay?> done = Task.WhenAny(open).Result;
-            open.Remove(done);
-            if (done.Result is not { } way) continue;
-            stop.Cancel();
-            Task.WaitAll([.. open]);
-            return Text(way.Tactics, way.Before);
-        }
-        IsTimeOver = stop.IsCancellationRequested;
+        })), stop);
+        if (found is not null) return Text(found);
+        IsTimeOver = time.IsCancellationRequested || walkTime.IsCancellationRequested;
         return null;
+    }
+
+    /// <summary>What the first try gives that gives anything, or null when all of them have ended without. No other one runs any more then, also when one has failed: all of them read a library that the caller closes.</summary>
+    /// <param name="tries">Gives the tries, and each is running then.</param>
+    /// <param name="stop">Stops the others.</param>
+    internal static T? FirstOf<T>(IEnumerable<Task<T?>> tries, CancellationTokenSource stop) where T : class
+    {
+        List<Task<T?>> open = [];
+        try
+        {
+            foreach (Task<T?> one in tries) open.Add(one);
+            while (open.Count > 0)
+            {
+                Task<T?> done = Task.WhenAny(open).GetAwaiter().GetResult();
+                open.Remove(done);
+                if (done.GetAwaiter().GetResult() is { } found) return found;
+            }
+            return null;
+        }
+        finally
+        {
+            if (open.Count > 0) StopAndWait(stop, Task.WhenAll(open));
+        }
+    }
+
+    /// <summary>Stops what runs beside the work, and comes back when it has ended. What it says then, and whether it failed, does not matter any more: the work has its answer, or its own fault.</summary>
+    internal static void StopAndWait(CancellationTokenSource stop, Task running)
+    {
+        try
+        {
+            stop.Cancel();
+        }
+        finally
+        {
+            running.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing).GetAwaiter().GetResult();
+        }
     }
 
     /// <summary>Whether the search ended because of its time, and not because each way gave up.</summary>
@@ -85,13 +122,15 @@ internal sealed partial class ClaimProof(MethodClaim claim, ProofFolder folder)
             : all.Contains("does not depend on any axioms", StringComparison.Ordinal);
     }
 
+    private string Text(ProofWay way) => Text(way.Tactics, way.Before, way.IsWalk ? CodeModels.WalkModule : CodeModels.LibraryModule + "Bits");
+
     /// <summary>The theorem with this proof, as a file.</summary>
-    public string Text(string proof, string before = "")
+    public string Text(string proof, string before = "", string library = CodeModels.LibraryModule + "Bits")
     {
         (string given, string says) = claim.InLean();
         return $"""
             import Compiled
-            import DotnetBits
+            import {library}
             open Dotnet
 
             {before}set_option linter.unusedSimpArgs false
@@ -229,6 +268,7 @@ internal sealed partial class ClaimProof(MethodClaim claim, ProofFolder folder)
         if (names.Any(static n => n.Contains(".loop", StringComparison.Ordinal)))
         {
             foreach (ProofWay way in WalkWays(names)) yield return way;
+            yield return Walk;
             yield break;
         }
         string unfolded = names.Length == 0 ? "" : $"simp only [{string.Join(", ", names)}, Outcome.value_bind, Outcome.throws_bind]\n";
@@ -236,12 +276,22 @@ internal sealed partial class ClaimProof(MethodClaim claim, ProofFolder folder)
         if (claim.Kind == ClaimKind.Same || (unfolded.Length > 0 && claim.First.Root.Step is ReturnStep { Result.Operation: ModelOperation.True }))
             yield return new ProofWay("step by step", unfolded.TrimEnd('\n'));
         if (UsesDecimal) yield return new ProofWay("by the rules of rounding", unfolded + "by_rounding");
+        if (UsesDateTime)
+        {
+            string kept = names.Length == 0 ? "" : $"simp (config := {{ zeta := false }}) only [{string.Join(", ", names)}, Outcome.value_bind, Outcome.throws_bind]\n";
+            yield return new ProofWay("step by step, as plain numbers", kept + "by_its_steps");
+        }
         if (claim.HasTexts) yield return new ProofWay("one question about a text after the other", unfolded + "by_its_texts");
         yield return new ProofWay("bit by bit", unfolded + "by_its_bits");
         yield return new ProofWay("as plain numbers", unfolded + "by_its_numbers");
+        if (claim.Kind == ClaimKind.Same && (HasArray(claim.First.Result) || ReadsArray)) yield return new ProofWay("one place of an array after the other", unfolded + "by_its_places");
         yield return new ProofWay("as plain numbers, with masks and quotients", unfolded + "by_its_quotients");
         yield return new ProofWay("as remainders", unfolded + "by_its_rests");
+        yield return Walk;
     }
+
+    /// <summary>In the order in which the method runs, with a name and limits for every number. A loop is followed when it is known how many rounds it makes, and proved by induction otherwise.</summary>
+    private static ProofWay Walk { get; } = new("step by step as it runs", "by_its_walk", Unlimited, IsWalk: true);
 
     /// <summary>Two methods are followed round by round. And when every loop goes through an array and builds something up, a claim about two of them is one about one step of each.</summary>
     private IEnumerable<ProofWay> WalkWays(string[] names)
@@ -307,8 +357,16 @@ internal sealed partial class ClaimProof(MethodClaim claim, ProofFolder folder)
         return text.ToString();
     }
 
+    private static bool HasArray(ModelType type) => type.Kind == ModelTypeKind.Array || type.Parts.Any(static p => HasArray(p.Type));
+
+    private bool ReadsArray => claim.Models.Methods.Any(static m => ValuesIn(m.Model.Root).Any(static v => v.Operation == ModelOperation.Element));
+
     private bool UsesDecimal => claim.Models.Methods.Any(static m => PlacesIn(m.Model.Root).Any(static p => p.Step is CallStep { Function: { } function } && function.Arguments.Contains(ModelType.Decimal))
         || ValuesIn(m.Model.Root).Any(static v => v.Operation == ModelOperation.Calculate && v.Arguments.Any(static a => a.Type == ModelType.Decimal)));
+
+    private bool UsesDateTime => claim.Models.Methods.Any(static m => m.Model.Method.TypeName == "System.DateTime"
+        || m.Model.Parameters.Any(static p => p.Type.Name == "System.DateTime")
+        || ValuesIn(m.Model.Root).Any(static v => v.Type.Name == "System.DateTime"));
 
     /// <summary>What is known of a <c>BigInteger</c> by theorems and not by trying its bits.</summary>
     private bool UsesBitsOfBigIntegers => claim.Models.Methods.Any(static m => PlacesIn(m.Model.Root).Any(static p => p.Step is CallStep { Function: { } function } && function.Arguments.Contains(ModelType.BigInteger)

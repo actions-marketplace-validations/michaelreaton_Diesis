@@ -68,10 +68,13 @@ internal static class LeanSyntax
     }
 
     /// <summary>The first outcome, and what follows with its value if it has one.</summary>
-    public static LeanTerm Then(ModelType from, LeanTerm to, LeanTerm first, LeanBinder result, LeanTerm rest)
+    public static LeanTerm Then(ModelType from, LeanTerm to, LeanTerm first, LeanBinder result, LeanTerm rest) => Then(TypeOf(from), to, first, result, rest);
+
+    /// <summary>The same where the type of the first result is written already.</summary>
+    public static LeanTerm Then(LeanTerm from, LeanTerm to, LeanTerm first, LeanBinder result, LeanTerm rest)
     {
         LeanTerm next = LeanTerm.Lambda([result], rest);
-        return LeanTerm.Written(LeanTerm.Apply(LeanTerm.Const("Dotnet.Outcome.bind"), TypeOf(from), to, first, next),
+        return LeanTerm.Written(LeanTerm.Apply(LeanTerm.Const("Dotnet.Outcome.bind"), from, to, first, next),
             "{0}.bind {1}", LeanTightness.Open, (first, LeanTightness.Name), (next, LeanTightness.Open));
     }
 
@@ -241,6 +244,10 @@ internal static class LeanSyntax
     private static LeanTerm Equation(ModelType of, LeanTerm a, LeanTerm b)
         => LeanTerm.Written(Eq(TypeOf(of), a, b), "{0} = {1}", LeanTightness.Operator, (a, LeanTightness.Application), (b, LeanTightness.Application));
 
+    /// <summary>That Lean can decide whether two keys of a dictionary are one.</summary>
+    private static LeanTerm DecidableEquality(ModelType of)
+        => of == ModelType.Bool ? LeanTerm.Const("instDecidableEqBool") : of == ModelType.Text ? LeanTerm.Const("instDecidableEqString") : LeanTerm.Apply(LeanTerm.Const("instDecidableEqBitVec"), Nat(of.Width));
+
     private static LeanTerm DecidableEquation(ModelType of, LeanTerm a, LeanTerm b)
         => of == ModelType.Bool ? LeanTerm.Apply(LeanTerm.Const("instDecidableEqBool"), a, b)
             : of == ModelType.Characters ? LeanTerm.Apply(LeanTerm.Const("Dotnet.instDecidableEqText"), a, b)
@@ -384,6 +391,12 @@ internal static class LeanSyntax
             case ModelOperation.Content:
                 return LeanTerm.Written(LeanTerm.Apply(LeanTerm.Const("Option.getD", 0), TypeOf(of.Element!), a[0], a[1]), "{0}.getD {1}", LeanTightness.Application,
                     (a[0], LeanTightness.Name), (a[1], LeanTightness.Atom));
+            case ModelOperation.Lookup:
+            {
+                ModelType key = value.Arguments[1].Type;
+                return LeanTerm.Written(LeanTerm.Apply(LeanTerm.Const("Dotnet.lookup"), TypeOf(key), TypeOf(value.Type.Element!), DecidableEquality(key), a[0], a[1]), "Dotnet.lookup {0} {1}", LeanTightness.Application,
+                    (a[0], LeanTightness.Atom), (a[1], LeanTightness.Atom));
+            }
             case ModelOperation.Real:
                 return NumberOf(value);
             case ModelOperation.Calculate:
@@ -520,6 +533,11 @@ internal static class LeanSyntax
     /// <summary>The condition that every <c>BigInteger</c> made from bytes or by a shift stays within 2,147,483,584 bits.</summary>
     public static LeanTerm BigIntegersFit { get; } = LeanTerm.Const("Dotnet.BigIntegersFit");
 
+    public static LeanTerm UsualKeys { get; } = LeanTerm.Const("Dotnet.UsualKeys");
+
+    /// <summary>The condition that every object of a class is of exactly that class.</summary>
+    public static LeanTerm ExactClass(string type) => LeanTerm.Apply(LeanTerm.Const("Dotnet.ExactClass"), LeanTerm.Text(type));
+
     /// <summary>Terms that together have every constant a model can have.</summary>
     public static IEnumerable<LeanTerm> Vocabulary()
     {
@@ -528,7 +546,7 @@ internal static class LeanSyntax
             // Of these, a variable and an address are no words, and the others are among the words below.
             if (operation is ModelOperation.Variable or ModelOperation.Select or ModelOperation.Part or ModelOperation.Whole or ModelOperation.Address or ModelOperation.Function) continue;
             if (operation is ModelOperation.Element or ModelOperation.SetElement or ModelOperation.Length or ModelOperation.InRange or ModelOperation.NewArray
-                or ModelOperation.EmptyArray or ModelOperation.Push or ModelOperation.Fill or ModelOperation.Append or ModelOperation.Copy or ModelOperation.Text or ModelOperation.IsNull or ModelOperation.Units or ModelOperation.TextOf or ModelOperation.None or ModelOperation.Some or ModelOperation.IsNone or ModelOperation.Content or ModelOperation.Real or ModelOperation.Calculate or ModelOperation.Elements or ModelOperation.Constant) continue;
+                or ModelOperation.EmptyArray or ModelOperation.Push or ModelOperation.Fill or ModelOperation.Append or ModelOperation.Copy or ModelOperation.Text or ModelOperation.IsNull or ModelOperation.Units or ModelOperation.TextOf or ModelOperation.None or ModelOperation.Some or ModelOperation.IsNone or ModelOperation.Content or ModelOperation.Lookup or ModelOperation.Real or ModelOperation.Calculate or ModelOperation.Elements or ModelOperation.Constant) continue;
             bool ofBools = operation is ModelOperation.BoolNot or ModelOperation.BoolAnd or ModelOperation.BoolOr;
             ModelType type = ofBools ? ModelType.Bool : ModelType.Bits32;
             var a = new ModelValue(ModelOperation.Variable, type, [], 0, null, 0);
@@ -565,11 +583,18 @@ internal static class LeanSyntax
         ModelValue perhaps = values.Variable(ModelType.OptionalOf(array.Type), null);
         foreach (ModelValue value in new[] { values.None(perhaps.Type), values.Some(array), values.IsNone(perhaps), values.Content(perhaps) })
             yield return LeanTerm.Apply(TypeOf(perhaps.Type), Of(value, [.. value.Arguments.Select(_ => zero)]));
+        foreach (ModelType key in new[] { ModelType.Bits32, ModelType.Bool, ModelType.Text })
+        {
+            ModelValue pairs = values.Variable(ModelType.ArrayOf(ModelType.TupleOf([key, ModelType.Bits32])), null);
+            yield return Of(values.Lookup(pairs, values.Variable(key, null)), [zero, zero]);
+        }
         // What is known of it.
         yield return LeanTerm.Const("Dotnet.Double.sort_perm");
         yield return DifferentPlaces("", "");
         yield return SteadyProperties("");
         yield return BigIntegersFit;
+        yield return UsualKeys;
+        yield return ExactClass("");
         // What the library has for statements.
         yield return LeanTerm.Const("Dotnet.Outcome.returns");
         yield return LeanTerm.Const("Dotnet.Outcome.ifReturns");
@@ -607,18 +632,30 @@ internal static class LeanNames
     /// <summary>The name of the method for that definition, else the name itself.</summary>
     public static string WithoutCondition(string name) => name.EndsWith(When, StringComparison.Ordinal) ? name[..^When.Length] : name;
 
-    /// <summary>Whether a name is that of a round of a loop in a method, or of one call of a method that calls itself.</summary>
+    /// <summary>Whether a name is that of a round of a loop in a method, of what comes after loops, or of one call of a method that calls itself.</summary>
     /// <param name="name">Any name.</param>
     /// <param name="method">The name of the model of the method.</param>
-    public static bool IsPartOf(string name, string method) => name.StartsWith(method + ".loop", StringComparison.Ordinal) || name == method + OneCall;
+    public static bool IsPartOf(string name, string method) => name.StartsWith(method + ".loop", StringComparison.Ordinal) || name.StartsWith(method + ".rest", StringComparison.Ordinal) || name == method + OneCall;
 
-    // A word that is missing here gives a text that Lean refuses, and never another meaning.
+    // All words that Lean 4.35 to 4.38 has with its own library, from Lean.Parser.getTokenTable, and some that it reads in another way at some places: "given", "requires", "ensures" and "throws" cannot be the name of a parameter in a definition. A word that is missing here gives a text that Lean refuses, and never another meaning.
     private static readonly HashSet<string> Words = [.. (
-        "abbrev assert at attribute axiom break by calc catch class continue def deriving do elab else end example export extends finally " +
-        "for forall from fun have if import in include inductive infix infixl infixr initialize instance let local macro match meta module mut mutual " +
-        "namespace noncomputable nomatch nofun nonrec notation omit opaque open partial postfix prefix private protected public rec return scoped " +
-        "section set_option show sorry structure suffices syntax termination_by decreasing_by then theorem this throw try Type Prop Sort universe unless unsafe " +
-        "using variable where while with").Split(' ')];
+        "abbrev add_decl_doc assert assert_not_exists assert_not_imported at attribute axiom bif binder_predicate break builtin_cbv_simproc builtin_cbv_simproc_decl " +
+        "builtin_dsimproc builtin_dsimproc_decl builtin_grind_propagator builtin_initialize builtin_simproc builtin_simproc_decl by by_elab calc catch cbv_eval cbv_simproc " +
+        "cbv_simproc_decl class coinductive coinductive_fixpoint continue dbg_trace declare_bitwise_int_theorems declare_bitwise_uint_theorems declare_command_config_elab " +
+        "declare_command_config_elab_legacy declare_config_elab declare_config_elab_legacy declare_core_config_elab declare_decidable_int_quantifiers " +
+        "declare_decidable_uint_quantifiers declare_eval_bin declare_eval_bin_bitwise declare_eval_bin_bool_pred declare_int_theorems declare_simp_like_tactic " +
+        "declare_sint_simprocs declare_syntax_cat declare_term_config_elab declare_uint_simprocs declare_uint_theorems decreasing_by def def_eval_config_item " +
+        "deprecated_module deprecated_syntax deriving do docs_to_verso dsimproc dsimproc_decl elab elab_rules elab_stx_quot else end ensures eval_prec eval_prio example exists export " +
+        "extends finally for forall from fun generalizing given grind_annotated grind_pattern grind_propagator have haveI hiding idbg if import in include include_str inductive " +
+        "inductive_fixpoint inferInstanceAs infix infixl infixr init_grind_norm init_quot initialize instance leading_parser let let_delayed let_expr let_fun let_tmp letI " +
+        "local logNamedError logNamedErrorAt logNamedWarning logNamedWarningAt macro macro_rules match match_expr matches max_prec meta mod_cast module monotonicity_by mut " +
+        "mutual namespace nat_lit no_index nofun nomatch noncomputable nonrec norm_cast_add_elim notation omit opaque open partial partial_fixpoint postfix prefix private " +
+        "Prop protected public rec recall recommended_spelling register_builtin_option register_error_explanation register_grind_attr register_label_attr register_linter_set " +
+        "register_option register_parser_alias register_simp_attr register_sym_dsimp register_sym_simp register_sym_simp_attr register_tactic_tag renaming repeat reprove " +
+        "requires return run_cmd run_elab run_meta scoped seal section set_library_suggestions set_option show show_panel_widgets show_raw_term show_term show_term_elab simproc " +
+        "simproc_decl sorry Sort StateRefT structure suffices syntax tactic_alt tactic_extension tactic_name tactic_tag termination_by test_extern then theorem this throw " +
+        "throwError throwErrorAt throwNamedError throwNamedErrorAt throws trailing_parser try Type unif_hint universe unless unlock_limits unsafe unseal until using variable where " +
+        "while with with_annotate_term with_weak_namespace without_expected_type").Split(' ')];
 
     // The words of Lean and of the library with which the text of a model begins a term. In X.Array and in the methods of that type, Lean would read Array as the type itself.
     private static readonly HashSet<string> Taken = ["Array", "BitVec", "Bool", "Compiled", "Dotnet", "Nat", "Option", "Unit", "decide", "max", "min"];
@@ -677,7 +714,7 @@ internal static class LeanNames
         // Methods that share a name are told apart by their parameters.
         if (method.IsConstructor) name = "new";
         CilMethod declared = new(method.Assembly, method.Handle);
-        CilMethod[] all = ofLambda is not null ? [declared] : [.. CilMethod.OfType(method.Assembly, method.DeclaringType).Where(m => m.Name == method.Name)];
+        CilMethod[] all = ofLambda is not null ? [declared] : [.. CilMethod.OfType(method.Assembly, method.DeclaringType, method.Name)];
         if (all.Length > 1) name = string.Join('_', [name, .. TextsOf(declared)]);
         // Of the conversions of a type, several can differ only in what they give.
         CilMethod[] same = [.. all.Where(m => TextsOf(m).SequenceEqual(TextsOf(declared)))];
@@ -701,6 +738,7 @@ internal static class LeanNames
         }
         foreach (CodeTypeArgument known in method.KnownTypes)
             name += "_type_" + PlainText(known.Type.Display);
+        if (method.On is { } below) name += "_on_" + PlainText(below.Text);
         return $"{around}.{Own(name)}";
     }
 

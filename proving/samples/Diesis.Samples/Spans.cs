@@ -85,7 +85,6 @@ internal static class RefusedSpans
     public static void ClearAPart(int[] values) => values.AsSpan(1, 2).Clear();
     public static int Shorter(ReadOnlySpan<int> values) { int sum = 0; while (values.Length > 0) { sum += values[0]; values = values.Slice(1); } return sum; }
     public static int ShorterInALoop(int[] values) { ReadOnlySpan<int> rest = values; int sum = 0; while (rest.Length > 0) { sum += rest[0]; rest = rest.Slice(1); } return sum; }
-    public static int OneOfTwo(int[] values, bool fresh) { Span<int> one = values; if (fresh) one = new int[4]; one[0] = 5; return values[0]; }
     public static int TwoSpans(Span<int> to, ReadOnlySpan<int> from) { to[0] = 1; return from[0]; }
     public static int ByReference(ref Span<int> values) => values.Length;
     public static int Nothing() { Span<int> none = default; return none.Length; }

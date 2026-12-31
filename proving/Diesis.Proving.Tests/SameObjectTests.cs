@@ -43,9 +43,12 @@ public sealed class SameObjectTests
                 continue;
             }
             MethodBase compiled = CompiledCodeSupport.Loaded(loaded, model.Method);
+            // There is no object of such a class. What its methods do is compared on objects of the classes below.
+            if (compiled.GetParameters().Select(static p => p.ParameterType).Append(compiled.IsStatic ? typeof(object) : compiled.DeclaringType!).Any(static t => t is { IsClass: true, IsAbstract: true })) continue;
             ModelRunner? runner = null;
             int shared = 0, tried = 0;
-            var sharing = new SameObjects(random, f => f.Module.Assembly == loaded && CodeTypes.MayBeReferredTo(samples, (FieldDefinitionHandle)MetadataTokens.EntityHandle(f.MetadataToken)));
+            var sharing = new SameObjects(random, f => f.Module.Assembly == loaded && CodeTypes.MayBeReferredTo(samples, (FieldDefinitionHandle)MetadataTokens.EntityHandle(f.MetadataToken)),
+                f => f.Module.Assembly == loaded && samples.OwnFields.IsOwn((FieldDefinitionHandle)MetadataTokens.EntityHandle(f.MetadataToken)));
             foreach (object?[] input in CompiledCodeSupport.Inputs(CompiledCodeSupport.LeavesOf(model, compiled), random, 100))
             {
                 string call = $"{method.Display} on ({string.Join(", ", input)})";
@@ -53,7 +56,7 @@ public sealed class SameObjectTests
                 if (sharing.HasShared) shared++;
                 else if (++tried == 50 && shared == 0) break;
                 else continue;
-                if (sharing.FieldIsAlso is { } two) wrong.Add($"{call} leaves one object in {two}, and the model says nothing about it");
+                if (sharing.FieldIsAlso(model) is { } two) wrong.Add($"{call} leaves one object in {two}, and the model says nothing about it");
                 if (sharing.ResultIsAlso is { } also && !model.GivesOwn) wrong.Add($"{call} gives back what is in {also}, and the model says nothing about it");
                 if (!(runner ??= new ModelRunner(models)).Agrees(model, given, result, exception, out string ends)) wrong.Add($"{call}: the model {ends}, the method {exception ?? "does not"}");
             }

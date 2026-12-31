@@ -1,0 +1,382 @@
+// Copyright 2026 The Diesis contributors, https://github.com/michaelreaton/Diesis
+// SPDX-License-Identifier: Apache-2.0
+
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Reflection.Emit;
+using System.Reflection.Metadata;
+using System.Runtime.CompilerServices;
+using System.Runtime.Loader;
+using Diesis.Cli;
+using Xunit;
+
+namespace Diesis.Proving.Tests;
+
+/// <summary>An object with an array, to which .NET writes when nobody has the object any more.</summary>
+internal sealed class Lease
+{
+    public readonly int[] Row = new int[2];
+
+    ~Lease() => Row[0] = 9;
+}
+
+/// <summary>A method with the name of a finalizer, and none that .NET would call by itself.</summary>
+internal sealed class OnlyHasTheName(int length)
+{
+    public readonly int[] Row = new int[length & 3];
+
+    public static int Finalize(int x) => x;
+}
+
+internal static class Leases
+{
+    /// <summary>The method goes on with the array for a while, and nobody has the object.</summary>
+    public static int First(int steps)
+    {
+        int[] row = new Lease().Row;
+        for (int i = 0; i < steps; i++) row[1] ^= i;
+        return row[0];
+    }
+
+    /// <summary>The same, and the object ends on the way. That can happen in the other method, too.</summary>
+    public static int FirstAfterTheEnd()
+    {
+        int[] row = Row();
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        return row[0];
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static int[] Row() => new Lease().Row;
+
+    public static int OfTheName(int x) => new OnlyHasTheName(x).Row.Length;
+}
+
+/// <summary>Code that the compiler of C# never writes. What .NET does with it counts all the same: other compilers write other code, and so do tools that change an assembly.</summary>
+public sealed class HandWrittenCodeTests
+{
+    private const string Another = "a call that may be of another method";
+    private const MethodAttributes Shared = MethodAttributes.Public | MethodAttributes.Static;
+    private const MethodAttributes Replaceable = MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.NewSlot | MethodAttributes.HideBySig;
+    private const TypeAttributes OnlyShared = TypeAttributes.Public | TypeAttributes.Sealed | TypeAttributes.Abstract;
+    private const TypeAttributes Interface = TypeAttributes.Public | TypeAttributes.Interface | TypeAttributes.Abstract;
+
+    /// <summary>C# writes <c>sealed</c> methods of an interface without a place that a class could fill. Where there is such a place, .NET lets every class fill it, whatever the interface says.</summary>
+    [Theory]
+    [InlineData(MethodAttributes.Final, default(TypeAttributes))]
+    [InlineData(default(MethodAttributes), TypeAttributes.Sealed)]
+    public void A_class_fills_the_place_of_a_virtual_method_that_an_interface_calls_the_last_one(MethodAttributes ofTheMethod, TypeAttributes ofTheInterface)
+        => Check(module =>
+        {
+            TypeBuilder rates = module.DefineType("IRate", Interface | ofTheInterface);
+            // A model speaks about an interface by its properties.
+            MethodBuilder percent = rates.DefineMethod("get_Percent", Replaceable | MethodAttributes.Abstract | MethodAttributes.SpecialName, typeof(int), []);
+            rates.DefineProperty("Percent", PropertyAttributes.None, typeof(int), []).SetGetMethod(percent);
+            MethodBuilder off = Method(rates, "Off", Replaceable | ofTheMethod, typeof(int), [typeof(int)], OpCodes.Ldarg_1);
+            MethodBuilder checks = Method(rates, "Check", Replaceable | ofTheMethod, typeof(void), [typeof(int)], (OpCodes.Newobj, typeof(ArgumentOutOfRangeException).GetConstructor([])!), OpCodes.Throw);
+            rates.CreateType();
+            TypeBuilder half = module.DefineType("Half", TypeAttributes.Public | TypeAttributes.Sealed);
+            half.AddInterfaceImplementation(rates);
+            half.DefineDefaultConstructor(MethodAttributes.Public);
+            Method(half, "get_Percent", Replaceable | MethodAttributes.Final, typeof(int), [], (OpCodes.Ldc_I4, 50));
+            Method(half, "Off", Replaceable | MethodAttributes.Final, typeof(int), [typeof(int)], OpCodes.Ldarg_1, OpCodes.Ldc_I4_2, OpCodes.Div);
+            Method(half, "Check", Replaceable | MethodAttributes.Final, typeof(void), [typeof(int)]);
+            half.CreateType();
+
+            TypeBuilder user = module.DefineType("User", OnlyShared);
+            Method(user, "Use", Shared, typeof(int), [rates, typeof(int)], OpCodes.Ldarg_0, OpCodes.Ldarg_1, (OpCodes.Callvirt, off));
+            // The text would be left out if the call behind it always failed.
+            Method(user, "UseText", Shared, typeof(int), [rates, typeof(int)], (OpCodes.Call, typeof(CultureInfo).GetProperty("InvariantCulture")!.GetMethod!), (OpCodes.Ldstr, "{0}"),
+                OpCodes.Ldarg_1, (OpCodes.Box, typeof(int)), (OpCodes.Call, typeof(string).GetMethod("Format", [typeof(IFormatProvider), typeof(string), typeof(object)])!), OpCodes.Pop, OpCodes.Ldarg_0, OpCodes.Ldarg_1, (OpCodes.Callvirt, checks), OpCodes.Ldarg_1);
+            user.CreateType();
+        }, (path, loaded) =>
+        {
+            object half = Activator.CreateInstance(loaded.GetType("Half")!)!;
+            Assert.Equal((5, 10), (Run(loaded, "Use", half, 10), Run(loaded, "UseText", half, 10)));
+            Assert.Equal(Another, Reason(path, "User.Use"));
+            Assert.Equal("a reference that is not known", Reason(path, "User.UseText"));
+        });
+
+    /// <summary>A class can name its base class in the same file as if it were one of another file.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_class_that_names_its_base_class_by_the_long_name_is_derived_from_it(bool isLong)
+        => Check(module =>
+        {
+            TypeBuilder other = Second(module).DefineType("Bill", TypeAttributes.NotPublic);
+            ConstructorBuilder sameConstructor = other.DefineDefaultConstructor(MethodAttributes.Public);
+            TypeBuilder bill = module.DefineType("Bill", TypeAttributes.NotPublic);
+            ConstructorBuilder constructor = bill.DefineDefaultConstructor(MethodAttributes.Public);
+            MethodBuilder tax = Method(bill, "Tax", Replaceable, typeof(int), [], OpCodes.Ldc_I4_1);
+            bill.CreateType();
+            TypeBuilder abroad = module.DefineType("Abroad", TypeAttributes.NotPublic | TypeAttributes.Sealed, isLong ? other : bill);
+            ILGenerator code = abroad.DefineConstructor(MethodAttributes.Public, CallingConventions.Standard, []).GetILGenerator();
+            code.Emit(OpCodes.Ldarg_0);
+            code.Emit(OpCodes.Call, isLong ? sameConstructor : constructor);
+            code.Emit(OpCodes.Ret);
+            Method(abroad, "Tax", Replaceable & ~MethodAttributes.NewSlot, typeof(int), [], OpCodes.Ldc_I4_2);
+            abroad.CreateType();
+            TypeBuilder user = module.DefineType("User", OnlyShared);
+            Method(user, "Use", Shared, typeof(int), [bill], OpCodes.Ldarg_0, (OpCodes.Callvirt, tax));
+            user.CreateType();
+        }, (path, loaded) =>
+        {
+            Assert.Equal((1, 2), (Run(loaded, "Use", New("Bill")), Run(loaded, "Use", New("Abroad"))));
+            using CodeLibrary library = CodeLibrary.Beside(path);
+            var models = new CodeModels();
+            models.AddWithCondition(Assert.Single(CodeModels.Find(library.Open(path), "User.Use")));
+            Assert.Equal("Bill", MethodTranslator.NameOf(Assert.Single(models.Methods.Single(static m => m.Model.Method.Name == "Use").Model.ExactClasses)));
+
+            object New(string type) => Activator.CreateInstance(loaded.GetType(type)!, nonPublic: true)!;
+        });
+
+    /// <summary>.NET makes no delegate of what has no code, and none where <c>constrained.</c> stands before a method of an object.</summary>
+    [Theory]
+    [InlineData("a method of an object, with the type", "a delegate for a method of an object that names a type")]
+    [InlineData("an abstract method of an object", "a delegate for a method without code")]
+    [InlineData("an abstract method of a type", "a delegate for a method without code")]
+    [InlineData("a method of a type, with the type", null)]
+    public void A_delegate_that_NET_does_not_make_is_not_modeled(string which, string? reason)
+        => Check(module =>
+        {
+            TypeBuilder steps = module.DefineType("IStep", Interface);
+            MethodBuilder ofAnObject = steps.DefineMethod("Go", Replaceable | MethodAttributes.Abstract, typeof(int), [typeof(int)]);
+            MethodBuilder ofAType = steps.DefineMethod("Come", Shared | MethodAttributes.Virtual | MethodAttributes.Abstract, typeof(int), [typeof(int)]);
+            steps.CreateType();
+            TypeBuilder one = module.DefineType("One", TypeAttributes.Public | TypeAttributes.Sealed);
+            one.AddInterfaceImplementation(steps);
+            ConstructorBuilder made = one.DefineDefaultConstructor(MethodAttributes.Public);
+            Method(one, "Go", Replaceable | MethodAttributes.Final, typeof(int), [typeof(int)], OpCodes.Ldarg_1);
+            one.DefineMethodOverride(Method(one, "Come", Shared, typeof(int), [typeof(int)], OpCodes.Ldarg_0), ofAType);
+            one.CreateType();
+
+            object[] delegates = [which.Contains("of an object", StringComparison.Ordinal) ? (OpCodes.Newobj, made) : OpCodes.Ldnull,
+                .. which.EndsWith("with the type", StringComparison.Ordinal) ? new object[] { (OpCodes.Constrained, one) } : [],
+                (OpCodes.Ldftn, which.Contains("of an object", StringComparison.Ordinal) ? ofAnObject : ofAType), (OpCodes.Newobj, typeof(Func<int, int>).GetConstructors()[0])];
+            TypeBuilder user = module.DefineType("User", OnlyShared);
+            Method(user, "UseAtOnce", Shared, typeof(int), [typeof(int)], [.. delegates, OpCodes.Pop, OpCodes.Ldarg_0]);
+            Holder("Straight", hasLoop: false);
+            Holder("Round", hasLoop: true);
+            user.CreateType();
+
+            // What the static constructor of a class makes is looked at in two ways: one for code that goes straight on, and one for all other code.
+            void Holder(string name, bool hasLoop)
+            {
+                TypeBuilder holder = module.DefineType(name, OnlyShared);
+                FieldBuilder number = holder.DefineField("Number", typeof(int), FieldAttributes.Public | FieldAttributes.Static | FieldAttributes.InitOnly);
+                FieldBuilder kept = holder.DefineField("Kept", typeof(Func<int, int>), FieldAttributes.Public | FieldAttributes.Static | FieldAttributes.InitOnly);
+                ILGenerator code = holder.DefineTypeInitializer().GetILGenerator();
+                LocalBuilder left = code.DeclareLocal(typeof(int));
+                Label again = code.DefineLabel();
+                if (hasLoop)
+                {
+                    code.Emit(OpCodes.Ldc_I4_2);
+                    code.Emit(OpCodes.Stloc, left);
+                    code.MarkLabel(again);
+                    Write(code, [(OpCodes.Ldloc, left), OpCodes.Ldc_I4_1, OpCodes.Sub, (OpCodes.Stloc, left), (OpCodes.Ldloc, left), (OpCodes.Brtrue, again)]);
+                }
+                Write(code, [.. delegates, (OpCodes.Stsfld, kept), (OpCodes.Ldc_I4, 42), (OpCodes.Stsfld, number), OpCodes.Ret]);
+                holder.CreateType();
+                Method(user, "Use" + name, Shared, typeof(int), [], (OpCodes.Ldsfld, number));
+            }
+        }, (path, loaded) =>
+        {
+            Assert.Equal(reason is null ? 7 : typeof(BadImageFormatException), Run(loaded, "UseAtOnce", 7));
+            Assert.Equal(reason is null ? 42 : typeof(TypeInitializationException), Run(loaded, "UseRound"));
+            Assert.Equal(reason is null ? 42 : typeof(TypeInitializationException), Run(loaded, "UseStraight"));
+            foreach (string method in (string[])["User.UseAtOnce", "User.UseRound", "User.UseStraight"])
+            {
+                if (reason is null) Assert.NotEmpty(CompiledCodeTests.ModelsOf(path, method).Methods);
+                else Assert.EndsWith(reason, Reason(path, method), StringComparison.Ordinal);
+            }
+        });
+
+    [Fact]
+    public void A_type_before_an_instruction_that_takes_none_is_refused()
+        => Check(static module =>
+        {
+            TypeBuilder user = module.DefineType("User", OnlyShared);
+            Method(user, "Use", Shared, typeof(int), [typeof(int)], (OpCodes.Constrained, typeof(int)), OpCodes.Ldarg_0);
+            user.CreateType();
+        }, static (path, loaded) =>
+        {
+            Assert.Equal(typeof(InvalidProgramException), Run(loaded, "Use", 3));
+            Assert.Equal(CilStack.NothingTakesType, Reason(path, "User.Use"));
+        });
+
+    /// <summary>Another prefix can stand between the type and the call.</summary>
+    [Fact]
+    public void The_type_of_a_call_is_found_before_other_prefixes()
+    {
+        CilInstruction[] code = [.. new[] { ILOpCode.Constrained, ILOpCode.Tail, ILOpCode.Call, ILOpCode.Constrained, ILOpCode.Callvirt, ILOpCode.Call }.Select(static (o, i) => new CilInstruction(i, i + 1, o, i, []))];
+        Assert.Equal(["0", "3", "none"], ((int[])[2, 4, 5]).Select(i => CilStack.TypeBefore(code, i)?.Offset.ToString(CultureInfo.InvariantCulture) ?? "none"));
+    }
+
+    /// <summary>The runtime calls a finalizer while the method goes on, or later, and it can write to all that the object has. Here it is the array that the method reads.</summary>
+    [Fact]
+    public void An_object_with_a_finalizer_has_no_model()
+    {
+        Assert.Equal((3, 9), (Leases.OfTheName(3), Leases.FirstAfterTheEnd()));
+        Assert.Equal("an object with a finalizer", Assert.Throws<NotModeledException>(static () => ModelsOf(nameof(Leases.First))).Construct);
+        // The method that the runtime calls is known by its place and not by its name.
+        Assert.NotEmpty(ModelsOf(nameof(Leases.OfTheName)).Methods);
+
+        static CodeModels ModelsOf(string name) => CompiledCodeTests.ModelsOf(typeof(Leases).Assembly.Location, $"{typeof(Leases).FullName}.{name}");
+    }
+
+    /// <summary>A type can say of a method with any name that it stands for one of an interface. A test that calls the one of the interface runs it.</summary>
+    [Fact]
+    public void An_old_test_reaches_a_method_whose_name_is_not_that_of_its_place()
+    {
+        string folder = Directory.CreateTempSubdirectory().FullName;
+        var context = new AssemblyLoadContext("old test", isCollectible: true);
+        try
+        {
+            var project = new PersistedAssemblyBuilder(new AssemblyName("Project"), typeof(object).Assembly);
+            ModuleBuilder module = project.DefineDynamicModule("Project");
+            TypeBuilder finds = module.DefineType("IFind", Interface);
+            MethodBuilder find = finds.DefineMethod("Find", Shared | MethodAttributes.Virtual | MethodAttributes.Abstract, typeof(int), [typeof(int)]);
+            MethodBuilder off = Method(finds, "Off", Replaceable | MethodAttributes.Final, typeof(int), [typeof(int)], OpCodes.Ldarg_1);
+            finds.CreateType();
+            TypeBuilder plain = Finds("Plain", "Find"), renamed = Finds("Renamed", "Helper");
+            project.Save(Path.Combine(folder, "Project.dll"));
+
+            var tests = new PersistedAssemblyBuilder(new AssemblyName("Tests"), typeof(object).Assembly);
+            TypeBuilder user = tests.DefineDynamicModule("Tests").DefineType("User", OnlyShared);
+            Method(user, "Use", Shared, typeof(int), [], OpCodes.Ldc_I4_3, (OpCodes.Constrained, plain), (OpCodes.Call, find), (OpCodes.Constrained, renamed), (OpCodes.Call, find));
+            Method(user, "UseObject", Shared, typeof(int), [], (OpCodes.Newobj, plain.GetConstructor([])!), OpCodes.Ldc_I4_3, (OpCodes.Callvirt, off));
+            user.CreateType();
+            string path = Path.Combine(folder, "Tests.dll");
+            tests.Save(path);
+
+            CompiledCodeSupport.LoadCopy(context, Path.Combine(folder, "Project.dll"));
+            Assembly loaded = CompiledCodeSupport.LoadCopy(context, path);
+            Assert.Equal((6, 5), (Run(loaded, "Use"), Run(loaded, "UseObject")));
+            using CodeLibrary library = CodeLibrary.Beside(path);
+            CodeAssembly own = library.Open(path);
+            Assert.Equal(["Plain.Find(int)", "Renamed.Helper(int)"], UsesOf("Use"));
+            Assert.Equal(["IFind.Off(int)", "Plain.Off(int)", "Plain.new()"], UsesOf("UseObject"));
+
+            IEnumerable<string> UsesOf(string test) => ReplacedTest.Read(own, own.Metadata.MethodDefinitions.Where(m => own.Metadata.StringComparer.Equals(own.Metadata.GetMethodDefinition(m).Name, test)), [],
+                static name => name == "Project", []).Select(static u => u.Text).Order(StringComparer.Ordinal);
+
+            TypeBuilder Finds(string type, string name)
+            {
+                TypeBuilder made = module.DefineType(type, TypeAttributes.Public | TypeAttributes.Sealed);
+                made.AddInterfaceImplementation(finds);
+                made.DefineDefaultConstructor(MethodAttributes.Public);
+                made.DefineMethodOverride(Method(made, name, Shared, typeof(int), [typeof(int)], [OpCodes.Ldarg_0, .. type == "Plain" ? Array.Empty<object>() : [OpCodes.Ldc_I4_2, OpCodes.Mul]]), find);
+                Method(made, "Off", Replaceable | MethodAttributes.Final, typeof(int), [typeof(int)], OpCodes.Ldc_I4_5);
+                made.CreateType();
+                return made;
+            }
+        }
+        finally
+        {
+            context.Unload();
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    /// <summary>To write down by which name the method of a claim can be asked for, those of the same name are read, also in the assembly of the test. One of them can have a type that no model knows.</summary>
+    [Fact]
+    public void A_claim_about_a_method_with_a_namesake_that_nobody_can_read_gets_a_refusal()
+    {
+        string folder = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            var project = new PersistedAssemblyBuilder(new AssemblyName("Project"), typeof(object).Assembly);
+            TypeBuilder steps = project.DefineDynamicModule("Project").DefineType("Steps", OnlyShared | TypeAttributes.Public);
+            MethodBuilder next = Method(steps, "Next", Shared, typeof(int), [typeof(int)], OpCodes.Ldarg_0, OpCodes.Ldc_I4_1, OpCodes.Add);
+            steps.CreateType();
+            project.Save(Path.Combine(folder, "Project.dll"));
+
+            var tests = new PersistedAssemblyBuilder(new AssemblyName("Tests"), typeof(object).Assembly);
+            ModuleBuilder module = tests.DefineDynamicModule("Tests");
+            TypeBuilder assert = module.DefineType("Assert", OnlyShared), namesake = module.DefineType("Steps", OnlyShared), user = module.DefineType("User", OnlyShared);
+            MethodBuilder isTrue = Method(assert, "True", Shared, typeof(void), [typeof(bool)], OpCodes.Nop);
+            Method(namesake, "Next", Shared, typeof(int), [assert.MakeArrayType(33)], OpCodes.Ldc_I4_1);
+            Method(user, "Use", Shared, typeof(void), [typeof(int)], OpCodes.Ldarg_0, (OpCodes.Call, next), OpCodes.Ldarg_0, OpCodes.Ldc_I4_1, OpCodes.Add, OpCodes.Ceq, (OpCodes.Call, isTrue));
+            foreach (TypeBuilder type in (TypeBuilder[])[assert, namesake, user]) type.CreateType();
+            string path = Path.Combine(folder, "Tests.dll");
+            tests.Save(path);
+
+            var text = new StringWriter();
+            int exit = ConsoleOfTest.Run(() => ProposeCommand.Run([path, "User.Use", "--out", Path.Combine(folder, "Proofs")], static (_, run) => run()), text, both: true);
+            Assert.Equal((CheckExport.ExitRefused, true), (exit, text.ToString().Contains("No model for an array with more than 32 dimensions.", StringComparison.Ordinal)));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    /// <summary>A module with the name of the one that is written. What stands in it is found by the name that is meant for other assemblies.</summary>
+    private static ModuleBuilder Second(ModuleBuilder module) => new PersistedAssemblyBuilder(new AssemblyName(module.Assembly.GetName().Name!), typeof(object).Assembly).DefineDynamicModule("Written");
+
+    private static MethodBuilder Method(TypeBuilder type, string name, MethodAttributes attributes, Type gives, Type[] takes, params object[] code)
+    {
+        MethodBuilder method = type.DefineMethod(name, attributes, gives, takes);
+        Write(method.GetILGenerator(), code is [.., OpCode last] && last == OpCodes.Throw ? code : [.. code, OpCodes.Ret]);
+        return method;
+    }
+
+    private static void Write(ILGenerator code, IEnumerable<object> instructions)
+    {
+        foreach (object one in instructions)
+        {
+            switch (one)
+            {
+                case OpCode alone: code.Emit(alone); break;
+                case (OpCode operation, int number): code.Emit(operation, number); break;
+                case (OpCode operation, string text): code.Emit(operation, text); break;
+                case (OpCode operation, Label target): code.Emit(operation, target); break;
+                case (OpCode operation, LocalBuilder local): code.Emit(operation, local); break;
+                case (OpCode operation, FieldInfo field): code.Emit(operation, field); break;
+                case (OpCode operation, ConstructorInfo constructor): code.Emit(operation, constructor); break;
+                case (OpCode operation, MethodInfo method): code.Emit(operation, method); break;
+                case (OpCode operation, Type type): code.Emit(operation, type); break;
+                default: throw new ArgumentException($"{one} is no instruction.", nameof(instructions));
+            }
+        }
+    }
+
+    /// <summary>What a method of <c>User</c> gives, or the type of the exception.</summary>
+    private static object Run(Assembly loaded, string method, params object[] given)
+    {
+        try
+        {
+            return loaded.GetType("User", throwOnError: true)!.GetMethod(method)!.Invoke(null, given)!;
+        }
+        catch (TargetInvocationException problem)
+        {
+            return problem.InnerException!.GetType();
+        }
+    }
+
+    private static string Reason(string path, string method) => Assert.Throws<NotModeledException>(() => CompiledCodeTests.ModelsOf(path, method)).Construct;
+
+    private static void Check(Action<ModuleBuilder> write, Action<string, Assembly> check)
+    {
+        var written = new PersistedAssemblyBuilder(new AssemblyName("Written"), typeof(object).Assembly);
+        write(written.DefineDynamicModule("Written"));
+        string path = Path.Combine(Directory.CreateTempSubdirectory().FullName, "Written.dll");
+        var context = new AssemblyLoadContext("Written", isCollectible: true);
+        try
+        {
+            written.Save(path);
+            check(path, CompiledCodeSupport.LoadCopy(context, path));
+        }
+        finally
+        {
+            context.Unload();
+            Directory.Delete(Path.GetDirectoryName(path)!, recursive: true);
+        }
+    }
+}

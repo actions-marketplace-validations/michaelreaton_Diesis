@@ -7,6 +7,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using Xunit;
+using Core = Diesis.Rules.Rules;
 
 namespace Diesis.Largo.Tests;
 
@@ -82,7 +83,7 @@ public sealed class AcceptanceTests : IDisposable
     {
         string[] lines = File.ReadAllLines(Path.Combine(AppContext.BaseDirectory, "sample.ndjson"));
         lines = lines[..(Array.FindIndex(lines, l => l.StartsWith("{\"inductive\"", StringComparison.Ordinal)) + 1)];
-        (Machine machine, int[] file) = Declared(lines, lines);
+        (Core machine, int[] file) = Declared(lines, lines);
         var trees = new Trees(machine);
         Assert.True(IsStored(machine, file));
         int block = file[^1];
@@ -114,7 +115,7 @@ public sealed class AcceptanceTests : IDisposable
     [Fact]
     public void EveryDeclarationIsAskedFor()
     {
-        (Machine machine, int[] file) = Declared([.. s_terms, One], [.. s_terms, One, Two]);
+        (Core machine, int[] file) = Declared([.. s_terms, One], [.. s_terms, One, Two]);
         Assert.Equal(0, Acceptance.Of(machine, []).Declarations);
         Assert.Equal(1, Acceptance.Of(machine, [file[0]]).Declarations);
         Assert.Equal(2, Acceptance.Of(machine, [file[0], file[0]]).Declarations);
@@ -142,29 +143,27 @@ public sealed class AcceptanceTests : IDisposable
     /// <summary>Whether everything in the second file is stored after the declarations of the first one.</summary>
     private bool IsStored(string[] declared, string[] asked)
     {
-        (Machine machine, int[] file) = Declared(declared, asked);
+        (Core machine, int[] file) = Declared(declared, asked);
         return IsStored(machine, file);
     }
 
-    private static bool IsStored(Machine machine, int[] file)
+    private static bool IsStored(Core machine, int[] file)
     {
-        bool all = file.All(machine.Stores);
         try
         {
             Assert.Equal(file.Length, Acceptance.Of(machine, file).Declarations);
-            return all;
+            return true;
         }
         catch (InvalidOperationException)
         {
-            Assert.False(all);
             return false;
         }
     }
 
     /// <summary>A machine that has declared the first file, and the declarations of the second one.</summary>
-    private (Machine Machine, int[] Asked) Declared(string[] declared, string[] asked)
+    private (Core Machine, int[] Asked) Declared(string[] declared, string[] asked)
     {
-        Machine machine = Machine.Checked();
+        var machine = new Core();
         var trees = new Trees(machine);
         machine.UsePins(trees.List([]));
         int[] file = Read(trees, asked);

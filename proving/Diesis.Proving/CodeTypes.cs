@@ -139,6 +139,7 @@ internal static partial class CodeTypes
     /// <summary>What <c>this</c> stands for: the fields of the object, or a number for the methods of the number types themselves.</summary>
     public static ModelType OfThis(CilMethod method)
     {
+        if (method.On is { } below) return Of(below);
         if (PrimitiveOf(method.Assembly, method.TypeName) is { } code) return Of(method.Assembly.Types.GetPrimitiveType(code));
         if (method.TypeName == "System.Decimal" && method.Assembly.Name == "System.Private.CoreLib") return ModelType.Decimal;
         if (method.TypeName == "System.Numerics.BigInteger" && method.Assembly.Name == "System.Runtime.Numerics") return ModelType.BigInteger;
@@ -177,6 +178,13 @@ internal static partial class CodeTypes
     public static bool IsStruct(CodeAssembly assembly, TypeDefinitionHandle type)
         => BaseOf(assembly, assembly.Metadata.GetTypeDefinition(type)) == "System.ValueType";
 
+    /// <summary>Whether it is a <c>ref struct</c>, which only stands in variables.</summary>
+    public static bool IsRefStruct(CodeAssembly assembly, TypeDefinitionHandle type)
+        => assembly.HasAttribute(assembly.Metadata.GetTypeDefinition(type).GetCustomAttributes(), "System.Runtime.CompilerServices.IsByRefLikeAttribute");
+
+    /// <summary>Whether a class is derived from <c>object</c> and nothing else.</summary>
+    public static bool IsPlainClass(CodeAssembly assembly, TypeDefinitionHandle type) => BaseOf(assembly, assembly.Metadata.GetTypeDefinition(type)) == "System.Object";
+
     public static bool IsDelegate(CodeAssembly assembly, TypeDefinitionHandle type) => BaseOf(assembly, assembly.Metadata.GetTypeDefinition(type)) == "System.MulticastDelegate";
 
     public static bool IsDelegate(CilType type)
@@ -187,7 +195,12 @@ internal static partial class CodeTypes
         return IsDelegate(assembly, handle);
     }
 
-    private static string BaseOf(CodeAssembly assembly, TypeDefinition type) => type.BaseType.IsNil ? "" : assembly.NameOf(type.BaseType);
+    private static string BaseOf(CodeAssembly assembly, TypeDefinition type)
+    {
+        if (type.BaseType.IsNil) return "";
+        string name = assembly.NameOf(type.BaseType);
+        return name is "System.Object" or "System.ValueType" or "System.Enum" or "System.MulticastDelegate" && !assembly.IsOfCoreLib(type.BaseType) ? $"{name} of another library" : name;
+    }
 
     /// <summary>The fields of a struct or class that a model can speak about, and why it is silent about the others.</summary>
     /// <param name="assembly">Where it is defined.</param>
@@ -237,8 +250,9 @@ internal static partial class CodeTypes
         {
             FieldDefinition definition = metadata.GetFieldDefinition(field);
             if ((definition.Attributes & FieldAttributes.Static) != 0) continue;
-            isFixed &= (definition.Attributes & FieldAttributes.InitOnly) != 0;
-            hasWritable |= (definition.Attributes & FieldAttributes.InitOnly) == 0;
+            bool isReadOnly = (definition.Attributes & FieldAttributes.InitOnly) != 0 && !assembly.Library.StaticFields.MayBeWritten(assembly, field);
+            isFixed &= isReadOnly;
+            hasWritable |= !isReadOnly;
             string name = NameOf(metadata.GetString(definition.Name));
             try
             {
@@ -253,7 +267,7 @@ internal static partial class CodeTypes
                 {
                     Handle = field,
                     Home = assembly,
-                    IsReadOnly = (definition.Attributes & FieldAttributes.InitOnly) != 0,
+                    IsReadOnly = isReadOnly,
                     IsNeverNull = mark == 1,
                 };
                 if (!names.Add(made.Name) || ReservedNames.Contains(made.Name)) throw new NotModeledException("a name that is taken");
@@ -381,17 +395,60 @@ internal static partial class CodeTypes
     public static (CodeAssembly Assembly, FieldDefinitionHandle Field) FieldOf(CodeAssembly from, EntityHandle token)
     {
         if (token.Kind == HandleKind.FieldDefinition) return (from, (FieldDefinitionHandle)token);
+        (CodeAssembly assembly, TypeDefinitionHandle type) = OwnerOfField(from, token);
+        return (assembly, FieldNamed(from, token, assembly, type));
+    }
+
+    /// <summary>The field of an assembly that a token of the same assembly names. Null when it is one of another assembly, which does not have to be there.</summary>
+    public static FieldDefinitionHandle? OwnFieldOf(CodeAssembly assembly, EntityHandle token)
+    {
+        if (token.Kind == HandleKind.FieldDefinition) return (FieldDefinitionHandle)token;
+        (CodeAssembly Assembly, TypeDefinitionHandle Type) owner;
+        try
+        {
+            owner = OwnerOfField(assembly, token);
+        }
+        catch (NotModeledException)
+        {
+            return null;
+        }
+        return owner.Assembly == assembly ? FieldNamed(assembly, token, assembly, owner.Type) : null;
+    }
+
+    private static (CodeAssembly Assembly, TypeDefinitionHandle Type) OwnerOfField(CodeAssembly from, EntityHandle token)
+    {
         if (token.Kind != HandleKind.MemberReference) throw new NotModeledException("a damaged token");
-        MemberReference reference = from.Metadata.GetMemberReference((MemberReferenceHandle)token);
-        CilType owner = CilMethod.TypeAt(from, reference.Parent, CilContext.None);
+        CilType owner = CilMethod.TypeAt(from, from.Metadata.GetMemberReference((MemberReferenceHandle)token).Parent, CilContext.None);
         if (owner.Kind == CilTypeKind.Generic) owner = owner.Element!;
         if (owner.Kind != CilTypeKind.Named) throw new NotModeledException("a damaged token");
-        (CodeAssembly assembly, TypeDefinitionHandle type) = owner.Assembly!.Resolve(owner.Handle);
-        string name = from.Metadata.GetString(reference.Name);
-        foreach (FieldDefinitionHandle field in assembly.Metadata.GetTypeDefinition(type).GetFields())
-            if (assembly.Metadata.GetString(assembly.Metadata.GetFieldDefinition(field).Name) == name) return (assembly, field);
-        throw new NotModeledException($"the missing field {assembly.NameOf(type)}.{name}");
+        return owner.Assembly!.Resolve(owner.Handle);
     }
+
+    private static FieldDefinitionHandle FieldNamed(CodeAssembly from, EntityHandle token, CodeAssembly assembly, TypeDefinitionHandle type)
+    {
+        string name = from.Metadata.GetString(from.Metadata.GetMemberReference((MemberReferenceHandle)token).Name);
+        FieldDefinitionHandle[] fields = [.. assembly.Metadata.GetTypeDefinition(type).GetFields().Where(f => assembly.Metadata.StringComparer.Equals(assembly.Metadata.GetFieldDefinition(f).Name, name))];
+        return fields.Length switch
+        {
+            1 => fields[0],
+            0 => throw new NotModeledException($"the missing field {assembly.NameOf(type)}.{name}"),
+            // C# has no such type. In CIL the type of the field says which one is meant.
+            _ => throw new NotModeledException($"one of several fields with the name {assembly.NameOf(type)}.{name}"),
+        };
+    }
+
+    /// <summary>The type arguments of the type in which a field or a method stands, as a token names them. None when that type has no type parameters, or the token leaves them open.</summary>
+    public static IReadOnlyList<CilType> ArgumentsAround(CodeAssembly from, EntityHandle token)
+        => token.Kind == HandleKind.MemberReference ? CilMethod.TypeAt(from, from.Metadata.GetMemberReference((MemberReferenceHandle)token).Parent, CilContext.None).Arguments : [];
+
+    /// <summary>Whether a token in the code of a type names something that stands in this type, with the type parameters as they are. With other type arguments it is another type.</summary>
+    public static bool IsOfItself(CodeAssembly from, EntityHandle token, TypeDefinitionHandle type)
+        => ArgumentsAround(from, token).Select(static a => a.Text).SequenceEqual(from.Metadata.GetTypeDefinition(type).GetGenericParameters().Select(static (_, n) => $"!{n}"));
+
+    /// <summary>Whether a type in a signature of a class is the class itself, with the type parameters as they are.</summary>
+    public static bool IsOfItself(CilType named, CodeAssembly assembly, TypeDefinitionHandle type)
+        => (named.Kind == CilTypeKind.Generic ? named.Element : named) is { Kind: CilTypeKind.Named, Assembly: { } home, Handle: var handle } && home == assembly && handle == (EntityHandle)type
+            && named.Arguments.Select(static a => a.Text).SequenceEqual(assembly.Metadata.GetTypeDefinition(type).GetGenericParameters().Select(static (_, n) => $"!{n}"));
 
     /// <summary>Whether other code than that of the assembly itself could make a reference to a field, or the assembly does so anywhere.</summary>
     public static bool MayBeReferredTo(CodeAssembly assembly, FieldDefinitionHandle field)
@@ -443,7 +500,7 @@ internal static partial class CodeTypes
     /// <summary>What a span or a memory shows. Null for all other types.</summary>
     public static CilType? ElementShown(CilType type) => ElementOfSpan(type) ?? ElementOfMemory(type);
 
-    private static ModelType WithoutNull(ModelType type) => type.IsOptional ? type.Element! : type;
+    private static ModelType WithoutNull(ModelType type) => type.IsOptional ? WithoutNull(type.Element!) : type;
 
     /// <summary>
     /// Whether two references can be to the same thing. An array of <c>int</c> can also be taken as one of <c>uint</c>, and an object as one of the class it is derived from, or as one behind an interface.

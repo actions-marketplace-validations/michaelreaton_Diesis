@@ -1,8 +1,10 @@
 # Diesis Largo
 
-A small checker for Lean 4 proofs, in C#, with a proof of consistency in Lean.
+A checker for Lean 4 proofs, in C#, with a proof of consistency in Lean. It is fast enough for whole libraries.
 
-> **The claim:** every theorem that the reader, which has no proof, hands over in a file that Largo accepts is stored by [con-leche](https://github.com/leanprover/con-leche)'s check with the same name, universe parameters and type, and nothing stored has the type `∀ (p : Prop), p`.
+> **The claim:** for every theorem that the reader, which has no proof, hands over in a file that Largo accepts, one with the same name, universe parameters and type has passed a check by the rules of [con-leche](https://github.com/leanprover/con-leche) and is stored, and nothing stored has the type `∀ (p : Prop), p`.
+
+The claim is about what a theorem says. That the proof in the file is the one that was checked is tested, and not part of the claim.
 
 **The proof does not cover** the reader of the file, a few lines that hand its declarations over and print the answer, and the step from the compiled C# to the Lean model that the proof is about. All of these are tested, not proved. The proof is about `accepted` only: `rejected` and `declined` say why Largo doesn't accept a file, and nothing is proved about them.
 
@@ -12,16 +14,16 @@ A small checker for Lean 4 proofs, in C#, with a proof of consistency in Lean.
 
 | from con-leche (Apache-2.0, revision `ee811ae`) | ours |
 |---|---|
-| the rules: its check of a declaration, more than 1,200 functions in Lean | the translation of these functions into 151,299 numbers, compared with the functions by Lean's kernel |
-| the proof that this check accepts no contradiction | the C# machine that runs these numbers, about 1,000 lines, and the Lean proof about its compiled code |
-| the basic declarations in `prelude.trees` | the reader and the order of the declarations |
+| the rules, in two forms: its check of a declaration, more than 1,200 functions in Lean, and its list of single steps such as "an application of a lambda reduces like this" | the check as 160,067 numbers, compared with the functions by Lean's kernel, and the steps as methods in C#, each one proved |
+| the proof that this check and these steps accept no contradiction | the C# machine that runs the numbers and makes the steps, about 3,100 lines, and the Lean proof about its compiled code |
+| the basic declarations in `prelude.trees` | the reader, the order of the declarations, and the search that finds the steps |
 
-The order needs no trust: a wrong one can only make the check refuse something, and at the end each declaration that was read must be stored. [How it works](DETAILS.md#how-it-works)
+**The search needs no trust.** It works like an ordinary checker, but all it can do is to ask the machine for one step after the other. The machine looks at each step and refuses a wrong one. If the search finds no way, the numbers check the declaration alone. The order needs no trust either: at the end each declaration that was read must be stored. [How it works](DETAILS.md#how-it-works)
 
 ## What you trust
 
 1. **The step from compiled C# to Lean.** [`diesis --model`](../docs/compiled-code.md#what-you-trust) reads the compiled methods and writes down what they do. It is a program of ours, and this is the largest gap. Wrong models of other methods were found and repaired in 2026. [None of the patterns behind them](DETAILS.md#wrong-models-that-were-found-and-this-machine) is in this machine. The models of .NET's own classes are written by hand.
-   **Two conditions stand outside of the theorem:** no two arrays of the machine are the same one, also not one that is handed in, and no shift makes a number of more than 2,147,483,584 bits. The machine sees to both itself, so whoever calls it has nothing to do. That is [explained](DETAILS.md#two-conditions-without-a-proof), not proved.
+   **One condition stands outside of the theorem:** no shift makes a number of more than 2,147,483,584 bits. The machine sees to that itself, before each shift, so whoever calls it has nothing to do. That is [explained](DETAILS.md#one-condition-without-a-proof), not proved.
 2. **The reader** ([ExportFile.cs](Diesis.Largo.Checker/ExportFile.cs)), and a few lines of [Checker.cs](Diesis.Largo.Checker/Checker.cs) and [Program.cs](Diesis.Largo.Checker/Program.cs).
 3. **The C# compiler, .NET and the hardware.**
 4. **Set theory:** like con-leche's own theorem, ours assumes a model of set theory with an endless chain of universes. Lean's axioms in the proof are the three usual ones.
@@ -33,7 +35,7 @@ The order needs no trust: a wrong one can only make the check refuse something, 
 dotnet run -c Release --project proving/largo/Diesis.Largo.Checker -- FILE.ndjson
 ```
 
-It reads what [lean4export](https://github.com/leanprover/lean4export) writes, and says `accepted`, `rejected` or `declined` (exit status 0, 1 or 2). Nothing is decided by the clock.
+It reads what [lean4export](https://github.com/leanprover/lean4export) writes, and says `accepted`, `rejected` or `declined` (exit status 0, 1 or 2). Nothing is decided by the clock. `--why` tells how many declarations the steps were enough for.
 
 ## Repeat the proof
 
@@ -41,17 +43,18 @@ It reads what [lean4export](https://github.com/leanprover/lean4export) writes, a
 bash proving/largo/check.sh check
 ```
 
-This makes the model of the compiled machine again, compares it with [Compiled.lean](Proofs/Compiled.lean), and lets Lean check everything. It needs the .NET SDK, elan and git, and about half an hour on four processors, half of it for con-leche's own proofs. Lean gets con-leche from GitHub. The theorem is `Machine.accepted_is_stored` in [Stored.lean](Proofs/Stored.lean).
+This makes the model of the compiled machine again, compares it with [Compiled.lean](Proofs/Compiled.lean), and lets Lean check everything. It needs the .NET SDK, elan and git, and about a quarter of an hour on four processors, much of it for con-leche's own proofs. Lean gets con-leche from GitHub. The theorem is `Allegro.accepted_is_stored` in [Stored.lean](Proofs/Stored.lean).
 
 ## Numbers
 
-Measured on 27 December 2026 with the 514 tests of the [Lean Kernel Arena](https://arena.lean-lang.org) and 50 more that were offered to it, with the Arena's own limits of time and 16 GB of memory. Three of the large libraries were not run to their limits and count as not done:
+Measured on 30 and 31 December 2026 with all 514 tests of the [Lean Kernel Arena](https://arena.lean-lang.org) and 50 more that were offered to it, with the Arena's own limits of time and 16 GB of memory. One thread:
 
-| answer | tests |
+| | |
 |---|---|
-| right | 542 |
+| right | 551 of 564 |
 | wrong | 0 |
-| declined | 12 |
-| not done in time | 10 |
+| declined | 13 |
+| out of time | 0 |
+| Mathlib, 820,355 declarations | accepted in 2,580 s with 11.9 GB, limit 4,120 s |
 
-Most files take less than a second. Lean's `Init.Prelude` takes about 10 seconds. The seven whole libraries are out of reach. [All numbers, and why files are declined](DETAILS.md#what-it-accepts)
+The 13 declined files are `cedar` and 12 tests with a changed basic library. con-leche declines them as well. [All numbers, and why files are declined](DETAILS.md#what-it-accepts)

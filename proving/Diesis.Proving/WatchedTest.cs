@@ -27,12 +27,15 @@ internal static class WatchedTest
     // Long enough for a machine that does ten other things. When it is over there is an exception and no answer.
     private static readonly TimeSpan s_patience = TimeSpan.FromMinutes(1);
 
-    /// <returns>The methods, as they are in the assemblies that are loaded already.</returns>
+    /// <returns>
+    /// The methods, as they are in the assemblies that are loaded already. <c>IsCertain</c> is false for one that another test may have called at the same time, because .NET does not say of
+    /// which copy it is.
+    /// </returns>
     /// <exception cref="CodeNotReadException">The test cannot be run in this way.</exception>
     [RequiresAssemblyFiles("The assemblies are loaded a second time from their files.")]
     [RequiresDynamicCode("The assemblies are loaded a second time.")]
     [RequiresUnreferencedCode("The assemblies are loaded a second time.")]
-    public static IReadOnlyCollection<MethodBase> Run(Action<string> test, string reason, ProjectAssemblies project)
+    public static IReadOnlyCollection<(MethodBase Method, bool IsCertain)> Run(Action<string> test, string reason, ProjectAssemblies project)
     {
         if (AppContext.TryGetSwitch("System.Diagnostics.Tracing.EventSource.IsSupported", out bool isOn) && !isOn) throw new CodeNotReadException("This program is built without the events in which .NET says what it compiles.");
         Assembly tests = test.Method.Module.Assembly;
@@ -49,7 +52,7 @@ internal static class WatchedTest
             Assembly[] ofTheProject = [.. copy.Assemblies.Where(a => project.Contains(a))];
             Compiled[] compiled = events.UntilNow();
             AssemblyLoadContext original = AssemblyLoadContext.GetLoadContext(tests) ?? AssemblyLoadContext.Default;
-            return [.. MethodsOf([.. copy.Assemblies], ofTheProject, original, compiled, events).Distinct()];
+            return [.. MethodsOf([.. copy.Assemblies], ofTheProject, original, compiled, events).GroupBy(static m => m.Method).Select(static m => (m.Key, m.Any(static o => o.IsCertain)))];
         }
         finally
         {
@@ -107,7 +110,7 @@ internal static class WatchedTest
     /// </summary>
     [RequiresDynamicCode("It compiles a method.")]
     [RequiresUnreferencedCode("It looks for methods by their names.")]
-    private static IEnumerable<MethodBase> MethodsOf(Assembly[] copies, Assembly[] ofTheProject, AssemblyLoadContext original, Compiled[] compiled, Events events)
+    private static IEnumerable<(MethodBase Method, bool IsCertain)> MethodsOf(Assembly[] copies, Assembly[] ofTheProject, AssemblyLoadContext original, Compiled[] compiled, Events events)
     {
         // The assembly of the tests is one of them. A method of the project can have become part of a method there.
         Assembly[] used = [.. copies.Where(a => compiled.Any(m => TypeOf(a, m.Type) is not null))], named = [.. used.Intersect(ofTheProject)];
@@ -117,14 +120,14 @@ internal static class WatchedTest
         bool isExact = !modules.Contains(0UL);
         foreach (Compiled method in compiled)
         {
-            bool isOfOthers = isExact && method.Module != 0 && !modules.Contains(method.Module);
+            bool isCertain = method.Module != 0 && modules.Contains(method.Module), isOfOthers = isExact && method.Module != 0 && !isCertain;
             // Code of .NET, which all tests share, can have a method of the project in it. Its module does not say for whom.
             if (isOfOthers && (method.Within is null || (used.Any(a => TypeOf(a, method.Within) is not null) && !shared.Any(a => TypeOf(a, method.Within) is not null)))) continue;
             foreach (Assembly copy in named)
             {
                 if (TypeOf(copy, method.Type) is not { } declaring || original.LoadFromAssemblyName(copy.GetName()).GetType(declaring.FullName!) is not { } known) continue;
                 foreach (MethodBase one in known.GetMembers(Declared).OfType<MethodBase>())
-                    if (one.Name == method.Name && (method.Token == 0 || one.MetadataToken == method.Token)) yield return one;
+                    if (one.Name == method.Name && (method.Token == 0 || one.MetadataToken == method.Token)) yield return (one, isCertain);
             }
         }
     }

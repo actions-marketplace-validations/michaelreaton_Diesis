@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using System.Reflection.Metadata;
 
@@ -17,19 +18,49 @@ internal static class FieldPlaces
     /// <summary>More than any type has that is written by hand. The runtime has a limit, too.</summary>
     private const int Most = 1 << 16;
 
+    /// <summary>Half of what the runtime allows, for fields without an object.</summary>
+    private const int MostWithoutObjects = 1 << 26;
+
     /// <summary>Whether each field of a type with offsets has a place for itself. A field of which the size is not known here makes the answer no.</summary>
     public static bool AreApart(CodeAssembly assembly, TypeDefinitionHandle type)
     {
         TypeDefinition definition = assembly.Metadata.GetTypeDefinition(type);
-        // The runtime loads no generic type with offsets. And the fields of a base class would lie before these.
-        if (definition.GetGenericParameters().Count > 0 || definition.BaseType.IsNil || assembly.NameOf(definition.BaseType) is not ("System.ValueType" or "System.Object")) return false;
-        return Explicit(assembly, definition, mayRefer: true, Deep) is not null;
+        return MayHaveOffsets(assembly, definition) && Explicit(assembly, definition, mayRefer: true, Deep) is not null;
+    }
+
+    /// <summary>The runtime loads no generic type with offsets. And the fields of a base class would lie before these.</summary>
+    private static bool MayHaveOffsets(CodeAssembly assembly, TypeDefinition type)
+        => type.GetGenericParameters().Count == 0 && !type.BaseType.IsNil && assembly.IsOfCoreLib(type.BaseType) && assembly.NameOf(type.BaseType) is "System.ValueType" or "System.Object";
+
+    /// <summary>Whether the runtime loads a type with offsets. Two numbers may share a byte there, but an object and a number may not. A field of which the size is not known here makes the answer no.</summary>
+    public static bool AreLoaded(CodeAssembly assembly, TypeDefinitionHandle type)
+    {
+        TypeDefinition definition = assembly.Metadata.GetTypeDefinition(type);
+        if (!MayHaveOffsets(assembly, definition)) return false;
+        var places = new List<(int Start, int End, bool IsObject)>();
+        foreach (FieldDefinition field in InstanceFields(assembly, definition))
+        {
+            CilType content = LoadedTypes.Unmarked(field.DecodeSignature(assembly.Types, CilContext.None));
+            int start = field.GetOffset();
+            if (assembly.Library.LoadedTypes.HoldsNoObject(content))
+            {
+                // Such a field may lie anywhere, only not over an object.
+                if (start < 0 || start > MostWithoutObjects || assembly.Library.LoadedTypes.BytesIn(content) is not (<= MostWithoutObjects and var size)) return false;
+                places.Add((start, start + (int)size, false));
+            }
+            else
+            {
+                if (!IsOneReference(content) || start < 0 || start > Most || start % 8 != 0) return false;
+                places.Add((start, start + 8, true));
+            }
+        }
+        return !places.Any(o => o.IsObject && places.Any(p => !p.IsObject && p.Start < o.End && o.Start < p.End));
     }
 
     /// <summary>So many structs may lie in each other. A damaged file could have one that contains itself.</summary>
     private const int Deep = 16;
 
-    /// <summary>The size of a type with offsets, and what its place has to be a multiple of. Null when two fields may share a byte or something is not known.</summary>
+    /// <summary>The size of a type with offsets, and what its place has to be a multiple of. Null when something is not known, or when two fields share a byte.</summary>
     private static (int Bytes, int Multiple)? Explicit(CodeAssembly assembly, TypeDefinition type, bool mayRefer, int deep)
     {
         var places = new List<(int Start, int End)>();
@@ -44,6 +75,7 @@ internal static class FieldPlaces
             end = Math.Max(end, start + bytes);
             most = Math.Max(most, multiple);
         }
+        // One that only has a size holds what its methods write there as other types. Nothing can be said of that.
         if (places.Count == 0) return null;
         places.Sort();
         for (int i = 1; i < places.Count; i++)
@@ -56,10 +88,7 @@ internal static class FieldPlaces
     private static (int Bytes, int Multiple)? SizeOf(CilType declared, bool mayRefer, int deep)
     {
         CilType type = CodeTypes.Underlying(declared);
-        // Not CilType.IsReference: that counts a Span<T> and a Memory<T> too, and they are a reference with one or two numbers behind it.
-        bool isOneReference = type.Kind == CilTypeKind.Array || (type.Kind == CilTypeKind.Named && !type.IsValueType) || (type.Kind == CilTypeKind.Generic && !type.Element!.IsValueType)
-            || type.Is(PrimitiveTypeCode.String) || type.Is(PrimitiveTypeCode.Object);
-        if (isOneReference) return mayRefer ? (8, 8) : null;
+        if (IsOneReference(type)) return mayRefer ? (8, 8) : null;
         if (type.Kind == CilTypeKind.Primitive)
         {
             int bytes = type.Primitive switch
@@ -98,6 +127,11 @@ internal static class FieldPlaces
                 return null;
         }
     }
+
+    /// <summary>Not <see cref="CilType.IsReference"/>: that counts a <c>Span</c> and a <c>Memory</c> too, and they are a reference with one or two numbers behind it.</summary>
+    private static bool IsOneReference(CilType type)
+        => type.Kind == CilTypeKind.Array || (type.Kind == CilTypeKind.Named && !type.IsValueType) || (type.Kind == CilTypeKind.Generic && !type.Element!.IsValueType)
+            || type.Is(PrimitiveTypeCode.String) || type.Is(PrimitiveTypeCode.Object);
 
     private static IEnumerable<FieldDefinition> InstanceFields(CodeAssembly assembly, TypeDefinition type)
     {

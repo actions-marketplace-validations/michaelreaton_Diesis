@@ -80,9 +80,10 @@ public class MachineTests
             Assert.Throws<ArgumentException>(() => machine.Tree(0, [tree, tree, wrong]));
             Assert.Throws<ArgumentException>(() => machine.UsePins(wrong));
         }
-        Assert.Throws<IndexOutOfRangeException>(() => machine.Tree1(0, int.MaxValue));
+        Assert.Throws<ArgumentException>(() => machine.Tree1(0, int.MaxValue));
         // It has made this value itself, but it has not given it.
-        Assert.Throws<ArgumentException>(() => machine.Tree1(0, machine.Branch(machine.Environment(), 0)));
+        var rules = new Diesis.Rules.Rules();
+        Assert.Throws<ArgumentException>(() => rules.Tree1(0, rules.Branch(rules.Environment(), 0)));
         Assert.Throws<ArgumentOutOfRangeException>(() => machine.Number(-1));
     }
 

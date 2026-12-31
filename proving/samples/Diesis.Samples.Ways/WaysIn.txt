@@ -350,3 +350,10 @@ WrapLoop # var c = new List<WrapOne[]>(); for (int i = 0; i < 2; i++) c.Add(src.
 ArraysCopied # var c = src.ToArray(); # c[0][0] # one # List<Thing[]> # {S}[0][0]
 ArraysItself # var c = src; # c[0][0] # one # Thing[][] # {S}[0][0]
 ArrayCopied # var c = new List<Thing>(src); # c[0] # one # Thing[] # {S}[0]
+WrapChosenObject # var a = src.ToArray(); Thing c = src.Count > 5 ? new Thing() : a[0].It; # c # one # List<WrapOne> # {S}[0].It
+WrapChosenObjects # var a = src.ToArray(); Thing c = src.Count > 1 ? a[0].It : a[^1].It; # c # one # List<WrapOne> # {S}[0].It
+WrapChosenPlace # var a = src.ToArray(); ref WrapOne c = ref (src.Count > 1 ? ref a[0] : ref a[^1]); # c.It # one # List<WrapOne> # {S}[0].It
+WrapChosenPlaceOfTwo # var a = src.ToArray(); var n = new WrapOne[1]; n[0].It = new Thing(); ref WrapOne c = ref (src.Count > 5 ? ref n[0] : ref a[0]); # c.It # one # List<WrapOne> # {S}[0].It
+WrapChosenArray # var n = new WrapOne[1]; n[0].It = new Thing(); var c = src.Count > 5 ? n : src.ToArray(); # c[0].It # one # List<WrapOne> # {S}[0].It
+WrapChosenByCall # Thing c = src.Count > 5 ? new Thing() : Methods.TakeWrapped(src); # c # one # List<WrapOne> # {S}[0].It
+WrapChosenPair # var a = src.ToArray(); Thing c = src.Count > 5 ? new Thing() : a[0].Item2; # c # one # List<(int, Thing)> # {S}[0].Item2

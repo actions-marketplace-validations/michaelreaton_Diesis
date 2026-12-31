@@ -1,0 +1,296 @@
+// Copyright 2026 The Diesis contributors, https://github.com/michaelreaton/Diesis
+// SPDX-License-Identifier: Apache-2.0
+
+using System;
+using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Threading;
+
+namespace Diesis.Samples;
+
+/// <summary>Fields that are <c>readonly</c>, and that are handed on by reference to somebody who only reads them.</summary>
+internal static class ReadOnlyFields
+{
+    private static readonly int Number = 3;
+    private static readonly decimal Rate = 1.25m;
+    private static readonly long Asked = 7;
+    private static readonly Mark Marked = new(5);
+    private static readonly int InASpan = 11;
+    private static readonly Marker Kept = new(6);
+    private static readonly Emptied Empty = new(8);
+    private static readonly Mark[] Marks = [new(1), new(5), new(9)];
+    private static readonly Mark Asking = new(12);
+
+    public static int OfNumber() => Number;
+    public static decimal OfRate() => Rate;
+    public static long OfAsked() => Asked;
+    public static int OfMarked() => Marked.Value;
+    public static int OfInASpan() => InASpan;
+    public static int OfKept() => Kept.Value;
+    public static int OfEmpty() => Empty.First;
+    public static int OfMarks(int i) => Marks[i].Value;
+    public static int OfAsking() => Asking.Value;
+
+    /// <summary>What a constructor does to its own fields is over when it ends. The numbers behind the span are none of them.</summary>
+    public static int OfMadeByOthers(MadeByOthers it, Span<int> others) { int before = it.Parsed + it.Exchanged + it.Set; others[0] = 99; return it.Parsed + it.Exchanged + it.Set - before; }
+
+    /// <summary>They are looked at for what they do to the fields. Not all of them have a model.</summary>
+    internal static class Readers
+    {
+        public static int Twice() => Twice(in Number) + Twice(in Number);
+        private static int Twice(in int number) { ref readonly int same = ref number; return same * 2; }
+        public static bool IsMore(decimal than) => Rate.CompareTo(than) > 0 || decimal.Truncate(Rate) > than;
+        public static string AsText() => Asked.ToString() + Marked.ToString() + Marked.Twice() + Marked.Equals(new Mark(2)) + (Marked == new Mark(3));
+        public static int Count() { var one = new ReadOnlySpan<int>(in InASpan); return one.Length + one[0] + MemoryMarshal.CreateReadOnlySpan(in InASpan, 1).IndexOf(11); }
+        public static int OfAnObject() => Kept.Again() + Kept.InASpan();
+        public static int FindMark(int value) => Array.IndexOf(Marks, new Mark(value)) + new ReadOnlySpan<Mark>(Marks).IndexOf(new Mark(value));
+        public static bool Asks(object? other) => Asking.Equals(other) || Asking.GetHashCode() == 3;
+    }
+
+    internal struct Two(int first, int second)
+    {
+        public int First = first, Second = second;
+    }
+
+    /// <summary>Its setter makes the field empty where it stands.</summary>
+    internal sealed class Emptied(int number)
+    {
+        private readonly Two _both = new(number, number + 1);
+        public int First => _both.First;
+        public bool IsEmpty { get => _both.First == 0; init { if (value) _both = default; } }
+    }
+
+    /// <summary>The constructor hands its fields to methods that write to them, and to one that is given one of them twice.</summary>
+    internal sealed class MadeByOthers
+    {
+        public readonly int Parsed, Exchanged, Set;
+
+        public MadeByOthers(string text)
+        {
+            if (!int.TryParse(text, out Parsed)) Parsed = 3;
+            Interlocked.Exchange(ref Exchanged, 5);
+            ref int here = ref Set;
+            here = 4;
+            Add(ref here, in Parsed);
+        }
+
+        private static void Add(ref int to, in int number) => to += number;
+    }
+
+    internal readonly record struct Mark(int Value)
+    {
+        public int Twice() => 2 * Value;
+    }
+
+    internal sealed class Marker(int value)
+    {
+        private readonly int _value = value;
+        public int Value => _value;
+        public int Again() => Add(in _value);
+        public int InASpan() => new ReadOnlySpan<int>(in _value)[0];
+        private static int Add(in int number) => number + number;
+    }
+}
+
+/// <summary>Here somebody writes through such a reference, without <c>unsafe</c>, or lets .NET compare a struct that then writes to itself.</summary>
+internal static class RefusedReadOnlyFields
+{
+    private static readonly int Number = 3;
+    private static readonly int Handed = 3;
+    private static readonly int Made = 3;
+    private static readonly int Back = 3;
+    private static readonly int Unlocked = 3;
+    private static readonly Wavering Compared = new() { Number = 3 };
+    private static readonly Pretending Pretended = new(3);
+    private static readonly Marker Kept = new(3);
+    private static readonly Marker Inside = new(3);
+    private static readonly Holding Held = new(3);
+    private static readonly Choosing Chosen = new(3);
+    private static readonly ChoosingInTurn ChosenInTurn = new(3);
+    private static readonly TakingAnother Another = new(3);
+    private static readonly TakingInASetter InASetter = new(3);
+    private static readonly TakingByName ByName = new(3);
+    private static readonly int ByADelegate = 3;
+    private static readonly int InAStruct = 3;
+    private static readonly (int First, int Second) Half = (3, 4);
+    private static readonly Pretending[] Sought = [new(3), new(1)];
+
+    public static int OfNumber() => Number;
+    public static void WriteNumber() => MemoryMarshal.GetReference(new ReadOnlySpan<int>(in Number)) = 99;
+    public static int OfHanded() => Handed;
+    public static void WriteHanded() => Write(in Handed);
+    private static void Write(in int number) => MemoryMarshal.GetReference(new ReadOnlySpan<int>(in number)) = 99;
+    public static int OfMade() => Made;
+    public static void WriteMade() { ref readonly int made = ref Made; MemoryMarshal.GetReference(MemoryMarshal.CreateReadOnlySpan(in made, 1)) = 99; }
+    public static int OfBack() => Back;
+    public static void WriteBack() => MemoryMarshal.GetReference(new ReadOnlySpan<int>(in Itself(in Back))) = 99;
+    private static ref readonly int Itself(in int number) => ref number;
+    public static int OfUnlocked() => Unlocked;
+    public static void WriteUnlocked() => Unsafe.AsRef(in Unlocked) = 99;
+    public static int OfCompared() => Compared.Number;
+    public static void WriteCompared() => _ = new ReadOnlySpan<Wavering>(in Compared).SequenceCompareTo([default]);
+    public static int OfPretended() => Pretended.Number;
+    public static void WritePretended() => _ = Pretended.Equals(default);
+    public static int OfKept() => Kept.Value;
+    public static void WriteKept() => Kept.Write();
+    public static int OfInside() => Inside.Value;
+    public static void WriteInside() => Inside.WriteTo(Inside);
+    public static int OfHeld() => Held.Value;
+    public static void WriteHeld() => Held.Compare();
+    public static int OfChosen() => Chosen.Value;
+    public static void WriteChosen() => _ = new Choosing(Chosen, isOther: true);
+    public static int OfChosenInTurn() => ChosenInTurn.Value;
+    public static void WriteChosenInTurn() => _ = new ChoosingInTurn(ChosenInTurn, isThis: false);
+    public static int OfAnother() => Another.Value;
+    public static void WriteAnother() => _ = new TakingAnother(Another);
+    public static int OfInASetter() => InASetter.Value;
+    public static void WriteInASetter() => _ = new TakingInASetter(4) { Other = InASetter };
+    public static int OfByName() => ByName.Value;
+    public static void WriteByName() => _ = new TakingByName(ByName);
+    public static int OfByADelegate() => ByADelegate;
+    public static void WriteByADelegate() { Takes write = Write; write(in ByADelegate); }
+    private delegate void Takes(in int number);
+    public static int OfInAStruct() => InAStruct;
+    public static void WriteInAStruct() => new Keeping(in InAStruct).Write();
+    public static int OfHalf() => Half.First;
+    public static void WriteHalf() => Write(in Half.First);
+    public static int OfSought() => Sought[0].Number;
+    public static void WriteSought() => _ = Array.IndexOf(Sought, new Pretending(1));
+
+    /// <summary>Whoever makes a <see cref="Leaving"/> can write to it as long as they like.</summary>
+    public static int AcrossAWrite(Leaving it, Span<int> rest) { int before = it.Value; rest[0] = 99; return it.Value - before; }
+    public static int AcrossAWriteToASpan(LeavingASpan it, Span<int> rest) { int before = it.Value; rest[0] = 99; return it.Value - before; }
+
+    /// <summary>The static constructor of a generic type runs once for each choice of the type arguments, and it can name the fields of another choice.</summary>
+    public static int OfBoxes() => ReadsABox.Of();
+    public static void WriteBoxes() => _ = Box<string>.Value;
+    public static int OfAssignedBoxes() => ReadsAnAssignedBox.Of();
+    public static void WriteAssignedBoxes() => _ = AssignedBox<string>.Value;
+
+    internal sealed class Marker(int value)
+    {
+        private readonly int _value = value;
+        public int Value => _value;
+        public void Write() => MemoryMarshal.GetReference(new ReadOnlySpan<int>(in _value)) = 99;
+        public void WriteTo(Marker other) { if (_value == other._value) other.Write(); }
+    }
+
+    internal sealed class Holding(int value)
+    {
+        private readonly Wavering _value = new() { Number = value };
+        public int Value => _value.Number;
+        public void Compare() => _ = new ReadOnlySpan<Wavering>(in _value).SequenceCompareTo([default]);
+    }
+
+    /// <summary>A constructor may write to the fields of its own object, and here it takes those of another one.</summary>
+    internal sealed class Choosing
+    {
+        private readonly int _value;
+        public int Value => _value;
+        public Choosing(int value) => _value = value;
+        public Choosing(Choosing other, bool isOther) { ref readonly int chosen = ref (isOther ? other : this)._value; MemoryMarshal.GetReference(new ReadOnlySpan<int>(in chosen)) = 99; }
+    }
+
+    /// <summary>The same in the other order. The compiler then writes <c>this</c> right before the field.</summary>
+    internal sealed class ChoosingInTurn
+    {
+        private readonly int _value;
+        public int Value => _value;
+        public ChoosingInTurn(int value) => _value = value;
+        public ChoosingInTurn(ChoosingInTurn other, bool isThis) { ref readonly int chosen = ref (isThis ? this : other)._value; MemoryMarshal.GetReference(new ReadOnlySpan<int>(in chosen)) = 99; }
+    }
+
+    internal sealed class TakingAnother
+    {
+        private readonly int _value;
+        public int Value => _value;
+        public TakingAnother(int value) => _value = value;
+        public TakingAnother(TakingAnother other) => MemoryMarshal.GetReference(new ReadOnlySpan<int>(in other._value)) = 99;
+    }
+
+    internal sealed class TakingInASetter(int value)
+    {
+        private readonly int _value = value;
+        public int Value => _value;
+        public TakingInASetter Other { init { MemoryMarshal.GetReference(new ReadOnlySpan<int>(in value._value)) = 99; _value = 5; } }
+    }
+
+    internal sealed class TakingByName
+    {
+        private readonly int _value;
+        public int Value => _value;
+        public TakingByName(int value) => _value = value;
+        public TakingByName(TakingByName other) { TakingByName me = this; if (other is not null) me = other; MemoryMarshal.GetReference(new ReadOnlySpan<int>(in me._value)) = 99; }
+    }
+
+    private readonly ref struct Keeping(in int number)
+    {
+        private readonly ref readonly int _number = ref number;
+        public void Write() => MemoryMarshal.GetReference(new ReadOnlySpan<int>(in _number)) = 99;
+    }
+
+    internal sealed class Leaving
+    {
+        private readonly int _value;
+        public int Value => _value;
+        public Leaving(int value, out Span<int> rest) { _value = value; rest = MemoryMarshal.CreateSpan(ref _value, 1); }
+    }
+
+    /// <summary>The method that is given the field leaves it in another span.</summary>
+    internal sealed class LeavingASpan
+    {
+        private readonly int _value;
+        public int Value => _value;
+        public LeavingASpan(int value, out Span<int> rest) { rest = default; _value = value; Leave(ref _value, ref rest); }
+        private static void Leave([UnscopedRef] ref int number, ref Span<int> rest) => rest = new Span<int>(ref number);
+    }
+
+    internal static class Box<T>
+    {
+        public static readonly int Value = 3;
+        static Box() { if (typeof(T) == typeof(string)) MemoryMarshal.GetReference(new ReadOnlySpan<int>(in Box<int>.Value)) = 99; }
+    }
+
+    internal static class AssignedBox<T>
+    {
+        public static readonly int Value = 3;
+        static AssignedBox() { if (typeof(T) == typeof(string)) AssignedBox<int>.Value = 99; }
+    }
+
+    internal static class ReadsABox { private static readonly int X; static ReadsABox() { for (int i = 0; i < 1; i++) X += Box<int>.Value; } public static int Of() => X; }
+    internal static class ReadsAnAssignedBox { private static readonly int X; static ReadsAnAssignedBox() { for (int i = 0; i < 1; i++) X += AssignedBox<int>.Value; } public static int Of() => X; }
+}
+
+/// <summary>Fields that other assemblies can name. The one with the old tests reads all of them, and writes to some.</summary>
+internal static class SharedFields
+{
+    public static readonly int Read = 3;
+    public static readonly int Written = 3;
+    public static readonly SharedMark Marked = new(3);
+    public static readonly SharedCounter Counted = new(3);
+    public static readonly SharedTotal Untouched = new(3);
+
+    public static int OfRead() => Read;
+    public static int OfWritten() => Written;
+    public static int OfMarked() => Marked.Value;
+    public static int OfCounted() => Counted.Value;
+    public static int OfUntouched() => Untouched.Value;
+    public static int Twice(in int number) => number * 2;
+}
+
+internal readonly struct SharedMark(int value)
+{
+    public readonly int Value = value;
+    public int And(int other) => Value + other;
+}
+
+internal sealed class SharedCounter(int value)
+{
+    public readonly int Value = value;
+}
+
+internal sealed class SharedTotal(int value)
+{
+    public readonly int Value = value;
+}

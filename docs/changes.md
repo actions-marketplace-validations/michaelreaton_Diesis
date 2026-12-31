@@ -2,6 +2,151 @@
 
 The newest come first. Lines about speed are explained in [performance](performance.md).
 
+## Changes in 2.2.0 (not released yet)
+
+This version is about [proofs of C# methods](../proving/docs/compiled-code.md): more methods have a model, more claims are proved without help, and the
+models that 2.1.1 had wrong are refused.
+
+**Please update if you prove C# methods with 2.1.1 or older.** In eleven cases a proof could say something false about the method. We found them ourselves, by
+attacking our own models; no user has reported one.
+
+**An object that is not finished** ([217](https://github.com/michaelreaton/Diesis/issues/217)). We asked for a model of 161,766 methods of 85 public
+libraries, and none of the 33,262 that get one is of this kind:
+
+- **A constructor or an `init` setter that calls a method which stores its object or gives it back.** Whoever has the object sees its `readonly` fields
+  change after that, and the model had them as they were at the call. The same goes for a property of the object that runs in braces before the last
+  `init` setter. All of these are refused now.
+- **An `init` setter that takes an array or object out of a `readonly` field and then calls another `init` setter, which puts a new one there.**
+
+**A `readonly` field, or an array in a `static readonly` one, that is written in a way that we did not see**
+([222](https://github.com/michaelreaton/Diesis/issues/222)). The model still had the values that stand in the code. Diesis now follows such an array, and
+every reference to such a field, to each place where it goes. It does not rely on the values where one of these can happen:
+
+- A program makes a `ReadOnlySpan` over the array or the field, a reference of that with `MemoryMarshal.GetReference`, and writes there. Or it gets the
+  array out of an `Expression<...>`.
+- The elements are structs whose own `Equals` or `CompareTo` writes to them, and `Array.IndexOf`, `Contains` or another search compares them where they
+  stand. A `readonly struct` can do that, too.
+- The array itself is what a search looks for, and a comparer or an object of the program writes to it.
+- A constructor writes to a field of another object of its class, or leaves a span over one of its own behind.
+- Another assembly of the program writes to a field that it can name, or the program to one of .NET, such as `TimeSpan.Zero`.
+
+**A write to a dictionary that has a comparer of its own** ([226](https://github.com/michaelreaton/Diesis/issues/226)). `d[key] = value` asks the comparer,
+and one of your own can throw or change something. The model said nothing of it. A theorem about a method that writes to a dictionary from somewhere else has
+the condition `(keys : UsualKeys)` now, and the test `CodeProofs` names the methods that you have to state again. A dictionary that the method made itself
+needs nothing.
+
+**The attribute `[CompilerGenerated]` on code of a person, or of a generator** ([232](https://github.com/michaelreaton/Diesis/issues/232)). Diesis took it as a
+proof that the C# compiler had written the code, and left out some questions. An `Equals` with the attribute that says that an object is not equal to itself
+had a model that said it is. The same went for a record compared with `null`, the type that a record gives for its comparison, properties with the word
+`field`, an `Equals` with the attribute for another type, whose `?` was lost, so that it seemed never to be given `null`, and classes that look like those
+behind lambdas: when their static constructor fails, of which 2.1.1 had repaired only one form, when a delegate is made for a method of such a class without
+an object, which .NET refuses, and when generic code keeps its delegates in one field for all types, so that everybody gets the one of whoever came first.
+The attribute only says where to look now, and the code decides. A method with the attribute is also named where Diesis lists the methods without a proof. Only in a record, one that has the attribute and
+the name of a method that the compiler writes there, such as `ToString`, still counts as the compiler's in such a list.
+
+**`Math.Max` and `Math.Min` beside a "not a number"** ([231](https://github.com/michaelreaton/Diesis/issues/231)). When .NET knows while it compiles that one
+argument is no number, it leaves out the other one, and an exception or a write with it. Diesis refused that for `double.NaN` itself, and not for what is
+calculated from constants, given back by a method or handed to one, also when only a part of it is known, as in `double.PositiveInfinity * (n & 0)`. It
+follows these ways now. An operand that always fails is left out in the same way beside `Math.MinMagnitude`, `MathF.Min` and `Vector128.Max`, which have no
+model in other places, and is refused there, too. So is a method with `nint.Log2` anywhere in its code, like one with `int.Log2` or `long.Log2`, also when it
+never comes to that call: when .NET sees a negative constant there, it mostly does not run the method at all. `best = Math.Max(best, a[i])` keeps its model, and so does every one of the 36,865 methods of 85 public libraries that had one.
+
+**`string.Equals` with a constant text, beside an operand that changes something** ([233](https://github.com/michaelreaton/Diesis/issues/233)). In
+`Rename(item) + (string.Equals(item.Name, "ab") ? 1 : 0)`, .NET 10 and 11 can compare first and rename then. That is a fault of theirs, repaired in .NET 12.
+2.1.0 refused some of these expressions. Now all are refused in which the text that is compared may change, or may be null where the call ends with an
+exception for null, also when the constant comes from the caller. `==` is not affected. The same is refused for `LeadingZeroCount` and `TrailingZeroCount`,
+of `BitOperations` and of the number types, when the variable is changed by `ref` or `out` in the same expression, which goes wrong on x64 processors
+without LZCNT or BMI1.
+
+**A type that .NET does not load** ([241](https://github.com/michaelreaton/Diesis/issues/241)). C# compiles a type with `LayoutKind.Explicit` that has a
+`string` and an `int` at the same offset, one of that kind with type parameters, one with more than 128 MB, and one that needs itself without an end. .NET
+loads none of them, and a method that names one can end with an exception, also where it only calls a static method, has a `catch` for one or has it after
+`where`. Such methods are refused now. To be on the safe side, so are some with types that .NET does load, for example those of more than 64 MB. The guide
+names them.
+
+**`Math.Pow` with a number that was made of bits** ([230](https://github.com/michaelreaton/Diesis/issues/230)). In a model, all bits that stand for "not a
+number" gave the same number. `Math.Pow(1, x)` tells some of them from others, so two calls that give different results in .NET could be proved to give the
+same. A model says no more now than that such bits give no number, and a method that makes a number of bits and calls `Math.Pow` is refused.
+
+**A static method of an interface that is called for a type parameter** ([236](https://github.com/michaelreaton/Diesis/issues/236)). With `static virtual int
+Next(int x) => x + x;` in the interface, the type that stands for `T` can have another `Next`. `T.Next(x)` had the right model, but
+`new Func<int, int>(T.Next)` could have the method of the interface.
+
+**A method for which an `internal` or `private` interface has code** ([237](https://github.com/michaelreaton/Diesis/issues/237)). With
+`int Off(int price) => price - 1;` in the interface, `discount.Off(price)` had this code in the model, although the class of the object can have another
+`Off`. Such a call is refused now, as it was for a `public` interface.
+
+**A method that makes an object with a finalizer** ([240](https://github.com/michaelreaton/Diesis/issues/240)). As soon as nobody has the object any more,
+.NET may call `~Lease()`, also while the method still works with an array that it took out of the object. The model said nothing of what `~Lease()` writes
+there. Such a method is refused now. For a method that is given such an object, the documents now say what its model takes for granted: that somebody else
+keeps the object until the method ends.
+
+**A tool that ended with an error:** a method that carries a number in an object over a loop, as in `object box = x`, has a model now
+([223](https://github.com/michaelreaton/Diesis/issues/223)). A loop after which a variable may have no object any more, as in
+`for (…) last = given;` with a `Stamp? given`, ended with an internal error. It is refused with its reason now
+([249](https://github.com/michaelreaton/Diesis/issues/249)).
+
+**Refused in 2.1.0 and 2.1.1 without need:** a method of two numbers that asks `a == b` first and gives a `bool`
+([195](https://github.com/michaelreaton/Diesis/issues/195)), and a loop in a class with a field for an object without fields
+([196](https://github.com/michaelreaton/Diesis/issues/196)).
+
+**A model that Lean could not read:** a parameter with the name `given`, `requires`, `ensures` or `throws` made a text that Lean refuses, because it has another
+meaning for these words behind the name of a definition. They stand in `«»` now, as other words of Lean do.
+
+**A message that charged the wrong test:** when `CheckByRunning` names a method that another test may have called at the same time, it says so
+([190](https://github.com/michaelreaton/Diesis/issues/190)).
+
+**No warning with the newer test runner** ([238](https://github.com/michaelreaton/Diesis/issues/238)). With `Microsoft.Testing.Platform` as the runner in
+`global.json`, the old test ran in place of a proof that does not fit any more, and `dotnet test` did not say so. It does now, for test projects in C#,
+from version 2.3 of the platform and the SDK of .NET 11 on. Older ones do not pass on what a passing test program says, and `DIESIS_PROOFS_REQUIRED=1` helps
+there. A build server was not affected: the test fails there, with every runner.
+
+**`diesis --propose` when a file cannot be written:** several ways to prove a claim run side by side. When one of them failed, for example on a full disk, the
+others went on, and the message could be that of another fault ([247](https://github.com/michaelreaton/Diesis/issues/247)). They are stopped now, and the
+message names the folder that cannot be written, and no longer the library.
+
+**An old test that a class inherits:** with `Otherwise = new InvoiceTests().Total`, what the constructor of `InvoiceTests` calls counts now, also when the
+test itself stands in a class above it. The same goes for `T.Next(x)` in a test: what the type that stands for `T` has for it counts. Three more things count:
+code that an interface has for a method of another interface, the first value of a `static` property, and the `Equals` that you wrote for a record that a test
+compares with `==`. Before, a claim could take the place of such a test without a word about these methods.
+
+**New in models:**
+
+- Calls of `virtual` methods. Where the code does not say which class the object has, the theorem states it: `(exact : ExactClass "Shop.Invoice")`.
+- A choice between two arrays, objects, places or delegates, as in `(isLeap ? Leap : Usual)[month]`.
+- `goto` into the middle of a loop and out of several loops ([176](https://github.com/michaelreaton/Diesis/issues/176)).
+- `DateTime.AddDays` and its relatives, and `TimeSpan.FromDays` and its relatives, with a whole number
+  ([177](https://github.com/michaelreaton/Diesis/issues/177)).
+- Looking for a key in a `Dictionary<K, V>`: `d[key]`, `ContainsKey`, `TryGetValue` and `Add`. For a dictionary that the method is given, the theorem
+  states that it has no comparer of its own: `(keys : UsualKeys)` ([124](https://github.com/michaelreaton/Diesis/issues/124)).
+- An object that keeps an array, a list or another object that it is given.
+- `Equals(object? obj)` and other methods that test an object for one type.
+- Texts with values in them, such as `$"no row {row}"`, as the message of an exception. What such a text says is still not in a model
+  ([143](https://github.com/michaelreaton/Diesis/issues/143)).
+- Static constructors with loops, tables and calls of the program's own methods. They are followed to their end.
+- A private array that an object made for itself needs no condition about different places any more.
+
+Of the 161,766 methods of the 85 public libraries, 36,865 have a model now, 3,659 more than with 2.1.1, and none of them has lost its model. We ran 33,565 of
+them on .NET 11 and 33,424 on .NET 10 beside their models, more than two million runs on each, and all gave the same. The others could not be run here,
+most of them because a library that they need was not there.
+
+**More claims proved without help.** The new tactic `by_its_walk` goes through a method in the order in which it runs, and finds by itself what holds before
+every round of a loop. Of 500 true claims about public libraries that we work with it proves 393, and of 113 others that we had kept aside 74
+([209](https://github.com/michaelreaton/Diesis/issues/209)).
+
+**Diesis Largo is fast enough for whole libraries** ([205](https://github.com/michaelreaton/Diesis/issues/205)). [Largo](../proving/largo/README.md) is our checker with
+a proof of consistency in Lean. 2.1.1 was too slow for the large libraries. Now it accepts Mathlib in 2,580 s with 11.9 GB of memory, and gives the right answer
+for 551 of 564 tests of the Lean Kernel Arena, up from 542. The other 13 are declined, and none is wrong. The rules of con-leche stand as methods in C# now, each
+one proved, and a search without a proof asks for one after the other. The claim is about what a theorem says, not about which proof of it was checked.
+
+**New commands and tools:**
+
+- `diesis --changed-tests` runs only [the tests that a change can reach](../proving/docs/changed-tests.md). It needs no proofs.
+- `diesis --slow-tests` says for each slow test whether a proof could take its place.
+- `proving/Diesis.Proving.Agreement` runs the methods of any library beside their models and compares them
+  ([188](https://github.com/michaelreaton/Diesis/issues/188)).
+- A build server can [keep the answer of the second kernel](../proving/docs/compiled-code.md#a-build-server-that-remembers).
+
 ## Changes in 2.1.1
 
 This version repairs [models of C# methods](../proving/docs/compiled-code.md) that did not say what .NET does, and updates [Diesis Largo](../proving/largo/README.md).

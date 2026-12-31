@@ -19,12 +19,8 @@ public class ElementTests
     /// <summary>The methods of <c>RecordCalls</c> that run a method of the object, which a derived record can have of its own.</summary>
     private static readonly string[] AnsweredByAMethod =
     [
-        "IsNothing", "IsSomething", "ThereIsNothing", "ThereIsSomething", "AreEqual", "AreNotEqual", "AreEqualOrNull", "EqualsAnother", "EqualsNull", "EqualsAnyNull", "EqualsAny", "Hash", "Text", "Changed",
-        "Copied", "ReadsWhatOthersCanWrite", "CallsWhatOthersCanWrite", "AreEqualOrNullBelowPlain",
+        "IsNothing", "IsSomething", "ThereIsNothing", "ThereIsSomething", "AreEqual", "AreNotEqual", "AreEqualOrNull", "EqualsAnother", "Changed", "Copied", "ReadsWhatOthersCanWrite", "CallsWhatOthersCanWrite",
     ];
-
-    /// <summary>The questions about null that a base record answers with an <c>Equals</c> that no compiler wrote.</summary>
-    private static readonly string[] AnsweredByABaseRecord = ["IsNothingBelow", "IsSomethingBelow", "ThereIsNothingBelow", "EqualsNullBelow", "AreEqualOrNullBelow"];
 
     [Theory]
     [InlineData(true)]
@@ -146,6 +142,7 @@ public class ElementTests
         var random = new Random(5);
         var wrong = new List<string>();
         var refused = new List<string>();
+        var exact = new List<string>();
         foreach (CilMethod declared in CilMethod.OfType(samples, TypeNamed(samples, "RecordCalls`1")))
         {
             var method = new CilMethod(samples, declared.Handle, new CilContext([number], []));
@@ -162,8 +159,10 @@ public class ElementTests
             MethodModel model = models.Methods.Select(static m => m.Model).Single(m => m.Method.Display == method.Display);
             MethodBase compiled = CompiledCodeSupport.Loaded(loaded, method);
             var runner = new ModelRunner(models);
+            if (model.ExactClasses.Count > 0) exact.Add(declared.Name);
             foreach (object?[] input in CompiledCodeSupport.Inputs(CompiledCodeSupport.LeavesOf(model, compiled), random, 200))
-                for (int derived = 0; derived < 4; derived++)
+                // Where the model has the condition that the objects are of exactly this class, it says nothing about others.
+                for (int derived = 0; derived < (model.ExactClasses.Count > 0 ? 1 : 4); derived++)
                 {
                     int objects = 0;
                     object? Instead(object? given) => given is not null && given.GetType() == open && (derived >> objects++ & 1) == 1
@@ -175,11 +174,17 @@ public class ElementTests
         }
         context.Unload();
         Assert.True(wrong.Count == 0, $"{wrong.Count} wrong: {string.Join("\n", wrong.DistinctBy(static w => w[..w.IndexOf(" on (", StringComparison.Ordinal)]))}\nrefused: {string.Join("\n", refused)}");
-        // An object of the derived record would run a method of its own. The questions that no method answers have a model, and so have all of the sealed record.
-        const string another = "a call that may be of another method";
-        string[] expected = [.. AnsweredByAMethod.Select(static name => $"{name}: {another}"), .. AnsweredByABaseRecord.Select(static name => $"{name}: an argument that is null"), "EqualsOfTwo: the type object", "InAText: the field _provider (an interface)", "AreOne: a comparison of objects",
+        // An object of the derived record would run a method of its own. So the model says that there is none, or there is no model. The questions that no method answers have a model without a condition,
+        // and so have all of the sealed record.
+        Assert.Equal(AnsweredByAMethod.Order(StringComparer.Ordinal), exact.Order(StringComparer.Ordinal));
+        // The Equals for objects hands null to the one for the record's own type when it has null or an object of another type, and the model of that one does not take null. The model of an Equals that leaves the question for
+        // null to one that a person wrote takes it, so EqualsNullBelow is not among them.
+        string[] expected = [.. ((string[])["EqualsNull", "EqualsAnyNull", "EqualsAny"]).Select(static name => $"{name}: an argument that is null"),
+            "AreEqualOrNullBelowPlain: a comparison of objects", "EqualsOfTwo: the type object", "AreOne: a comparison of objects",
+            // The class is known here, but neither the hash code nor the text of a record has a model.
+            "Hash: the method System.Collections.Generic.EqualityComparer<System.Type>.get_Default()", "Text: the method System.String.GetRawStringData()", "InAText: the text of a value of the type Diesis.Samples.OpenDot",
             "ByTheComparer: the method System.Collections.Generic.EqualityComparer<Diesis.Samples.OpenDot>.get_Default()"];
-        Assert.Equal(expected.Order(StringComparer.Ordinal), refused.Order(StringComparer.Ordinal));
+        Assert.True(expected.Order(StringComparer.Ordinal).SequenceEqual(refused.Order(StringComparer.Ordinal)), $"not refused: {string.Join("; ", expected.Except(refused))}\nrefused: {string.Join("; ", refused.Except(expected))}");
     }
 
     private static TypeDefinitionHandle TypeNamed(CodeAssembly samples, string name) => samples.Metadata.TypeDefinitions.Single(t => samples.Metadata.GetString(samples.Metadata.GetTypeDefinition(t).Name) == name);

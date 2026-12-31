@@ -167,7 +167,8 @@ internal sealed class TreeTable
         for (int tries = 0; tries <= last && _slots[slot] != 0; tries++) slot = (slot + 1) & last;
         _slots[slot] = (ulong)hash << 32 | (uint)made;
         _count++;
-        if (_count * 2 > _slots.Length) MakeRoom();
+        // Three quarters may be full. At one half, the values of a large library would need a table of 8 GB.
+        if (_count > _slots.Length - (_slots.Length >> 2)) MakeRoom();
     }
 
     private void MakeRoom()
@@ -283,6 +284,40 @@ internal sealed class TreeTable
             slot = (slot + 1) & last;
         }
         return 0;
+    }
+
+    /// <summary>A mark of a name. It depends on nothing but the value, so equal values have equal marks even if one of them is there twice.</summary>
+    public uint MarkOfName(int value)
+    {
+        uint mark = 0;
+        int rest = value;
+        while (!IsNumber(rest) && Branches(rest) == 2)
+        {
+            mark = MarkOfText(mark, Branch(rest, 1));
+            rest = Branch(rest, 0);
+        }
+        return End(mark);
+    }
+
+    /// <summary>Goes on with the mark over the characters of a text, or over a number.</summary>
+    private uint MarkOfText(uint mark, int value)
+    {
+        uint now = mark;
+        int rest = value;
+        while (!IsNumber(rest) && Branches(rest) == 2)
+        {
+            now = Mix(now, SmallInside(Branch(rest, 0)));
+            rest = Branch(rest, 1);
+        }
+        return Mix(now, SmallInside(rest));
+    }
+
+    /// <summary>The number inside of trees with one branch each, as the machine writes it, or zero if there is no small one.</summary>
+    private int SmallInside(int value)
+    {
+        int rest = value;
+        while (!IsNumber(rest) && Branches(rest) == 1) rest = Branch(rest, 0);
+        return rest < 0 ? rest : 0;
     }
 
     /// <summary>Whether two values are the same. Two that are not are followed to the first place in which they differ.</summary>

@@ -112,19 +112,36 @@ internal sealed class CilTypeReader(CodeAssembly assembly) : ISignatureTypeProvi
     private CilType Named(EntityHandle handle, string name, byte rawTypeKind)
         => new(CilTypeKind.Named, name) { Handle = handle, Assembly = assembly, IsValueType = rawTypeKind == (byte)SignatureTypeKind.ValueType };
 
+    /// <summary>
+    /// A type that a signature names by the place of another signature in the file, as a mark with type arguments would do. C# has no word for such a mark, and a damaged file can have a circle of them.
+    /// </summary>
     public CilType GetTypeFromSpecification(MetadataReader reader, CilContext genericContext, TypeSpecificationHandle handle, byte rawTypeKind)
-        => reader.GetTypeSpecification(handle).DecodeSignature(this, genericContext);
+        => throw new NotModeledException("a type that names the place of another one in the file");
 
-    public CilType GetSZArrayType(CilType elementType) => new(CilTypeKind.Array, elementType.Text + "[]") { Element = elementType };
+    public CilType GetSZArrayType(CilType elementType) => new(CilTypeKind.Array, Short(elementType).Text + "[]") { Element = elementType };
+
+    /// <summary>No program needs a type with a longer name. The name has those of its arguments in it, so a few declarations can ask for one of more letters than there is room for.</summary>
+    private const int MostLetters = 100_000;
+
+    /// <summary>The type, when others can be made of it.</summary>
+    private static CilType Short(CilType type) => type.Text.Length <= MostLetters ? type : throw TooLong();
+
+    private static NotModeledException TooLong() => new("a type with a name of more than a hundred thousand letters");
 
     public CilType GetGenericInstantiation(CilType genericType, ImmutableArray<CilType> typeArguments)
-        => new(CilTypeKind.Generic, CodeTypes.TextOf(genericType.Text, typeArguments))
-        {
-            Element = genericType,
-            Arguments = typeArguments,
-        };
+        => typeArguments.Sum(static t => (long)t.Text.Length) > MostLetters
+            ? throw TooLong()
+            : new(CilTypeKind.Generic, CodeTypes.TextOf(genericType.Text, typeArguments))
+            {
+                Element = genericType,
+                Arguments = typeArguments,
+            };
 
-    public CilType GetArrayType(CilType elementType, ArrayShape shape) => Other($"{elementType.Text}[{new string(',', shape.Rank - 1)}]", elementType);
+    /// <summary>.NET loads no array with more dimensions, or with none.</summary>
+    private const int MostDimensions = 32;
+
+    public CilType GetArrayType(CilType elementType, ArrayShape shape)
+        => shape.Rank is < 1 or > MostDimensions ? throw new NotModeledException(shape.Rank < 1 ? "an array without dimensions" : "an array with more than 32 dimensions") : Other($"{elementType.Text}[{new string(',', shape.Rank - 1)}]", elementType);
 
     public CilType GetByReferenceType(CilType elementType) => Other(elementType.Text + "&", elementType) with { IsPlace = true };
 
@@ -153,5 +170,5 @@ internal sealed class CilTypeReader(CodeAssembly assembly) : ISignatureTypeProvi
         return unmodifiedType.IsPlace && modifier.Text == "System.Runtime.InteropServices.InAttribute" ? modified with { Element = unmodifiedType.Element, IsPlace = true } : modified;
     }
 
-    private static CilType Other(string text, CilType? element) => new(CilTypeKind.Other, text) { Element = element };
+    private static CilType Other(string text, CilType? element) => new(CilTypeKind.Other, text) { Element = element is null ? null : Short(element) };
 }

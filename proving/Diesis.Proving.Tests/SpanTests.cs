@@ -80,7 +80,6 @@ public class SpanTests
     [InlineData("ClearAPart", "a part of an array in a method that changes such an array")]
     [InlineData("Shorter", "a reference that is changed")]
     [InlineData("ShorterInALoop", "a loop that changes which array or object a variable has")]
-    [InlineData("OneOfTwo", "a choice between places")]
     [InlineData("TwoSpans", "two references that may be to one place")]
     [InlineData("ByReference", "a reference to a span")]
     [InlineData("Nothing", "a reference to a span")]

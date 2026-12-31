@@ -147,6 +147,22 @@ internal static class RefusedNulls
 
     public static int Unmarked(OldCrate crate) => crate.Things == null ? 0 : crate.Things.Length;
     public static int UnmarkedAny(Crate<int[]> crate) => crate.Thing is null ? 0 : 1;
+
+    /// <summary>The variable has an object before the loop, and after a round it may have none.</summary>
+    public static int LastGiven(int count, Stamp? given) { Stamp? last = new(1, 5); for (int i = 0; i < count; i++) last = given; return last is null ? 0 : last.Value; }
+    public static int LastInAField(int count, Parcel from) { Stamp? last = new(1, 5); for (int i = 0; i < count; i++) last = from.Stamp; return last is null ? 0 : last.Value; }
+    public static int GoneAfterOne(int count) { Stamp? last = new(1, 5); for (int i = 0; i < count; i++) last = null; return last is null ? 0 : last.Value; }
+    public static int LastOfTheInner(int count, Stamp? given)
+    {
+        Stamp? last = new(1, 5);
+        int sum = 0;
+        for (int i = 0; i < count; i++)
+        {
+            for (int k = 0; k < i; k++) last = given;
+            sum += last is null ? 1 : last.Value;
+        }
+        return sum;
+    }
 }
 
 internal sealed class Crate

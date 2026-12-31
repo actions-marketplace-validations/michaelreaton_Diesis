@@ -30,5 +30,6 @@
     <file src="$output10$Diesis.Proving.xml" target="lib/net10.0/" />
     <!-- NuGet only imports a file with the name of the package. -->
     <file src="build/Diesis.Proving.targets" target="buildTransitive/$id$.targets" />
+    <file src="build/NotProvedWarning.cs" target="buildTransitive/NotProvedWarning.cs" />
   </files>
 </package>

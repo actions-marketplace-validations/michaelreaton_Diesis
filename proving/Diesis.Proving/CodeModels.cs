@@ -7,6 +7,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Reflection.Metadata;
+using System.Reflection.Metadata.Ecma335;
 using System.Runtime.CompilerServices;
 using System.Text;
 
@@ -65,42 +66,76 @@ internal sealed class CodeModels
         string name = LeanNames.Of(method);
         MethodModel model = ModelOf(method);
         if (!_added.Add(method)) return name;
-        if (GivesUnknownText(model.Root)) throw new NotModeledException("a text that is not known", method.Display);
-        if (model.Result.Kind == ModelTypeKind.Exception || GivesException(model.Root)) throw new NotModeledException("an exception that is given back", method.Display);
+        if (Gives(model, ModelTypeKind.Opaque)) throw new NotModeledException("a text that is not known", method.Display);
+        if (Gives(model, ModelTypeKind.Exception)) throw new NotModeledException("an exception that is given back", method.Display);
         foreach (CilMethod callee in Callees(model.Root)) AddWithCallees(callee);
         if (!_names.TryAdd(name, method)) throw new NotModeledException("two methods with one name in Lean", method.Display);
         foreach (ModelValue parameter in model.Parameters) Add(parameter.Type);
         Add(model.Result);
         foreach (ModelValue constant in ConstantsIn(model.Root)) Add(constant);
-        _definitions.AddRange(ModelWriter.Write(model));
+        IReadOnlyList<LeanDefinition> written = ModelWriter.Write(model);
+        AddOwnRecords(model.Root, written);
+        _definitions.AddRange(written);
         _methods.Add((model, name));
         return name;
     }
 
-    /// <summary>Whether a method gives back a text that .NET makes for a message. In a caller such a text may become a part of an exception, but nothing can be said about it.</summary>
-    private static bool GivesUnknownText(StepPlace root)
+    /// <summary>Adds the structures that a method has only for itself, as in an array that it makes and does not give away.</summary>
+    private void AddOwnRecords(StepPlace root, IReadOnlyList<LeanDefinition> written)
     {
-        var places = new Stack<StepPlace>([root]);
-        while (places.TryPop(out StepPlace? place))
-        {
-            if (place.Step is ReturnStep { Result.Type.Kind: ModelTypeKind.Opaque }) return true;
-            if (place.Step is LoopStep loop) places.Push(loop.Round);
-            foreach (StepPlace next in place.Step.Places) places.Push(next);
-        }
-        return false;
+        ModelRecord[] own = [.. TypesIn(root).Where(r => !_structures.ContainsKey(r))];
+        if (own.Length == 0) return;
+        var named = new HashSet<string>();
+        foreach (LeanDefinition definition in written) definition.CollectNames(named);
+        // Of others, the text has only the parts.
+        foreach (ModelRecord record in own)
+            if (named.Contains(record.Name) || named.Contains(record.Name + ".mk") || record.Fields.Any(f => named.Contains($"{record.Name}.{f.Name}"))) Add(record);
     }
 
-    /// <summary>Whether a method gives back an exception object. In a caller such a value may be thrown, but nothing can be said about it alone.</summary>
-    private static bool GivesException(StepPlace root)
+    /// <summary>The structures of all values in some steps, each once.</summary>
+    private static HashSet<ModelRecord> TypesIn(StepPlace root)
     {
+        var found = new HashSet<ModelRecord>();
+        var seen = new HashSet<ModelValue>();
         var places = new Stack<StepPlace>([root]);
         while (places.TryPop(out StepPlace? place))
         {
-            if (place.Step is ReturnStep { Result.Type.Kind: ModelTypeKind.Exception }) return true;
+            var open = new Stack<ModelValue>(place.Step.Values);
+            while (open.TryPop(out ModelValue? value))
+            {
+                if (!seen.Add(value)) continue;
+                Collect(value.Type);
+                foreach (ModelValue argument in value.Arguments) open.Push(argument);
+            }
+            if (place.Step is LoopStep loop) places.Push(loop.Round);
+            foreach (StepPlace next in place.Step.Places) places.Push(next);
+        }
+        return found;
+
+        void Collect(ModelType type)
+        {
+            if (type.Kind == ModelTypeKind.Record) found.Add(type.Record!);
+            if (type.Element is { } element) Collect(element);
+        }
+    }
+
+    /// <summary>
+    /// Whether a method gives back something of a kind that nothing can be said about alone: a text that .NET makes for a message, or an exception object. In a caller such a text may become a part of an exception, and such an object
+    /// may be thrown. With it a method may give what it has written.
+    /// </summary>
+    private static bool Gives(MethodModel model, ModelTypeKind kind)
+    {
+        if (Has(model.Result)) return true;
+        var places = new Stack<StepPlace>([model.Root]);
+        while (places.TryPop(out StepPlace? place))
+        {
+            if (place.Step is ReturnStep { Result: { } result } && Has(result.Type)) return true;
             if (place.Step is LoopStep loop) places.Push(loop.Round);
             foreach (StepPlace next in place.Step.Places) places.Push(next);
         }
         return false;
+
+        bool Has(ModelType type) => type.Kind == kind || (type.Kind == ModelTypeKind.Tuple && type.Parts.Any(p => Has(p.Type)));
     }
 
     /// <summary>Adds the array of a static field.</summary>
@@ -151,6 +186,8 @@ internal sealed class CodeModels
         else foreach (ModelField part in type.Parts) Add(part.Type);
     }
 
+    private const string TooDeep = "calls that are nested too deep";
+
     /// <summary>The model of a method, without a place for it in a file.</summary>
     public static MethodModel ModelOf(CilMethod method)
     {
@@ -158,17 +195,25 @@ internal sealed class CodeModels
         if (models.TryGetValue(method, out MethodModel? known)) return known ?? throw new NotModeledException(
             // The code of these is a call of itself, for which the runtime puts in the answer.
             method is { Name: "get_IsSupported", Assembly.Name: "System.Private.CoreLib" } ? "a question about the processor" : "a method that calls itself", method.Display);
-        if (!RuntimeHelpers.TryEnsureSufficientExecutionStack()) throw new NotModeledException("calls that are nested too deep", method.Display);
+        Dictionary<CilMethod, NotModeledException>? refusals = method.Assembly.Library.Refusals;
+        if (refusals is not null && refusals.TryGetValue(method, out NotModeledException? refusal)) throw refusal;
+        if (!RuntimeHelpers.TryEnsureSufficientExecutionStack()) throw new NotModeledException(TooDeep, method.Display);
         models.Add(method, null);
         try
         {
-            MethodModel model = MethodTranslator.Translate(method, ModelOf);
+            MethodModel model = MethodTranslator.Translate(method, ModelOf, method.Assembly.Library.RoundsMeet);
             models[method] = model;
             return model;
         }
         catch (BadImageFormatException)
         {
             throw new NotModeledException("code that cannot be read", method.Display);
+        }
+        // One that is only too deep here may be asked for in another place.
+        catch (NotModeledException problem) when (refusals is not null && problem.Construct != TooDeep)
+        {
+            refusals[method] = problem;
+            throw;
         }
         finally
         {
@@ -214,7 +259,11 @@ internal sealed class CodeModels
     }
 
     /// <summary>What a proof about compiled code needs beside the models: the words they are written with, tactics, and proofs that come back again and again.</summary>
-    public static IReadOnlyList<string> LibraryFiles { get; } = [LibraryModule + ".lean", LibraryModule + "Proofs.lean", LibraryModule + "Patterns.lean", LibraryModule + "Decimal.lean", LibraryModule + "Bits.lean"];
+    public static IReadOnlyList<string> LibraryFiles { get; } = [LibraryModule + ".lean", LibraryModule + "Proofs.lean", LibraryModule + "Patterns.lean", LibraryModule + "Decimal.lean", LibraryModule + "Bits.lean",
+        LibraryModule + "Numbers.lean", WalkModule + ".lean"];
+
+    /// <summary>The module with the tactic <c>by_its_walk</c>. Lean needs a minute for it and the one before it, so only a proof that uses it imports it.</summary>
+    public const string WalkModule = LibraryModule + "Walk";
 
     /// <summary>The text of a file of the library, for a project that has no copy yet.</summary>
     public static string LibraryFile(string name)
@@ -247,17 +296,25 @@ internal sealed class CodeModels
     {
         if (name.EndsWith(Lambda, StringComparison.Ordinal)) return [.. FindIn(assembly, name[..^Lambda.Length]).SelectMany(ConditionsIn)];
         if (assembly.TryFindType(name, out TypeDefinitionHandle whole))
-            return [.. CilMethod.OfType(assembly, whole).Where(static m => m.Name != ".cctor" && !m.IsMadeByCompiler)];
+            return [.. CilMethod.OfType(assembly, whole).Where(static m => m.Name != ".cctor" && !(m.IsMadeByCompiler && m.FollowsFromOtherCode))];
         int list = name.IndexOf('(', StringComparison.Ordinal);
         string path = list < 0 ? name : name[..list];
         int dot = path.LastIndexOf('.');
         if (dot <= 0 || !assembly.TryFindType(path[..dot], out TypeDefinitionHandle type)) return [];
         string wanted = name.Replace(" ", "", StringComparison.Ordinal);
         string own = path[(dot + 1)..];
-        CilMethod[] all = [.. CilMethod.OfType(assembly, type)];
-        CilMethod[] named = [.. all.Where(m => m.IsConstructor ? own == "new" : m.Name == own)];
-        if (named.Length == 0) named = [.. all.Where(m => m.Name == "get_" + own || m.Name == "set_" + own)];
+        // Only these are read: another one beside them can have a type in it that no model knows.
+        // A constructor is asked for by `new`, which can be the name of a method, too: `@new`.
+        CilMethod[] named = own == ".ctor" ? [] : own == "new" ? Named(".ctor", own) : Named(own);
+        if (named.Length == 0) named = Named("get_" + own, "set_" + own);
         return [.. named.Where(m => list < 0 || m.Display.Replace(" ", "", StringComparison.Ordinal) == wanted)];
+
+        CilMethod[] Named(params ReadOnlySpan<string> names)
+        {
+            var found = new List<CilMethod>();
+            foreach (string one in names) found.AddRange(CilMethod.OfType(assembly, type, one));
+            return [.. found.OrderBy(static m => MetadataTokens.GetToken(m.Handle))];
+        }
     }
 
     /// <summary>What stands behind the name of a method for the conditions in it.</summary>

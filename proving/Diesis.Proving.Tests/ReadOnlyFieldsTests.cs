@@ -1,0 +1,231 @@
+// Copyright 2026 The Diesis contributors, https://github.com/michaelreaton/Diesis
+// SPDX-License-Identifier: Apache-2.0
+
+using System;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Reflection.Emit;
+using System.Runtime.Loader;
+using Xunit;
+
+namespace Diesis.Proving.Tests;
+
+/// <summary>
+/// The model of a method has the value of a <c>readonly</c> field in it, or relies on it that the field of an object stays as it is. C# keeps everybody from writing to such a field, but <c>MemoryMarshal</c> makes of a span
+/// over it a reference through which anybody can. For every field here that somebody writes to, .NET shows that a model with the first value would be wrong.
+/// </summary>
+public class ReadOnlyFieldsTests
+{
+    private const string Read = "Diesis.Samples.ReadOnlyFields.", Refused = "Diesis.Samples.RefusedReadOnlyFields.", Shared = "Diesis.Samples.SharedFields.", Others = "Diesis.Samples.OldTests.FieldsOfOthers.";
+
+    [Theory]
+    [InlineData("Number")]
+    [InlineData("Rate")]
+    [InlineData("Asked")]
+    [InlineData("Marked")]
+    [InlineData("InASpan")]
+    [InlineData("Kept")]
+    [InlineData("Empty")]
+    [InlineData("Marks")]
+    [InlineData("Asking")]
+    [InlineData("MadeByOthers")]
+    public void A_readonly_field_that_is_handed_on_to_somebody_who_reads_it_has_its_value(string name)
+    {
+        foreach (bool optimized in new[] { true, false }) Assert.NotEmpty(CompiledCodeTests.ModelsOf(CompiledCodeSupport.Samples(optimized), Read + "Of" + name).Methods);
+    }
+
+    [Theory]
+    [InlineData("Number")]
+    [InlineData("Handed")]
+    [InlineData("Made")]
+    [InlineData("Back")]
+    [InlineData("Unlocked")]
+    [InlineData("Compared")]
+    [InlineData("Pretended")]
+    [InlineData("Kept")]
+    [InlineData("Inside")]
+    [InlineData("Held")]
+    [InlineData("Chosen")]
+    [InlineData("ChosenInTurn")]
+    [InlineData("Another")]
+    [InlineData("InASetter")]
+    [InlineData("ByName")]
+    [InlineData("ByADelegate")]
+    [InlineData("InAStruct")]
+    [InlineData("Half")]
+    [InlineData("Sought")]
+    public void A_readonly_field_that_is_written_through_a_span_can_change(string name)
+    {
+        foreach (bool optimized in new[] { true, false })
+        {
+            string path = CompiledCodeSupport.Samples(optimized);
+            Assert.Throws<NotModeledException>(() => CompiledCodeTests.ModelsOf(path, Refused + "Of" + name));
+            InDotnet(path, assembly =>
+            {
+                Type compiled = assembly.GetType(Refused.TrimEnd('.'))!;
+                MethodInfo read = compiled.GetMethod("Of" + name)!;
+                Assert.Equal(3, read.Invoke(null, null));
+                compiled.GetMethod("Write" + name)!.Invoke(null, null);
+                Assert.Equal(99, read.Invoke(null, null));
+            });
+        }
+    }
+
+    /// <summary>A generic class names its own fields as those of another assembly are named. A copy of the assembly from before would look like somebody else who writes to them.</summary>
+    [Fact]
+    public void A_file_that_is_opened_again_is_no_second_part_of_the_program()
+    {
+        string path = CompiledCodeSupport.Samples(true);
+        using CodeLibrary library = CodeLibrary.Beside(path);
+        for (int times = 0; times < 2; times++) new CodeModels().Add(Assert.Single(CodeModels.Find(library.Open(path), "Diesis.Samples.InterfaceCalls.OfForAny")));
+    }
+
+    private delegate object MakesLeaving(int value, out Span<int> rest);
+    private delegate int Across<in T>(T it, Span<int> rest);
+
+    /// <summary>A constructor may write to its fields in every way, but here a span over one of them is there when it has ended.</summary>
+    [Theory]
+    [InlineData("AcrossAWrite")]
+    [InlineData("AcrossAWriteToASpan")]
+    public void A_readonly_field_can_change_when_its_constructor_leaves_a_reference_to_it_behind(string name)
+    {
+        foreach (bool optimized in new[] { true, false })
+        {
+            string path = CompiledCodeSupport.Samples(optimized);
+            Assert.Throws<NotModeledException>(() => CompiledCodeTests.ModelsOf(path, Refused + name));
+            InDotnet(path, assembly =>
+            {
+                MethodInfo across = assembly.GetType(Refused.TrimEnd('.'))!.GetMethod(name)!;
+                Assert.Equal(96, typeof(ReadOnlyFieldsTests).GetMethod(nameof(RunAcross), BindingFlags.NonPublic | BindingFlags.Static)!.MakeGenericMethod(across.GetParameters()[0].ParameterType).Invoke(null, [across]));
+            });
+        }
+    }
+
+    // A span cannot be handed over by reflection. The constructor is called through a method that is written here for it.
+    private static int RunAcross<T>(MethodInfo across)
+    {
+        var make = new System.Reflection.Emit.DynamicMethod("Make", typeof(object), [typeof(int), typeof(Span<int>).MakeByRefType()], typeof(T), skipVisibility: true);
+        System.Reflection.Emit.ILGenerator code = make.GetILGenerator();
+        code.Emit(System.Reflection.Emit.OpCodes.Ldarg_0);
+        code.Emit(System.Reflection.Emit.OpCodes.Ldarg_1);
+        code.Emit(System.Reflection.Emit.OpCodes.Newobj, typeof(T).GetConstructors().Single());
+        code.Emit(System.Reflection.Emit.OpCodes.Ret);
+        var made = (T)make.CreateDelegate<MakesLeaving>()(3, out Span<int> rest);
+        return across.CreateDelegate<Across<T>>()(made, rest);
+    }
+
+    /// <summary>C# lets the static constructor of <c>Box&lt;string&gt;</c> write to a <c>readonly</c> field of <c>Box&lt;int&gt;</c>, through a span and also with an ordinary assignment.</summary>
+    [Theory]
+    [InlineData("Boxes")]
+    [InlineData("AssignedBoxes")]
+    public void A_readonly_field_of_a_generic_type_can_be_written_by_the_same_type_with_other_arguments(string name)
+    {
+        foreach (bool optimized in new[] { true, false })
+        {
+            string path = CompiledCodeSupport.Samples(optimized);
+            Assert.Throws<NotModeledException>(() => CompiledCodeTests.ModelsOf(path, Refused + "Of" + name));
+            foreach (bool isWritten in new[] { false, true })
+                InDotnet(path, assembly =>
+                {
+                    Type compiled = assembly.GetType(Refused.TrimEnd('.'))!;
+                    if (isWritten) compiled.GetMethod("Write" + name)!.Invoke(null, null);
+                    Assert.Equal(isWritten ? 99 : 3, compiled.GetMethod("Of" + name)!.Invoke(null, null));
+                });
+        }
+    }
+
+    [Theory]
+    [InlineData("Written")]
+    [InlineData("Counted")]
+    public void A_readonly_field_can_be_written_by_an_assembly_that_uses_it(string name)
+    {
+        foreach (bool optimized in new[] { true, false })
+        {
+            string path = CompiledCodeSupport.Samples(optimized), user = CompiledCodeSupport.OldTests(optimized);
+            // Whoever asks about the first one alone does not hear of the other one.
+            Assert.NotEmpty(CompiledCodeTests.ModelsOf(path, Shared + "Of" + name).Methods);
+            Assert.Throws<NotModeledException>(() => CompiledCodeTests.ModelsOf(user, Shared + "Of" + name));
+            InDotnet(path, assembly =>
+            {
+                MethodInfo read = assembly.GetType(Shared.TrimEnd('.'))!.GetMethod("Of" + name)!;
+                Assert.Equal(3, read.Invoke(null, null));
+                AssemblyLoadContext.GetLoadContext(assembly)!.LoadFromAssemblyPath(user).GetType(Others.TrimEnd('.'))!.GetMethod("Write" + name)!.Invoke(null, null);
+                Assert.Equal(99, read.Invoke(null, null));
+            });
+        }
+    }
+
+    [Theory]
+    [InlineData(Shared + "OfRead")]
+    [InlineData(Shared + "OfMarked")]
+    [InlineData(Shared + "OfUntouched")]
+    [InlineData(Others + "OfMost")]
+    public void A_readonly_field_that_another_assembly_only_reads_has_its_value(string method)
+    {
+        foreach (bool optimized in new[] { true, false }) Assert.NotEmpty(CompiledCodeTests.ModelsOf(CompiledCodeSupport.OldTests(optimized), method).Methods);
+    }
+
+    /// <summary>A constructor writes to the fields of its object with <c>stfld</c>. The same instruction can name a static field, and takes an object then that it does nothing with.</summary>
+    [Theory]
+    [InlineData("not", null)]
+    [InlineData("as a field of the object", "a static field that is written through a reference")]
+    [InlineData("through a reference", "a static field that is written through a reference")]
+    public void The_constructor_of_an_object_may_not_write_to_a_readonly_static_field(string way, string? construct)
+        => KeptDelegateTests.Check(construct, "3#32", module =>
+        {
+            TypeBuilder user = KeptDelegateTests.Class(module, "User", false);
+            FieldBuilder number = user.DefineField("s_number", typeof(int), FieldAttributes.Private | FieldAttributes.Static | FieldAttributes.InitOnly);
+            ILGenerator code = user.DefineTypeInitializer().GetILGenerator();
+            code.Emit(OpCodes.Ldc_I4_3);
+            code.Emit(OpCodes.Stsfld, number);
+            code.Emit(OpCodes.Ret);
+            code = user.DefineConstructor(MethodAttributes.Public, CallingConventions.HasThis, []).GetILGenerator();
+            code.Emit(OpCodes.Ldarg_0);
+            code.Emit(OpCodes.Call, typeof(object).GetConstructor([])!);
+            if (way != "not") code.Emit(OpCodes.Ldarg_0);
+            if (way == "through a reference") code.Emit(OpCodes.Ldflda, number);
+            if (way != "not") code.Emit(OpCodes.Ldc_I4_5);
+            if (way == "through a reference") code.Emit(OpCodes.Stind_I4);
+            if (way == "as a field of the object") code.Emit(OpCodes.Stfld, number);
+            code.Emit(OpCodes.Ret);
+            code = KeptDelegateTests.Method(user, "Use", out _);
+            code.Emit(OpCodes.Ldsfld, number);
+            code.Emit(OpCodes.Ret);
+            return [user];
+        });
+
+    /// <summary>.NET would have the new number for everybody in the process, so that the method that writes does not run here.</summary>
+    [Fact]
+    public void A_readonly_field_of_NET_that_the_program_writes_can_change()
+    {
+        foreach (bool optimized in new[] { true, false })
+            Assert.Throws<NotModeledException>(() => CompiledCodeTests.ModelsOf(CompiledCodeSupport.OldTests(optimized), Others + "OfLeast"));
+    }
+
+    /// <summary>Whether somebody writes to a field is asked of the whole assembly. What another method there needs may not be there.</summary>
+    [Fact]
+    public void A_missing_assembly_is_only_missed_by_the_methods_that_need_it()
+    {
+        string folder = Directory.CreateTempSubdirectory("diesis-").FullName;
+        try
+        {
+            string alone = Path.Combine(folder, "Diesis.Samples.OldTests.dll");
+            File.Copy(CompiledCodeSupport.OldTests(true), alone);
+            Assert.NotEmpty(CompiledCodeTests.ModelsOf(alone, Others + "OfOwn").Methods);
+            Assert.NotEmpty(CompiledCodeTests.ModelsOf(alone, Others + "OfMost").Methods);
+            Assert.Throws<NotModeledException>(() => CompiledCodeTests.ModelsOf(alone, Others + "OnlyReads"));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    private static void InDotnet(string path, Action<Assembly> then)
+    {
+        var context = new AssemblyLoadContext("fields", isCollectible: true);
+        then(context.LoadFromAssemblyPath(path));
+        context.Unload();
+    }
+}

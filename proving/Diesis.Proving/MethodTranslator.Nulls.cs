@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System;
+using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using System.Reflection.Metadata;
 
 namespace Diesis.Proving;
@@ -32,15 +34,22 @@ internal sealed partial class MethodTranslator
     /// <summary>Puts null or the array or object in the place of what may be either.</summary>
     private void Decide(bool isNull, CilInstruction instruction, CodeState state)
     {
-        _instructionHasEffect = false;
         ModelValue top = Pop(state, instruction);
-        if (isNull)
+        if (TestedAt(instruction) is { } tested)
+        {
+            DecideTested(tested, top, top.Place is { } at ? _values.At(state.Variable(at.Variable)!, at.Path.AsSpan()).Type : top.Type, isNull, state);
+        }
+        else if (isNull)
         {
             Push(state, _null);
         }
         else if (top.Place is { } place)
         {
             Push(state, _values.Address(place.Below(0)));
+        }
+        else if (_givenBack is { } back)
+        {
+            Push(state, _values.Address(back));
         }
         else if (_values.Content(top) is { Type.IsReference: true } content)
         {
@@ -52,11 +61,18 @@ internal sealed partial class MethodTranslator
         }
     }
 
+    private bool IsLoadOf(CilInstruction instruction, Func<CodeParameter, bool> parameter)
+        => LoadedBy(instruction) is { } number && parameter(_parameters[number]);
+
+    /// <summary>The number of the parameter that an instruction loads.</summary>
+    private static int? LoadedBy(CilInstruction instruction)
+        => !IsLoadOfArgument(instruction.Operation) ? null : instruction.Operation is ILOpCode.Ldarg or ILOpCode.Ldarg_s ? (int)instruction.Operand : instruction.Operation - ILOpCode.Ldarg_0;
+
     private static bool IsLoadOfArgument(ILOpCode operation) => operation is ILOpCode.Ldarg or ILOpCode.Ldarg_s or (>= ILOpCode.Ldarg_0 and <= ILOpCode.Ldarg_3);
 
     /// <summary>Whether a parameter may be null in the model.</summary>
     private bool IsOptional(CodeParameter parameter)
-        => parameter is { MayBeNull: true, Function: null, KnownType: null } && CodeTypes.ElementOfMemory(parameter.Type) is null && CodeTypes.ElementOfSpan(parameter.Type) is null && !IsText(parameter.Type) && !parameter.Type.Is(PrimitiveTypeCode.Object) && !CodeTypes.IsDelegate(parameter.Type)
+        => parameter.IsTested || parameter is { MayBeNull: true, Function: null, KnownType: null } && CodeTypes.ElementOfMemory(parameter.Type) is null && CodeTypes.ElementOfSpan(parameter.Type) is null && !IsText(parameter.Type) && !parameter.Type.Is(PrimitiveTypeCode.Object) && !CodeTypes.IsDelegate(parameter.Type)
             && !IsTypeSlot(parameter.Type) && !IsExceptionType(parameter.Type) && HasNull(parameter.Type);
 
     /// <summary>Whether a type has a model with null in it. One without a model is refused by its name where the parameter is used.</summary>
@@ -73,7 +89,7 @@ internal sealed partial class MethodTranslator
     }
 
     /// <summary>The type of a parameter in the model.</summary>
-    private ModelType TypeOfParameter(CodeParameter parameter) => IsOptional(parameter) ? ModelType.OptionalOf(TypeOf(parameter.Type, null)) : TypeOf(parameter.Type, null);
+    private ModelType TypeOfParameter(CodeParameter parameter) => parameter.IsTested ? TypeOfTested(parameter) : IsOptional(parameter) ? ModelType.OptionalOf(TypeOf(parameter.Type, null)) : TypeOf(parameter.Type, null);
 
     /// <summary>
     /// Whether a parameter, a field or a result that may be null, and was just put on the stack, only goes on to another one or into a field that may be null as well. Then nobody asks here, and the way need not go apart.
@@ -105,7 +121,8 @@ internal sealed partial class MethodTranslator
                     CilMethod callee = CilMethod.Resolve(_assembly, Token(next), _method.Context);
                     if (callee.Assembly.Name.StartsWith("System", StringComparison.Ordinal) || (isPlace && callee.Name.StartsWith("set_", StringComparison.Ordinal))) return false;
                     int number = callee.Signature.ParameterTypes.Length - 1 - above;
-                    return number >= 0 && callee.Parameters[number + (callee.IsStatic ? 0 : 1)] is { MayBeNull: true } parameter && IsOptional(parameter) && TypeOf(parameter.Type, null) == content;
+                    return number >= 0 && callee.Parameters[number + (callee.IsStatic ? 0 : 1)] is { MayBeNull: true } parameter && IsOptional(parameter) && TypeOf(parameter.Type, null) == content
+                        && (!parameter.IsTested || IsLoadOf(code[at], p => p.Type.SameAs(parameter.Type)));
                 default:
                     return false;
             }
@@ -116,13 +133,17 @@ internal sealed partial class MethodTranslator
     /// <summary>Whether a call hands over null, or something of which nobody has asked yet, for a parameter that has a <c>?</c>.</summary>
     private bool IsPerhapsNull(CodeParameter parameter, ModelValue argument) => (argument == _null || argument.Type.IsOptional) && parameter.MayBeNull;
 
+    /// <summary>The same, for a parameter that is known.</summary>
+    private ModelValue HandedOver(ModelValue value, CodeParameter parameter, ModelType type, List<ModelType> handed, CilInstruction instruction)
+        => parameter.IsTested ? HandedOverToTest(value, parameter.Type, type, handed, instruction) : HandedOver(value, type, handed, instruction);
+
     /// <summary>What a call hands over, as the model of the method takes it.</summary>
-    private ModelValue HandedOver(ModelValue value, ModelType type, CilInstruction instruction)
+    private ModelValue HandedOver(ModelValue value, ModelType type, List<ModelType> handed, CilInstruction instruction)
     {
         if (value.Type == type) return value;
         if (type.IsOptional && value == _null) return _values.None(type);
         ModelType content = type.IsOptional ? type.Element! : type;
-        if (value.Type != content) value = AsBase(value, content, instruction) ?? throw Refuse(value == _null ? "an argument that is null" : "a value of another type than its place", instruction);
+        if (value.Type != content) value = AsBase(value, content, instruction, handed) ?? throw Refuse(value == _null ? "an argument that is null" : "a value of another type than its place", instruction);
         return type.IsOptional ? _values.Some(value) : value;
     }
 
@@ -161,7 +182,11 @@ internal sealed partial class MethodTranslator
             ILOpCode.Stelem or (>= ILOpCode.Stelem_i and <= ILOpCode.Stelem_ref) => 2,
             _ => -1,
         };
-        return above >= 0 && IsNullAt(above, state) ? Fails(_values.True, "System.NullReferenceException", ref place) : null;
+        if (above < 0 || !IsNullAt(above, state)) return null;
+        // An instruction for the fields of an object may name a static field, too. .NET does not look at the object then.
+        if (instruction.Operation is ILOpCode.Ldfld or ILOpCode.Ldflda or ILOpCode.Stfld && CodeTypes.FieldOf(_assembly, Token(instruction)) is var (home, field)
+            && (home.Metadata.GetFieldDefinition(field).Attributes & FieldAttributes.Static) != 0) throw Refuse("a static field that is used as one of an object", instruction);
+        return Fails(_values.True, "System.NullReferenceException", ref place);
     }
 
     /// <summary>Whether null stands on the stack below so many other values.</summary>

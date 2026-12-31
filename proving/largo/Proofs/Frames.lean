@@ -3,6 +3,7 @@
 
 import LearntAnswers
 import RecentAnswers
+import IndexedLists
 import Compiled
 import Bytecode
 open Dotnet
@@ -35,6 +36,7 @@ structure Tables (T0 : TreeTable) (K : List Val) (D : Giving) (r : Runner) : Pro
   old : Grows T0 r._trees
   answers : Answers r._trees D r._answers
   stack : r._stack.size ≤ 2 ^ 29
+  index : Indexed r._trees r._indexed r._index
 
 /-- The frames below the place `fr`. What comes back to them has to satisfy `W`. -/
 inductive Below (C : Nat → Option Nat) (K : List Val) (D : Giving) (W0 : Val → Prop) (t : TreeTable) (s counts : Array (BitVec 32)) : Nat → (Val → Prop) → Prop
@@ -139,7 +141,7 @@ theorem collect_ok {r : Runner} (fixed : Fixed C K D r) (tables : Tables T0 K D 
     case isFalse => trivial
     rename_i i1
     simp only [Outcome.bind_ifReturns]
-    refine Outcome.ifReturns_mono (getValue_ok (r := { r with _stack := s }) (K := K) (D := D) ⟨tables.constants, tables.trees, tables.old, tables.answers, by dsimp only; rw [size]; exact tables.stack⟩ top small (values.keep (m := to.toNat) (by omega) same) _) ?_
+    refine Outcome.ifReturns_mono (getValue_ok (r := { r with _stack := s }) (K := K) (D := D) ⟨tables.constants, tables.trees, tables.old, tables.answers, by dsimp only; rw [size]; exact tables.stack, tables.index⟩ top small (values.keep (m := to.toNat) (by omega) same) _) ?_
     rintro c ⟨v, o, is⟩
     split
     case isFalse => trivial

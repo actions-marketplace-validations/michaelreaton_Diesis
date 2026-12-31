@@ -1664,6 +1664,17 @@ elab "quotients" : tactic => withMainContext do
 macro "both_ways" : tactic => `(tactic| first | refine Bool.eq_iff_iff.mpr ?_ | skip)
 /-- For claims about sums, limits and division by known numbers. -/
 macro "by_its_numbers" : tactic => `(tactic| (way_by_way <;> numbers))
+theorem set_same {α : Type} {a b : Array α} {i j : Nat} {x y : α} (arrays : a = b) (places : i = j) (values : x = y) : a.setIfInBounds i x = b.setIfInBounds j y := by
+  rw [arrays, places, values]
+theorem push_same {α : Type} {a b : Array α} {x y : α} (arrays : a = b) (values : x = y) : a.push x = b.push y := by rw [arrays, values]
+theorem read_same {α : Type} {a b : Array α} {i j : Nat} {h : i < a.size} {k : j < b.size} (arrays : a = b) (places : i = j) : a.getInternal i h = b.getInternal j k := by subst arrays; subst places; rfl
+theorem same_below {w n : Nat} {x y : BitVec w} (below : x.toNat < n) (above : ¬ y.toNat < n) (same : x = y) : False := by subst same; exact above below
+/-- Arrays are the same when the same values were written to the same places, one after the other. What is read is the same when the places are. -/
+macro "part_by_part" : tactic => `(tactic|
+  repeat' (first | rfl | (with_reducible refine And.intro ?_ ?_) | (with_reducible refine set_same ?_ ?_ ?_) | (with_reducible refine push_same ?_ ?_) | (with_reducible refine read_same ?_ ?_) |
+    (with_reducible refine congrArg BitVec.toNat ?_)))
+/-- For two methods that write to arrays or read from them, with values and places that are calculated in two ways. -/
+macro "by_its_places" : tactic => `(tactic| (way_by_way <;> part_by_part <;> first | by_its_bits | by_its_numbers | (with_reducible refine same_below ‹_› ‹_› ?_; by_its_bits)))
 /-- The same with masks, claims of the form "if and only if", and division by unknown numbers. -/
 macro "by_its_quotients" : tactic => `(tactic|
   (way_by_way <;> masks <;> both_ways <;> (try as_numbers) <;> (repeat' split) <;> (try as_numbers) <;> (try omega) <;> ranges <;> unwrap <;> (repeat' split) <;> (try omega) <;>
@@ -1678,7 +1689,7 @@ elab "look_at_every " x:ident low:term:max count:num k:num " with " rule:ident :
 macro "steps_agree" : tactic => `(tactic|
   first
   | rfl
-  | (refine folds_same (fun s x => ?_) _ ?_ <;> first | rfl | by_its_bits | by_its_numbers)
+  | (refine folds_same (fun s x => ?_) _ ?_ <;> first | rfl | by_its_bits | by_its_numbers | by_its_places)
   | by_its_bits)
 theorem neg_nat {w : Nat} (x : BitVec w) (h : x.toNat ≠ 0) : (-x).toNat = 2 ^ w - x.toNat := by
   rw [BitVec.toNat_neg, Nat.mod_eq_of_lt]; have := x.isLt; omega
@@ -1689,6 +1700,81 @@ theorem rest_and_one {w : Nat} (x d k : BitVec w) (h : d.toNat ≠ 0) (fits : d.
 macro "by_its_rests" : tactic => `(tactic|
   (way_by_way <;> (repeat' (refine Decidable.or_iff_not_imp_left.mpr fun _ => ?_)) <;> (try simp only [← BitVec.toNat_inj, BitVec.toNat_ofNat, Nat.zero_mod] at *) <;> ranges <;>
     (try simp (disch := first | assumption | omega | (simp only [BitVec.toNat_ofNat]; omega)) only [BitVec.toNat_umod, neg_nat, rest_and_one, ← Nat.mod_eq_sub_mod, Nat.mod_add_mod, Nat.add_mod_mod, BitVec.toNat_ofNat, Nat.reducePow, Nat.reduceMod, Nat.reduceAdd]) <;> first | rfl | omega))
+
+open Lean Meta Elab Tactic in
+/-- Replaces each `BitVec` local `let` binding with a variable and its `toNat`/`toInt` equations (in topological order) so repeated uses are not copied. -/
+elab "freeze_lets" : tactic => do
+  let mut g ← getMainGoal
+  let fvars ← g.withContext do
+    let mut ids := #[]
+    for d in ← getLCtx do
+      if !d.isImplementationDetail && d.isLet then ids := ids.push d.fvarId
+    pure ids
+  for id in fvars do
+    g ← g.withContext do
+      let some d := (← getLCtx).find? id | return g
+      let some val := d.value? | return g
+      if (← instantiateMVars d.type).isAppOfArity ``BitVec 1 then
+        let fv := mkFVar id
+        let eqNat ← mkEq (← mkAppM ``BitVec.toNat #[fv]) (← mkAppM ``BitVec.toNat #[val])
+        let (_, g) ← (← g.assert (d.userName.appendAfter "_nat") eqNat (← mkEqRefl (← mkAppM ``BitVec.toNat #[fv]))).intro1P
+        let eqInt ← mkEq (← mkAppM ``BitVec.toInt #[fv]) (← mkAppM ``BitVec.toInt #[val])
+        let (_, g) ← (← g.assert (d.userName.appendAfter "_int") eqInt (← mkEqRefl (← mkAppM ``BitVec.toInt #[fv]))).intro1P
+        return g
+      else return g
+  for id in fvars.reverse do
+    g ← g.withContext do
+      let some d := (← getLCtx).find? id | return g
+      if d.isLet && (← instantiateMVars d.type).isAppOfArity ``BitVec 1 then g.clearValue id
+      else return g
+  replaceMainGoal [g]
+
+open Lean Meta Elab Tactic in
+/-- Adds the plain unsigned and signed bounds (without disjunctions) for every fixed-size number named in the goal or context. -/
+elab "bv_bounds" : tactic => withMainContext do
+  let atoms ← IO.mkRef (#[] : Array Expr)
+  let note (type : Expr) : MetaM Unit := do
+    (← instantiateMVars type).forEach fun e => do
+      if (e.isAppOfArity ``BitVec.toInt 2 || e.isAppOfArity ``BitVec.toNat 2) && !e.hasLooseBVars then
+        unless (← atoms.get).any (·.appArg! == e.appArg!) do atoms.modify (·.push e)
+  note (← getMainTarget)
+  for d in ← getLCtx do
+    unless d.isImplementationDetail do note d.type
+  for a in ← atoms.get do
+    let some w ← getNatValue? (← instantiateMVars a.appFn!.appArg!) | continue
+    let found := match w with | 8 => some ``bounds8 | 16 => some ``bounds16 | 32 => some ``bounds32 | 64 => some ``bounds64 | _ => none
+    let some theorem_ := found | continue
+    liftMetaTactic fun g => do
+      let proof := mkApp (mkConst theorem_) a.appArg!
+      return [(← (← g.assert `bound (← inferType proof) proof).intro1P).2]
+
+/-- For claims with chains of local `let` definitions and 62-bit packed values (such as `DateTime`): keeps `let` bindings linear and decides each branch as plain numbers. -/
+macro "by_its_steps" : tactic => `(tactic| (
+  (try extract_lets)
+  freeze_lets
+  (try simp (config := { zetaDelta := true }) only at *)
+  way_by_way
+  all_goals first
+    | rfl
+    | ((try extract_lets)
+       freeze_lets
+       (try simp (config := { zetaDelta := true }) only at *)
+       (try simp only [xor_shl2_eq_zero, low64_62, high64_62, toInt_low64_62, shr62_setWidth32_toNat, shr62_setWidth32_toInt] at *)
+       (try as_numbers)
+       (try simp only [low64_62, high64_62, toInt_low64_62, shr62_setWidth32_toNat, shr62_setWidth32_toInt, Nat.reducePow] at *)
+       bv_bounds
+       first
+       | omega
+       | ((try simp (disch := omega) only [fits8, fits16, fits32, fits64] at *)
+          first
+          | omega
+          | ((try simp (disch := omega) only [toInt_eq_toNat_64, toInt_eq_toNat_32, toInt_eq_toNat_nonneg_64, toInt_eq_toNat_nonneg_32, toNat_or_and_high62, toNat_or_shl62, kind_mask_nat, kind_mask_toInt, fits8, fits16, fits32, fits64] at *)
+             first
+             | omega
+             | ((try simp (disch := omega) only [toInt_eq_toNat_64, toInt_eq_toNat_32, toInt_eq_toNat_nonneg_64, toInt_eq_toNat_nonneg_32, kind_mask_nat, kind_mask_toInt] at *)
+                first
+                | omega
+                | ((try (repeat' split)) <;> omega)))))))
 /-- For lists that grow by one element at their end: a loop over the longer list is the one over the shorter list and one step more. -/
 syntax "grown" "[" Lean.Parser.Tactic.simpLemma,* "]" "[" Lean.Parser.Tactic.simpLemma,* "]" : tactic
 syntax "grown" "[" Lean.Parser.Tactic.simpLemma,* "]" "at" ident : tactic

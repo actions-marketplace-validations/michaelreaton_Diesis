@@ -25,15 +25,22 @@ internal sealed class ModelRunner(CodeModels models)
     private sealed class OutOfSteps : Exception;
 
     private long _left = long.MaxValue;
+
+    /// <summary>How many elements of arrays may still be written, and how many one array may have.</summary>
+    private long _elements = long.MaxValue, _longest = long.MaxValue;
+
+    /// <summary>Whether there is a limit at all. Without one nothing is counted, and no model ends for its size.</summary>
+    private bool CountsElements => _longest != long.MaxValue || _elements != long.MaxValue;
+
     private int _depth;
 
     /// <summary>Is told each call that the model itself makes, and not those that these make, with what they are given.</summary>
     public Action<CilMethod, object[]>? Called { get; set; }
 
-    /// <summary>Follows a model for at most so many steps.</summary>
-    public ModelEnd Follow(MethodModel model, object[] given, long steps)
+    /// <summary>Follows a model for at most so many steps. A single step can make an array of any length, so whoever cannot know the lengths also says how many elements may be written in all, and how many one array may have.</summary>
+    public ModelEnd Follow(MethodModel model, object[] given, long steps, long elements = long.MaxValue, long longest = long.MaxValue)
     {
-        _left = steps;
+        (_left, _elements, _longest) = (steps, elements, longest);
         _depth = 0;
         try
         {
@@ -49,7 +56,7 @@ internal sealed class ModelRunner(CodeModels models)
         }
         finally
         {
-            _left = long.MaxValue;
+            _left = _elements = _longest = long.MaxValue;
         }
     }
 
@@ -81,10 +88,35 @@ internal sealed class ModelRunner(CodeModels models)
             return false;
         }
         ends = Text(got);
-        return exception is null && ends == Text(result is null ? null : constants.Of(result));
+        object? there = result is null ? null : constants.Of(result);
+        return exception is null && (ends == Text(there) || (!SeesEachWrite(model.Method) && AreSameByKeys(got, there, model.Result)));
+
+        // Behind the interface somebody may note every write.
+        static bool SeesEachWrite(CilMethod method) => method.Parameters.Any(static p => p.Type is { Kind: CilTypeKind.Generic, Element.Text: "System.Collections.Generic.IDictionary`2" });
     }
 
-    private object? Run(MethodModel model, object[] given) => Run(model.Root, new(model.Parameters.Zip(given).ToDictionary(static p => p.First, static p => p.Second))) is Left left
+    /// <summary>
+    /// A dictionary is the pairs that were written to it, in their order, and the last one with a key counts. .NET has each key once. A list of pairs can look the same, and is compared in this way only when no key is in it twice.
+    /// </summary>
+    public static bool AreSameByKeys(object? model, object? real, ModelType type)
+    {
+        if (model is null || real is null) return false;
+        string there = Text(real);
+        return Text(ByKeys(real, type, isInOrder: true)) == there && Text(ByKeys(model, type, isInOrder: false)) == Text(ByKeys(real, type, isInOrder: false));
+    }
+
+    private static object ByKeys(object value, ModelType type, bool isInOrder)
+    {
+        if (type.IsOptional) return value is Perhaps { Content: { } content } ? new Perhaps(ByKeys(content, type.Element!, isInOrder)) : value;
+        if (value is not object[] all) return value;
+        if (type.Kind != ModelTypeKind.Array) return type.HasParts && type.Parts.Count == all.Length ? all.Select((v, i) => ByKeys(v, type.Parts[i].Type, isInOrder)).ToArray() : value;
+        object[] elements = [.. all.Select(v => ByKeys(v, type.Element!, isInOrder))];
+        if (type.Element is not { Kind: ModelTypeKind.Tuple, Parts.Count: 2 }) return elements;
+        object[] last = [.. elements.Where((v, i) => !elements.Skip(i + 1).Any(o => Text(((object[])o)[0]) == Text(((object[])v)[0])))];
+        return isInOrder ? last : [.. last.OrderBy(static v => Text(v), StringComparer.Ordinal)];
+    }
+
+    private object? Run(MethodModel model, object[] given) => Run(model.Root, new(model.Parameters.Zip(given).ToDictionary(static p => p.First, static p => p.Second), this)) is Left left
         ? left.Result : throw new InvalidOperationException("The round of a loop ended outside of it.");
 
     private sealed record Left(object? Result);
@@ -115,7 +147,7 @@ internal sealed class ModelRunner(CodeModels models)
                     if (!RuntimeHelpers.TryEnsureSufficientExecutionStack()) throw new OutOfSteps();
                     if (_depth == 0 && call.Method is { } called) Called?.Invoke(called, given);
                     _depth++;
-                    object? result = call.Function is { } function ? CalculateOrThrow(function.Name, given) : Run(_models[call.Method!], given);
+                    object? result = call.Function is { } function ? CalculateOrThrow(function.Name, values.Counted(function.Name, given)) : Run(_models[call.Method!], given);
                     _depth--;
                     if (result is not null) values.Set(call.Result, result);
                     place = call.Rest;
@@ -137,7 +169,7 @@ internal sealed class ModelRunner(CodeModels models)
                     object[] state = [.. loop.State.Select(v => values.Of(v.Value))];
                     while (true)
                     {
-                        var inside = new Values(kept.ToDictionary());
+                        var inside = new Values(kept.ToDictionary(), this);
                         for (int i = 0; i < state.Length; i++) inside.Set(loop.State[i].Variable, state[i]);
                         object end = Run(loop.Round, inside);
                         if (end is not Next next || next.Loop != loop) return end;
@@ -315,11 +347,12 @@ internal sealed class ModelRunner(CodeModels models)
     /// <param name="Content">The array or object, and nothing for null.</param>
     internal sealed record Perhaps(object? Content);
 
+    /// <summary>A value as text. Two values that differ have different texts: these are compared.</summary>
     internal static string Text(object? value) => value switch
     {
         Perhaps perhaps => perhaps.Content is { } content ? $"some {Text(content)}" : "null",
         null => "nothing",
-        string text => $"\"{text}\"",
+        string text => $"\"{text.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal)}\"",
         object[] parts => "(" + string.Join(", ", parts.Select(Text)) + ")",
         double real => double.IsNaN(real) ? "NaN" : $"double {BitConverter.DoubleToUInt64Bits(real):x}",
         decimal real => "decimal " + string.Join(" ", decimal.GetBits(real)),
@@ -329,7 +362,7 @@ internal sealed class ModelRunner(CodeModels models)
     /// <summary>
     /// The values of one run of a method, or of one round of a loop. A number is a <see cref="UInt128"/> with the bits above its own zero, and what has parts or elements is an array.
     /// </summary>
-    private sealed class Values(Dictionary<ModelValue, object> known)
+    private sealed class Values(Dictionary<ModelValue, object> known, ModelRunner? runner = null)
     {
         public void Set(ModelValue variable, object value) => known[variable] = value;
 
@@ -346,11 +379,50 @@ internal sealed class ModelRunner(CodeModels models)
                 ModelOperation.Real when value.Type == ModelType.BigInteger => ModelValues.BigOf(value),
                 ModelOperation.Real => value.Type == ModelType.Double ? BitConverter.UInt64BitsToDouble((ulong)value.Arguments[0].Literal) : DecimalOf((ulong)value.Arguments[0].Literal, (ulong)value.Arguments[1].Literal),
                 ModelOperation.Constant => Of(value.Content!),
-                ModelOperation.Calculate => Calculate(RealFunction.All[(int)value.Literal].Name, [.. value.Arguments.Select(Of)]),
-                _ => Calculated(value, [.. value.Arguments.Select(Of)]),
+                ModelOperation.Calculate => Calculate(RealFunction.All[(int)value.Literal].Name, Counted(RealFunction.All[(int)value.Literal].Name, [.. value.Arguments.Select(Of)])),
+                _ => Calculated(value, Counted(value, [.. value.Arguments.Select(Of)])),
             };
             known.Add(value, got);
             return got;
+        }
+
+        /// <summary>A whole number of any size counts like an array of parts with 64 bits, and a multiplication like the additions that it is made of: a single step can make a number that fills the memory.</summary>
+        public object[] Counted(string function, object[] a)
+        {
+            if (runner is null || !runner.CountsElements || !Array.Exists(a, static one => one is BigInteger)) return a;
+            double first = Parts(0), second = Parts(1), parts = function switch
+            {
+                // With an exponent below zero it ends with an exception, and makes no number.
+                "Dotnet.BigInteger.pow" => Product(first * Math.Max(0, (int)(uint)Low(a[1])) / 2, first * Math.Max(0, (int)(uint)Low(a[1])) / 2),
+                "Dotnet.BigInteger.modPow" => second * 64 * Product(Parts(2), Parts(2)),
+                "Dotnet.BigInteger.shl" or "Dotnet.BigInteger.shr" => first + (Math.Abs((double)(int)(uint)Low(a[1])) / 64),
+                _ => Product(first, second),
+            };
+            // These make a number of any length from two small ones.
+            bool isLong = (function is "Dotnet.BigInteger.pow" or "Dotnet.BigInteger.shl" or "Dotnet.BigInteger.shr") && parts > runner._longest;
+            if (isLong || parts > runner._elements) throw new OutOfSteps();
+            runner._elements -= (long)parts;
+            return a;
+
+            double Parts(int number) => number < a.Length && a[number] is BigInteger big ? (big.GetBitLength() / 64d) + 1 : 0;
+
+            static double Product(double one, double other) => one + other + (one * other / 16);
+        }
+
+        private object[] Counted(ModelValue value, object[] a)
+        {
+            if (runner is null || !runner.CountsElements) return a;
+            ulong elements = value.Operation switch
+            {
+                ModelOperation.NewArray => Low(a[0]),
+                ModelOperation.Fill or ModelOperation.Push or ModelOperation.SetElement => (ulong)((object[])a[0]).Length,
+                ModelOperation.Append => (ulong)((object[])a[0]).Length + (ulong)((object[])a[1]).Length,
+                ModelOperation.Copy => (ulong)((object[])a[2]).Length,
+                _ => 0,
+            };
+            if (elements > (ulong)Math.Min(runner._elements, runner._longest)) throw new OutOfSteps();
+            runner._elements -= (long)elements;
+            return a;
         }
 
         private static decimal DecimalOf(ulong low, ulong high) => new([(int)low, (int)(low >> 32), (int)high, (int)(high >> 32)]);
@@ -369,6 +441,7 @@ internal sealed class ModelRunner(CodeModels models)
                 case ModelOperation.Some: return new Perhaps(a[0]);
                 case ModelOperation.IsNone: return ((Perhaps)a[0]).Content is null;
                 case ModelOperation.Content: return ((Perhaps)a[0]).Content ?? a[1];
+                case ModelOperation.Lookup: return new Perhaps(((object[])a[0]).Cast<object[]>().LastOrDefault(p => p[0].Equals(a[1]))?[1]);
                 case ModelOperation.True: return true;
                 case ModelOperation.False: return false;
                 case ModelOperation.BoolNot: return !(bool)a[0];

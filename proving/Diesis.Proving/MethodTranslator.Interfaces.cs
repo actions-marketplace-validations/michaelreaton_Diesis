@@ -38,7 +38,7 @@ internal sealed partial class MethodTranslator
     }
 
     /// <summary>An object as one behind an interface that its own interface asks for. Null when that is another one.</summary>
-    private ModelValue? AsAskedFor(ModelValue value, ModelType type, CilInstruction instruction)
+    private ModelValue? AsAskedFor(ModelValue value, ModelType type, CilInstruction? instruction)
     {
         if (type.Record is not { IsInterface: true } wanted || value.Type.Record is not { IsInterface: true } own) return null;
         int[] parts = [.. wanted.Fields.Select(w => own.Fields.TakeWhile(f => f.Getter != w.Getter).Count())];

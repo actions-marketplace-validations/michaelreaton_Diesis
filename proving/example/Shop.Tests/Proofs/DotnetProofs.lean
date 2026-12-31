@@ -263,4 +263,116 @@ theorem rotateRight_rotateLeft {w : Nat} (x : BitVec w) (n : Nat) : (x.rotateLef
   all_goals congr 1
   all_goals omega
 
+/-! ### 62-bit packed values -/
+
+theorem low64_62 (x : BitVec 64) : (x &&& 4611686018427387903#64).toNat = x.toNat % 4611686018427387904 :=
+  toNat_low x _ 62 (by decide)
+theorem high64_62 (x : BitVec 64) : (x &&& 13835058055282163712#64).toNat = x.toNat / 4611686018427387904 * 4611686018427387904 :=
+  clear_low x _ 62 (by decide)
+theorem toInt_low64_62 (x : BitVec 64) : (x &&& 4611686018427387903#64).toInt = x.toNat % 4611686018427387904 := by
+  have := low64_62 x; have := range64 (x &&& 4611686018427387903#64); omega
+
+theorem toNat_or_high62 (a b : BitVec 64) (ha : a.toNat < 4611686018427387904) (hb : b.toNat % 4611686018427387904 = 0) :
+    (a ||| b).toNat = a.toNat + b.toNat := by
+  rw [BitVec.toNat_or]
+  have hb' : b.toNat = b.toNat / 4611686018427387904 * 4611686018427387904 := by omega
+  generalize b.toNat / 4611686018427387904 = q at hb'
+  rw [hb']
+  apply Nat.eq_of_testBit_eq
+  intro i
+  rw [Nat.testBit_or, Nat.testBit_eq_decide_div_mod_eq, Nat.testBit_eq_decide_div_mod_eq, Nat.testBit_eq_decide_div_mod_eq]
+  by_cases hi : i < 62
+  · have hpow : (4611686018427387904 : Nat) = 2 ^ i * 2 ^ (62 - i) := by
+      rw [← Nat.pow_add, show i + (62 - i) = 62 by omega]
+    have hdiv : (q * 4611686018427387904) / 2 ^ i = q * 2 ^ (62 - i) := by
+      rw [hpow, ← Nat.mul_assoc, Nat.mul_comm q (2 ^ i), Nat.mul_assoc, Nat.mul_div_right _ (Nat.two_pow_pos i)]
+    have hsum : (a.toNat + q * 4611686018427387904) / 2 ^ i = a.toNat / 2 ^ i + q * 2 ^ (62 - i) := by
+      rw [hpow, ← Nat.mul_assoc, Nat.mul_comm q (2 ^ i), Nat.mul_assoc, Nat.add_mul_div_left _ _ (Nat.two_pow_pos i)]
+    have heven : q * 2 ^ (62 - i) = 2 * (q * 2 ^ (61 - i)) := by
+      rw [show 62 - i = (61 - i) + 1 by omega, Nat.pow_succ', ← Nat.mul_assoc, Nat.mul_comm q 2, Nat.mul_assoc]
+    rw [hdiv, hsum, heven]
+    have hm1 : 2 * (q * 2 ^ (61 - i)) % 2 = 0 := by omega
+    have hm2 : (a.toNat / 2 ^ i + 2 * (q * 2 ^ (61 - i))) % 2 = a.toNat / 2 ^ i % 2 := by omega
+    rw [hm1, hm2]; simp
+  · have hge : 4611686018427387904 ≤ 2 ^ i := by
+      rw [show (4611686018427387904 : Nat) = 2 ^ 62 by decide]
+      exact Nat.pow_le_pow_right (by decide : 0 < 2) (by omega)
+    have ha0 : a.toNat / 2 ^ i = 0 := Nat.div_eq_of_lt (Nat.lt_of_lt_of_le ha hge)
+    have hpow : 2 ^ i = 4611686018427387904 * 2 ^ (i - 62) := by
+      rw [show (4611686018427387904 : Nat) = 2 ^ 62 by decide, ← Nat.pow_add, show 62 + (i - 62) = i by omega]
+    have hsum : (a.toNat + q * 4611686018427387904) / 2 ^ i = (q * 4611686018427387904) / 2 ^ i := by
+      rw [hpow, ← Nat.div_div_eq_div_mul, ← Nat.div_div_eq_div_mul,
+        Nat.add_mul_div_right _ _ (by decide : 0 < 4611686018427387904), Nat.div_eq_of_lt ha, Nat.zero_add,
+        Nat.mul_div_cancel _ (by decide : 0 < 4611686018427387904)]
+    rw [ha0, hsum]; simp
+
+theorem toNat_or_and_high62 (a b : BitVec 64) (ha : a.toNat < 4611686018427387904) :
+    (a ||| (b &&& 13835058055282163712#64)).toNat = a.toNat + b.toNat / 4611686018427387904 * 4611686018427387904 := by
+  rw [toNat_or_high62 a _ ha (by rw [high64_62]; omega), high64_62]
+
+theorem toNat_or_shl62 (a b : BitVec 64) (ha : a.toNat < 4611686018427387904) :
+    (a ||| (b <<< 62)).toNat = a.toNat + (b.toNat % 4) * 4611686018427387904 := by
+  have hb : (b <<< 62).toNat = (b.toNat % 4) * 4611686018427387904 := by
+    rw [BitVec.toNat_shiftLeft, Nat.shiftLeft_eq]; simp only [Nat.reducePow]; omega
+  rw [toNat_or_high62 a _ ha (by rw [hb]; omega), hb]
+
+theorem xor_shl2_eq_zero (a b : BitVec 64) :
+    (((a ^^^ b) <<< 2#32) = 0#64) = (a.toNat % 4611686018427387904 = b.toNat % 4611686018427387904) := by
+  have h1 : (((a ^^^ b) <<< 2#32) = 0#64) ↔ ((a ^^^ b).toNat * 4) % 18446744073709551616 = 0 := by
+    rw [← BitVec.toNat_inj, BitVec.shiftLeft_eq', BitVec.toNat_shiftLeft, show (2#32).toNat = 2 by rfl, Nat.shiftLeft_eq]
+    simp only [BitVec.toNat_ofNat, Nat.reducePow, Nat.reduceMod]
+  have h2 : ((a ^^^ b).toNat * 4) % 18446744073709551616 = 0 ↔ (a ^^^ b).toNat % 4611686018427387904 = 0 := by omega
+  have h3 : (a ^^^ b).toNat % 4611686018427387904 = 0 ↔ (a ^^^ b) &&& 4611686018427387903#64 = 0#64 := by
+    rw [← BitVec.toNat_inj, low64_62]; simp
+  have h4 : (a ^^^ b) &&& 4611686018427387903#64 = 0#64 ↔ (a &&& 4611686018427387903#64) = (b &&& 4611686018427387903#64) := by
+    have hd : ∀ c : BitVec 64, (a ^^^ b) &&& c = (a &&& c) ^^^ (b &&& c) := by
+      intro c; ext i hi; simp only [BitVec.getElem_and, BitVec.getElem_xor]
+      cases a[i] <;> cases b[i] <;> cases c[i] <;> rfl
+    rw [hd 4611686018427387903#64, BitVec.xor_eq_zero_iff]
+  rw [propext (h1.trans (h2.trans (h3.trans h4))), ← BitVec.toNat_inj, low64_62, low64_62]
+
+theorem kind_mask_nat (v : BitVec 32) (hv : v.toNat < 4) :
+    (v &&& ~~~(v >>> 1)).toNat = if v.toNat = 3 then 2 else v.toNat := by
+  have h : v = 0#32 ∨ v = 1#32 ∨ v = 2#32 ∨ v = 3#32 := by
+    rcases (show v.toNat = 0 ∨ v.toNat = 1 ∨ v.toNat = 2 ∨ v.toNat = 3 by omega) with h | h | h | h
+    · left; exact BitVec.eq_of_toNat_eq h
+    · right; left; exact BitVec.eq_of_toNat_eq h
+    · right; right; left; exact BitVec.eq_of_toNat_eq h
+    · right; right; right; exact BitVec.eq_of_toNat_eq h
+  rcases h with rfl | rfl | rfl | rfl <;> decide
+
+theorem kind_mask_toInt (v : BitVec 32) (hv : v.toNat < 4) :
+    (v &&& ~~~(v >>> 1)).toInt = if v.toNat = 3 then 2 else v.toNat := by
+  have hk := kind_mask_nat v hv
+  have := range32 (v &&& ~~~(v >>> 1))
+  split <;> simp_all <;> omega
+
+theorem shr62_setWidth32_toNat (x : BitVec 64) :
+    ((x >>> 62#32).setWidth 32).toNat = x.toNat / 4611686018427387904 := by
+  have := x.isLt
+  rw [BitVec.toNat_setWidth, BitVec.ushiftRight_eq', BitVec.toNat_ushiftRight, show (62#32).toNat = 62 by rfl, Nat.shiftRight_eq_div_pow]
+  simp only [Nat.reducePow]; omega
+
+theorem shr62_setWidth32_toInt (x : BitVec 64) :
+    ((x >>> 62#32).setWidth 32).toInt = x.toNat / 4611686018427387904 := by
+  have h := shr62_setWidth32_toNat x; have := x.isLt; have := range32 ((x >>> 62#32).setWidth 32); omega
+
+theorem toInt_eq_toNat_64 (x : BitVec 64) (h : x.toNat < 9223372036854775808) : x.toInt = x.toNat := by
+  have := range64 x; omega
+theorem toInt_eq_toNat_32 (x : BitVec 32) (h : x.toNat < 2147483648) : x.toInt = x.toNat := by
+  have := range32 x; omega
+theorem toInt_eq_toNat_nonneg_64 (x : BitVec 64) (h : 0 ≤ x.toInt) : x.toInt = x.toNat := by
+  have := range64 x; omega
+theorem toInt_eq_toNat_nonneg_32 (x : BitVec 32) (h : 0 ≤ x.toInt) : x.toInt = x.toNat := by
+  have := range32 x; omega
+
+theorem bounds8 (x : BitVec 8) : x.toNat < 256 ∧ -128 ≤ x.toInt ∧ x.toInt < 128 := by
+  have := range8 x; omega
+theorem bounds16 (x : BitVec 16) : x.toNat < 65536 ∧ -32768 ≤ x.toInt ∧ x.toInt < 32768 := by
+  have := range16 x; omega
+theorem bounds32 (x : BitVec 32) : x.toNat < 4294967296 ∧ -2147483648 ≤ x.toInt ∧ x.toInt < 2147483648 := by
+  have := range32 x; omega
+theorem bounds64 (x : BitVec 64) : x.toNat < 18446744073709551616 ∧ -9223372036854775808 ≤ x.toInt ∧ x.toInt < 9223372036854775808 := by
+  have := range64 x; omega
+
 end Dotnet

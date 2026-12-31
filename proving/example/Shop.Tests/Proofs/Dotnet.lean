@@ -113,7 +113,7 @@ two methods do the same calculations in the same order, and so give the same num
 All else that has a model for `decimal` is written out at the end of this file as .NET does it, with the digits that a result keeps, the sign of a zero, and the exceptions.
 -/
 
-/-- A `double`. All bit patterns that stand for no number are one. -/
+/-- A `double` by its bits. Many of them stand for no number, and nothing here says which of these a calculation gives. -/
 structure Double where
   bits : BitVec 64
 
@@ -1302,8 +1302,11 @@ def trailingZeros64 (x : BitVec 64) : BitVec 32 := zerosBelow x 64 0
 
 end BitOperations
 
-/-- The `double` with these bits. All bit patterns that stand for no number give the same one. -/
-def Double.ofBits (n : BitVec 64) : Double := if 0x7ff0000000000000#64 < n &&& 0x7fffffffffffffff#64 then ⟨0xfff8000000000000#64⟩ else ⟨n⟩
+/-- What bits that stand for no number give. Nothing else is known of it, not even whether other such bits give the same: `Math.Pow` can tell. -/
+opaque Double.noNumber (n : BitVec 64) : { a : Double // 0x7ff0000000000000#64 < a.bits &&& 0x7fffffffffffffff#64 } := ⟨⟨0xfff8000000000000#64⟩, by decide⟩
+
+/-- The `double` with these bits. -/
+def Double.ofBits (n : BitVec 64) : Double := if 0x7ff0000000000000#64 < n &&& 0x7fffffffffffffff#64 then (Double.noNumber n).val else ⟨n⟩
 
 /-! ### Two places and not one
 
@@ -1332,5 +1335,35 @@ Nothing can prove it, so it stands in every theorem that uses the name.
 
 /-- In every call that a theorem speaks about, every `BigInteger` made from bytes or by a shift in this method and those it calls has at most 2147483584 bits. -/
 opaque BigIntegersFit : Prop
+
+/-! ### Objects of a derived class
+
+A call of a virtual method runs the method that the class of the object has. For an object that a method is given, the code says only from which class it is derived. The model speaks about
+the class that the code names, and that stands in every theorem about such a method.
+-/
+
+/-- In every call that a theorem speaks about, each object that the method is given as one of this class is of exactly this class, and not of one derived from it. This holds for its parameters, for the object that it is called on, for all that is in them, and for what properties of an interface give. The class goes by its name in the code. -/
+opaque ExactClass (type : String) : Prop
+
+/-! ### Dictionaries
+
+A dictionary is the pairs that were written into it, in their order. For each key it has the value that was written last. Two texts are one key when they have the same letters. A dictionary that
+was made with a comparer of its own can say something else, and nothing in its type tells. So the model of a method that is given a dictionary and looks for a key has a second name ending in
+`.when`, which asks that there is no such comparer.
+-/
+
+/-- What a dictionary has for a key, or `none`. -/
+def lookup {K V : Type} [DecidableEq K] (pairs : Array (K × V)) (key : K) : Option V :=
+  pairs.foldl (fun found pair => if pair.1 = key then some pair.2 else found) none
+
+@[simp] theorem lookup_empty {K V : Type} [DecidableEq K] (key : K) : lookup (#[] : Array (K × V)) key = none := by simp [lookup]
+
+/-- What was written last is what is found. -/
+@[simp] theorem lookup_push {K V : Type} [DecidableEq K] (pairs : Array (K × V)) (written : K × V) (key : K) :
+    lookup (pairs.push written) key = if written.1 = key then some written.2 else lookup pairs key := by simp [lookup]
+
+/-- In every call that a theorem speaks about, each dictionary in which this method or one that it calls looks for a key or writes one was made without a comparer of its own, or with one that says the same, never fails and
+changes nothing. -/
+opaque UsualKeys : Prop
 
 end Dotnet

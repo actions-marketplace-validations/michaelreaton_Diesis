@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -25,6 +26,7 @@ public class CompiledCodeTests
     private const string Integers = "Diesis.Samples.Integers";
     private const string Corners = "Diesis.Samples.Corners Diesis.Samples.Overloads Diesis.Samples.Whole Diesis.Samples.Whole.Range";
     private const string Loops = "Diesis.Samples.Loops";
+    private const string LoopNests = "Diesis.Samples.LoopNests Diesis.Samples.MarkCounter.Count Diesis.Samples.MarkCounter.Walk Diesis.Samples.Locked.Sum Diesis.Samples.Locked.Add";
     private const string Wide = "Diesis.Samples.Wide";
 
     /// <summary>Arrays, and objects that have arrays or other objects.</summary>
@@ -61,7 +63,7 @@ public class CompiledCodeTests
     private const string ArrayMethods = "Diesis.Samples.ArrayMethods";
 
     /// <summary>Fields that are written once, and arrays that begin with bytes of the file.</summary>
-    private const string Statics = "Diesis.Samples.StaticFields Diesis.Samples.StaticNumbers Diesis.Samples.Exact";
+    private const string Statics = "Diesis.Samples.StaticFields Diesis.Samples.StaticNumbers Diesis.Samples.Exact Diesis.Samples.ChosenTables";
 
     /// <summary>Texts that are handed on, compared, and read character by character.</summary>
     private const string Texts = "Diesis.Samples.Payment.new Diesis.Samples.Payment.Plus Diesis.Samples.Payment.IsIn Diesis.Samples.Label Diesis.Samples.Named Diesis.Samples.Texts Diesis.Samples.Refused.OfText Diesis.Samples.Refused.Text";
@@ -69,13 +71,22 @@ public class CompiledCodeTests
     /// <summary>Fields and results that may be null.</summary>
     private const string Nulls = "Diesis.Samples.Parcel Diesis.Samples.Voucher Diesis.Samples.Impatient Diesis.Samples.Errand Diesis.Samples.Address Diesis.Samples.Reservoir";
 
+    /// <summary>Objects of any type that are tested for one, as in <c>Equals(object)</c>.</summary>
+    private const string OfOneType = "Diesis.Samples.Mark Diesis.Samples.Badge Diesis.Samples.Tested";
+
+    /// <summary>Methods that give the caller back what it handed them, or what is in a field of it, and objects that keep it.</summary>
+    private const string Handed = "Diesis.Samples.Jar Diesis.Samples.HandedBack Diesis.Samples.Keepsake Diesis.Samples.Keepers";
+
+    /// <summary>Such methods where the models of both builds are written in two ways.</summary>
+    private const string InTwoWays = "Diesis.Samples.HandedBackLater Diesis.Samples.TestedLater";
+
     /// <summary>Equality as people write it, which first asks whether both are one object.</summary>
     private const string Equality = "Diesis.Samples.Coin.op_Equality Diesis.Samples.Coin.op_Inequality Diesis.Samples.Coin.GetHashCode Diesis.Samples.Envelope Diesis.Samples.Coins";
 
     private const string LongSwitch = "Diesis.Samples.LongSwitch";
 
     /// <summary>Types, methods and fields with names that the texts of the models use themselves.</summary>
-    private const string Words = "Diesis.Samples.Words.Array Diesis.Samples.Words.Nat";
+    private const string Words = "Diesis.Samples.Words.Array Diesis.Samples.Words.Nat Diesis.Samples.Words.Search";
 
     /// <summary>Structs and an object that say where their fields lie.</summary>
     private const string Placed = "Diesis.Samples.LongKey Diesis.Samples.KeyRange Diesis.Samples.PlacedCounter";
@@ -83,6 +94,11 @@ public class CompiledCodeTests
     /// <summary>Calculations with <c>double</c> and <c>decimal</c>.</summary>
     private const string Reals = "Diesis.Samples.Doubles Diesis.Samples.Decimals Diesis.Samples.Batch Diesis.Samples.Mean Diesis.Samples.SortedNumbers Diesis.Samples.StaticReals Diesis.Samples.Rounding Diesis.Samples.SpansOfReals";
     private const string BigIntegers = "Diesis.Samples.BigIntegers";
+
+    /// <summary>What a dictionary has for a key. The model of a method that is given the dictionary has a condition.</summary>
+    private const string Lookups = "Diesis.Samples.Lookups Diesis.Samples.Prices";
+
+    private static bool HasConditions(string type) => type is BigIntegers or Lookups or Written;
 
     /// <summary>Counts of bits. The kernel can calculate them, and so it can what a <c>double</c> is made of.</summary>
     private const string Bits = "Diesis.Samples.Bits Diesis.Samples.DoublesOfBits";
@@ -102,6 +118,8 @@ public class CompiledCodeTests
     [InlineData(Wide, false, 60, 4000)]
     [InlineData(Loops, true, 12, 250)]
     [InlineData(Loops, false, 12, 250)]
+    [InlineData(LoopNests, true, 8, 100)]
+    [InlineData(LoopNests, false, 8, 100)]
     [InlineData(Arrays, true, 24, 1000)]
     [InlineData(Arrays, false, 24, 1000)]
     [InlineData(Places, true, 40, 2500)]
@@ -116,6 +134,12 @@ public class CompiledCodeTests
     [InlineData(Written, false, 24, 400)]
     [InlineData(ArrayMethods, true, 24, 350)]
     [InlineData(ArrayMethods, false, 24, 350)]
+    [InlineData(OfOneType, true, 24, 400)]
+    [InlineData(OfOneType, false, 24, 400)]
+    [InlineData(Handed, true, 24, 400)]
+    [InlineData(InTwoWays, true, 24, 20)]
+    [InlineData(Handed, false, 24, 400)]
+    [InlineData(InTwoWays, false, 24, 20)]
     [InlineData(Equality, true, 24, 300)]
     [InlineData(Equality, false, 24, 300)]
     [InlineData(Nulls, true, 24, 600)]
@@ -145,7 +169,7 @@ public class CompiledCodeTests
     public void A_model_gives_what_the_compiled_method_gives(string type, bool optimized, int inputs, int atLeast)
     {
         string path = CompiledCodeSupport.Samples(optimized);
-        CodeModels models = type == BigIntegers ? ModelsWithConditionsOf(path, type) : ModelsOf(path, type);
+        CodeModels models = HasConditions(type) ? ModelsWithConditionsOf(path, type) : ModelsOf(path, type);
         // Both builds have one name, so each is loaded on its own.
         var context = new System.Runtime.Loader.AssemblyLoadContext("samples", isCollectible: true);
         Assembly loaded = context.LoadFromAssemblyPath(path);
@@ -187,6 +211,8 @@ public class CompiledCodeTests
     [InlineData(Reals, false, 300, 14000)]
     [InlineData(BigIntegers, true, 300, 6000)]
     [InlineData(BigIntegers, false, 300, 6000)]
+    [InlineData(Lookups, true, 300, 5000)]
+    [InlineData(Lookups, false, 300, 5000)]
     [InlineData(Processors, true, 400, 800)]
     [InlineData(Processors, false, 400, 800)]
     [InlineData(Bits, true, 1000, 5000)]
@@ -195,6 +221,8 @@ public class CompiledCodeTests
     [InlineData(Corners, true, 400, 14000)]
     [InlineData(Wide, true, 2500, 100000)]
     [InlineData(Loops, true, 60, 900)]
+    [InlineData(LoopNests, true, 1000, 5000)]
+    [InlineData(LoopNests, false, 1000, 5000)]
     [InlineData(Arrays, true, 200, 7000)]
     [InlineData(Places, true, 200, 7000)]
     [InlineData(Lists, true, 200, 7000)]
@@ -204,6 +232,12 @@ public class CompiledCodeTests
     [InlineData(Written, false, 200, 2500)]
     [InlineData(ArrayMethods, true, 400, 4000)]
     [InlineData(ArrayMethods, false, 400, 4000)]
+    [InlineData(OfOneType, true, 400, 6000)]
+    [InlineData(OfOneType, false, 400, 6000)]
+    [InlineData(Handed, true, 400, 6000)]
+    [InlineData(InTwoWays, true, 400, 300)]
+    [InlineData(Handed, false, 400, 6000)]
+    [InlineData(InTwoWays, false, 400, 300)]
     [InlineData(Equality, true, 400, 4000)]
     [InlineData(Equality, false, 400, 4000)]
     [InlineData(Nulls, true, 400, 8000)]
@@ -233,7 +267,7 @@ public class CompiledCodeTests
     public void Following_a_model_with_the_numbers_of_dotnet_gives_what_the_compiled_method_gives(string type, bool optimized, int inputs, int atLeast)
     {
         string path = CompiledCodeSupport.Samples(optimized);
-        CodeModels models = type == BigIntegers ? ModelsWithConditionsOf(path, type) : ModelsOf(path, type);
+        CodeModels models = HasConditions(type) ? ModelsWithConditionsOf(path, type) : ModelsOf(path, type);
         var runner = new ModelRunner(models);
         var context = new System.Runtime.Loader.AssemblyLoadContext("samples", isCollectible: true);
         Assembly loaded = context.LoadFromAssemblyPath(path);
@@ -267,6 +301,7 @@ public class CompiledCodeTests
         Assert.Contains("structure Compiled.Diesis.Samples.Words.Array' where", text, StringComparison.Ordinal);
         Assert.Contains("  Bool' : Bool\n", text, StringComparison.Ordinal);
         Assert.Contains("(values : Array Compiled.Diesis.Samples.Words.Nat')", text, StringComparison.Ordinal);
+        Assert.Contains(".Sum («given» «requires» «ensures» «throws» : BitVec 32) :", text, StringComparison.Ordinal);
         Assert.Equal("Array", LeanNames.Part("Array"));
         Assert.Equal("Compiled.X.Array'.Count", LeanNames.AsWritten("Compiled.X.Array'.Count"));
         Assert.Throws<NotModeledException>(static () => LeanNames.OfType("X.Array'"));
@@ -279,8 +314,7 @@ public class CompiledCodeTests
     [Fact]
     public void Lean_reads_the_text_of_each_model_as_the_term_that_is_compared()
     {
-        CodeModels models = ModelsOf(CompiledCodeSupport.Samples(true), $"{Integers} {Corners} {Wide} {Bits} {Loops} Diesis.Samples.Endless {Arrays} {Places} {Lists} {Generics} {Derived} {Written} {Functions} {Attempts} {Records} Diesis.Samples.RecordsOfReals {Recursions} Diesis.Samples.DeepRecursions {ArrayMethods} {Statics} {Reals} {Processors} {Spans} {Texts} {Words} {Placed} {LongSwitch} {Nulls} {Equality}");
-        AddWithConditions(models, CompiledCodeSupport.Samples(true), BigIntegers);
+        CodeModels models = ModelsOf(CompiledCodeSupport.Samples(true), $"{Integers} {Corners} {Wide} {Bits} {Loops} {LoopNests} Diesis.Samples.Endless {Arrays} {Places} {Lists} {Generics} {Derived} {Functions} {Attempts} {Records} Diesis.Samples.RecordsOfReals {Recursions} Diesis.Samples.DeepRecursions {ArrayMethods} {Statics} {Reals} {Processors} {Spans} {Texts} {Words} {Placed} {LongSwitch} {Nulls} {Equality} {OfOneType} {InTwoWays} {Handed}", $"{BigIntegers} {Written} {Lookups}");
         if (Environment.GetEnvironmentVariable("DIESIS_SAMPLE_MODELS") is { Length: > 0 } write)
         {
             File.WriteAllText(write, models.Write());
@@ -296,6 +330,7 @@ public class CompiledCodeTests
     [InlineData(Integers)]
     [InlineData(Wide)]
     [InlineData(Loops)]
+    [InlineData(LoopNests)]
     [InlineData(Arrays)]
     [InlineData(Places)]
     [InlineData(Lists)]
@@ -306,6 +341,8 @@ public class CompiledCodeTests
     [InlineData(Spans)]
     [InlineData(Statics)]
     [InlineData(Nulls)]
+    [InlineData(OfOneType)]
+    [InlineData(Handed)]
     [InlineData(Equality)]
     [InlineData(Functions)]
     [InlineData(Attempts)]
@@ -314,13 +351,14 @@ public class CompiledCodeTests
     [InlineData(Texts)]
     [InlineData(Reals)]
     [InlineData(BigIntegers)]
+    [InlineData(Lookups)]
     [InlineData(Processors)]
     [InlineData(Bits)]
     [InlineData(Queries)]
     [InlineData(QueriesOfReals)]
     public void A_method_has_one_model_however_the_compiler_wrote_it(string type)
-        => Assert.Equal((type == BigIntegers ? ModelsWithConditionsOf(CompiledCodeSupport.Samples(true), type) : ModelsOf(CompiledCodeSupport.Samples(true), type)).Write(),
-            (type == BigIntegers ? ModelsWithConditionsOf(CompiledCodeSupport.Samples(false), type) : ModelsOf(CompiledCodeSupport.Samples(false), type)).Write());
+        => Assert.Equal((HasConditions(type) ? ModelsWithConditionsOf(CompiledCodeSupport.Samples(true), type) : ModelsOf(CompiledCodeSupport.Samples(true), type)).Write(),
+            (HasConditions(type) ? ModelsWithConditionsOf(CompiledCodeSupport.Samples(false), type) : ModelsOf(CompiledCodeSupport.Samples(false), type)).Write());
 
     /// <summary>What a person or an agent begins with. Hours of work may be in the file later, so it is written once.</summary>
     [Fact]
@@ -406,6 +444,21 @@ public class CompiledCodeTests
         });
     }
 
+    /// <summary>Many bits stand for no number, and in Lean they are different values. Only those that C# writes for <c>double.NaN</c> are shown so.</summary>
+    [Theory]
+    [InlineData(0x3ff4000000000000UL, "1.25d")]
+    [InlineData(0xfff8000000000000UL, "NaNd")]
+    [InlineData(0x7ff8000000000000UL, null)]
+    [InlineData(0x7ff0000000000001UL, null)]
+    public void A_double_is_shown_as_the_number_that_its_bits_stand_for(ulong bits, string? shown)
+        => CompiledCodeSupport.WithExport(CompiledCodeSupport.LibraryExport, export =>
+        {
+            LeanTerm number = LeanTerm.Apply(LeanTerm.Const("Dotnet.Double.mk"), LeanTerm.Apply(LeanTerm.Const("BitVec.ofNat"), LeanSyntax.Nat(64), LeanSyntax.Nat((System.Numerics.BigInteger)bits)));
+            string text = new StatementText(export.File.Exprs, export.File.Names, static _ => null).Of(new KernelTerms(export.File.Exprs, export.File.Names).Of(number));
+            if (shown is null) Assert.DoesNotContain("NaN", text, StringComparison.Ordinal);
+            else Assert.Equal(shown, text);
+        });
+
     /// <summary>With one name for both, a theorem about one would count for a test of the other.</summary>
     [Fact]
     public void Methods_that_differ_only_in_what_they_give_have_two_names()
@@ -482,12 +535,10 @@ public class CompiledCodeTests
     [InlineData("KeepsAnother", "a field for an array or object that others have")]
     [InlineData("IsShared", "a field for an array or object that others have")]
     [InlineData("TwoDimensions", "a reference, a pointer or a type parameter")]
-    [InlineData("Either", "a choice between places")]
     [InlineData("Alternating", "a reference that is changed")]
     [InlineData("Overlaid", "a type with a layout of its own")]
     [InlineData("Owner", "the field Owner (the type object)")]
     [InlineData("Written", "the instruction stind.ref")]
-    [InlineData("ChoiceOfPlaces", "a choice between places")]
     [InlineData("Boxed", "the type object")]
     [InlineData("Native", "the type nint")]
     public void What_has_no_exact_model_is_refused_by_name(string method, string construct)
@@ -519,13 +570,13 @@ public class CompiledCodeTests
     [InlineData("Repeated", "the method System.String.new(char, int)")]
     [InlineData("UpperOfOne", "a type with a static constructor")]
     [InlineData("Hashed", "a call that may be of another method")]
-    [InlineData("HashOf", "a call that may be of another method")]
-    [InlineData("Shown", "a call that may be of another method")]
+    [InlineData("HashOf", "the method System.Collections.Generic.EqualityComparer<System.Type>.get_Default()")]
+    [InlineData("Shown", "the method System.String.GetRawStringData()")]
     [InlineData("ByObject", "a call that may be of another method")]
     [InlineData("AsObject", "the type object")]
-    [InlineData("IsText", "the instruction isinst")]
-    [InlineData("FromObject", "the instruction castclass")]
-    [InlineData("OfNumber", "a static field that can change")]
+    [InlineData("IsText", "a test whether an object is a string")]
+    [InlineData("FromObject", "a test whether an object is a string")]
+    [InlineData("OfNumber", "a text that is not known")]
     public void What_a_model_cannot_say_about_texts_is_refused_by_name(string method, string construct)
     {
         // The code of .NET that makes the letters large is another one on Windows, with a buffer that is not cleared in its static constructor.
@@ -559,20 +610,10 @@ public class CompiledCodeTests
     [InlineData("SameSpot", "a comparison of objects")]
     [InlineData("Room", "a new array of objects")]
     [InlineData("Caught", "a call that can fail in a try block")]
-    [InlineData("PayFirst", "a result that the caller may have already")]
     public void What_a_model_cannot_say_about_lists_is_refused_by_name(string method, string construct)
     {
         foreach (bool optimized in new[] { true, false })
             Assert.Equal(construct, Assert.Throws<NotModeledException>(() => ModelsOf(CompiledCodeSupport.Samples(optimized), "Diesis.Samples.RefusedLists." + method)).Construct);
-    }
-
-    [Theory]
-    [InlineData("Second", "a choice between places")]
-    [InlineData("Sum", "a choice between places")]
-    public void A_span_of_nothing_or_of_an_array_is_refused_where_its_place_matters(string method, string construct)
-    {
-        foreach (bool optimized in new[] { true, false })
-            Assert.Equal(construct, Assert.Throws<NotModeledException>(() => ModelsOf(CompiledCodeSupport.Samples(optimized), "Diesis.Samples.RefusedReservoir." + method)).Construct);
     }
 
     [Theory]
@@ -591,10 +632,57 @@ public class CompiledCodeTests
     [InlineData("Shared", "a field for an array or object that others have")]
     [InlineData("Unmarked", "a test whether a field is null")]
     [InlineData("UnmarkedAny", "a test whether a field is null")]
+    [InlineData("LastGiven", "a loop that gives a variable an object that may be null")]
+    [InlineData("LastInAField", "a loop that gives a variable an object that may be null")]
+    [InlineData("GoneAfterOne", "a loop that gives a variable an object that may be null")]
+    [InlineData("LastOfTheInner", "a loop that gives a variable an object that may be null")]
     public void What_a_model_cannot_say_about_null_is_refused_by_name(string method, string construct)
     {
         foreach (bool optimized in new[] { true, false })
             Assert.Equal(construct, Assert.Throws<NotModeledException>(() => ModelsOf(CompiledCodeSupport.Samples(optimized), "Diesis.Samples.RefusedNulls." + method)).Construct);
+    }
+
+    [Theory]
+    [InlineData("OneOfTwo")]
+    [InlineData("ANewOneOrThis")]
+    [InlineData("OneInAnArray")]
+    [InlineData("AsItsBase")]
+    public void A_result_that_may_be_one_of_several_is_refused_by_name(string method)
+    {
+        foreach (bool optimized in new[] { true, false })
+            Assert.Equal("a result that the caller may have already", Assert.Throws<NotModeledException>(() => ModelsOf(CompiledCodeSupport.Samples(optimized), "Diesis.Samples.RefusedHandedBack." + method)).Construct);
+    }
+
+    [Theory]
+    [InlineData("OfTwoTypes", "the instruction isinst")]
+    [InlineData("IsText", "a test whether an object is a string")]
+    [InlineData("IsArray", "a test whether an object is a int[]")]
+    [InlineData("IsRules", "a test whether an object is a Diesis.Samples.IRules")]
+    [InlineData("CastNumber", "the instruction unbox.any")]
+    [InlineData("AreOne", "a comparison of objects")]
+    [InlineData("OfUnknown", "an object of a type that is not known")]
+    [InlineData("HandedOn", "an object of a type that is not known")]
+    [InlineData("SameType", "the type object")]
+    public void What_a_model_cannot_say_about_an_object_of_any_type_is_refused_by_name(string method, string construct)
+    {
+        foreach (bool optimized in new[] { true, false })
+            Assert.Equal(construct, Assert.Throws<NotModeledException>(() => ModelsOf(CompiledCodeSupport.Samples(optimized), "Diesis.Samples.RefusedTested." + method)).Construct);
+    }
+
+    /// <summary>Null and an object of another type are one case, unless the method can tell them apart.</summary>
+    [Theory]
+    [InlineData("Mark.Equals(object)", "(obj : Option Compiled.Diesis.Samples.Mark)", "For `obj`, `none` is null or any object that is not of the type `Diesis.Samples.Mark`")]
+    [InlineData("Tested.IsAbove", "(obj : Option (BitVec 32)) (limit : BitVec 32)", "For `obj`, `none` is null or any object that is not of the type `int`")]
+    [InlineData("Tested.Which", "(obj : Option (Option Compiled.Diesis.Samples.Badge))", "For `obj`, `none` is null, and `some none` is any object that is not of the type `Diesis.Samples.Badge`")]
+    [InlineData("Tested.CastMark", "(obj : Option (Option Compiled.Diesis.Samples.Mark))", "`some none` is any object that is not of the type `Diesis.Samples.Mark`")]
+    public void A_model_says_which_objects_have_no_value_in_it(string method, string parameters, string remark)
+    {
+        foreach (bool optimized in new[] { true, false })
+        {
+            string text = ModelsOf(CompiledCodeSupport.Samples(optimized), "Diesis.Samples." + method).Write();
+            Assert.Contains(parameters, text, StringComparison.Ordinal);
+            Assert.Contains(remark, text, StringComparison.Ordinal);
+        }
     }
 
     [Theory]
@@ -612,7 +700,7 @@ public class CompiledCodeTests
 
     [Theory]
     [InlineData("OfFigures", "a call that may be of another method")]
-    [InlineData("OfSquares", "a call that may be of another method")]
+    [InlineData("OfSquares", "a comparison of objects")]
     [InlineData("OfOpen", "a call that may be of another method")]
     [InlineData("WithOpen", "a call that may be of another method")]
     [InlineData("WithFriendly", "a call that may be of another method")]
@@ -690,7 +778,7 @@ public class CompiledCodeTests
     [InlineData("TwoKeys", "an array or object that others have in a list or dictionary")]
     [InlineData("ChangedLater", "a change in an array or object that a list or dictionary has")]
     [InlineData("ChangedNextRound", "a loop that changes which array or object a variable has")]
-    [InlineData("MaybeChangedLater", "a choice between places")]
+    [InlineData("MaybeChangedLater", "a change in an array or object that a list or dictionary has")]
     [InlineData("ChangedByACall", "a change in an array or object that a list or dictionary has")]
     [InlineData("ChangedInAField", "a field for an array or object that others have")]
     [InlineData("Nothing", "a null in a list or dictionary")]
@@ -700,9 +788,16 @@ public class CompiledCodeTests
     [InlineData("KeyOfOneWay", "a key that is no text written in the code")]
     [InlineData("HalfALetter", "a key with half of a letter")]
     [InlineData("ByDouble", "a dictionary with keys of the type double")]
-    [InlineData("IsThere", "the method System.Collections.Generic.Dictionary<string, int>.ContainsKey(string)")]
-    [InlineData("Get", "the method System.Collections.Generic.Dictionary<string, int>.get_Item(string)")]
-    [InlineData("AddOne", "the method System.Collections.Generic.Dictionary<string, int>.Add(string, int)")]
+    [InlineData("IsThereBehindTheInterface", "the method System.Collections.Generic.IDictionary<string, int>.ContainsKey(string)")]
+    [InlineData("GetBehindTheInterface", "the method System.Collections.Generic.IDictionary<string, int>.get_Item(string)")]
+    [InlineData("AddOneBehindTheInterface", "the method System.Collections.Generic.IDictionary<string, int>.Add(string, int)")]
+    [InlineData("GetByAnyKey", "a key that is no text written in the code")]
+    [InlineData("GetFromAnArray", "an array or object that is found in a dictionary")]
+    [InlineData("GetFromAnObject", "an array or object that is found in a dictionary")]
+    [InlineData("GetFromAFixedObject", "an array or object that is found in a dictionary")]
+    [InlineData("Take", "the method System.Collections.Generic.Dictionary<int, int>.Remove(int)")]
+    [InlineData("NobodyToSayIt", "a dictionary that may have a comparer of its own")]
+    [InlineData("OfAStaticField", "a static constructor with a result that the caller may have already")]
     [InlineData("All", "a call that may be of another method")]
     [InlineData("WithComparer", "a result that the caller may have already")]
     [InlineData("ChangesOneInside", "two references that may be to one place")]
@@ -737,7 +832,6 @@ public class CompiledCodeTests
     [InlineData("RefusedFunctions.KeptForLater", "a static field that can change")]
     [InlineData("RefusedFunctions.SharedByAll", "a static field that can change")]
     [InlineData("RefusedFunctions.Given", "a delegate that is given back")]
-    [InlineData("RefusedFunctions.Either", "a choice between delegates")]
     [InlineData("RefusedFunctions.ChangesInTheLoop", "a loop that changes which array or object a variable has")]
     [InlineData("RefusedFunctions.WithAnArrayOfTheCaller", "a field for an array or object that others have")]
     [InlineData("RefusedFunctions.OfAStruct", "a delegate for a method of a struct or of no object")]
@@ -776,8 +870,8 @@ public class CompiledCodeTests
     [InlineData("MadeOutsideOfTheLoop", "a loop that changes which array or object a variable has")]
     [InlineData("EitherOne", "a choice between objects")]
     [InlineData("CapturesAnArray", "a field for an array or object that others have")]
-    [InlineData("ChangesItsList", "a field for an array or object that others have")]
-    [InlineData("ChangesItsArray", "a field for an array or object that others have")]
+    [InlineData("ChangesItsList", "two references that may be to one place")]
+    [InlineData("ChangesItsArray", "two references that may be to one place")]
     [InlineData("Unknown", "a delegate")]
     [InlineData("ChangesAnElement", "a result that the caller may have already")]
     [InlineData("ChangesAnElementOfTheCopy", "a change of an object in an array")]
@@ -808,6 +902,58 @@ public class CompiledCodeTests
             Assert.Contains(".Max", Assert.Throws<NotModeledException>(() => ModelsOf(CompiledCodeSupport.Samples(optimized), "Diesis.Samples.RefusedQueries.LargestReal")).Construct, StringComparison.Ordinal);
     }
 
+    /// <summary>A span that only reads is no reference through which anybody writes, unless somebody makes one of it.</summary>
+    [Fact]
+    public void A_table_that_is_read_through_a_span_has_its_values()
+    {
+        foreach (bool optimized in new[] { true, false })
+            foreach (string name in new[] { "Whole", "Part", "InPlace", "Handed", "Bytes", "Letters", "Days", "Settled", "Pairs", "Helped", "Written", "Most" })
+                Assert.Single(ModelsOf(CompiledCodeSupport.Samples(optimized), "Diesis.Samples.TablesInSpans.Of" + name).Methods);
+    }
+
+    /// <summary>The method that reads has no model, since another one writes, or lets the elements write to themselves. .NET shows that a model would be wrong.</summary>
+    [Theory]
+    [InlineData("Turned")]
+    [InlineData("New")]
+    [InlineData("InPlace")]
+    [InlineData("Handed")]
+    [InlineData("GivenBack")]
+    [InlineData("AsBytes")]
+    [InlineData("InATree")]
+    [InlineData("Compared")]
+    [InlineData("ComparedToo")]
+    [InlineData("Sought")]
+    [InlineData("SoughtFromTheEnd")]
+    [InlineData("SoughtInHalves")]
+    [InlineData("Asked")]
+    [InlineData("ByAnybody")]
+    [InlineData("Wrapped")]
+    [InlineData("WrappedInHalves")]
+    [InlineData("WrappedInASpan")]
+    [InlineData("CastToWrapping")]
+    [InlineData("Pretended")]
+    [InlineData("CastToPretending")]
+    [InlineData("Given")]
+    [InlineData("GivenInHalves")]
+    [InlineData("GivenAsNumbers")]
+    [InlineData("GivenAsNumbersInHalves")]
+    [InlineData("GivenAsNumbersAgain")]
+    public void A_table_of_which_a_span_or_a_tree_gives_a_reference_can_change(string name)
+    {
+        foreach (bool optimized in new[] { true, false })
+        {
+            string path = CompiledCodeSupport.Samples(optimized);
+            Assert.Equal("a static field for an array that other code can change", Assert.Throws<NotModeledException>(() => ModelsOf(path, "Diesis.Samples.RefusedTablesInSpans.Of" + name)).Construct);
+            var context = new System.Runtime.Loader.AssemblyLoadContext("tables", isCollectible: true);
+            Type compiled = context.LoadFromAssemblyPath(path).GetType("Diesis.Samples.RefusedTablesInSpans")!;
+            MethodInfo read = compiled.GetMethod("Of" + name)!;
+            Assert.Equal(3, read.Invoke(null, [0]));
+            compiled.GetMethod("Write" + name)!.Invoke(null, null);
+            Assert.NotEqual(3, read.Invoke(null, [0]));
+            context.Unload();
+        }
+    }
+
     [Theory]
     [InlineData("RefusedStatics.Writable", "a static field that can change")]
     [InlineData("RefusedStatics.Count", "a static field that can change")]
@@ -833,28 +979,33 @@ public class CompiledCodeTests
     [InlineData("RefusedStatics.OfTwice", "a static field for an array that other code can change")]
     [InlineData("RefusedStatics.CopyInto", "a static field for an array that other code can change")]
     [InlineData("RefusedStatics.OfTarget", "a static field for an array that other code can change")]
+    [InlineData("RefusedTables.Change", "a static field for an array that other code can change")]
+    [InlineData("RefusedTables.OfOne", "a static field for an array that other code can change")]
+    [InlineData("RefusedTables.OfTwo", "a static field for an array that other code can change")]
+    [InlineData("RefusedTables.Give", "a static field for an array that other code can change")]
+    [InlineData("RefusedTables.OfThree", "a static field for an array that other code can change")]
+    [InlineData("RefusedTables.Raise", "a static field for an array that other code can change")]
+    [InlineData("RefusedTables.OfFour", "a static field for an array that other code can change")]
+    [InlineData("RefusedTables.SortSome", "a static field for an array that other code can change")]
+    [InlineData("RefusedTables.OfFive", "a static field for an array that other code can change")]
+    [InlineData("RefusedTables.Place", "a static field for an array that other code can change")]
+    [InlineData("RefusedTables.OfSix", "a static field for an array that other code can change")]
+    [InlineData("RefusedTables.Twice", "a static field for an array that other code can change")]
+    [InlineData("RefusedTables.OfSeven", "a static field for an array that other code can change")]
     [InlineData("RefusedConstructors.Thread.Of", "a static field whose value takes more than a calculation")]
     [InlineData("RefusedConstructors.Parses.Of", "a static constructor with an argument that is null")]
     [InlineData("RefusedConstructors.Parses.OfParsed", "a static constructor with an argument that is null")]
     [InlineData("RefusedConstructors.Divides.Of", "a static field whose value takes more than a calculation")]
-    [InlineData("RefusedConstructors.HandedOut.Of", "a static constructor with a change in an object that does not change")]
-    [InlineData("RefusedConstructors.HandedOutBig.Of", "a static constructor with a change in an object that does not change")]
     [InlineData("RefusedConstructors.DividesBig.Of", "a static field whose value takes more than a calculation")]
     [InlineData("RefusedConstructors.LongNumber.Of", "a static field whose value takes more than a calculation")]
     [InlineData("RefusedConstructors.FarShift.Of", "a static field whose value takes more than a calculation")]
     [InlineData("RefusedConstructors.ThirdOf.Of", "a static field whose value takes more than a calculation")]
     [InlineData("RefusedConstructors.Overflows.Of", "a static field whose value takes more than a calculation")]
     [InlineData("RefusedConstructors.Digits.Of", "a static constructor with the method System.Numerics.BigInteger.Parse(string, System.Globalization.NumberStyles) with something else than hexadecimal digits that stand in the code")]
-    [InlineData("RefusedConstructors.Early.Of", "a static constructor with a static field that is read before it is written")]
     [InlineData("RefusedConstructors.Here.Of", "a static constructor with a static constructor with a method that calls itself")]
-    [InlineData("RefusedConstructors.Asks.Of", "a static constructor with a static constructor that needs its own type")]
     [InlineData("RefusedConstructors.Shares.Of", "a static constructor with a static field for an array that other code can change")]
     [InlineData("RefusedConstructors.Capacity.Of", "a static field whose value takes more than a calculation")]
     [InlineData("RefusedConstructors.Endless.Of", "a static field whose value takes more than a calculation")]
-    [InlineData("RefusedConstructors.Again.Of", "a static field whose value takes more than a calculation")]
-    [InlineData("RefusedConstructors.Variable.Of", "a type with a static constructor")]
-    [InlineData("RefusedConstructors.Jumps.Of", "a type with a static constructor")]
-    [InlineData("RefusedConstructors.ByPlace.Of", "a type with a static constructor")]
     [InlineData("RefusedConstructors.LateProperty.Gets", "a type with a static constructor")]
     [InlineData("RefusedConstructors.LateProperty.Sets", "a type with a static constructor")]
     [InlineData("RefusedConstructors.LateProperty.IsNull", "a type with a static constructor")]
@@ -874,6 +1025,13 @@ public class CompiledCodeTests
     [InlineData("Diesis.Samples.RefusedObject.Name", "the field _owner (the type object)")]
     [InlineData("Diesis.Samples.RefusedObject.CallsOpen", "a call that may be of another method")]
     [InlineData("Diesis.Samples.DerivedObject.Named", "the type object")]
+    [InlineData("Diesis.Samples.RefusedKeepers.NoLongerKept", "an array or object that a call may have replaced")]
+    [InlineData("Diesis.Samples.RefusedKeepers.InTwoFields", "a field for an array or object that others have")]
+    [InlineData("Diesis.Samples.RefusedKeepers.Sometimes", "a field for an array or object that others have")]
+    [InlineData("Diesis.Samples.RefusedKeepers.NotForLong", "a field for an array or object that others have")]
+    [InlineData("Diesis.Samples.RefusedKeepers.GivenBack", "a field for an array or object that others have")]
+    [InlineData("Diesis.Samples.RefusedKeepers.WrittenByTheName", "a field for an array or object that others have")]
+    [InlineData("Diesis.Samples.RefusedKeepers.WrittenByACall", "a field for an array or object that others have")]
     [InlineData("Diesis.Samples.RefusedDrawers.OfTheCaller", "a field for an array or object that others have")]
     [InlineData("Diesis.Samples.RefusedDrawers.OfAnother", "a field for an array or object that others have")]
     [InlineData("Diesis.Samples.RefusedDrawers.InTwoPlaces", "a field for an array or object that others have")]
@@ -883,7 +1041,7 @@ public class CompiledCodeTests
     [InlineData("Diesis.Samples.RefusedDrawers.OneOfTwo", "two references that may be to one place")]
     [InlineData("Diesis.Samples.RefusedDrawers.MoreThanAField", "a field for an array or object that others have")]
     [InlineData("Diesis.Samples.RefusedDerived.Snapshot", "an object that can change in a variable of a class that cannot")]
-    [InlineData("Diesis.Samples.RefusedDerived.Hash", "a call that may be of another method")]
+    [InlineData("Diesis.Samples.RefusedDerived.Hash", "the type object")]
     [InlineData("Diesis.Samples.RefusedDerived.BothMayChange", "two references that may be to one place")]
     [InlineData("Diesis.Samples.RefusedLockers.MayBeInside", "two references that may be to one place")]
     [InlineData("Diesis.Samples.GenericPair`1.Get", "a generic method or type without its type arguments")]
@@ -1023,31 +1181,60 @@ public class CompiledCodeTests
         {
             byte[] damaged = [.. whole];
             foreach ((int at, byte value) in round.Damage) damaged[at] = value;
-            string path = Path.Combine(Path.GetTempPath(), $"diesis-{Guid.NewGuid():N}.dll");
-            try
-            {
-                File.WriteAllBytes(path, damaged);
-                using CodeLibrary library = CodeLibrary.Beside(path);
-                CodeAssembly assembly = library.Open(path);
-                foreach (CilMethod method in CodeModels.Find(assembly, round.Type))
-                {
-                    try
-                    {
-                        _ = new CodeModels().Add(method);
-                    }
-                    catch (NotModeledException problem)
-                    {
-                        Interlocked.Increment(ref refused);
-                        Assert.False(string.IsNullOrEmpty(problem.Construct));
-                    }
-                }
-            }
-            finally
-            {
-                File.Delete(path);
-            }
+            Interlocked.Add(ref refused, RefusedIn(damaged, round.Type));
         });
         Assert.True(refused > 1000, $"only {refused} refused");
+    }
+
+    /// <summary>For which type a method tests an object is read before anything else of its code. There may be no such type, or something that is none.</summary>
+    [Fact]
+    public void A_test_for_a_type_that_does_not_exist_is_refused()
+    {
+        const string type = "Diesis.Samples.Tested";
+        byte[] whole = File.ReadAllBytes(CompiledCodeSupport.Samples(true));
+        // isinst, castclass and unbox.any, each with a type of this file, of another one, or one that is put together.
+        int[] places = [.. BodiesOf(whole).Where(static b => b.Type == type).SelectMany(static b => Enumerable.Range(b.Start, b.Length - 5))
+            .Where(at => whole[at] is 0x74 or 0x75 or 0xA5 && whole[at + 4] is 0x01 or 0x02 or 0x1B).Select(static at => at + 1)];
+        Assert.True(places.Length > 10, $"only {places.Length} tests");
+        uint[] tokens = [0, 0x01000000, 0x02000000, 0x1B000000, 0x01FFFFFF, 0x02FFFFFF, 0x1BFFFFFF, 0x06000001, 0x0A000001, 0x11000001, 0x2B000001, 0x70000001, 0x72000001, 0x7F000001, 0x80000001, 0xFFFFFFFF];
+        Assert.Equal(0, RefusedIn(whole, type));
+        Parallel.ForEach(tokens, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(2, Environment.ProcessorCount) }, token =>
+        {
+            byte[] damaged = [.. whole];
+            foreach (int at in places) BinaryPrimitives.WriteUInt32LittleEndian(damaged.AsSpan(at), token);
+            // Two of its methods call only one of another type. All others test an object, or call one here that does.
+            Assert.Equal(16, RefusedIn(damaged, type));
+        });
+    }
+
+    /// <summary>How many methods of a type have no model. Any other end than a refusal fails the test.</summary>
+    private static int RefusedIn(byte[] file, string type)
+    {
+        int refused = 0;
+        string path = Path.Combine(Path.GetTempPath(), $"diesis-{Guid.NewGuid():N}.dll");
+        try
+        {
+            File.WriteAllBytes(path, file);
+            using CodeLibrary library = CodeLibrary.Beside(path);
+            CodeAssembly assembly = library.Open(path);
+            foreach (CilMethod method in CodeModels.Find(assembly, type))
+            {
+                try
+                {
+                    _ = new CodeModels().Add(method);
+                }
+                catch (NotModeledException problem)
+                {
+                    refused++;
+                    Assert.False(string.IsNullOrEmpty(problem.Construct));
+                }
+            }
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+        return refused;
     }
 
     private static (string Type, int Start, int Length)[] BodiesOf(byte[] file)
@@ -1069,36 +1256,28 @@ public class CompiledCodeTests
 
     private static bool IsGivenASpan(MethodModel model) => model.Method.Signature.ParameterTypes.Any(static p => p.Text.StartsWith("System.Span<", StringComparison.Ordinal) || p.Text.StartsWith("System.ReadOnlySpan<", StringComparison.Ordinal));
 
-    internal static CodeModels ModelsOf(string path, string name)
+    internal static CodeModels ModelsOf(string path, string name) => ModelsOf(path, name, "");
+
+    internal static CodeModels ModelsWithConditionsOf(string path, string name) => ModelsOf(path, "", name);
+
+    /// <summary>The models of some methods, and of others that have one only under a condition. All come from one library, because a method of .NET that both call is one method then.</summary>
+    private static CodeModels ModelsOf(string path, string name, string withConditions)
     {
         using CodeLibrary library = CodeLibrary.Beside(path);
         CodeAssembly assembly = library.Open(path);
         var models = new CodeModels();
-        foreach (string part in name.Split(' '))
-        {
-            IReadOnlyList<CilMethod> methods = CodeModels.Find(assembly, part);
-            Assert.NotEmpty(methods);
-            foreach (CilMethod method in methods) models.Add(method);
-        }
+        foreach (CilMethod method in Named(name)) models.Add(method);
+        foreach (CilMethod method in Named(withConditions)) models.AddWithCondition(method);
         return models;
-    }
 
-    internal static CodeModels ModelsWithConditionsOf(string path, string name)
-    {
-        var models = new CodeModels();
-        AddWithConditions(models, path, name);
-        return models;
-    }
-
-    private static void AddWithConditions(CodeModels models, string path, string name)
-    {
-        using CodeLibrary library = CodeLibrary.Beside(path);
-        CodeAssembly assembly = library.Open(path);
-        foreach (string part in name.Split(' '))
+        IEnumerable<CilMethod> Named(string names)
         {
-            IReadOnlyList<CilMethod> methods = CodeModels.Find(assembly, part);
-            Assert.NotEmpty(methods);
-            foreach (CilMethod method in methods) models.AddWithCondition(method);
+            foreach (string part in names.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+            {
+                IReadOnlyList<CilMethod> methods = CodeModels.Find(assembly, part);
+                Assert.NotEmpty(methods);
+                foreach (CilMethod method in methods) yield return method;
+            }
         }
     }
 }

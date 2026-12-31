@@ -148,6 +148,16 @@ theorem a_sale_has_a_limit_always (rules : IRules) (amount : BitVec 64) (sale : 
 theorem a_sale_has_a_limit (rules : IRules) (amount : BitVec 64) (steady : SteadyProperties "Diesis.Samples.IRules") (sale : rules.IsSale = true) :
     (Interfaces.Capped.when rules amount steady).returns fun r => r.toInt ≤ rules.Limit.toInt := a_sale_has_a_limit_always rules amount sale
 
+/-- True of the model, but not of every object: a class below can have another fee. -/
+theorem the_fee_is_one_always (tariff : Tariff) : Overridden.FeeOf tariff = .value 1#32 := rfl
+
+/-- The same with the condition that the object is of the class that the code names. -/
+theorem the_fee_is_one (tariff : Tariff) (exact : ExactClass "Diesis.Samples.Tariff") : Overridden.FeeOf.when tariff exact = .value 1#32 := rfl
+
+/-- The class is sealed, and so is what it does. -/
+theorem the_fee_at_night (tariff : NightTariff) (amount : BitVec 32) : (Overridden.OfSealed tariff amount).returns fun r => r = (tariff.Base + amount) * 2#32 + tariff.Hour + tariff.Extra := by
+  simp [Overridden.OfSealed, NightTariff.Price, Tariff.Price]
+
 /-- The table is a part of the code. -/
 theorem no_month_is_longer (month : BitVec 32) : (StaticFields.DaysIn month).returns fun r => r.toNat ≤ 31 := by
   have all : ∀ i : Fin 12, (StaticFields.Days.getD i.val 0#32).toNat ≤ 31 := by decide

@@ -12,7 +12,7 @@ public sealed class Acceptance
     public int Declarations { get; }
 
     /// <summary>Throws if one of the declarations is not stored.</summary>
-    public static Acceptance Of(Machine machine, int[] declarations)
+    public static Acceptance Of(Diesis.Rules.Rules machine, int[] declarations)
     {
         machine.RequireStored(declarations);
         return new Acceptance(declarations.Length);

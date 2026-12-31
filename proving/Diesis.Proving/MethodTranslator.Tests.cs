@@ -51,7 +51,7 @@ internal sealed partial class MethodTranslator
         {
             CodeParameter parameter = _parameters[i];
             // What the class of a test has in its fields was put there by code that is not read.
-            if (parameter.IsThis || parameter.Type.Is(PrimitiveTypeCode.Object))
+            if (parameter.IsThis || parameter.IsTested || parameter.Type.Is(PrimitiveTypeCode.Object))
             {
                 arguments[i] = _opaque;
                 continue;
@@ -75,6 +75,9 @@ internal sealed partial class MethodTranslator
             FollowJumps(target, jumps);
         }
         RequireAnswers();
+        // The statement is that of the test, where nothing says of which class an object is.
+        if (ExactClasses(_open!.Keys).Length > 0) throw Refuse(AnotherMethod);
+        if (_asksKeysOfOthers || _asksKeysOf.Count > 0 || NeedsUsualKeysIn(_root, _models, _askedForKeys.Contains)) throw Refuse(OwnComparer);
         Dictionary<ModelValue, ModelValue> same = FindUnchanged();
         CilType[] made = [.. Enumerable.Range(FirstMade, _madeAt.Count).Select(n => _madeTypes.GetValueOrDefault(n) ?? _method.Signature.ReturnType)];
         var names = _localNames.ToDictionary(n => n.Key + _parameters.Count, static n => n.Value);

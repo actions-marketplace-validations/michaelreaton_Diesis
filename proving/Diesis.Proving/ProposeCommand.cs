@@ -8,6 +8,8 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Reflection.Metadata;
+using System.Threading;
+using System.Threading.Tasks;
 using Diesis.Cli;
 using Diesis.Cli.Compare;
 
@@ -97,7 +99,16 @@ internal sealed class ProposeCommand
             if (open.Count > 0) Console.WriteLine("With --out FOLDER the proof is tried, and the folder gets it. Read first whether this is what the old test meant: nobody but you can say that.");
             return worst;
         }
-        return open.Count == 0 ? worst : Math.Max(worst, Prove(assembly, open, options));
+        if (open.Count == 0) return worst;
+        try
+        {
+            return Math.Max(worst, Prove(assembly, open, options));
+        }
+        catch (Exception problem) when (problem is IOException or UnauthorizedAccessException)
+        {
+            Console.Error.WriteLine(SafeText.Of($"diesis: the proof cannot be tried in {options.Out}: {problem.Message}"));
+            return CheckExport.ExitNoInput;
+        }
     }
 
     /// <summary>Tries the claims and writes down what was found: a finished proof, or a file to go on with.</summary>
@@ -115,7 +126,22 @@ internal sealed class ProposeCommand
             lines.ForEach(static l => Console.Error.WriteLine(SafeText.Of(l)));
             return CheckExport.ExitRefused;
         }
+        // Most claims need no more than that, so nobody waits for the rest of the library.
+        using var stop = new CancellationTokenSource();
+        Task<bool> walk = Task.Run(() => ProveCommand.Lean(folder, ["build", CodeModels.WalkModule], static _ => { }, stop.Token) == 0);
+        try
+        {
+            return Prove(claims, folder, options, walk);
+        }
+        finally
+        {
+            // It was only started in advance. A try that needs it asks itself why it failed.
+            ClaimProof.StopAndWait(stop, walk);
+        }
+    }
 
+    private static int Prove(List<MethodClaim> claims, ProofFolder folder, Options options, Task<bool> walk)
+    {
         var finished = new List<string>();
         int worst = CheckExport.ExitAccepted;
         foreach (MethodClaim claim in claims)
@@ -128,7 +154,7 @@ internal sealed class ProposeCommand
                 continue;
             }
             var clock = Stopwatch.StartNew();
-            var proof = new ClaimProof(claim, folder);
+            var proof = new ClaimProof(claim, folder, walk);
             if (proof.Find(TimeSpan.FromSeconds(options.Seconds)) is { } text)
             {
                 File.WriteAllText(file, text);
@@ -154,11 +180,23 @@ internal sealed class ProposeCommand
     {
         var models = new CodeModels();
         var names = new List<string>();
-        foreach (string name in folder.Modeled.Concat(claims.SelectMany(static c => c.Names)).Distinct())
+        string[] wanted;
+        try
         {
-            IReadOnlyList<CilMethod> methods = CodeModels.Find(assembly, name);
+            wanted = [.. folder.Modeled.Concat(claims.SelectMany(static c => c.Names)).Distinct()];
+        }
+        catch (NotModeledException problem)
+        {
+            // To find the name by which a method can be asked for, those with the same name are read.
+            Console.Error.WriteLine(SafeText.Of(problem.Message));
+            return null;
+        }
+        foreach (string name in wanted)
+        {
+            IReadOnlyList<CilMethod> methods = [];
             try
             {
+                methods = CodeModels.Find(assembly, name);
                 foreach (CilMethod method in methods) models.AddWithCondition(method);
             }
             catch (NotModeledException problem)

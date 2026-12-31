@@ -18,16 +18,18 @@ internal static class Machines
     /// <summary>The numbers of the program in the assembly: of the instructions, of the places where functions begin, and so on.</summary>
     public static int[] Numbers(string name) => (int[])Internal("CheckedProgram").GetMethod(name, Any)!.Invoke(null, Any, null, null, null)!;
 
-    /// <summary>A machine with other instructions.</summary>
-    public static Machine With(int[] code)
+    /// <summary>Rules whose machine has other instructions.</summary>
+    public static Diesis.Rules.Rules With(int[] code)
     {
+        var rules = new Diesis.Rules.Rules();
         Machine machine = Machine.Checked();
         // Both make the same values in the same order.
         object runner = Runner(code, Numbers("Starts"), Numbers("Counts"), Numbers("Remembered"), Numbers("Constants"));
         int none = (int)s_runner.GetMethod("Tree")!.Invoke(runner, [0, Array.Empty<int>()])!;
         s_runner.GetMethod("Tree2")!.Invoke(runner, [0, none, none]);
         typeof(Machine).GetField("_runner", Any)!.SetValue(machine, runner);
-        return machine;
+        typeof(Diesis.Rules.Rules).GetField("_largo", Any)!.SetValue(rules, machine);
+        return rules;
     }
 
     public static object Runner(int[] code, int[] starts, int[] counts, int[] remembered, int[] constants) =>

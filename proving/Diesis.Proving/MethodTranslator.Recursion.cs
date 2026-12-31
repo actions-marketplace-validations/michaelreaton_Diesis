@@ -41,7 +41,6 @@ internal sealed partial class MethodTranslator
         StepPlace rest = place.Below();
         place.Step = new CallStep(_method, [.. given.Select(static g => g!)], result, rest);
         place = rest;
-        _instructionHasEffect = true;
         Push(state, Widen(result, returns, instruction));
     }
 
@@ -49,6 +48,6 @@ internal sealed partial class MethodTranslator
     private void RequireNoLoopAroundItself()
     {
         foreach (StepPlace root in Roots())
-            if (root.Loop is not null && PlacesUnder(root).Any(p => IsOfItself(p.Step, _method))) throw Refuse("a method that calls itself in a loop or after one");
+            if ((root.Loop is not null || PlacesUnder(root).Any(static p => p.Step is JoinStep { IsForRounds: true })) && PlacesUnder(root).Any(p => IsOfItself(p.Step, _method))) throw Refuse("a method that calls itself in a loop or after one");
     }
 }

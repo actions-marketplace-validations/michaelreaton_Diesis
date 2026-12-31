@@ -16,9 +16,10 @@ namespace Diesis.Proving;
 /// </remarks>
 internal sealed partial class CilMethod
 {
-    private bool IsNewSlot => (_definition.Attributes & MethodAttributes.NewSlot) != 0;
+    private bool IsPublic => (Definition.Attributes & MethodAttributes.MemberAccessMask) == MethodAttributes.Public;
 
-    private bool IsPublic => (_definition.Attributes & MethodAttributes.MemberAccessMask) == MethodAttributes.Public;
+    /// <summary>Whether only the type that has it can name it.</summary>
+    public bool IsPrivate => (Definition.Attributes & MethodAttributes.MemberAccessMask) == MethodAttributes.Private;
 
     /// <summary>A class or struct, or a class below it, with what stands for its type parameters.</summary>
     private sealed record Level(CodeAssembly Assembly, TypeDefinitionHandle Type, CilContext Context)
@@ -36,7 +37,8 @@ internal sealed partial class CilMethod
     /// <param name="from">The assembly with the call.</param>
     /// <param name="token">What the call names.</param>
     /// <param name="context">What stands for the type parameters of the method that calls.</param>
-    public static CilMethod ResolveIn(CilType type, CodeAssembly from, EntityHandle token, CilContext context)
+    /// <param name="isExactly">Whether the object is known to be of this class and of none below it.</param>
+    public static CilMethod ResolveIn(CilType type, CodeAssembly from, EntityHandle token, CilContext context, bool isExactly = false)
     {
         if (token.Kind is not (HandleKind.MemberReference or HandleKind.MethodDefinition)) throw new NotModeledException("a call through an interface");
         CilMethod wanted = Resolve(from, token, context);
@@ -47,18 +49,33 @@ internal sealed partial class CilMethod
         if (CodeTypes.IsInterface(assembly, definition)) throw new NotModeledException("a call through an interface");
         bool isStruct = CodeTypes.IsStruct(assembly, definition);
         // An object of a class derived from this one may fill the place in its own way.
-        if (!wanted.IsStatic && !isStruct && (assembly.Metadata.GetTypeDefinition(definition).Attributes & TypeAttributes.Sealed) == 0) throw doubt;
+        if (!wanted.IsStatic && !isStruct && !isExactly && (assembly.Metadata.GetTypeDefinition(definition).Attributes & TypeAttributes.Sealed) == 0) throw doubt;
         List<Level> levels = LevelsOf(new Level(assembly, definition, new CilContext(type.Arguments, [])));
         // What a struct has from its base class runs on a copy of it in an object.
         if (isStruct) levels.RemoveRange(1, levels.Count - 1);
 
         (int At, CilMethod Method) found = CodeTypes.IsInterface(wanted.Assembly, wanted.DeclaringType)
             ? FillerOf(wanted, levels, 0, doubt) ?? throw doubt : (levels.FindIndex(l => l.Assembly == wanted.Assembly && l.Type == wanted.DeclaringType), wanted);
-        // For a struct, the class that has the method is not among the levels.
-        CilMethod last = LastOf(found, levels, isOfStruct: isStruct && found.At < 0, doubt);
+        if (!found.Method.IsVirtual && found.At < 0) throw doubt;
+        CilMethod last = found.Method.IsVirtual && !found.Method.IsStatic ? VirtualMethods.On(assembly, definition, type.Arguments, found.Method) ?? throw doubt : found.Method;
         // What every object has from .NET is about the object itself.
         return last is { Assembly.Name: "System.Private.CoreLib", TypeName: "System.Object" or "System.ValueType" or "System.Enum" } ? throw doubt : last;
     }
+
+    /// <summary>The method of which <c>ldftn</c> gives the address, which a delegate runs.</summary>
+    /// <param name="constrained">The type that <c>constrained.</c> before it names, or null.</param>
+    /// <param name="from">The assembly with the code.</param>
+    /// <param name="token">What the instruction names.</param>
+    /// <param name="context">What stands for the type parameters of the method with the code.</param>
+    /// <exception cref="NotModeledException">Among others for what .NET refuses with a <c>BadImageFormatException</c>: an abstract method, and a type for a method that is not a static one of an interface.</exception>
+    public static CilMethod ResolveForDelegate(CilType? constrained, CodeAssembly from, EntityHandle token, CilContext context)
+    {
+        CilMethod named = Resolve(from, token, context);
+        if (constrained is null) return named.IsAbstract ? throw new NotModeledException(WithoutCode) : named;
+        return named.IsStatic && named.IsVirtual ? ResolveIn(constrained, from, token, context) : throw new NotModeledException("a delegate for a method of an object that names a type");
+    }
+
+    internal const string WithoutCode = "a delegate for a method without code";
 
     /// <summary>The method that an object of exactly this type runs for one of an interface.</summary>
     /// <param name="assembly">Where the type is defined.</param>
@@ -71,7 +88,7 @@ internal sealed partial class CilMethod
         NotModeledException doubt = new($"a call of {wanted.Name} through an interface");
         List<Level> levels = LevelsOf(new Level(assembly, type, new CilContext(arguments, [])));
         if (CodeTypes.IsStruct(assembly, type)) levels.RemoveRange(1, levels.Count - 1);
-        return FillerOf(wanted, levels, 0, doubt) is { } found ? LastOf(found, levels, isOfStruct: false, doubt) : null;
+        return FillerOf(wanted, levels, 0, doubt) is not { } found ? null : found.Method.IsVirtual ? VirtualMethods.On(assembly, type, arguments, found.Method) : found.Method;
     }
 
     /// <summary>The methods of the class that has a method, then those of its base class, and so on, without <c>object</c>.</summary>
@@ -183,41 +200,4 @@ internal sealed partial class CilMethod
             }
         }
     }
-
-    /// <summary>
-    /// The last override of a method, on the way from the class that has it to the type itself. An override takes the place of the nearest method above it with the name and the types, and that can be
-    /// another one: a method that hides this one with <c>new</c>, or one with other types that only the type arguments make the same.
-    /// </summary>
-    private static CilMethod LastOf((int At, CilMethod Method) found, List<Level> levels, bool isOfStruct, NotModeledException doubt)
-    {
-        CilMethod last = found.Method;
-        if (found.At < 0 && !isOfStruct) throw doubt;
-        if (!last.IsVirtual) return last;
-        var filled = new List<CilMethod> { last };
-        for (int i = (isOfStruct ? levels.Count : found.At) - 1; i >= 0 && !last.IsFinal; i--)
-        {
-            // An override with another result names the method of the base class.
-            if (filled.Any(m => NamedFor(m, levels[i], doubt).Any())) throw doubt;
-            List<Level> declared = LevelsOf(levels[i].Declared);
-            CilMethod[] overrides = [.. declared[0].Methods.Where(m => m.IsVirtual && !m.IsStatic && !m.IsNewSlot && m.Name == last.Name && Overrides(m, declared))];
-            if (overrides.Length > 1) throw doubt;
-            if (overrides.Length == 1) filled.Add(last = new CilMethod(overrides[0].Assembly, overrides[0].Handle, levels[i].Context));
-
-            bool Overrides(CilMethod method, List<Level> above)
-            {
-                // The base classes of a struct are not generic, and it is right below them.
-                if (isOfStruct) return DeclaredSignature.IsSame(method.Signature, found.Method.Signature);
-                foreach (Level level in above.Skip(1))
-                {
-                    CilMethod[] same = [.. level.Methods.Where(m => !m.IsStatic && m.Name == method.Name && DeclaredSignature.IsSame(m.Signature, method.Signature))];
-                    if (same.Length > 1) throw doubt;
-                    if (same is [{ IsVirtual: true } nearest]) return nearest.Assembly == last.Assembly && nearest.Handle == last.Handle;
-                }
-                return false;
-            }
-        }
-        return last;
-    }
-
-    private bool IsFinal => (_definition.Attributes & MethodAttributes.Final) != 0;
 }

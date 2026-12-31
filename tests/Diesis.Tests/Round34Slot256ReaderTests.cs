@@ -88,10 +88,15 @@ public sealed class Round34Slot256ReaderTests
             _direct = direct;
             Reader = new ExportReader(new ExportReaderOptions { InternLoadedNodes = false, ReadPlainRecords = direct, DecodeAhead = false });
             Terms = Arena(Reader);
-            // The store takes this room only where half of the free memory holds it, and the collector counts what
-            // earlier tests left behind: with 16 GB in all that was enough to refuse it.
+            // What earlier tests left behind takes room as well.
             GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: false);
-            Terms.BeginBulkLoad(tail ? TermsIn(BlockOf(from), 18) : from + 4L * Block);
+            // The store takes this room only where half of the free memory holds it, and with 14 GB in all the second
+            // reader of a test did not get it beside the first. Here it is address space, most of which nobody writes
+            // to, so what is free does not matter.
+            Func<bool, long> usual = ExprArena.FreeMemory;
+            ExprArena.FreeMemory = static _ => long.MaxValue;
+            try { Terms.BeginBulkLoad(tail ? TermsIn(BlockOf(from), 18) : from + 4L * Block); }
+            finally { ExprArena.FreeMemory = usual; }
             Assert.NotNull(Contiguous(Terms));
             var lines = new List<string>
             {

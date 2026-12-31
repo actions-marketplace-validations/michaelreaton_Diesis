@@ -36,7 +36,7 @@ def Result (T0 : TreeTable) (K : List Val) (D : Giving) (r : Runner) (x : BitVec
 variable {T0 : TreeTable}
 
 theorem Tables.with_trees (h : Tables T0 K D r) {t : TreeTable} (good : Good t) (grows : Grows r._trees t) : Tables T0 K D { r with _trees := t } :=
-  ⟨fun k c e => by obtain ⟨v, a, b⟩ := h.constants k c e; exact ⟨v, a, grows.is b⟩, good, h.old.trans grows, h.answers.more grows, h.stack⟩
+  ⟨fun k c e => by obtain ⟨v, a, b⟩ := h.constants k c e; exact ⟨v, a, grows.is b⟩, good, h.old.trans grows, h.answers.more grows, h.stack, h.index.more grows⟩
 
 theorem result_same (tables : Tables T0 K D r) {w : Val} {c : BitVec 32} (is : Is r._trees w c) {claim : Val → Prop} (h : claim w) : Result T0 K D r (c, r) claim := ⟨r._trees, r._answers, w, rfl, tables, .refl _, is, h⟩
 

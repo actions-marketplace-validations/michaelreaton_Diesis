@@ -26,4 +26,26 @@
     <Warning Code="DIESIS001" Text="%(_DiesisNotProved.Identity)" Condition="'@(_DiesisNotProved)' != ''" />
   </Target>
 
+  <!--
+    With Microsoft.Testing.Platform the test program runs by itself and no target comes after it. So it shows the notes itself, and one file
+    more is compiled into it for that. The platform has had this interface since version 2.1. The target below is its own, and by then it is known
+    whether the project uses the platform.
+  -->
+  <Target Name="DiesisShowNotProvedInTestingPlatform" AfterTargets="_CalculateGenerateSelfRegisteredExtensions" Condition="'$(GenerateSelfRegisteredExtensions)' == 'true' And '$(Language)' == 'C#'">
+    <ItemGroup>
+      <_DiesisTestingPlatform Include="@(ReferencePath)" Condition="'%(Filename)' == 'Microsoft.Testing.Platform'" />
+    </ItemGroup>
+    <PropertyGroup>
+      <_DiesisTestingPlatformVersion>@(_DiesisTestingPlatform->'%(NuGetPackageVersion)')</_DiesisTestingPlatformVersion>
+      <_DiesisShowsNotProved Condition="'$(_DiesisTestingPlatformVersion)' != '' And $([MSBuild]::VersionGreaterThanOrEquals('$(_DiesisTestingPlatformVersion)', '2.1'))">true</_DiesisShowsNotProved>
+    </PropertyGroup>
+    <ItemGroup Condition="'$(_DiesisShowsNotProved)' == 'true'">
+      <Compile Include="$(MSBuildThisFileDirectory)NotProvedWarning.cs" Visible="false" />
+      <TestingPlatformBuilderHook Include="Diesis.Proving.NotProvedWarning">
+        <DisplayName>Diesis</DisplayName>
+        <TypeFullName>Diesis.Proving.TestingPlatform.NotProvedWarning</TypeFullName>
+      </TestingPlatformBuilderHook>
+    </ItemGroup>
+  </Target>
+
 </Project>

@@ -79,11 +79,11 @@ internal sealed partial class StaticFields
                     if (stack.Pop() is not (null or string) || stack.Pop() is not int at || stack.Pop() is not ArrayOfTexts array || at < 0 || at >= array.Length) return false;
                     break;
                 // The object without fields of which the lambdas are methods.
-                case ILOpCode.Ldsfld when FieldOfLambdas(instruction) == "<>9":
+                case ILOpCode.Ldsfld when FieldOfLambdas(instruction) is { } field && field == LambdaClass.ObjectIn(home, home.Metadata.GetFieldDefinition(field).GetDeclaringType()):
                     stack.Push(new object());
                     break;
-                // The field in which the compiler keeps a delegate, and the question whether it is there. It is not, since nothing has run this before, so the next instruction takes the null away.
-                case ILOpCode.Ldsfld when FieldOfLambdas(instruction) is not null && i + 2 < part.Length && part[i + 1].Operation == ILOpCode.Dup && part[i + 2].Operation is ILOpCode.Brtrue or ILOpCode.Brtrue_s:
+                // The field in which the compiler keeps a delegate, and the question whether it is there. If another method has put it there, both ways meet with the same one. So it is followed as if it were not, and the next instruction takes the null away.
+                case ILOpCode.Ldsfld when FieldOfLambdas(instruction) is { } kept && home.KeptDelegates.Contains(kept) && i + 2 < part.Length && part[i + 1].Operation == ILOpCode.Dup && part[i + 2].Operation is ILOpCode.Brtrue or ILOpCode.Brtrue_s:
                     stack.Push(null);
                     i += 2;
                     break;
@@ -111,7 +111,7 @@ internal sealed partial class StaticFields
                     var given = new object?[called.Signature.ParameterTypes.Length + (called.IsStatic || called.IsConstructor ? 0 : 1)];
                     for (int k = given.Length - 1; k >= 0; k--) given[k] = stack.Pop();
                     if (!NeverFails(home, called, given)) return false;
-                    if (called.IsConstructor || !called.Signature.ReturnType.Is(PrimitiveTypeCode.Void)) stack.Push(new object());
+                    if (called.IsConstructor || !called.Signature.ReturnType.Is(PrimitiveTypeCode.Void)) stack.Push(ComparingOf(called, given) ?? new object());
                     break;
                 }
                 default:
@@ -120,12 +120,12 @@ internal sealed partial class StaticFields
         }
         return stack.Count == 0;
 
-        // The name of a field in the class that the compiler makes for lambdas.
-        string? FieldOfLambdas(CilInstruction instruction)
+        // A field in the class that the compiler makes for lambdas.
+        FieldDefinitionHandle? FieldOfLambdas(CilInstruction instruction)
         {
             (CodeAssembly owner, FieldDefinitionHandle field) = CodeTypes.FieldOf(home, CilStack.TokenOf(instruction));
-            FieldDefinition definition = owner.Metadata.GetFieldDefinition(field);
-            return owner == home && owner.Metadata.GetString(owner.Metadata.GetTypeDefinition(definition.GetDeclaringType()).Name).StartsWith("<>c", StringComparison.Ordinal) ? owner.Metadata.GetString(definition.Name) : null;
+            TypeDefinitionHandle declaring = owner.Metadata.GetFieldDefinition(field).GetDeclaringType();
+            return owner == home && owner.Metadata.GetString(owner.Metadata.GetTypeDefinition(declaring).Name).StartsWith("<>c", StringComparison.Ordinal) && LambdaClass.CannotFail(home, declaring) ? field : null;
         }
 
         // Who writes a field of another type runs the static constructor of that type first.
@@ -135,12 +135,9 @@ internal sealed partial class StaticFields
             EntityHandle token = CilStack.TokenOf(instruction);
             (CodeAssembly owner, FieldDefinitionHandle field) = CodeTypes.FieldOf(home, token);
             TypeDefinitionHandle declaring = owner.Metadata.GetFieldDefinition(field).GetDeclaringType();
-            int parameters = owner.Metadata.GetTypeDefinition(declaring).GetGenericParameters().Count;
             // With other type arguments it is another type, too.
-            if (parameters > 0 && (token.Kind != HandleKind.MemberReference
-                || !CilMethod.TypeAt(home, home.Metadata.GetMemberReference((MemberReferenceHandle)token).Parent, CilContext.None).Arguments.Select(static a => a.Text).SequenceEqual(Enumerable.Range(0, parameters).Select(static n => $"!{n}")))) return false;
-            if (owner == home && declaring == type) return true;
-            if (parameters > 0) return false;
+            if (owner == home && declaring == type) return CodeTypes.IsOfItself(home, token, type);
+            if (owner.Metadata.GetTypeDefinition(declaring).GetGenericParameters().Count > 0) return false;
             try
             {
                 FieldsOf(owner, declaring, models);
@@ -159,10 +156,26 @@ internal sealed partial class StaticFields
 
     private sealed record MethodOfDelegate(EntityHandle Token);
 
-    private static bool NeverFails(CodeAssembly home, CilMethod called, object?[] given)
+    /// <summary>Whose code compares numbers and texts: that of a comparer of .NET, or perhaps that of a program, which can fail and can write to anything.</summary>
+    internal sealed class Comparing
+    {
+        public static readonly Comparing AsDotnet = new(), AsAnybody = new();
+    }
+
+    /// <summary>For what a method of .NET gives, whose code it uses to compare. Null when it is no comparer, and has none.</summary>
+    /// <param name="called">The method, for which <see cref="NeverFails(CodeAssembly, CilMethod, object?[])"/> is true.</param>
+    /// <param name="given">What it is given.</param>
+    internal static Comparing? ComparingOf(CilMethod called, object?[] given)
+        => called.TypeName == "System.StringComparer" ? Comparing.AsDotnet : !called.IsConstructor || given is not [{ } comparer] ? null : ReferenceEquals(comparer, Comparing.AsDotnet) ? Comparing.AsDotnet : Comparing.AsAnybody;
+
+    /// <summary>Whether a method of .NET, or the constructor of a delegate, ends without an exception for what it is given, and changes nothing but what it makes.</summary>
+    /// <param name="home">The assembly with the call.</param>
+    /// <param name="called">The method.</param>
+    /// <param name="given">A number, a text, null, or anything else that is there.</param>
+    public static bool NeverFails(CodeAssembly home, CilMethod called, object?[] given)
     {
         // .NET refuses to make a delegate that would call a method of an object on null. A static method needs no object.
-        if (CodeTypes.IsDelegate(called.Assembly, called.DeclaringType)) return called.IsConstructor && given is [var target, MethodOfDelegate method] && (target is not null || CilMethod.Resolve(home, method.Token, CilContext.None).IsStatic);
+        if (CodeTypes.IsDelegate(called.Assembly, called.DeclaringType)) return called.IsConstructor && given is [var target, MethodOfDelegate method] && CilMethod.ResolveForDelegate(null, home, method.Token, CilContext.None) is var runs && (target is not null || runs.IsStatic);
         string type = CodeTypes.WithoutNumbers(called.Assembly.NameOf(called.DeclaringType));
         string parameters = string.Join(", ", called.Signature.ParameterTypes.Select(static p => p.Text));
         // What a program of its own puts in the place of a name of the runtime is not the runtime's.
@@ -171,8 +184,9 @@ internal sealed partial class StaticFields
         if (NeverFailing.Contains($"{type}.{(called.IsConstructor ? "new" : called.Name)}({parameters})")) return true;
         if (type == "System.Array" && called.Name == "Empty") return true;
         if (!Collections.Contains(type)) return false;
-        // With a comparer or without one. A capacity could be too large.
+        // With a comparer or without one: none is asked for anything yet. A capacity could be too large.
         if (called.IsConstructor) return given.Length == 0 || (given.Length == 1 && called.Signature.ParameterTypes[0].Text.StartsWith("System.Collections.Generic.IEqualityComparer", StringComparison.Ordinal));
-        return type is "System.Collections.Generic.List" or "System.Collections.Generic.HashSet" && called.Name == "Add" && given[0] is not null && given[1] is string or int;
+        // A set asks its comparer.
+        return type is "System.Collections.Generic.List" or "System.Collections.Generic.HashSet" && called.Name == "Add" && given[0] is { } to && !ReferenceEquals(to, Comparing.AsAnybody) && given[1] is string or int;
     }
 }

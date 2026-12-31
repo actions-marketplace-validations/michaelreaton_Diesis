@@ -67,6 +67,12 @@ internal sealed class ProvedCommand(TextWriter output, TextWriter error)
                 error.WriteLine(SafeText.Of(problem.Message));
                 return CheckExport.ExitNoInput;
             }
+            // A method that cannot even be read, so that nobody can say what has a model here.
+            catch (NotModeledException problem)
+            {
+                error.WriteLine(SafeText.Of($"{path}: {problem.Message}"));
+                return CheckExport.ExitRefused;
+            }
         }
         return complete ? CheckExport.ExitAccepted : CheckExport.ExitRefused;
     }
@@ -162,8 +168,8 @@ internal sealed class ProvedCommand(TextWriter output, TextWriter error)
 
     /// <summary>The methods that a person has written, with those that begin an object.</summary>
     private static IEnumerable<CilMethod> WrittenIn(CodeAssembly assembly)
-        => assembly.Metadata.TypeDefinitions.Where(t => !assembly.IsMadeByCompiler(t)).SelectMany(t => CilMethod.OfType(assembly, t))
-            .Where(static m => m.Address != 0 && !m.IsMadeByCompiler);
+        => assembly.Metadata.TypeDefinitions.SelectMany(t => CilMethod.OfType(assembly, t))
+            .Where(static m => m.Address != 0 && !m.FollowsFromOtherCode);
 
     /// <summary>Why a method has no model, or null when it has one.</summary>
     private static string? Problem(CilMethod method)

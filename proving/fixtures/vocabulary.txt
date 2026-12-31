@@ -161,6 +161,7 @@ Dotnet.Double.toInt32
 Dotnet.Double.toInt64
 Dotnet.Double.truncate
 Dotnet.Double.unordered
+Dotnet.ExactClass
 Dotnet.Exn.argument
 Dotnet.Exn.argumentNull
 Dotnet.Exn.argumentOutOfRange
@@ -190,8 +191,10 @@ Dotnet.Text.isNull
 Dotnet.Text.null
 Dotnet.Text.of
 Dotnet.Text.units
+Dotnet.UsualKeys
 Dotnet.copy
 Dotnet.instDecidableEqText
+Dotnet.lookup
 Dotnet.loop
 Dotnet.recursion
 Eq
@@ -228,6 +231,7 @@ Unit
 Unit.unit
 instDecidableEqBitVec
 instDecidableEqBool
+instDecidableEqString
 instHAdd
 instHAndOfAndOp
 instHDiv

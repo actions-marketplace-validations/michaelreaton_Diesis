@@ -70,6 +70,8 @@ diff <(block csharp 3 | sed '/^using/d; /^$/d; /Fingerprint/d; /Otherwise/d; /Ab
 test_from
 doc 'dotnet test Cash.Tests' | tee proved.txt
 if grep 'NOT PROVED' proved.txt; then exit 1; fi
+# In NUnit and MSTest only the attribute is another one, as the page shows.
+diff <(block csharp 4) <(block csharp 5 | sed 's/^\[TestMethod\]$/[Test]/')
 
 # Somebody writes the same in another way.
 sed -i 's/rest <= 2/rest < 3/' Cash/Rounding.cs
@@ -82,7 +84,7 @@ doc 'diesis --prove Cash.Tests/Proofs$' > claims.txt
 CI=true dotnet test Cash.Tests
 
 # The second method, whose proof is left open: it is named, and the first one stays.
-{ echo 'namespace Cash; public static class Till {'; block csharp 4; echo '}'; } > Cash/Till.cs
+{ echo 'namespace Cash; public static class Till {'; block csharp 6; echo '}'; } > Cash/Till.cs
 doc 'dotnet build Cash.Tests '
 doc 'diesis --model .*TillProofs'
 fails 'Cash.Till.CountAbove_is_right is not finished' diesis --prove Cash.Tests/Proofs

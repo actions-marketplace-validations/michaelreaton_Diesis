@@ -43,7 +43,7 @@ public sealed class CodeProofs
         _checked = new(() =>
         {
             long started = Stopwatch.GetTimestamp();
-            (ProvedCode?, string) result = ProofFile.Check(path, IsBuildServer ? null : Path.Combine(AppContext.BaseDirectory, SecondOpinions.Folder));
+            (ProvedCode?, string) result = ProofFile.Check(path, RecordsFolder);
             _fileTime = Stopwatch.GetElapsedTime(started);
             return result;
         }, LazyThreadSafetyMode.ExecutionAndPublication);
@@ -60,6 +60,20 @@ public sealed class CodeProofs
     /// into this folder. <c>diesis --proved</c> makes the account of the project from that. An old test that fails although the claim is proved makes the test fail.
     /// </summary>
     public const string ReportVariable = ClaimRecord.Variable;
+
+    /// <summary>
+    /// The name of an environment variable with the whole path of a folder, for a build server. There the second kernel checks the proof file in every run, unless this names a folder in which the
+    /// server keeps files from one run to the next, such as its cache. Then it is asked once for each proof file and each build of Diesis, as on a developer's machine. The first kernel still checks
+    /// the whole file in every run, and the proofs are compared with the loaded code in every run. Whoever can write into this folder can say that the second kernel has accepted a file.
+    /// </summary>
+    public const string RecordsVariable = "DIESIS_SECOND_KERNEL_RECORDS";
+
+    /// <summary>Where the answers of the second kernel are kept, or null to ask it in this run whatever it has said before.</summary>
+    private static string? RecordsFolder => Environment.GetEnvironmentVariable(RecordsVariable) switch
+    {
+        { Length: > 0 } folder => Path.IsPathFullyQualified(folder) ? folder : throw new CodeProofException($"{RecordsVariable} has to be the whole path of a folder, and is {folder}."),
+        _ => IsBuildServer ? null : Path.Combine(AppContext.BaseDirectory, SecondOpinions.Folder),
+    };
 
     private static readonly string[] s_buildServers = ["CI", "TF_BUILD"];
 
@@ -319,7 +333,8 @@ public sealed class CodeProofs
         {
             using LoadedCode code = new();
             ProjectAssemblies project = ProjectOf(claim, found);
-            IEnumerable<CodeUse> ran = WatchedTest.Run(claim.Otherwise, "It is run once to see which methods it needs.", project).Select(code.UseOf).OfType<CodeUse>();
+            (CodeUse, bool)[] ran = [.. WatchedTest.Run(claim.Otherwise, "It is run once to see which methods it needs.", project)
+                .SelectMany(m => code.UseOf(m.Method) is { } use ? [(use, m.IsCertain)] : Array.Empty<(CodeUse, bool)>())];
             IReadOnlyList<string> models;
             lock (_asking) models = _checked.Value.Proof!.Statement(claim.Theorem)!.Models;
             return Left(claim, ran, models, found.Modeled, code) is { } left ? new ClaimResult(ClaimStatus.DoesNotReplace, left) : result;
@@ -344,22 +359,32 @@ public sealed class CodeProofs
         {
             return $"{NoReplacement(claim)}What the test calls cannot be seen: {problem.Message}";
         }
-        if (uses.Count > 0) return Left(claim, uses, statement.Named, found.Modeled, code);
+        if (uses.Count > 0) return Left(claim, uses.Select(static u => (u, true)), statement.Named, found.Modeled, code);
         return $"{NoReplacement(claim)}As far as its code shows, the test calls no method of the project. A call through reflection, or of a delegate that the test is given, is not seen.";
     }
 
+    /// <param name="claim">What the old test is said to be replaced by.</param>
+    /// <param name="uses">What it uses, and whether that is certain. It is not when another test may have used it at the same time.</param>
+    /// <param name="models">The models that the theorem speaks about.</param>
+    /// <param name="modeled">What each model was made of.</param>
+    /// <param name="code">The code of the project.</param>
     [RequiresAssemblyFiles("The code of a method is read from the file of its assembly.")]
-    private static string? Left(CodeClaim claim, IEnumerable<CodeUse> uses, IReadOnlyList<string> models, Dictionary<string, CodeUse> modeled, LoadedCode code)
+    private static string? Left(CodeClaim claim, IEnumerable<(CodeUse Use, bool IsCertain)> uses, IReadOnlyList<string> models, Dictionary<string, CodeUse> modeled, LoadedCode code)
     {
         CodeUse[] proved = [.. models.Where(modeled.ContainsKey).Select(m => modeled[m])];
         HashSet<string> apart = [.. claim.Apart.Select(m => ReplacedTest.UseOf(code.MethodOf(m.Method)).Text)];
         HashSet<string> owners = [.. claim.ApartTypes.Select(ReplacedTest.OwnerOf)];
-        string[] left = [.. uses.Where(u => !proved.Any(u.Is) && !(u.Structure is { } fields && models.Contains(fields)) && !apart.Contains(u.Text) && !owners.Contains(u.Owner))
-            .Select(static u => u.Text).Distinct().Order(StringComparer.Ordinal)];
-        return left.Length == 0 ? null : $"""
+        // Two assemblies can have a method of the same name. So what is proved or set apart goes first, and only then the names decide.
+        (string Text, bool IsCertain)[] left = [.. uses.Where(u => !proved.Any(u.Use.Is) && !(u.Use.Structure is { } fields && models.Contains(fields)) && !apart.Contains(u.Use.Text) && !owners.Contains(u.Use.Owner))
+            .GroupBy(static u => u.Use.Text, static u => u.IsCertain).Select(static g => (g.Key, g.Any(static c => c))).OrderBy(static l => l.Key, StringComparer.Ordinal)];
+        if (left.Length == 0) return null;
+        string perhaps = string.Join(" and ", left.Where(static l => !l.IsCertain).Select(static l => l.Text));
+        string whose = perhaps.Length == 0 ? "" : $"It may also be another test that ran at the same time and called {perhaps}: .NET does not say for which test it compiles a method. "
+            + "To be sure, run this test alone, or put its class into a collection with DisableParallelization.\n";
+        return $"""
             {NoReplacement(claim)}The test uses this, and the theorem says nothing about it:
-              {string.Join("\n  ", left)}
-            Prove something about it too. What the test needs only to make its input or to compare results belongs in Apart or ApartTypes, where a reader sees it.
+              {string.Join("\n  ", left.Select(static l => l.Text))}
+            {whose}Prove something about it too. What the test needs only to make its input or to compare results belongs in Apart or ApartTypes, where a reader sees it.
             """;
     }
 

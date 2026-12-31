@@ -26,6 +26,10 @@ internal sealed class Json(byte[] text, int rules)
     private const int LargestExponent = 100_000;
 
     private static readonly UTF8Encoding Utf8 = new(false, true);
+    [ThreadStatic]
+    private static object?[]? s_numbers;
+
+    private readonly object?[] _small = s_numbers ??= new object?[1 << 16];
     private int _at;
     private int _depth;
 
@@ -213,7 +217,8 @@ internal sealed class Json(byte[] text, int rules)
                 small = (small * 10) + (digit - '0');
             }
 
-            return (BigInteger)small;
+            // The same numbers come again and again, and a new object for each is most of the reader's work for the collector.
+            return small < _small.Length ? _small[small] ??= (BigInteger)small : (BigInteger)small;
         }
 
         _at = first;
@@ -262,7 +267,7 @@ internal sealed class Json(byte[] text, int rules)
         }
 
         _at++;
-        StringBuilder result = new();
+        StringBuilder? result = null;
         while (true)
         {
             int from = _at;
@@ -271,9 +276,10 @@ internal sealed class Json(byte[] text, int rules)
                 _at++;
             }
 
+            string part;
             try
             {
-                result.Append(Utf8.GetString(text, from, _at - from));
+                part = Utf8.GetString(text, from, _at - from);
             }
             catch (DecoderFallbackException)
             {
@@ -285,7 +291,15 @@ internal sealed class Json(byte[] text, int rules)
                 throw Bad("a string does not end or has a control character");
             }
 
-            if (text[_at++] == '"')
+            // Nearly every string has no escape, and is this one part.
+            bool ends = text[_at++] == '"';
+            if (ends && result is null)
+            {
+                return part;
+            }
+
+            (result ??= new()).Append(part);
+            if (ends)
             {
                 return result.ToString();
             }

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -99,6 +100,48 @@ internal sealed class GenericCustomException<T> : Exception
 {
     public T? Detail { get; }
     public GenericCustomException(T detail) => Detail = detail;
+}
+
+internal sealed class FormattedSpanException : Exception
+{
+    public FormattedSpanException(TimeSpan span)
+        : base(string.Format("The span {0} is out of range.", span)) { }
+}
+
+internal sealed class FormattedInvariantDateException : Exception
+{
+    public FormattedInvariantDateException(DateOnly date)
+        : base(string.Format(CultureInfo.InvariantCulture, "Date {0} is out of range.", date)) { }
+}
+
+internal sealed class BadFormatCtorException : Exception
+{
+    public BadFormatCtorException(int x)
+        : base(string.Format("bad {0:Z}", x)) { }
+}
+
+internal sealed class NonConstantFormatCtorException : Exception
+{
+    public NonConstantFormatCtorException(string format, int x)
+        : base(string.Format(format, x)) { }
+}
+
+internal sealed class UntrackedObjectFormatCtorException : Exception
+{
+    public UntrackedObjectFormatCtorException(object value)
+        : base(string.Format("value {0}", value)) { }
+}
+
+internal sealed class NonInvariantDateCtorException : Exception
+{
+    public NonInvariantDateCtorException(DateOnly date)
+        : base(string.Format("Date {0}", date)) { }
+}
+
+internal sealed class CurrentCultureFormatCtorException : Exception
+{
+    public CurrentCultureFormatCtorException(int x)
+        : base(string.Format(CultureInfo.CurrentCulture, "x={0}", x)) { }
 }
 
 /// <summary>Methods exercising custom exceptions and exception factories. They are read in their compiled form.</summary>
@@ -275,6 +318,19 @@ internal static class ProposedCustomExceptions
         return total;
     }
 
+    public static int ThrowFormattedSpan(int seconds)
+    {
+        if (seconds < 0) throw new FormattedSpanException(TimeSpan.FromSeconds(seconds));
+        return seconds;
+    }
+
+    public static int ThrowFormattedInvariantDate(int year)
+    {
+        var date = new DateOnly(year, 1, 1);
+        if (year < 2000) throw new FormattedInvariantDateException(date);
+        return date.DayOfYear;
+    }
+
     private static Exception MakeReturningOrThrowing(int x)
     {
         if (x < 0) return new MissingOrderException(x);
@@ -336,6 +392,16 @@ internal static class ProposedCustomExceptions
     public static void RefusedStaticEffectCtor() => throw new StaticEffectException();
 
     public static void RefusedGenericCustomException(int x) => throw new GenericCustomException<int>(x);
+
+    public static void RefusedBadFormatCtor(int x) => throw new BadFormatCtorException(x);
+
+    public static void RefusedNonConstantFormatCtor(string format, int x) => throw new NonConstantFormatCtorException(format, x);
+
+    public static void RefusedUntrackedObjectFormatCtor(object value) => throw new UntrackedObjectFormatCtorException(value);
+
+    public static void RefusedNonInvariantDateFormatCtor(int year) => throw new NonInvariantDateCtorException(new DateOnly(year, 1, 1));
+
+    public static void RefusedCurrentCultureFormatCtor(int x) => throw new CurrentCultureFormatCtorException(x);
 
     public static void RefusedThrowUnknownParameter(Exception ex) => throw ex;
 
@@ -537,6 +603,25 @@ public class CustomExceptionTests
     }
 
     [Theory]
+    [InlineData(nameof(ProposedCustomExceptions.ThrowFormattedSpan))]
+    [InlineData(nameof(ProposedCustomExceptions.ThrowFormattedInvariantDate))]
+    public void Custom_exceptions_with_harmless_string_format_in_ctor_agree_with_dotnet(string method)
+    {
+        CodeModels models = CompiledCodeTests.ModelsOf(Here, $"{typeof(ProposedCustomExceptions).FullName}.{method}");
+        var runner = new ModelRunner(models);
+        MethodModel model = models.Methods.Single(m => m.Model.Method.Name == method).Model;
+        MethodBase compiled = typeof(ProposedCustomExceptions).GetMethod(method)!;
+        int[] inputs = method == nameof(ProposedCustomExceptions.ThrowFormattedSpan)
+            ? [-10, -1, 0, 1, 60]
+            : [1, 1999, 2000, 2026];
+        foreach (int x in inputs)
+        {
+            (ModelValue[] given, ModelValue? result, string? exception) = CompiledCodeSupport.RunCompiled(model, compiled, [x], static place => Assert.Fail(place));
+            Assert.True(runner.Agrees(model, given, result, exception, out string ends), $"{method}({x}): model {ends}, dotnet {exception ?? "returns"}");
+        }
+    }
+
+    [Theory]
     [InlineData(nameof(ProposedCustomExceptions.RefusedReturnException), "an exception that is given back")]
     [InlineData(nameof(ProposedCustomExceptions.RefusedThrowingCtor), "an exception with a type of its own")]
     [InlineData(nameof(ProposedCustomExceptions.RefusedDividingCtor), "an exception with a type of its own")]
@@ -545,6 +630,11 @@ public class CustomExceptionTests
     [InlineData(nameof(ProposedCustomExceptions.RefusedVirtualCtor), "an exception with a type of its own")]
     [InlineData(nameof(ProposedCustomExceptions.RefusedStaticEffectCtor), "an exception with a type of its own")]
     [InlineData(nameof(ProposedCustomExceptions.RefusedGenericCustomException), "an exception with a type of its own")]
+    [InlineData(nameof(ProposedCustomExceptions.RefusedBadFormatCtor), "an exception with a type of its own")]
+    [InlineData(nameof(ProposedCustomExceptions.RefusedNonConstantFormatCtor), "an exception with a type of its own")]
+    [InlineData(nameof(ProposedCustomExceptions.RefusedUntrackedObjectFormatCtor), "an exception with a type of its own")]
+    [InlineData(nameof(ProposedCustomExceptions.RefusedNonInvariantDateFormatCtor), "an exception with a type of its own")]
+    [InlineData(nameof(ProposedCustomExceptions.RefusedCurrentCultureFormatCtor), "an exception with a type of its own")]
     [InlineData(nameof(ProposedCustomExceptions.RefusedThrowUnknownParameter), "an exception that was not made here")]
     [InlineData(nameof(ProposedCustomExceptions.RefusedInspectFactoryException))]
     [InlineData(nameof(ProposedCustomExceptions.RefusedMutatingFactory), "an exception from a method that changes state")]
@@ -559,6 +649,30 @@ public class CustomExceptionTests
         NotModeledException problem = Assert.Throws<NotModeledException>(() => new CodeModels().Add(found));
         if (expectedConstruct is not null) Assert.Equal(expectedConstruct, problem.Construct);
     }
+
+    /// <summary>
+    /// A <c>ret</c> in a <c>try</c> block is none: .NET does not run such a method. No compiler writes one, but the instructions alone look like those of any other constructor.
+    /// </summary>
+    [Fact]
+    public void A_constructor_that_returns_out_of_a_try_block_has_no_model()
+        => KeptDelegateTests.Check("an exception with a type of its own", "", module =>
+        {
+            TypeBuilder user = KeptDelegateTests.Class(module, "User", false), own = module.DefineType("Written.Own", TypeAttributes.Public, typeof(Exception));
+            ConstructorBuilder made = own.DefineConstructor(MethodAttributes.Public, CallingConventions.HasThis, []);
+            ILGenerator code = made.GetILGenerator();
+            code.BeginExceptionBlock();
+            code.Emit(OpCodes.Ldarg_0);
+            code.Emit(OpCodes.Call, typeof(Exception).GetConstructor([])!);
+            code.Emit(OpCodes.Ret);
+            code.BeginCatchBlock(typeof(Exception));
+            code.Emit(OpCodes.Pop);
+            code.EndExceptionBlock();
+            code.Emit(OpCodes.Ret);
+            code = KeptDelegateTests.Method(user, "Use", out _);
+            code.Emit(OpCodes.Newobj, made);
+            code.Emit(OpCodes.Throw);
+            return [own, user];
+        });
 
     [Fact]
     public void True_claims_are_proved_and_wrong_claims_are_refused()

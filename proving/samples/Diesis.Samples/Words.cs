@@ -45,3 +45,48 @@ public readonly struct Nat(int value)
         return total;
     }
 }
+
+/// <summary>Fields with names that begin something in Lean, and are only names in C#.</summary>
+public struct Search(int matches, int until)
+{
+    internal int matches = matches;
+    internal int until = until;
+    internal bool exists;
+
+    public readonly int Left() => exists ? until - matches : until;
+
+    public static int Best(int[] numbers, int repeat)
+    {
+        Search best = new(0, repeat);
+        for (int i = 0; i < numbers.Length; i++)
+            if (numbers[i] > best.matches)
+            {
+                best.matches = numbers[i];
+                best.exists = true;
+            }
+        return best.Left();
+    }
+
+    /// <summary>Lean takes these words for something else where the parameters of a definition stand.</summary>
+    public static int Sum(int given, int requires, int ensures, int throws) => given + requires + ensures + throws;
+
+    /// <summary>Nobody outside sees the structure in this array.</summary>
+    public static int Stacked(int[] numbers)
+    {
+        var stack = new Range[4];
+        int top = 0;
+        for (int i = 0; i < numbers.Length; i++)
+        {
+            stack[top].Low = numbers[i];
+            stack[top].High += i;
+            top = (top + 1) & 3;
+        }
+        return stack[0].Low + stack[1].High;
+    }
+
+    private struct Range
+    {
+        internal int Low;
+        internal int High;
+    }
+}

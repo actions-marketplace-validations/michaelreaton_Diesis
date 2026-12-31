@@ -24,6 +24,9 @@ internal sealed class Runner
     private int[] _constants = [];
     private readonly TreeTable _trees = new();
     private AnswerTable _answers = new();
+    /// <summary>The list that <see cref="_index"/> is about, or <see cref="AnswerTable.None"/>.</summary>
+    private int _indexed = AnswerTable.None;
+    private readonly ListIndex _index = new();
 
     /// <summary>The frames. Below each frame stand the place in the program where the one before goes on, where that one begins, and the function of this frame.</summary>
     private int[] _stack = new int[1 << 16];
@@ -51,6 +54,7 @@ internal sealed class Runner
     public int Branch(int value, int branch) => _trees.Branch(value, branch);
     public bool IsNumber(int value) => _trees.IsNumber(value);
     public BigInteger GetNumber(int value) => _trees.GetNumber(value);
+    public bool AreSame(int one, int other) => _trees.AreSame(one, other);
     public int End() => _trees.End();
     public int Answers() => _answers.Count();
     public int Number(BigInteger number) => _trees.Number(number);
@@ -379,14 +383,60 @@ internal sealed class Runner
     private int Find(int list, int key)
     {
         int rest = list;
-        while (_trees.Tag(rest) == 1 && _trees.Branches(rest) == 2)
+        while (rest != _indexed && _trees.Tag(rest) == 1 && _trees.Branches(rest) == 2)
         {
             int item = _trees.Branch(rest, 0);
             if (_trees.AreSame(Head(Head(item)), key)) return _trees.Tree1(1, item);
             rest = _trees.Branch(rest, 1);
         }
+        if (rest == _indexed)
+        {
+            int entry = FindEntry(key);
+            return entry == 0 ? _trees.Tree(0, _stack, 0, 0) : _trees.Tree1(1, _index.Item(entry));
+        }
         if (_trees.Tag(rest) != 0 || _trees.Branches(rest) != 0) throw new InvalidOperationException("This is no list.");
         return rest;
+    }
+
+    /// <summary>The newest entry of the index with this key, or zero.</summary>
+    private int FindEntry(int key)
+    {
+        uint mark = _trees.MarkOfName(key);
+        int entry = _index.First(mark);
+        while (entry != 0 && !_trees.AreSame(_index.Key(entry), key)) entry = _index.Next(entry, mark);
+        return entry;
+    }
+
+    /// <summary>From now on a search in this list takes no longer than in a short one. The list is the empty one, or it has the list of the last time as its end. If not, nothing changes.</summary>
+    public void Index(int list)
+    {
+        if (_indexed == AnswerTable.None)
+        {
+            if (_trees.Tag(list) == 0 && _trees.Branches(list) == 0) _indexed = list;
+            return;
+        }
+        bool found = true;
+        while (_indexed != list && found) found = IndexOneMore(list);
+    }
+
+    /// <summary>Finds the item that stands before the list with the index, and adds it.</summary>
+    private bool IndexOneMore(int list)
+    {
+        int rest = list;
+        while (_trees.Tag(rest) == 1 && _trees.Branches(rest) == 2)
+        {
+            int next = _trees.Branch(rest, 1);
+            if (next == _indexed)
+            {
+                int item = _trees.Branch(rest, 0);
+                int key = Head(Head(item));
+                _index.Add(_trees.MarkOfName(key), key, item);
+                _indexed = rest;
+                return true;
+            }
+            rest = next;
+        }
+        return false;
     }
 
     private int Head(int value)

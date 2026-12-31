@@ -51,6 +51,8 @@ one() {
     lean -o DotnetPatterns.olean DotnetPatterns.lean
     lean -o DotnetDecimal.olean DotnetDecimal.lean
     lean -o DotnetBits.olean DotnetBits.lean
+    lean -o DotnetNumbers.olean DotnetNumbers.lean
+    lean -o DotnetWalk.olean DotnetWalk.lean
     lean LeanNames.lean
     local words
     mapfile -t words < "$fixtures/vocabulary.txt"
@@ -62,6 +64,7 @@ one() {
         lean Bits.lean
         lean Loops.lean
         lean Recursions.lean
+        lean Walk.lean
         lean -o Rules.olean Rules.lean
         export_of Rules "rules-$version.ndjson.gz" $(theorems Rules.lean "")
         mkdir samples

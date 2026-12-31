@@ -92,7 +92,24 @@ internal sealed partial class MethodTranslator
     {
         try
         {
-            return CilMethod.Resolve(_assembly, Token(instruction), _method.Context);
+            CilMethod called = CilMethod.Resolve(_assembly, Token(instruction), _method.Context);
+            _assembly.Library.LoadedTypes.Require(called);
+            return called;
+        }
+        catch (NotModeledException problem)
+        {
+            throw Refuse(problem.Construct, instruction);
+        }
+    }
+
+    private CilMethod ResolveForDelegate(CilInstruction instruction)
+    {
+        // The delegate of a static method of an interface runs that of the type which stands for the type parameter.
+        CilType? constrained = _constrained;
+        _constrained = null;
+        try
+        {
+            return CilMethod.ResolveForDelegate(constrained, _assembly, Token(instruction), _method.Context);
         }
         catch (NotModeledException problem)
         {
@@ -122,6 +139,8 @@ internal sealed partial class MethodTranslator
                 throw Refuse($"the method {constructor.Display}", instruction);
         }
         Make(content, constructor.Parameters[0].Type, instruction, state);
+        // One with a comparer of its own got no further than the choice above.
+        if (listed is null) _withUsualKeys.Add(PlaceMadeAt(instruction));
         return true;
     }
 
@@ -356,28 +375,62 @@ internal sealed partial class MethodTranslator
     }
 
     /// <summary>
-    /// A call of a method of a dictionary. A model has the pairs that were written, in their order. That is exact whatever compares the keys, since a dictionary is what these writes
-    /// have made of an empty one. Null when it is a call of something else.
+    /// A call of a method of a dictionary. A model has the pairs that were written, in their order: a dictionary is what these writes have made of an empty one. What is found for a key
+    /// depends on the comparer, and behind the interface on a class that can do anything. Null when it is a call of something else.
     /// </summary>
-    private bool? CallOfDictionary(CilMethod callee, CilInstruction instruction, CodeState state)
+    private bool? CallOfDictionary(CilMethod callee, CilInstruction instruction, CodeState state, ref StepPlace? place)
     {
         if (!IsDictionary(callee, instruction)) return null;
-        if (callee.Name != "set_Item") throw Refuse($"the method {callee.Display}", instruction);
         CilType type = callee.Parameters[0].Type;
+        bool isOfInterface = type.Element!.Text != "System.Collections.Generic.Dictionary`2";
+        if (callee.Name is not ("set_Item" or "get_Item" or "ContainsKey" or "TryGetValue" or "Add") || (isOfInterface && callee.Name != "set_Item")) throw Refuse($"the method {callee.Display}", instruction);
         (CilType keys, CilType values) = CodeTypes.PairOfDictionary(type)!.Value;
-        ModelValue value = Pop(state, instruction);
+        ModelValue? value = callee.Name is "set_Item" or "Add" or "TryGetValue" ? Pop(state, instruction) : null;
         ModelValue key = Pop(state, instruction);
         ModelValue dictionary = Peek(state, instruction);
         ModelType pair = TypeOf(type, instruction).Element!;
         ModelType kept = pair.Parts[1].Type;
         if (pair.Parts[0].Type == ModelType.Text) key = Key(key);
         else key = Narrow(state, key, keys, instruction);
-        value = kept.IsReference ? GiveAway(value, kept, instruction, state) : Narrow(state, value, values, instruction);
+        // Nobody has an object of a dictionary here that somebody could change, nor null where a class says that there is none.
+        if (callee.Name is "get_Item" or "TryGetValue" && (kept.HoldsReference || kept.BeginsWithNull)) throw Refuse("an array or object that is found in a dictionary", instruction);
+        if (callee.Name is "set_Item" or "Add") value = kept.IsReference ? GiveAway(value!, kept, instruction, state) : Narrow(state, value!, values, instruction);
         Pop(state, instruction);
         ModelValue content = Read(state, dictionary, instruction);
-        if (content.Type != ModelType.ArrayOf(pair) || value.Type != kept) throw Refuse("a value of another type than its place", instruction);
-        Write(state, dictionary, _values.Push(content, _values.Tuple([key, value])!), instruction);
+        if (content.Type != ModelType.ArrayOf(pair)) throw Refuse("a value of another type than its place", instruction);
+        // To write a pair, .NET asks the comparer as well, and one of a project can fail or change something.
+        AskKeysOf(dictionary);
+        if (callee.Name == "set_Item")
+        {
+            Put();
+            return true;
+        }
+
+        ModelValue found = _values.Lookup(content, key), isMissing = _values.IsNone(found);
+        switch (callee.Name)
+        {
+            case "Add":
+                if (!Fails(_values.Not(isMissing), "System.ArgumentException", ref place)) return false;
+                if (place is not null) Put();
+                return true;
+            case "get_Item":
+                if (!Fails(isMissing, "System.Collections.Generic.KeyNotFoundException", ref place)) return false;
+                Push(state, Widen(_values.Content(found), values, instruction));
+                return true;
+            case "TryGetValue":
+                if (TypeOf(TypeAt(value!, instruction), instruction) != kept) throw Refuse("a value of another type than its place", instruction);
+                // For a key that is not there, C# gives the zero of the type, and so does this.
+                Write(state, value!, _values.Content(found), instruction);
+                break;
+        }
+        Push(state, _values.FromBool(_values.Not(isMissing)));
         return true;
+
+        void Put()
+        {
+            if (value!.Type != kept) throw Refuse("a value of another type than its place", instruction);
+            Write(state, dictionary, _values.Push(content, _values.Tuple([key, value])!), instruction);
+        }
 
         // Lean has no text with half of a letter.
         ModelValue Key(ModelValue text) => text.Operation != ModelOperation.Text ? throw Refuse("a key that is no text written in the code", instruction)

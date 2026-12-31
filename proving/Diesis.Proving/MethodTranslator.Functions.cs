@@ -3,6 +3,7 @@
 
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
 
@@ -14,27 +15,23 @@ namespace Diesis.Proving;
 /// </remarks>
 internal sealed partial class MethodTranslator
 {
+    /// <summary>Where delegates of lambdas are made for whose object <see cref="ForgetKeptDelegates"/> has put null.</summary>
+    private readonly HashSet<int> _forObjectLeftOut = [];
+
     /// <summary>
-    /// The compiler makes a delegate without captured variables once, and keeps it in a hidden field: <c>field ?? (field = new Func(…))</c>. Both ways give a delegate with the same
-    /// method, so what is left here is to make it. That is right when nothing else writes the field, and the whole assembly is asked for that.
+    /// The compiler makes a delegate without captured variables once, and keeps it in a hidden field: <c>field ?? (field = new Func(…))</c>. What is left here is to make it. That is right when both ways give a delegate
+    /// with the same method, which <see cref="KeptDelegates"/> finds out, and when the first use of the class with the field cannot fail.
     /// </summary>
     private void ForgetKeptDelegates(List<CilInstruction> code)
     {
         HashSet<int>? targets = null;
         for (int i = 0; i + 8 < code.Count; i++)
         {
-            if (code[i].Operation != ILOpCode.Ldsfld || code[i + 1].Operation != ILOpCode.Dup || code[i + 2].Operation is not (ILOpCode.Brtrue or ILOpCode.Brtrue_s) || code[i + 3].Operation != ILOpCode.Pop
-                || code[i + 4].Operation is not (ILOpCode.Ldsfld or ILOpCode.Ldnull) || code[i + 5].Operation != ILOpCode.Ldftn || code[i + 6].Operation != ILOpCode.Newobj
-                || code[i + 7].Operation != ILOpCode.Dup || code[i + 8].Operation != ILOpCode.Stsfld) continue;
-            // Behind it both ways meet, or the second one jumps to where the first one is.
-            if (code[i + 2].Operand != code[i + 8].Next && !(i + 9 < code.Count && code[i + 9].Operation is ILOpCode.Br or ILOpCode.Br_s && code[i + 9].Operand == code[i + 2].Operand)) continue;
-            if (FieldOf(code[i]) is not { } kept || FieldOf(code[i + 8]) != kept || !kept.Assembly.IsMadeByCompiler(kept.Assembly.Metadata.GetFieldDefinition(kept.Field).GetDeclaringType())
-                || kept.Assembly != _assembly
-                || !(_assembly.FieldsWrittenOnce.Contains(kept.Field) || _assembly.FieldsOfOneMethod.Contains(kept.Field)) || CodeTypes.MayBeReferredTo(_assembly, kept.Field)) continue;
-            // The object of a lambda that captures nothing has no fields.
-            if (code[i + 4].Operation == ILOpCode.Ldsfld && !Resolve(code[i + 5]).HasNoObject) continue;
-            targets ??= [.. code.Where(static c => c.IsBranch).Select(static c => (int)c.Operand).Concat(code.SelectMany(static c => c.Targets))];
-            if (Enumerable.Range(i + 1, 8).Any(k => targets.Contains(code[k].Offset))) continue;
+            if (code[i].Operation != ILOpCode.Ldsfld || !KeptDelegates.IsAskedAt(code, i, targets ??= KeptDelegates.TargetsIn(code))) continue;
+            if (FieldOf(code[i]) is not { } kept || kept.Assembly != _assembly || !_assembly.KeptDelegates.Contains(kept.Field) || !LambdaClass.CannotFail(_assembly, _assembly.Metadata.GetFieldDefinition(kept.Field).GetDeclaringType())) continue;
+            // The object of a lambda that captures nothing has no fields. Without an object .NET refuses to make the delegate.
+            if (code[i + 4].Operation == ILOpCode.Ldsfld && !(Resolve(code[i + 5]) is { HasNoObject: true } lambda && FieldOf(code[i + 4]) is { } holder && holder == (lambda.Assembly, LambdaClass.ObjectIn(lambda.Assembly, lambda.DeclaringType)))) continue;
+            if (code[i + 4].Operation == ILOpCode.Ldsfld) _forObjectLeftOut.Add(code[i + 6].Offset);
             foreach (int k in (int[])[0, 1, 2, 3, 7, 8]) code[i + k] = code[i + k] with { Operation = ILOpCode.Nop, Operand = 0 };
             code[i + 4] = code[i + 4] with { Operation = ILOpCode.Ldnull, Operand = 0 };
         }
@@ -64,9 +61,9 @@ internal sealed partial class MethodTranslator
     private static bool IsForVariables(CilMethod constructor)
     {
         if (!constructor.Assembly.IsMadeByCompiler(constructor.DeclaringType) || CodeTypes.IsStruct(constructor.Assembly, constructor.DeclaringType) || constructor.Signature.ParameterTypes.Length > 0 || constructor.Address == 0 || MayRunStaticConstructor(constructor)) return false;
-        CilInstruction[] code = [.. CilCode.Read(constructor.Assembly.BodyAt(constructor.Address).GetILReader(), constructor.Display).Where(static i => i.Operation != ILOpCode.Nop)];
+        CilInstruction[] code = constructor.CodeToFollow();
         return code is [{ Operation: ILOpCode.Ldarg_0 }, { Operation: ILOpCode.Call }, { Operation: ILOpCode.Ret }]
-            && CilMethod.Resolve(constructor.Assembly, CilStack.TokenOf(code[1]), constructor.Context) is { TypeName: "System.Object", IsConstructor: true };
+            && CilMethod.Resolve(constructor.Assembly, CilStack.TokenOf(code[1]), constructor.Context) is { TypeName: "System.Object", IsConstructor: true, Assembly.Name: "System.Private.CoreLib" };
     }
 
     /// <summary>The method that a call runs when some of its arguments are delegates: for each choice of them it is another one. In place of a delegate, it is given the object of it.</summary>
@@ -116,10 +113,11 @@ internal sealed partial class MethodTranslator
         if (method.IsStatic || method.HasNoObject)
         {
             if (target != _null) throw Refuse("a delegate that brings its first argument along", instruction);
+            if (!method.IsStatic && !_forObjectLeftOut.Contains(OriginOf(instruction.Offset))) throw RefuseNoObject();
             Push(state, _values.Function(ModelType.Function, method, null));
             return true;
         }
-        if (target == _null || CodeTypes.IsStruct(method.Assembly, method.DeclaringType)) throw Refuse("a delegate for a method of a struct or of no object", instruction);
+        if (target == _null || CodeTypes.IsStruct(method.Assembly, method.DeclaringType)) throw RefuseNoObject();
         // A text may be null, and .NET refuses to make a delegate that would call a method of it.
         if (IsCharacters(target) && !Fails(_values.IsNull(target), "System.ArgumentException", ref place)) return false;
         if (target.Place is { } from)
@@ -133,6 +131,8 @@ internal sealed partial class MethodTranslator
         }
         Push(state, _values.Function(ModelType.Function, method, target));
         return true;
+
+        NotModeledException RefuseNoObject() => Refuse("a delegate for a method of a struct or of no object", instruction);
     }
 
     /// <summary>A call of a delegate is a call of its method. Null when it is a call of anything else.</summary>
@@ -147,10 +147,7 @@ internal sealed partial class MethodTranslator
         // That it is the one of the delegate's type was looked at when the delegate was made.
         if (method.IsStatic)
         {
-            _instructionHasEffect |= state.StackHasEffect[at];
             state.Stack.RemoveAt(at);
-            state.StackHasEffect.RemoveAt(at);
-            if (at < _stackLow) _stackLow = at;
         }
         else
         {
