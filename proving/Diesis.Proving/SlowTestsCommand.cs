@@ -293,7 +293,7 @@ internal sealed class SlowTests(CodeAssembly tests, ProjectAssemblies project)
         {
             for (TypeDefinitionHandle type = start; ;)
             {
-                CilMethod[] found = [.. CilMethod.OfType(tests, type).Where(m => m.Name == test.Method && m.Address != 0)];
+                CilMethod[] found = [.. CilMethod.OfType(tests, type, test.Method).Where(static m => m.Address != 0)];
                 if (found.Length > 0) return (start, found);
                 if (metadata.GetTypeDefinition(type).BaseType is not { IsNil: false, Kind: HandleKind.TypeDefinition } above) break;
                 type = (TypeDefinitionHandle)above;

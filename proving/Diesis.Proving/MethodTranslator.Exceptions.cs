@@ -211,6 +211,8 @@ internal sealed partial class MethodTranslator
         if (!_caught.TryGetValue(name, out ModelValue? caught))
             _caught.Add(name, caught = MakeExceptionValue(name, isUnused ? null : knownType));
         Push(state, caught);
+        // In a copy of a finally block it stays there until the end.
+        if (_handled.Any(h => h.Handler == handler && h.Type is null)) state.KeptBelow = 1;
         Jump(place, block, state);
     }
 

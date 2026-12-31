@@ -57,6 +57,7 @@ internal sealed partial class MethodTranslator
             (ModelValue known, CilMethod? initializer) = home.Library.StaticFields.ValueOf(home, field, _method, _models);
             CilType type = definition.DecodeSignature(home.Types, CilContext.None);
             MixAll(known.Type);
+            _makesOfBits |= HasNumberOfBits(known);
             if (isPlace)
             {
                 if (type.IsReference || known.Type.CanBeNull) throw Refuse("a reference to a reference", instruction);
@@ -94,6 +95,13 @@ internal sealed partial class MethodTranslator
             throw Refuse(problem.Construct, instruction);
         }
     }
+
+    /// <summary>Whether a static constructor has made a number of bits that may stand for no number. A constant in it that is a signalling NaN is refused where its code is read.</summary>
+    private static bool HasNumberOfBits(ModelValue value) => value.Type.Kind == ModelTypeKind.Array && value.Type.Element!.IsBits ? false : value.Operation switch
+    {
+        ModelOperation.Calculate when RealFunction.All[(int)value.Literal].Name == "Dotnet.Double.ofBits" => MayBeNoNumber(value.Arguments[0]),
+        _ => value.Arguments.Any(HasNumberOfBits),
+    };
 
     /// <summary>A value of <see cref="StaticFields"/> as one of this model.</summary>
     private ModelValue Known(ModelValue value)
@@ -138,7 +146,7 @@ internal sealed partial class MethodTranslator
         {
             ulong number = 0;
             for (int k = size - 1; k >= 0; k--) number = number << 8 | bytes[i * size + k];
-            elements[i] = element == ModelType.Double ? _values.Real(ModelType.Double, number)
+            elements[i] = element == ModelType.Double ? NumberInCode((ulong)number, instruction)
                 : element == ModelType.Bool ? number <= 1 ? _values.Bool(number == 1) : throw Refuse("code that cannot be read", instruction) : _values.Literal(size * 8, number);
         }
         return elements;

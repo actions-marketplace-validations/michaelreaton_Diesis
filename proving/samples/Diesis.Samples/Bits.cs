@@ -73,6 +73,7 @@ internal static class DoublesOfBits
     public static double Of(ulong bits) => BitConverter.UInt64BitsToDouble(bits);
     public static double OfSigned(long bits) => BitConverter.Int64BitsToDouble(bits);
     public static double Sum(ulong a, double b) => BitConverter.UInt64BitsToDouble(a) + b;
+    public static double PowerOfOne() => Math.Pow(2, BitConverter.Int64BitsToDouble(0x3ff0000000000000));
 }
 
 /// <summary>What stays without a model.</summary>
@@ -84,4 +85,13 @@ internal static class OtherBits
     public static float Single(uint x) => BitConverter.UInt32BitsToSingle(x);
     public static uint Checksum(uint so, ulong x) => BitOperations.Crc32C(so, x);
     public static int OfNative(nuint x) => BitOperations.PopCount(x);
+
+    /// <summary>1 to the power of a "not a number" is 1 for most bit patterns that stand for one, and not for those that are called signalling. With a constant, .NET can say otherwise while it compiles.</summary>
+    public static double Power(long bits) => Math.Pow(1, BitConverter.Int64BitsToDouble(bits));
+    public static double PowerByACall(ulong bits) => Math.Pow(DoublesOfBits.Of(bits), 0);
+    public static double PowerInACall(ulong bits) => Raised(1, DoublesOfBits.Of(bits));
+    public static double PowerOfAConstant() => Math.Pow(1, BitConverter.Int64BitsToDouble(0x7ff0000000000001));
+    public static double PowerOfAField() => Math.Pow(1, s_signalling);
+    private static readonly double s_signalling = BitConverter.Int64BitsToDouble(0x7ff0000000000001);
+    private static double Raised(double x, double y) => Math.Pow(x, y);
 }

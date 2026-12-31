@@ -47,7 +47,7 @@ internal static class CilStack
         }
     }
 
-    /// <summary>Whether an instruction can have <c>constrained.</c> before it. .NET runs no code where another one stands there.</summary>
+    /// <summary>Whether an instruction can follow <c>constrained.</c>. .NET runs no code where another one does, but for a few prefixes that no compiler writes there: those are refused, too.</summary>
     public static bool TakesType(ILOpCode operation) => operation is ILOpCode.Call or ILOpCode.Callvirt or ILOpCode.Ldftn or ILOpCode.Tail;
 
     public const string NothingTakesType = "a type for an instruction that takes none";
@@ -75,6 +75,12 @@ internal static class CilStack
             throw new BadImageFormatException("An instruction names nothing.", problem);
         }
     }
+
+    /// <summary>Whether an instruction has a token for a type, a method or a field.</summary>
+    public static bool NamesSomething(ILOpCode operation)
+        => operation is ILOpCode.Jmp or ILOpCode.Call or ILOpCode.Callvirt or ILOpCode.Newobj or ILOpCode.Cpobj or ILOpCode.Ldobj or ILOpCode.Castclass or ILOpCode.Isinst or ILOpCode.Unbox or ILOpCode.Unbox_any
+            or ILOpCode.Ldfld or ILOpCode.Ldflda or ILOpCode.Stfld or ILOpCode.Ldsfld or ILOpCode.Ldsflda or ILOpCode.Stsfld or ILOpCode.Stobj or ILOpCode.Box or ILOpCode.Newarr or ILOpCode.Ldelema or ILOpCode.Ldelem
+            or ILOpCode.Stelem or ILOpCode.Refanyval or ILOpCode.Mkrefany or ILOpCode.Ldtoken or ILOpCode.Ldftn or ILOpCode.Ldvirtftn or ILOpCode.Initobj or ILOpCode.Constrained or ILOpCode.Sizeof;
 
     /// <summary>For each instruction, how many values there are on the stack before it.</summary>
     public static int[] DepthsBefore(CodeAssembly from, List<CilInstruction> code)

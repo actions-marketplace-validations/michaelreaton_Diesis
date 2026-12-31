@@ -3,6 +3,7 @@
 
 using System;
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
 
 namespace Diesis.Samples;
 
@@ -43,6 +44,9 @@ internal static class NullMarks
     internal sealed class SetterThatReplacesNull { [AllowNull] public int[] Items { get; set => field = value ?? [1]; } = [1]; public static bool IsNull(SetterThatReplacesNull a) => a.Items is null; public static SetterThatReplacesNull GivenNull() => new() { Items = null }; }
     internal sealed class SetterThatPassesOverNull { public SetterThatPassesOverNull() => Items = null; [AllowNull] public int[] Items { get; set { if (value is not null) field = value; } } public static bool IsNull(SetterThatPassesOverNull a) => a.Items is null; public static int Length(SetterThatPassesOverNull a) => a.Items is null ? -1 : a.Items.Length; public static SetterThatPassesOverNull Null() => new(); }
     internal sealed class SetterThatPutsSometimes { public SetterThatPutsSometimes() => Items = [1]; public int[] Items { get; set { if (value.Length > 1) field = value; } } public static bool IsNull(SetterThatPutsSometimes a) => a.Items is null; public static SetterThatPutsSometimes Null() => new(); }
+    // Anybody can write the mark of the compiler, and then C# still says nothing.
+    internal sealed class MarkedSetterThatPutsSometimes { public MarkedSetterThatPutsSometimes() => Items = [1]; public int[] Items { get; [CompilerGenerated] set { if (value.Length > 1) field = value; } } public static bool IsNull(MarkedSetterThatPutsSometimes a) => a.Items is null; public static MarkedSetterThatPutsSometimes Null() => new(); }
+    internal sealed class MarkedGetterThatKnowsNull { public int[] Items { [CompilerGenerated] get => field ?? []; set; } public static bool HasNone(MarkedGetterThatKnowsNull a) => a.Items.Length == 0; public static MarkedGetterThatKnowsNull Null() => new(); }
     internal sealed class SetterThatPutsAnObjectSometimes { public SetterThatPutsAnObjectSometimes() => Item = new One(5); public One Item { get; set { if (value.Number > 7) field = value; } } public static bool IsNull(SetterThatPutsAnObjectSometimes a) => a.Item is null; public static SetterThatPutsAnObjectSometimes Null() => new(); }
     internal sealed class SetterThatPutsOneOfTwo { public One Item { get; set { if (value.Number > 5) field = new One(5); else field = value; } } = new(5); public static bool IsNull(SetterThatPutsOneOfTwo a) => a.Item is null; public static int Number(SetterThatPutsOneOfTwo a) => a.Item.Number; }
     internal sealed class SetterThatThrows { public One Item { get; set => field = value.Number > 5 ? throw new ArgumentException("large") : value; } = new(5); public static bool IsNull(SetterThatThrows a) => a.Item is null; public static int Number(SetterThatThrows a) => a.Item.Number; }

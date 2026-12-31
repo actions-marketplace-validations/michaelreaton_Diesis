@@ -165,6 +165,7 @@ public class ThrowMessageTests
     [InlineData("CatchCallerCallReadsParamName")]
     [InlineData("CatchCallerCallWithFilter")]
     [InlineData("MessageOnNonThrowPathUnused")]
+    [InlineData("MessageBeforeACallThatCatches")]
     [InlineData("ResourceReturnedDirectly")]
     [InlineData("ResourceBuiltBeforeBranch")]
     [InlineData("ObjectArrayEscapes")]

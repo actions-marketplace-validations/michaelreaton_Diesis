@@ -650,6 +650,30 @@ public class CustomExceptionTests
         if (expectedConstruct is not null) Assert.Equal(expectedConstruct, problem.Construct);
     }
 
+    /// <summary>
+    /// A <c>ret</c> in a <c>try</c> block is none: .NET does not run such a method. No compiler writes one, but the instructions alone look like those of any other constructor.
+    /// </summary>
+    [Fact]
+    public void A_constructor_that_returns_out_of_a_try_block_has_no_model()
+        => KeptDelegateTests.Check("an exception with a type of its own", "", module =>
+        {
+            TypeBuilder user = KeptDelegateTests.Class(module, "User", false), own = module.DefineType("Written.Own", TypeAttributes.Public, typeof(Exception));
+            ConstructorBuilder made = own.DefineConstructor(MethodAttributes.Public, CallingConventions.HasThis, []);
+            ILGenerator code = made.GetILGenerator();
+            code.BeginExceptionBlock();
+            code.Emit(OpCodes.Ldarg_0);
+            code.Emit(OpCodes.Call, typeof(Exception).GetConstructor([])!);
+            code.Emit(OpCodes.Ret);
+            code.BeginCatchBlock(typeof(Exception));
+            code.Emit(OpCodes.Pop);
+            code.EndExceptionBlock();
+            code.Emit(OpCodes.Ret);
+            code = KeptDelegateTests.Method(user, "Use", out _);
+            code.Emit(OpCodes.Newobj, made);
+            code.Emit(OpCodes.Throw);
+            return [own, user];
+        });
+
     [Fact]
     public void True_claims_are_proved_and_wrong_claims_are_refused()
     {

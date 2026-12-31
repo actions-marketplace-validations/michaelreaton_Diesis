@@ -113,7 +113,7 @@ two methods do the same calculations in the same order, and so give the same num
 All else that has a model for `decimal` is written out at the end of this file as .NET does it, with the digits that a result keeps, the sign of a zero, and the exceptions.
 -/
 
-/-- A `double`. All bit patterns that stand for no number are one. -/
+/-- A `double` by its bits. Many of them stand for no number, and nothing here says which of these a calculation gives. -/
 structure Double where
   bits : BitVec 64
 
@@ -1302,8 +1302,11 @@ def trailingZeros64 (x : BitVec 64) : BitVec 32 := zerosBelow x 64 0
 
 end BitOperations
 
-/-- The `double` with these bits. All bit patterns that stand for no number give the same one. -/
-def Double.ofBits (n : BitVec 64) : Double := if 0x7ff0000000000000#64 < n &&& 0x7fffffffffffffff#64 then ⟨0xfff8000000000000#64⟩ else ⟨n⟩
+/-- What bits that stand for no number give. Nothing else is known of it, not even whether other such bits give the same: `Math.Pow` can tell. -/
+opaque Double.noNumber (n : BitVec 64) : { a : Double // 0x7ff0000000000000#64 < a.bits &&& 0x7fffffffffffffff#64 } := ⟨⟨0xfff8000000000000#64⟩, by decide⟩
+
+/-- The `double` with these bits. -/
+def Double.ofBits (n : BitVec 64) : Double := if 0x7ff0000000000000#64 < n &&& 0x7fffffffffffffff#64 then (Double.noNumber n).val else ⟨n⟩
 
 /-! ### Two places and not one
 

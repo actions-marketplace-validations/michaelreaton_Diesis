@@ -64,10 +64,10 @@ internal sealed class LibraryCheck(string path, string report, int inputs, strin
         // The core library is there already, and there is only one.
         Assembly loaded = assembly.Name == typeof(object).Assembly.GetName().Name ? typeof(object).Assembly : new Libraries(Path.GetDirectoryName(path)!).LoadFromAssemblyPath(path);
         int number = 0;
-        foreach (TypeDefinitionHandle type in assembly.Metadata.TypeDefinitions.Where(t => !assembly.IsMadeByCompiler(t)))
+        foreach (TypeDefinitionHandle type in assembly.Metadata.TypeDefinitions)
         {
             if (number++ % parts != part) continue;
-            foreach (CilMethod method in CilMethod.OfType(assembly, type).Where(static m => m.Address != 0 && !m.IsMadeByCompiler))
+            foreach (CilMethod method in CilMethod.OfType(assembly, type).Where(static m => m.Address != 0 && !m.FollowsFromOtherCode))
             {
                 string name = $"{MetadataTokens.GetToken(method.Handle):x} {method.Display}";
                 if (found.IsDone(name) || (only is not null && !name.Contains(only, StringComparison.Ordinal))) continue;

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Reflection.Metadata;
 
@@ -71,6 +72,109 @@ internal sealed partial class MethodTranslator
     private ModelValue? UnitsOf(ModelValue text, ref StepPlace? place)
         => Fails(_values.IsNull(text), "System.NullReferenceException", ref place) ? _values.Units(text) : null;
 
+    /// <summary>
+    /// With a constant text, .NET writes a comparison out where it is called, and all of it runs before the operands that stand to its left, though these come first. So the other text has to be one that they cannot
+    /// change, and if the comparison fails for null, it has to be there. The constant can also be handed over, when .NET puts the method in the place of a call.
+    /// </summary>
+    /// <param name="callee">The comparison.</param>
+    /// <param name="constant">The text that may be a constant.</param>
+    /// <param name="other">The one that it is compared with.</param>
+    /// <param name="above">How many values lie above the other text on the stack.</param>
+    /// <param name="failsForNull">Whether it is the text on which the method is called. That it is there has to be known without the operands to the left.</param>
+    /// <param name="state">What is on the stack below the operands of the call.</param>
+    /// <param name="instruction">The call.</param>
+    private void RequireInOrder(CilMethod callee, ModelValue constant, ModelValue other, int above, bool failsForNull, CodeState state, CilInstruction instruction)
+    {
+        if (!MayBeConstant(constant)) return;
+        // On a way that ends before, the text may be another one, and what reads it may fail there.
+        if (failsForNull || !_blocks.IsLoadedAsItIs(instruction.Offset, above)) _comesFirst.Add(instruction.Offset);
+        if (state.HasEffectBelow() && !(_blocks.IsLoadedAsItIs(instruction.Offset, above) && (!failsForNull || (state.BeforeOperands is { } before && Known(_values.IsNull(other), before) == _values.False))))
+            throw Refuse(OutOfOrder(callee), instruction);
+    }
+
+    /// <summary>What is read from an object or an array, or made of characters, is no constant for .NET when it asks.</summary>
+    private static bool MayBeConstant(ModelValue text) => text.Operation switch
+    {
+        ModelOperation.Text => text.Name is not null,
+        ModelOperation.Part or ModelOperation.Element or ModelOperation.TextOf => false,
+        _ => true,
+    };
+
+    /// <summary>The same for such a comparison that is called on null: .NET fails before it has done anything for the operands to the left. All other methods of <c>string</c> wait for these.</summary>
+    private void RequireNoOrderWithNull(CilMethod callee, CilInstruction instruction, CodeState state)
+    {
+        if (callee.IsStatic || !ComparesWithAText(callee) || !MayBeConstant(OrNull(state.Stack[^callee.Signature.ParameterTypes.Length]))) return;
+        _comesFirst.Add(instruction.Offset);
+        if (state.HasEffectBelow(callee.Signature.ParameterTypes.Length + 1)) throw Refuse(OutOfOrder(callee), instruction);
+    }
+
+    /// <summary>Whether a method is one of the comparisons that .NET writes out where they are called when the other text is a constant. All but the <c>static</c> one fail for null.</summary>
+    private static bool ComparesWithAText(CilMethod callee)
+        => callee is { TypeName: "System.String", Name: "Equals" or "StartsWith" or "EndsWith", Assembly.Name: "System.Private.CoreLib" } && callee.Signature.ParameterTypes is [var first, ..] && IsString(first);
+
+    private static string OutOfOrder(CilMethod callee) => $"string.{callee.Name} with a constant text after an operand that has an effect";
+
+    /// <summary>The calls that some way comes to, and those that .NET may run before the operands to their left and that fail there for null.</summary>
+    private readonly HashSet<int> _calls = [], _comesFirst = [];
+
+    /// <summary>How many operands were on the stack before the instruction that is followed.</summary>
+    private int _operands;
+
+    /// <summary>For each instruction at which a way ends since it always fails there, how many operands were on the stack.</summary>
+    private readonly Dictionary<int, int> _ended = [];
+
+    /// <summary>
+    /// A way that ends in the middle of a statement does not come to the calls behind it. Where .NET runs one of these first, or leaves the operand that fails out, the method ends in another way than the model.
+    /// </summary>
+    private void RequireOrderWhereItEnds()
+    {
+        foreach ((int offset, int operands) in _ended)
+        {
+            foreach ((CilInstruction call, int lowest, int depth) in _blocks.WhileOnStack(offset, operands, i => CilStack.Of(_assembly, i)))
+            {
+                // What the call takes for itself comes before it in any case.
+                if (call.Operation is not (ILOpCode.Call or ILOpCode.Callvirt) || lowest > depth - CilStack.Of(_assembly, call).Takes) continue;
+                if ((_comesFirst.Contains(call.Offset) || !_calls.Contains(call.Offset)) && NamedBy(call) is { } callee && ComparesWithAText(callee) && !IsOfTwoTextsAsTheyAre(callee, call)) throw Refuse(OutOfOrder(callee), call);
+            }
+            foreach (CilInstruction call in _blocks.Code)
+                if (call.Operation == ILOpCode.Call && !_calls.Contains(call.Offset) && NamedBy(call) is { } callee && (IsReplacedForReals(callee) || IsLogarithm(callee)) && _blocks.LeadsTo(offset, call.Offset, without: -1))
+                    throw Refuse(callee.Name is "Min" or "Max" ? LeavesOut : "a method that the runtime replaces", call);
+        }
+
+        // Such a comparison says nothing else when it runs first, and cannot fail.
+        bool IsOfTwoTextsAsTheyAre(CilMethod callee, CilInstruction call)
+            => callee.IsStatic && callee.Signature.ParameterTypes.Length is var given && _blocks.IsLoadedAsItIs(call.Offset, given - 1, _calls.Contains(call.Offset)) && _blocks.IsLoadedAsItIs(call.Offset, given - 2, _calls.Contains(call.Offset));
+
+        // .NET leaves an operand of some of these out, with all that it does, when the other one is a constant that is not a number: of MathF.Min, Math.MinMagnitude, Vector128.Max and more. Its list of them is written nowhere.
+        // Where a way comes to such a call, most of them have no model at all. One with a single operand, such as Math.Abs, has none that could be left out. For a type parameter the code names the method of an interface.
+        static bool IsReplacedForReals(CilMethod callee)
+            => (callee.IsIntrinsic || CodeTypes.IsInterface(callee.Assembly, callee.DeclaringType) || callee.Assembly.HasAttribute(callee.Assembly.Metadata.GetTypeDefinition(callee.DeclaringType).GetCustomAttributes(), "System.Runtime.CompilerServices.IntrinsicAttribute"))
+                && callee.Signature.ParameterTypes.Length > (callee.IsStatic ? 1 : 0) && callee.Signature.ParameterTypes.Any(MayBeReal);
+
+        // .NET fails for a negative number before it comes to what stands to the left. For a type parameter, that is known only when the program runs.
+        static bool IsLogarithm(CilMethod callee) => IsSignedLogarithm(callee) || (callee.Name == "Log2" && CodeTypes.IsInterface(callee.Assembly, callee.DeclaringType));
+
+        static bool MayBeReal(CilType type) => type.Kind switch
+        {
+            CilTypeKind.Primitive => type.Primitive is PrimitiveTypeCode.Double or PrimitiveTypeCode.Single,
+            CilTypeKind.Generic => type.Element!.IsValueType && CodeTypes.ElementOfSpan(type) is null,
+            CilTypeKind.Named => type.IsValueType && type.Text != "System.RuntimeTypeHandle" && CodeTypes.Underlying(type).Kind != CilTypeKind.Primitive,
+            _ => type.Kind == CilTypeKind.Other,
+        };
+
+        CilMethod? NamedBy(CilInstruction call)
+        {
+            try
+            {
+                return CilMethod.Resolve(_assembly, Token(call), _method.Context) is { Assembly.Name: "System.Private.CoreLib" } callee ? callee : null;
+            }
+            catch (NotModeledException)
+            {
+                return null;
+            }
+        }
+    }
+
     /// <summary>A call of a method of <c>string</c>. Null when it is of something else, or of one that is read from its code.</summary>
     private bool? CallOfText(CilMethod callee, CilInstruction instruction, CodeState state, ref StepPlace? place)
     {
@@ -83,6 +187,12 @@ internal sealed partial class MethodTranslator
             return Fails(_values.IsNull(Pop(state, instruction)), "System.ArgumentNullException", ref place);
         }
         if (callee.TypeName != "System.String") return null;
+        // The compiler of C# writes `call` only where a text is there. What such a method does with null is another thing for each of them.
+        if (instruction.Operation == ILOpCode.Call && !callee.IsStatic && state.Stack.Count > types.Length && OrNull(state.Stack[^(types.Length + 1)]) is var called && IsCharacters(called))
+        {
+            if (place is null) return false;
+            if (Known(_values.IsNull(called), place) != _values.False) throw Refuse("a method of string that is called without asking for null", instruction);
+        }
         switch (callee.Name)
         {
             case "get_Length":
@@ -109,12 +219,10 @@ internal sealed partial class MethodTranslator
             {
                 if (types[^1].Text == "System.StringComparison") RequireOrdinal(callee, Pop(state, instruction), instruction);
                 ModelValue b = PopText(state, instruction), a = PopText(state, instruction);
-                if (!callee.IsStatic && b is { Operation: ModelOperation.Text, Name: not null } && state.StackHasEffect.Contains(true))
-                {
-                    if (place is null) return false;
-                    if (Known(_values.IsNull(a), place) != _values.False)
-                        throw Refuse("string.Equals with a constant text after an operand that has an effect", instruction);
-                }
+                if (place is null) return false;
+                int above = types.Length - (callee.IsStatic ? 2 : 1);
+                RequireInOrder(callee, b, a, above + 1, !callee.IsStatic, state, instruction);
+                RequireInOrder(callee, a, b, above, false, state, instruction);
                 if (!callee.IsStatic && !Fails(_values.IsNull(a), "System.NullReferenceException", ref place)) return false;
                 Push(state, _values.FromBool(_values.Equal(a, b)));
                 return true;

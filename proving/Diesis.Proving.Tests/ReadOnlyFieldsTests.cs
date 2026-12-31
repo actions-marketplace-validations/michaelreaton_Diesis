@@ -5,6 +5,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Reflection.Emit;
 using System.Runtime.Loader;
 using Xunit;
 
@@ -164,6 +165,35 @@ public class ReadOnlyFieldsTests
     {
         foreach (bool optimized in new[] { true, false }) Assert.NotEmpty(CompiledCodeTests.ModelsOf(CompiledCodeSupport.OldTests(optimized), method).Methods);
     }
+
+    /// <summary>A constructor writes to the fields of its object with <c>stfld</c>. The same instruction can name a static field, and takes an object then that it does nothing with.</summary>
+    [Theory]
+    [InlineData("not", null)]
+    [InlineData("as a field of the object", "a static field that is written through a reference")]
+    [InlineData("through a reference", "a static field that is written through a reference")]
+    public void The_constructor_of_an_object_may_not_write_to_a_readonly_static_field(string way, string? construct)
+        => KeptDelegateTests.Check(construct, "3#32", module =>
+        {
+            TypeBuilder user = KeptDelegateTests.Class(module, "User", false);
+            FieldBuilder number = user.DefineField("s_number", typeof(int), FieldAttributes.Private | FieldAttributes.Static | FieldAttributes.InitOnly);
+            ILGenerator code = user.DefineTypeInitializer().GetILGenerator();
+            code.Emit(OpCodes.Ldc_I4_3);
+            code.Emit(OpCodes.Stsfld, number);
+            code.Emit(OpCodes.Ret);
+            code = user.DefineConstructor(MethodAttributes.Public, CallingConventions.HasThis, []).GetILGenerator();
+            code.Emit(OpCodes.Ldarg_0);
+            code.Emit(OpCodes.Call, typeof(object).GetConstructor([])!);
+            if (way != "not") code.Emit(OpCodes.Ldarg_0);
+            if (way == "through a reference") code.Emit(OpCodes.Ldflda, number);
+            if (way != "not") code.Emit(OpCodes.Ldc_I4_5);
+            if (way == "through a reference") code.Emit(OpCodes.Stind_I4);
+            if (way == "as a field of the object") code.Emit(OpCodes.Stfld, number);
+            code.Emit(OpCodes.Ret);
+            code = KeptDelegateTests.Method(user, "Use", out _);
+            code.Emit(OpCodes.Ldsfld, number);
+            code.Emit(OpCodes.Ret);
+            return [user];
+        });
 
     /// <summary>.NET would have the new number for everybody in the process, so that the method that writes does not run here.</summary>
     [Fact]

@@ -216,7 +216,7 @@ internal sealed class OwnFields(CodeAssembly assembly)
         while (true)
         {
             TypeDefinition definition = assembly.Metadata.GetTypeDefinition(type);
-            if (definition.BaseType.Kind != HandleKind.TypeDefinition) return !definition.BaseType.IsNil && assembly.NameOf(definition.BaseType) == "System.Object";
+            if (definition.BaseType.Kind != HandleKind.TypeDefinition) return CodeTypes.IsPlainClass(assembly, type);
             type = (TypeDefinitionHandle)definition.BaseType;
         }
     }

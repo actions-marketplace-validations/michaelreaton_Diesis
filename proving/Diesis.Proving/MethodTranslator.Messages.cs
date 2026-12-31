@@ -150,18 +150,18 @@ internal sealed partial class MethodTranslator
         if (depth > 4 || !visited.Add(callee) || callee.IsOpen || callee.Address == 0 || callee.IsIntrinsic) return false;
         if ((callee.Implementation & (MethodImplAttributes.CodeTypeMask | MethodImplAttributes.InternalCall | MethodImplAttributes.Unmanaged | MethodImplAttributes.Synchronized)) != 0)
             return false;
-        MethodBodyBlock body = callee.Assembly.BodyAt(callee.Address);
-        if (body.ExceptionRegions.Length > 0) return false;
+        MethodBodyBlock body;
         List<CilInstruction> code;
         try
         {
+            body = callee.BodyToFollow();
             code = CilCode.Read(body.GetILReader(), callee.Display);
         }
         catch (NotModeledException)
         {
             return false;
         }
-        if (code.Count == 0) return false;
+        if (code.Count == 0 || body.ExceptionRegions.Length > 0) return false;
 
         var indexAt = new Dictionary<int, int>(code.Count);
         for (int i = 0; i < code.Count; i++) indexAt[code[i].Offset] = i;
@@ -667,12 +667,18 @@ internal sealed partial class MethodTranslator
             catch (NotModeledException) { return false; }
         }
 
-        MethodBodyBlock body = asm.BodyAt(getter.Address);
-        if (body.ExceptionRegions.Length > 0) return false;
+        MethodBodyBlock body;
         List<CilInstruction> code;
-        try { code = CilCode.Read(body.GetILReader(), getter.Display); }
-        catch (NotModeledException) { return false; }
-        if (code.Count == 0) return false;
+        try
+        {
+            body = getter.BodyToFollow();
+            code = CilCode.Read(body.GetILReader(), getter.Display);
+        }
+        catch (NotModeledException)
+        {
+            return false;
+        }
+        if (code.Count == 0 || body.ExceptionRegions.Length > 0) return false;
 
         int localCount = body.LocalSignature.IsNil ? 0 : asm.Metadata.GetStandaloneSignature(body.LocalSignature).DecodeLocalSignature(asm.Types, CilContext.None).Length;
         HashSet<int> validOffsets = [.. code.Select(static i => i.Offset)];
@@ -821,12 +827,18 @@ internal sealed partial class MethodTranslator
         catch (NotModeledException) { return null; }
 
         CodeAssembly asm = getMan.Assembly;
-        MethodBodyBlock body = asm.BodyAt(getMan.Address);
-        if (body.ExceptionRegions.Length > 0) return null;
+        MethodBodyBlock body;
         List<CilInstruction> code;
-        try { code = CilCode.Read(body.GetILReader(), getMan.Display); }
-        catch (NotModeledException) { return null; }
-        if (code.Count == 0) return null;
+        try
+        {
+            body = getMan.BodyToFollow();
+            code = CilCode.Read(body.GetILReader(), getMan.Display);
+        }
+        catch (NotModeledException)
+        {
+            return null;
+        }
+        if (code.Count == 0 || body.ExceptionRegions.Length > 0) return null;
 
         int localCount = body.LocalSignature.IsNil ? 0 : asm.Metadata.GetStandaloneSignature(body.LocalSignature).DecodeLocalSignature(asm.Types, CilContext.None).Length;
         HashSet<int> validOffsets = [.. code.Select(static i => i.Offset)];
@@ -954,7 +966,7 @@ internal sealed partial class MethodTranslator
                         stack[^1] = new ResManSlot(ResManKind.Assembly);
                         break;
                     }
-                    if (called is { TypeName: "System.Object", Name: "ReferenceEquals", IsStatic: true, Signature.ParameterTypes.Length: 2 }
+                    if (called is { TypeName: "System.Object", Name: "ReferenceEquals", IsStatic: true, Signature.ParameterTypes.Length: 2, Assembly.Name: "System.Private.CoreLib" }
                         && stack.Count >= 2)
                     {
                         ResManSlot a = stack[^2], b = stack[^1];

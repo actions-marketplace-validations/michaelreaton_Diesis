@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Reflection.Metadata;
 
@@ -60,6 +61,46 @@ internal sealed partial class MethodTranslator
         if (number.Type == ModelType.Double && !isUnsigned) return number;
         if (!number.Type.IsBits) throw Refuse("arithmetic with objects", instruction);
         return _values.Calculate(RealFunction.Of(ModelType.Double, isUnsigned ? "ofUInt64" : "ofInt64"), _values.Resize(number, 64, !isUnsigned));
+    }
+
+    /// <summary>A <c>double</c> that stands in the code or in the bytes of the file. C# writes none with the bits that <c>Math.Pow</c> tells from other ones.</summary>
+    private ModelValue NumberInCode(ulong bits, CilInstruction? instruction)
+        => IsSignalling(bits) ? throw Refuse("a constant that is a signalling NaN", instruction) : _values.Real(ModelType.Double, bits);
+
+    private static bool IsSignalling(ulong bits) => double.IsNaN(BitConverter.UInt64BitsToDouble(bits)) && (bits & 0x0008000000000000) == 0;
+
+    private static bool MayBeNoNumber(ModelValue bits) => !bits.IsLiteral || double.IsNaN(BitConverter.UInt64BitsToDouble((ulong)bits.Literal));
+
+    /// <summary>The operands of <c>Math.Max</c> and <c>Math.Min</c> where the code of one of the two does something.</summary>
+    private readonly List<ModelValue> _besideEffects = [];
+
+    /// <summary>The operands of each such call that a way comes to. On another way, one of them can always fail.</summary>
+    private readonly List<(int Offset, ModelValue[] Operands)> _compared = [];
+
+    private const string LeavesOut = "Math.Min or Math.Max with NaN and an operand that has an effect";
+
+    private bool _hasPower, _makesOfBits;
+
+    /// <summary>Refuses a method in which .NET may leave out an operand of <c>Math.Max</c> or <c>Math.Min</c> with all that it does.</summary>
+    /// <returns>What a caller has to look at again, with what it hands over. Null when there is nothing.</returns>
+    private OperandsLeftOut? RequireAllOperands(ModelValue?[] inputs)
+    {
+        List<StepPlace> places = [.. EveryPlace(_root)];
+        CallStep[] calls = [.. places.Select(static p => p.Step).OfType<CallStep>()];
+        MethodModel[] called = [.. calls.Select(static c => c.Method).OfType<CilMethod>().Where(m => !m.Equals(_method)).Distinct().Select(m => _models(m))];
+        // The bits of a constant are looked at while .NET compiles, and there Math.Pow can give another result for them than at run time.
+        _hasPower |= called.Any(static m => m.HasPower);
+        _makesOfBits |= called.Any(static m => m.MakesOfBits);
+        if (_hasPower && _makesOfBits) throw Refuse("Math.Pow in a method that makes a number of bits, which may stand for no number");
+        foreach (CilInstruction call in _ended.SelectMany(end => _blocks.WhileOnStack(end.Key, end.Value, i => CilStack.Of(_assembly, i)).Where(static c => c.Lowest > c.Depth - 2).Select(static c => c.Instruction)))
+            _besideEffects.AddRange(_compared.Where(c => c.Offset == call.Offset).SelectMany(static c => c.Operands));
+        if (_besideEffects.Count == 0 && called.All(static m => m.LeftOut is null)) return null;
+        var leftOut = new OperandsLeftOut(_besideEffects, SourcesOf(places), calls);
+        var own = new OperandsLeftOut.Followed(_method, [.. inputs.OfType<ModelValue>()], _root, leftOut);
+        if (OperandsLeftOut.MayHappen(own, Called)) throw Refuse(LeavesOut);
+        return leftOut;
+
+        OperandsLeftOut.Followed Called(CilMethod method) => method.Equals(_method) ? own : _models(method) is var model ? new(method, model.Parameters, model.Root, model.LeftOut) : own;
     }
 
     // ---- decimal --------------------------------------------------------------------------
@@ -179,20 +220,16 @@ internal sealed partial class MethodTranslator
         }
         RealFunction function = RealFunction.Of(type, name);
         var arguments = new ModelValue[types.Length];
-        var hasEffect = new bool[types.Length];
-        for (int i = arguments.Length - 1; i >= 0; i--)
+        if (type == ModelType.Double && name is "min" or "max" && state.Stack.Count >= 2)
         {
-            hasEffect[i] = state.StackHasEffect.Count > 0 && state.StackHasEffect[^1];
-            arguments[i] = Pop(state, instruction);
+            ModelValue[] operands = [.. state.Stack.TakeLast(2)];
+            if (state.HasEffectOfTheOneBelow) _besideEffects.Add(operands[1]);
+            if (state.HasEffectSinceTheOneBelow) _besideEffects.Add(operands[0]);
+            _compared.Add((instruction.Offset, operands));
         }
-        if (turned)
-        {
-            Array.Reverse(arguments);
-            Array.Reverse(hasEffect);
-        }
-        if (type == ModelType.Double && name is "min" or "max"
-            && ((IsDoubleNaN(arguments[0]) && hasEffect[1]) || (IsDoubleNaN(arguments[1]) && hasEffect[0])))
-            throw Refuse("Math.Min or Math.Max with NaN and an operand that has an effect", instruction);
+        for (int i = arguments.Length - 1; i >= 0; i--) arguments[i] = Pop(state, instruction);
+        if (turned) Array.Reverse(arguments);
+        _hasPower |= type == ModelType.Double && name == "pow";
         if (!arguments.Select(static a => a.Type).SequenceEqual(function.Arguments)) throw Refuse("a value of another type than its place", instruction);
         if (!function.CanFail)
         {
@@ -206,15 +243,8 @@ internal sealed partial class MethodTranslator
         StepPlace rest = place.Below();
         place.Step = new CallStep(null, arguments, given, rest) { Function = function };
         place = rest;
-        _instructionHasEffect = true;
         Push(state, given);
         return true;
-
-        // As a number in the code, or made of bits that stand there.
-        static bool IsDoubleNaN(ModelValue value)
-            => value.Type == ModelType.Double
-                && (value.Operation == ModelOperation.Real || (value.Operation == ModelOperation.Calculate && RealFunction.All[(int)value.Literal] == RealFunction.Of(ModelType.Double, "ofBits") && value.Arguments[0].IsLiteral))
-                && double.IsNaN(BitConverter.UInt64BitsToDouble((ulong)value.Arguments[0].Literal));
 
         static ModelType? TypeOrNull(CilType type)
         {

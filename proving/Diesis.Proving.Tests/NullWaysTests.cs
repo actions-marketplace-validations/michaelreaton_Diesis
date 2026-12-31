@@ -123,6 +123,34 @@ public class NullWaysTests(ITestOutputHelper output)
         }
     }
 
+    /// <summary>The instructions for the fields of an object may name a static field, too. .NET does not look at the object then, so nothing fails when it is missing.</summary>
+    [Theory]
+    [InlineData("ldfld", true)]
+    [InlineData("ldflda", true)]
+    [InlineData("stfld", true)]
+    [InlineData("ldfld", false)]
+    public void A_static_field_that_is_named_as_one_of_an_object_is_refused(string operation, bool isStatic)
+        => KeptDelegateTests.Check(isStatic ? "a static field that is used as one of an object" : null, ".throws .nullReference", module =>
+        {
+            TypeBuilder user = KeptDelegateTests.Class(module, "User", false);
+            FieldBuilder number = user.DefineField("Number", typeof(int), FieldAttributes.Public | (isStatic ? FieldAttributes.Static : 0));
+            ILGenerator code = KeptDelegateTests.Method(user, "Use", out _);
+            code.Emit(OpCodes.Ldnull);
+            if (operation == "stfld")
+            {
+                code.Emit(OpCodes.Ldarg_0);
+                code.Emit(OpCodes.Stfld, number);
+                code.Emit(OpCodes.Ldarg_0);
+            }
+            else
+            {
+                code.Emit(operation == "ldfld" ? OpCodes.Ldfld : OpCodes.Ldflda, number);
+                if (operation == "ldflda") code.Emit(OpCodes.Ldind_I4);
+            }
+            code.Emit(OpCodes.Ret);
+            return [user];
+        });
+
     /// <summary>Null when a method has no model, or one that is right for an object that is there and for one that is missing.</summary>
     private static string? Compare(CodeModels models, CilMethod method, MethodInfo compiled, Caller caller, object there, ConcurrentDictionary<string, int> refused, out bool hasModel)
     {

@@ -80,7 +80,7 @@ internal sealed partial class CodeAssembly
                 MethodDefinition setter = Metadata.GetMethodDefinition(accessors.Setter);
                 // With [AllowNull], what somebody has written puts something else in the place of null, or C# warns. But it does not warn where #nullable is switched off, which can be for a few lines of the setter,
                 // and the compiled file does not say so. A way that puts nothing there, or what was there before, leaves the null with which the field begins, and C# never says anything about that.
-                if (TakesNull(setter) || !(IsWrittenByCompiler(setter) || AlwaysPuts(setter, handle))) return true;
+                if (TakesNull(setter) || !AlwaysPuts(setter, handle)) return true;
             }
         }
         return false;
@@ -90,12 +90,9 @@ internal sealed partial class CodeAssembly
     private bool TakesNull(MethodDefinition setter)
         => AttributesOf(setter, setter.GetParameters().Select(Metadata.GetParameter).Max(static p => (int?)p.SequenceNumber) ?? 0) is { } taken && HasAttribute(taken, AllowNull);
 
-    private bool IsWrittenByCompiler(MethodDefinition method) => HasAttribute(method.GetCustomAttributes(), "System.Runtime.CompilerServices.CompilerGeneratedAttribute");
-
     /// <summary>Whether a getter gives what is in its field, and does nothing else.</summary>
     private bool OnlyGives(MethodDefinition getter, FieldDefinitionHandle field)
     {
-        if (IsWrittenByCompiler(getter)) return true;
         if (getter.RelativeVirtualAddress == 0) return false;
         try
         {

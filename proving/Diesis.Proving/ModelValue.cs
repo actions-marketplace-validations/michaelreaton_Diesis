@@ -473,7 +473,7 @@ internal sealed partial class ModelValues
         return Make(ModelOperation.Copy, into.Type, 0, source, start, into, place, count);
     }
 
-    /// <summary>A number by its bits. For a <c>double</c> that is no number there is one value, since no calculation tells one from another.</summary>
+    /// <summary>A number by its bits. For a <c>double</c> that is no number there is one value, since no calculation tells one from another. Only <c>Math.Pow</c> does that with those that are called signalling, and no code has them as a constant.</summary>
     public ModelValue Real(ModelType type, UInt128 bits)
     {
         Require(type.Kind == ModelTypeKind.Real && type != ModelType.BigInteger);

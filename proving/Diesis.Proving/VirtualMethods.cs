@@ -92,7 +92,7 @@ internal static class VirtualMethods
             for (int i = written.Count - 2; i >= 0; i--)
             {
                 var context = new CilContext(written[i].Arguments, []);
-                CilMethod[] same = [.. CilMethod.OfType(written[i].Assembly, written[i].Type).Where(m => m.Name == method.Name).Select(m => new CilMethod(m.Assembly, m.Handle, context))
+                CilMethod[] same = [.. CilMethod.OfType(written[i].Assembly, written[i].Type, method.Name).Select(m => new CilMethod(m.Assembly, m.Handle, context))
                     .Where(m => DeclaredSignature.IsSame(m.Signature, method.Signature))];
                 if (same.Length == 0) continue;
                 if (same.Length > 1) throw new NotModeledException($"two methods {method.Name} with the same types");

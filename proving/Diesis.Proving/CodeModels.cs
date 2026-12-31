@@ -7,6 +7,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Reflection.Metadata;
+using System.Reflection.Metadata.Ecma335;
 using System.Runtime.CompilerServices;
 using System.Text;
 
@@ -295,17 +296,25 @@ internal sealed class CodeModels
     {
         if (name.EndsWith(Lambda, StringComparison.Ordinal)) return [.. FindIn(assembly, name[..^Lambda.Length]).SelectMany(ConditionsIn)];
         if (assembly.TryFindType(name, out TypeDefinitionHandle whole))
-            return [.. CilMethod.OfType(assembly, whole).Where(static m => m.Name != ".cctor" && !m.IsMadeByCompiler)];
+            return [.. CilMethod.OfType(assembly, whole).Where(static m => m.Name != ".cctor" && !(m.IsMadeByCompiler && m.FollowsFromOtherCode))];
         int list = name.IndexOf('(', StringComparison.Ordinal);
         string path = list < 0 ? name : name[..list];
         int dot = path.LastIndexOf('.');
         if (dot <= 0 || !assembly.TryFindType(path[..dot], out TypeDefinitionHandle type)) return [];
         string wanted = name.Replace(" ", "", StringComparison.Ordinal);
         string own = path[(dot + 1)..];
-        CilMethod[] all = [.. CilMethod.OfType(assembly, type)];
-        CilMethod[] named = [.. all.Where(m => m.IsConstructor ? own == "new" : m.Name == own)];
-        if (named.Length == 0) named = [.. all.Where(m => m.Name == "get_" + own || m.Name == "set_" + own)];
+        // Only these are read: another one beside them can have a type in it that no model knows.
+        // A constructor is asked for by `new`, which can be the name of a method, too: `@new`.
+        CilMethod[] named = own == ".ctor" ? [] : own == "new" ? Named(".ctor", own) : Named(own);
+        if (named.Length == 0) named = Named("get_" + own, "set_" + own);
         return [.. named.Where(m => list < 0 || m.Display.Replace(" ", "", StringComparison.Ordinal) == wanted)];
+
+        CilMethod[] Named(params ReadOnlySpan<string> names)
+        {
+            var found = new List<CilMethod>();
+            foreach (string one in names) found.AddRange(CilMethod.OfType(assembly, type, one));
+            return [.. found.OrderBy(static m => MetadataTokens.GetToken(m.Handle))];
+        }
     }
 
     /// <summary>What stands behind the name of a method for the conditions in it.</summary>

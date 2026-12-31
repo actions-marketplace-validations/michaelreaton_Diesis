@@ -92,7 +92,9 @@ internal sealed partial class MethodTranslator
     {
         try
         {
-            return CilMethod.Resolve(_assembly, Token(instruction), _method.Context);
+            CilMethod called = CilMethod.Resolve(_assembly, Token(instruction), _method.Context);
+            _assembly.Library.LoadedTypes.Require(called);
+            return called;
         }
         catch (NotModeledException problem)
         {

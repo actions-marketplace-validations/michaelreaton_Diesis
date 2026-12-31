@@ -832,6 +832,8 @@ public class CodeProofsTests
     // The compiler has written these methods. What they give, or call, is written by a person.
     [InlineData("SignAndAValueOfAType", ForAType + ".StartsInTheMiddle.get_First()")]
     [InlineData("SignAndEqualRecords", ForAType + ".Parity.Equals(Diesis.Samples.ForATypeParameter.Parity)", ForAType + ".Parity.new(int)")]
+    [InlineData("SignAndTwoRecordsOfAType", ForAType + ".ParityOf<string>.Equals(Diesis.Samples.ForATypeParameter.ParityOf<string>)", ForAType + ".ParityOf<string>.new(string, int)")]
+    [InlineData("SignAndAWrittenProperty", ForAType + ".Middle.set_Last(int)")]
     [InlineData("SignAndTwoRecords", ForAType + ".Parity.Equals(Diesis.Samples.ForATypeParameter.Parity)", ForAType + ".Parity.new(int)")]
     public void A_method_that_the_old_test_calls_and_the_theorem_leaves_out_is_named(string oldTest, params string[] left)
         => Assert.Equal(left, LeftOut(Replace(oldTest)));

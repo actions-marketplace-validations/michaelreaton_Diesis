@@ -3,9 +3,11 @@
 
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Numerics;
 using System.Reflection;
+using System.Reflection.Emit;
 using Diesis.Cli;
 using Diesis.Load;
 using Xunit;
@@ -46,6 +48,56 @@ internal static class SignedLogarithms
     /// <summary>.NET 10 and 11 call the method an invalid program.</summary>
     public static int OfAConstant() => int.Log2(-1);
 
+    /// <summary>Also where nothing comes to the call.</summary>
+    public static int WhereNothingComes(int x)
+    {
+        if (x == 0)
+        {
+            if (x != 0) return int.Log2(-1);
+        }
+        return x + 1;
+    }
+
+    /// <summary>The delegate and the call have one token, and the call is the second one.</summary>
+    public static int BehindADelegateOfIt(int x)
+    {
+        if (x == 0)
+        {
+            if (x != 0)
+            {
+                Func<int, int> logarithm = int.Log2;
+                return logarithm(x) + int.Log2(-1);
+            }
+        }
+        return x + 1;
+    }
+
+    public static int InAHandlerThatCatchesNothing(int x)
+    {
+        try { return x + 1; }
+        catch (InvalidOperationException) { return (int)nint.Log2(-1); }
+    }
+
+    public static int ForATypeParameter(int x) => Of(x);
+    private static T Of<T>(T x) where T : IBinaryInteger<T>
+    {
+        if (x == T.Zero)
+        {
+            if (x != T.Zero) return T.Log2(x);
+        }
+        return x + T.One;
+    }
+
+    public static int InAStaticConstructor(int x) => x + WithALogarithm.One;
+
+    private static class WithALogarithm
+    {
+        public static readonly int One = From(1);
+        private static int From(int x) => x > 0 ? x : (int)long.Log2(-1);
+    }
+
+    public static uint OfUIntForATypeParameter(uint x) => LogarithmOf(x);
+    private static T LogarithmOf<T>(T x) where T : IBinaryInteger<T> => T.Log2(x);
     public static uint OfUInt(uint x) => uint.Log2(x);
     public static ulong OfULong(ulong x) => ulong.Log2(x);
     public static short OfShort(short x) => short.Log2(x);
@@ -86,7 +138,9 @@ public class BitOperationsTests
                     object?[] input = [.. types.Select((t, i) => Of(t, i == 0 ? bits : (ulong)(turns++ % 140 - 70)))];
                     (LeanTerm got, LeanTerm expected) = CompiledCodeSupport.Run(model, name, compiled, input, static _ => { });
                     runs++;
-                    if (!checker.IsDefEq(terms.Of(got), terms.Of(expected))) wrong.Add($"{model.Method.Display} on ({string.Join(", ", input)}) gives {expected.Write()}");
+                    // Of what bits give that stand for no number, a model says no more than that it is no number.
+                    bool isKnown = compiled is not MethodInfo { ReturnType: var given } || given != typeof(double) || double.IsFinite(BitConverter.UInt64BitsToDouble(bits)) || double.IsInfinity(BitConverter.UInt64BitsToDouble(bits));
+                    if (checker.IsDefEq(terms.Of(got), terms.Of(expected)) != isKnown) wrong.Add($"{model.Method.Display} on ({string.Join(", ", input)}) gives {expected.Write()}");
                 }
             }
         });
@@ -114,6 +168,11 @@ public class BitOperationsTests
     [InlineData("Single", "System.BitConverter.UInt32BitsToSingle")]
     [InlineData("Checksum", "System.Numerics.BitOperations.Crc32C")]
     [InlineData("OfNative", "nuint")]
+    [InlineData("Power", "Math.Pow in a method that makes a number of bits")]
+    [InlineData("PowerByACall", "Math.Pow in a method that makes a number of bits")]
+    [InlineData("PowerInACall", "Math.Pow in a method that makes a number of bits")]
+    [InlineData("PowerOfAConstant", "Math.Pow in a method that makes a number of bits")]
+    [InlineData("PowerOfAField", "Math.Pow in a method that makes a number of bits")]
     public void What_a_model_cannot_say_about_bits_is_refused_by_name(string method, string named)
     {
         foreach (bool optimized in (bool[])[true, false])
@@ -125,11 +184,51 @@ public class BitOperationsTests
         }
     }
 
+    /// <summary><c>Math.Pow</c> tells the bits that are called signalling from other ones, and a model has one value for a constant that is no number. C# writes no such constant.</summary>
+    [Theory]
+    [InlineData(0x7ff8000000000000, true)]
+    [InlineData(-0x0008000000000000, true)]
+    [InlineData(-1, true)]
+    [InlineData(0x7ff0000000000000, true)]
+    [InlineData(0x7ff0000000000001, false)]
+    [InlineData(-0x000fffffffffffff, false)]
+    public void A_constant_that_is_a_signalling_NaN_is_refused(long bits, bool hasModel)
+    {
+        string folder = Directory.CreateTempSubdirectory("diesis-bits-").FullName;
+        try
+        {
+            string path = Path.Combine(folder, "ConstantOfBits.dll");
+            var assembly = new PersistedAssemblyBuilder(new AssemblyName("ConstantOfBits"), typeof(object).Assembly);
+            TypeBuilder type = assembly.DefineDynamicModule("ConstantOfBits").DefineType("ConstantOfBits.Case", TypeAttributes.Public | TypeAttributes.Abstract | TypeAttributes.Sealed);
+            ILGenerator code = type.DefineMethod("Power", MethodAttributes.Public | MethodAttributes.Static, typeof(double), [typeof(double)]).GetILGenerator();
+            code.Emit(OpCodes.Ldarg_0);
+            code.Emit(OpCodes.Ldc_R8, BitConverter.Int64BitsToDouble(bits));
+            code.Emit(OpCodes.Call, typeof(Math).GetMethod("Pow")!);
+            code.Emit(OpCodes.Ret);
+            type.CreateType();
+            assembly.Save(path);
+            using CodeLibrary library = CodeLibrary.Beside(path);
+            CilMethod found = Assert.Single(CodeModels.Find(library.Open(path), "ConstantOfBits.Case.Power"));
+            if (hasModel) Assert.NotNull(new CodeModels().Add(found));
+            else Assert.Contains("a constant that is a signalling NaN", Assert.Throws<NotModeledException>(() => new CodeModels().Add(found)).Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(folder, true);
+        }
+    }
+
     [Theory]
     [InlineData(nameof(SignedLogarithms.OfInt), false)]
     [InlineData(nameof(SignedLogarithms.OfLong), false)]
     [InlineData(nameof(SignedLogarithms.AfterAnElement), false)]
     [InlineData(nameof(SignedLogarithms.OfAConstant), false)]
+    [InlineData(nameof(SignedLogarithms.WhereNothingComes), false)]
+    [InlineData(nameof(SignedLogarithms.BehindADelegateOfIt), false)]
+    [InlineData(nameof(SignedLogarithms.InAHandlerThatCatchesNothing), false)]
+    [InlineData(nameof(SignedLogarithms.ForATypeParameter), false)]
+    [InlineData(nameof(SignedLogarithms.InAStaticConstructor), false)]
+    [InlineData(nameof(SignedLogarithms.OfUIntForATypeParameter), true)]
     [InlineData(nameof(SignedLogarithms.OfUInt), true)]
     [InlineData(nameof(SignedLogarithms.OfULong), true)]
     [InlineData(nameof(SignedLogarithms.OfShort), true)]
@@ -140,6 +239,18 @@ public class BitOperationsTests
         CilMethod found = Assert.Single(CodeModels.Find(library.Open(path), $"{typeof(SignedLogarithms).FullName}.{method}"));
         if (hasModel) Assert.NotNull(new CodeModels().Add(found));
         else Assert.Contains("a logarithm of a signed number", Assert.Throws<NotModeledException>(() => new CodeModels().Add(found)).Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>Why a method is refused for a call that it never makes. In a newer .NET, where this does not hold any more, the rule can go.</summary>
+    [Fact]
+    public void A_logarithm_of_a_constant_below_zero_ends_a_method_before_its_first_instruction()
+    {
+        Assert.Throws<InvalidProgramException>(static () => SignedLogarithms.InAHandlerThatCatchesNothing(5));
+        Assert.Throws<InvalidProgramException>(static () => SignedLogarithms.BehindADelegateOfIt(5));
+        // Without tiers, .NET compiles a method once and well, and sees that nothing comes to these.
+        if (Environment.GetEnvironmentVariable("DOTNET_TieredCompilation") == "0") return;
+        Assert.Throws<InvalidProgramException>(static () => SignedLogarithms.WhereNothingComes(5));
+        Assert.IsType<InvalidProgramException>(Assert.Throws<TypeInitializationException>(static () => SignedLogarithms.InAStaticConstructor(5)).InnerException);
     }
 
     [Theory]
