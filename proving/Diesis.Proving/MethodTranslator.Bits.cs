@@ -20,12 +20,26 @@ internal sealed partial class MethodTranslator
                 or ("System.Int32" or "System.UInt32" or "System.Int64" or "System.UInt64", "RotateLeft" or "RotateRight" or "PopCount" or "LeadingZeroCount" or "TrailingZeroCount")
                 or ("System.UInt32" or "System.UInt64", "Log2");
 
+    /// <summary>Why a method with a call of one of them has no model.</summary>
+    internal const string SignedLogarithm = "a logarithm of a signed number, which .NET 10 and 11 do not always calculate as its code says";
+
     /// <summary>
-    /// Whether the method is <c>int.Log2</c> or <c>long.Log2</c>. Their code throws for a negative number, and what .NET 10 and 11 put in place of a call does not always do that: a constant makes
+    /// Whether the method is <c>int.Log2</c>, <c>long.Log2</c> or <c>nint.Log2</c>. Their code throws for a negative number, and what .NET 10 and 11 put in place of a call does not always do that: a constant makes
     /// the calling method an invalid program, and .NET 11 can throw before an operand that comes first, or not at all when nobody uses the result.
     /// </summary>
+    /// <remarks>So a method with such a call is refused, also when nothing comes to the call. <see cref="LoadedTypes"/> looks at all of the code and finds them.</remarks>
     internal static bool IsSignedLogarithm(CilMethod method)
-        => method.Assembly.Name == "System.Private.CoreLib" && (method.TypeName, method.Name) is ("System.Int32" or "System.Int64", "Log2");
+        => method.Assembly.Name == "System.Private.CoreLib" && (method.TypeName, method.Name) is ("System.Int32" or "System.Int64" or "System.IntPtr", "Log2");
+
+    /// <summary>
+    /// On a processor without an instruction for it, .NET counts before it does anything for the operands that stand to the left, though these come first. That can only be seen with a variable that one of them changes
+    /// through a reference.
+    /// </summary>
+    private void RequireCountInOrder(CilMethod callee, CilInstruction instruction, CodeState state)
+    {
+        if (callee.Name is "LeadingZeroCount" or "TrailingZeroCount" && callee.Assembly.Name == "System.Private.CoreLib" && state.HasEffectBelow(1) && _blocks.OperandNamesReferred(instruction.Offset, i => CilStack.Of(_assembly, i)))
+            throw Refuse($"{callee.Name} beside a variable that another operand may change", instruction);
+    }
 
     /// <summary>A call of a method that counts bits, or makes a <c>double</c> of them. Null when it is anything else.</summary>
     private bool? CallOfBits(CilMethod callee, CilInstruction instruction, CodeState state)
@@ -33,7 +47,9 @@ internal sealed partial class MethodTranslator
         if (!callee.IsStatic || callee.Assembly.Name != "System.Private.CoreLib" || callee.Signature.ParameterTypes is not [{ Kind: CilTypeKind.Primitive, Primitive: var given }]) return null;
         if (callee is { TypeName: "System.BitConverter", Name: "Int64BitsToDouble" or "UInt64BitsToDouble" })
         {
-            Push(state, _values.Calculate(RealFunction.Of(ModelType.Double, "ofBits"), PopBits(64)));
+            ModelValue bits = PopBits(64);
+            _makesOfBits |= MayBeNoNumber(bits);
+            Push(state, _values.Calculate(RealFunction.Of(ModelType.Double, "ofBits"), bits));
             return true;
         }
         if (callee.TypeName != "System.Numerics.BitOperations" || given is not (PrimitiveTypeCode.UInt32 or PrimitiveTypeCode.UInt64)) return null;

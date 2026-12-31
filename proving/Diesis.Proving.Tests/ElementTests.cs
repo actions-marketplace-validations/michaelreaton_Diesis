@@ -22,9 +22,6 @@ public class ElementTests
         "IsNothing", "IsSomething", "ThereIsNothing", "ThereIsSomething", "AreEqual", "AreNotEqual", "AreEqualOrNull", "EqualsAnother", "Changed", "Copied", "ReadsWhatOthersCanWrite", "CallsWhatOthersCanWrite",
     ];
 
-    /// <summary>The questions about null that a base record answers with an <c>Equals</c> that no compiler wrote.</summary>
-    private static readonly string[] AnsweredByABaseRecord = ["IsNothingBelow", "IsSomethingBelow", "ThereIsNothingBelow", "EqualsNullBelow", "AreEqualOrNullBelow"];
-
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -180,8 +177,9 @@ public class ElementTests
         // An object of the derived record would run a method of its own. So the model says that there is none, or there is no model. The questions that no method answers have a model without a condition,
         // and so have all of the sealed record.
         Assert.Equal(AnsweredByAMethod.Order(StringComparer.Ordinal), exact.Order(StringComparer.Ordinal));
-        // The Equals for objects hands null to the one for the record's own type when it has null or an object of another type, and the model of that one does not take null.
-        string[] expected = [.. AnsweredByABaseRecord.Append("EqualsNull").Append("EqualsAnyNull").Append("EqualsAny").Select(static name => $"{name}: an argument that is null"),
+        // The Equals for objects hands null to the one for the record's own type when it has null or an object of another type, and the model of that one does not take null. The model of an Equals that leaves the question for
+        // null to one that a person wrote takes it, so EqualsNullBelow is not among them.
+        string[] expected = [.. ((string[])["EqualsNull", "EqualsAnyNull", "EqualsAny"]).Select(static name => $"{name}: an argument that is null"),
             "AreEqualOrNullBelowPlain: a comparison of objects", "EqualsOfTwo: the type object", "AreOne: a comparison of objects",
             // The class is known here, but neither the hash code nor the text of a record has a model.
             "Hash: the method System.Collections.Generic.EqualityComparer<System.Type>.get_Default()", "Text: the method System.String.GetRawStringData()", "InAText: the text of a value of the type Diesis.Samples.OpenDot",

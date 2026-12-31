@@ -224,8 +224,7 @@ internal sealed class JumpStep(int target, CodeState state) : ModelStep
 /// <summary>What the variables and the evaluation stack hold at one point of the code.</summary>
 internal sealed class CodeState(
     ModelValue?[] arguments, ModelValue?[] locals, ModelValue?[] places, List<ModelValue> stack,
-    List<bool>? stackHasEffect = null, bool[]? localHasEffect = null,
-    Dictionary<ModelValue, ModelValue?[]>? formatArrays = null, Dictionary<int, bool>? messageHandlers = null)
+    Dictionary<ModelValue, ModelValue?[]>? formatArrays = null, Dictionary<int, bool>? messageHandlers = null, bool[]? localHasEffect = null, bool[]? stackHasEffect = null)
 {
     /// <summary>Null where a value is not used any more.</summary>
     public ModelValue?[] Arguments { get; } = arguments;
@@ -237,22 +236,96 @@ internal sealed class CodeState(
 
     public List<ModelValue> Stack { get; } = stack;
 
-    /// <summary>Whether evaluating each value currently on <see cref="Stack"/> may throw, write to state, or fail to end.</summary>
-    public List<bool> StackHasEffect { get; } = stackHasEffect ?? [.. new bool[stack.Count]];
-
-    /// <summary>Whether the value in each local came from an effect since the last branch.</summary>
-    public bool[] LocalHasEffect { get; } = localHasEffect ?? new bool[locals.Length];
-
     /// <summary>Non-escaping <c>object[]</c> arrays created on throw-only paths for <c>string.Format</c> or <c>FormattableString</c>.</summary>
     public Dictionary<ModelValue, ModelValue?[]>? FormatArrays { get; set; } = formatArrays;
 
     /// <summary>Live <c>DefaultInterpolatedStringHandler</c> locals on throw-only paths, mapped to whether the provider is <c>CultureInfo.InvariantCulture</c>.</summary>
     public Dictionary<int, bool>? MessageHandlers { get; set; } = messageHandlers;
 
+    /// <summary>Whether the value in each local came from an effect since the last branch. The code of a value that is read from there counts as if it did the same.</summary>
+    public bool[] LocalHasEffect { get; } = localHasEffect ?? new bool[locals.Length];
+
+    /// <summary>How often an instruction on this way did more than to calculate: it wrote a step, or changed a variable that it does not name.</summary>
+    public int Effects { get; set; }
+
+    /// <summary>
+    /// For each value on the stack, and for the next one, where on this way the code for it begins, and how many <see cref="Effects"/> there were before. So the difference of two of them is what the code between did,
+    /// however it did that. An instruction begins the next value: whatever it takes off begins earlier.
+    /// </summary>
+    private readonly List<Beginning> _begins = [];
+
+    /// <param name="Effects">The number at the last instruction that found so many values on the stack.</param>
+    /// <param name="Place">Where the steps of that one are written.</param>
+    /// <param name="First">The number when the value below was there for the first time. What was done since then belongs to the code of the next one, though the stack may have had no more values than that in between.</param>
+    /// <param name="Below">That value.</param>
+    private readonly record struct Beginning(int Effects, StepPlace? Place, int First, ModelValue? Below);
+
+    /// <summary>
+    /// For each value on the stack, whether something was done for it, at the end of a block and where ways have come together. What was done after it was there, before the next value was, counts for
+    /// it and not for the next one, and what was done for a value that is gone by then does not count: with the end of a block, .NET has finished with all of them.
+    /// </summary>
+    public bool[] StackHasEffect => _begins.Count > Stack.Count ? [.. Enumerable.Range(1, Stack.Count).Reverse().Select(HasEffect)] : stackHasEffect ?? new bool[Stack.Count];
+
+    /// <summary>How many values at the bottom of the stack are no operands. A copy of a <c>finally</c> block keeps the exception there that goes on behind it.</summary>
+    public int KeptBelow { get; set; }
+
+    /// <summary>The last place at which .NET had nothing left to do for a value on <see cref="Stack"/>. What is known only since then can come from one of these values. Null when it is not known.</summary>
+    public StepPlace? BeforeOperands => _begins[KeptBelow].Place;
+
+    /// <summary>Whether the code of a value on the stack did something, all but that of the operands of an instruction.</summary>
+    /// <param name="operands">How many of these are still on the stack.</param>
+    public bool HasEffectBelow(int operands = 0) => _begins[Stack.Count - operands].Effects != _begins[KeptBelow].Effects;
+
+    /// <summary>Whether the code for a value on the stack did something. To be asked before the instruction takes any off.</summary>
+    /// <param name="fromTop">Which one. The last is 1.</param>
+    public bool HasEffect(int fromTop) => _begins[Stack.Count - fromTop + 1].Effects != _begins[Stack.Count - fromTop].Effects;
+
+    /// <summary>Whether something was done since the value below the last one was there for the first time. To be asked for the two operands of an instruction, before it takes them off.</summary>
+    /// <remarks>What is on the stack when a block begins counts as there from then on: .NET has finished with it.</remarks>
+    public bool HasEffectSinceTheOneBelow => _begins[Stack.Count].Effects != _begins[Stack.Count - 1].First;
+
+    /// <summary>Whether something was done for the value below the last one until it was there for the first time.</summary>
+    public bool HasEffectOfTheOneBelow => _begins[Stack.Count - 1].First != _begins[Stack.Count - 2].Effects;
+
+    /// <summary>How many values the last instruction left as they were.</summary>
+    private int _untouched;
+
+    /// <summary>An instruction begins.</summary>
+    /// <param name="place">Where its steps are written.</param>
+    /// <param name="takes">How many values it takes off the stack. It can put the same ones there again, and then they come from its code.</param>
+    public void Begin(StepPlace? place, int takes = 0)
+    {
+        int first = Effects;
+        if (_begins.Count > Stack.Count)
+        {
+            if (Stack.Count > 0 && Stack.Count <= _untouched && _begins[Stack.Count].Below == Stack[^1]) first = _begins[Stack.Count].First;
+            _begins.RemoveRange(Stack.Count, _begins.Count - Stack.Count);
+        }
+        _untouched = Stack.Count - takes;
+        while (_begins.Count <= Stack.Count) _begins.Add(new Beginning(Effects, place, _begins.Count == Stack.Count ? first : Effects, _begins.Count == 0 ? null : Stack[_begins.Count - 1]));
+    }
+
+    /// <summary>A block begins. .NET has finished with everything that is on the stack there, and a value still counts as one whose code did something.</summary>
+    /// <param name="place">Where the steps of the block are written.</param>
+    /// <param name="isSeen">False when .NET sees no beginning of a block there. Then nothing is known of the values on the stack.</param>
+    public void BeginBlock(StepPlace? place, bool isSeen)
+    {
+        bool[] hasEffect = StackHasEffect;
+        _begins.Clear();
+        for (int i = 0; i < Stack.Count; i++)
+        {
+            _begins.Add(new Beginning(Effects, isSeen ? place : null, Effects, i == 0 ? null : Stack[i - 1]));
+            if (hasEffect[i] || !isSeen) Effects++;
+        }
+        Begin(place);
+    }
+
     public void ClearStack()
     {
         Stack.Clear();
-        StackHasEffect.Clear();
+        _begins.Clear();
+        stackHasEffect = null;
+        KeptBelow = 0;
     }
 
     public void ClearLocalEffects() => Array.Clear(LocalHasEffect);
@@ -268,8 +341,13 @@ internal sealed class CodeState(
 
     public int VariableCount => Arguments.Length + Locals.Length + Places.Length;
 
-    public CodeState Copy() => new(
-        [.. Arguments], [.. Locals], [.. Places], [.. Stack], [.. StackHasEffect], [.. LocalHasEffect],
-        FormatArrays is null ? null : FormatArrays.ToDictionary(static kv => kv.Key, static kv => (ModelValue?[])[.. kv.Value]),
-        MessageHandlers is null ? null : new Dictionary<int, bool>(MessageHandlers));
+    public CodeState Copy()
+    {
+        var copy = new CodeState(
+            [.. Arguments], [.. Locals], [.. Places], [.. Stack],
+            FormatArrays is null ? null : FormatArrays.ToDictionary(static kv => kv.Key, static kv => (ModelValue?[])[.. kv.Value]),
+            MessageHandlers is null ? null : new Dictionary<int, bool>(MessageHandlers), [.. LocalHasEffect], stackHasEffect) { Effects = Effects, KeptBelow = KeptBelow, _untouched = _untouched };
+        copy._begins.AddRange(_begins);
+        return copy;
+    }
 }

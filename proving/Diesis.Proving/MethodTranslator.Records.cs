@@ -11,10 +11,14 @@ namespace Diesis.Proving;
 /// <summary>
 /// The equality that the compiler writes for a record class: whether two references are to one object, whether both are of one type, and then field by field.
 /// </summary>
+/// <remarks>
+/// The compiler marks what it writes with <c>[CompilerGenerated]</c>, but anybody can write that attribute, and generators of code do. So the mark only says where to look. What is taken for true is read from the code,
+/// except for null: as everywhere, an argument may be null only where its type has a <c>?</c>.
+/// </remarks>
 internal sealed partial class MethodTranslator
 {
-    /// <summary>What stands for the type object of a class, by the name of the class. Only the equality of a record has them, and it only compares them.</summary>
-    private readonly Dictionary<string, ModelValue> _typeObjects = [];
+    /// <summary>What stands for the type object of a class. Only the equality of a record has them, and it only compares them.</summary>
+    private readonly Dictionary<(CodeAssembly Assembly, TypeDefinitionHandle Type, string Arguments), ModelValue> _typeObjects = [];
 
     /// <summary>The variables of the parameters.</summary>
     private ModelValue?[] _given = [];
@@ -59,8 +63,9 @@ internal sealed partial class MethodTranslator
         {
             // A class may be derived from this one, and has a type of its own then. That of a sealed record is not virtual.
             if (instruction.Operation == ILOpCode.Callvirt && callee.IsOverridable) callee = Overriding(callee, instruction, state);
+            if (!GivesItsType(callee)) throw Refuse("a type that is not that of the record", instruction);
             if (!Exists(Pop(state, instruction), state, instruction)) throw Refuse("a reference that is null", instruction);
-            string type = callee.TypeName;
+            (CodeAssembly, TypeDefinitionHandle, string) type = (callee.Assembly, callee.DeclaringType, CilContext.TextOf(callee.Context.OfType));
             if (!_typeObjects.TryGetValue(type, out ModelValue? known)) _typeObjects.Add(type, known = _values.Variable(ModelType.Opaque, null));
             Push(state, known);
             return true;
@@ -74,6 +79,17 @@ internal sealed partial class MethodTranslator
         return null;
     }
 
+    /// <summary>Whether the code of a getter gives the type in which it stands, and does nothing else.</summary>
+    private static bool GivesItsType(CilMethod getter)
+    {
+        if (getter.Address == 0) return false;
+        return getter.CodeToFollow() is [{ Operation: ILOpCode.Ldtoken } type, { Operation: ILOpCode.Call } call, { Operation: ILOpCode.Ret }]
+            && CilStack.TokenOf(type) is { Kind: HandleKind.TypeDefinition or HandleKind.TypeSpecification } token
+            && CilMethod.Resolve(getter.Assembly, CilStack.TokenOf(call), getter.Context) is { TypeName: "System.Type", Name: "GetTypeFromHandle", Assembly.Name: "System.Private.CoreLib" }
+            && CilMethod.TypeAt(getter.Assembly, token, getter.Context) is var given && (given.Element ?? given) is { Kind: CilTypeKind.Named, Assembly: { } named } own
+            && named.Resolve(own.Handle) == (getter.Assembly, getter.DeclaringType) && CilContext.TextOf(given.Arguments) == CilContext.TextOf(getter.Context.OfType);
+    }
+
     /// <summary>A record class compared with <c>null</c>. The operator that the compiler writes gives the answer without a look at the fields.</summary>
     private bool? CallOfNullQuestion(CilMethod callee, CilInstruction instruction, CodeState state)
     {
@@ -81,28 +97,111 @@ internal sealed partial class MethodTranslator
         if (callee is not { IsStatic: true, IsMadeByCompiler: true, Name: "op_Equality" or "op_Inequality" } || CodeTypes.IsStruct(callee.Assembly, callee.DeclaringType) || MayRunStaticConstructor(callee)
             || state.Stack.Count < 2 || (state.Stack[^1] != _null && state.Stack[^2] != _null)) return null;
         // With a value on the left, the operator asks the Equals of the class, and what the compiler writes there asks that of the base class first. A person may have written any of them, with an answer of its own.
-        CilMethod?[] asked = state.Stack[^2] == _null ? [] : [.. CilMethod.OfClassAndBases(callee).Select(static own => own.FirstOrDefault(IsEqualityOfRecordWithThis))];
-        if (asked.Any(static own => own is null)) return null;
-        bool areOne = !Exists(state.Stack[^2] == _null ? state.Stack[^1] : state.Stack[^2], state, instruction);
+        bool isLeft = state.Stack[^2] != _null;
+        var ofNothing = new AnswerToNull();
+        var ofOne = new AnswerToNull();
+        if (ofNothing.Of(callee, false, false) is not { } both || ofOne.Of(callee, isLeft, !isLeft) is not { } one) return null;
+        bool isThere = Exists(isLeft ? state.Stack[^2] : state.Stack[^1], state, instruction);
         // An object of a derived record has the Equals of that one, and a person may have written it.
-        if (!areOne && asked is [{ IsOverridable: true } first, ..] && !Overriding(first, instruction, state).Equals(first)) throw Refuse(AnotherMethod, instruction);
+        if (isThere && ofOne.Overridable.Any(asked => !Overriding(asked, instruction, state).Equals(asked))) throw Refuse(AnotherMethod, instruction);
         Pop(state, instruction);
         Pop(state, instruction);
-        Push(state, _values.FromBool(_values.Bool(areOne == (callee.Name == "op_Equality"))));
+        Push(state, _values.FromBool(_values.Bool(isThere ? one : both)));
         return true;
+    }
 
-        static bool IsEqualityOfRecordWithThis(CilMethod method) => !method.IsStatic && IsEqualityOfRecord(method);
+    /// <summary>Follows the code of a comparison for an object and null, or for null twice. That is enough for an answer when the code asks for nothing but whether both are there.</summary>
+    private sealed class AnswerToNull
+    {
+        private const int MostSteps = 200;
+
+        private int _steps;
+
+        /// <summary>The methods that another class can have in its own way, and that were asked all the same.</summary>
+        public List<CilMethod> Overridable { get; } = [];
+
+        /// <param name="method">A method with two references, or with one and the object that it is called on.</param>
+        /// <param name="isFirst">Whether the first is to the object. Else it is null.</param>
+        /// <param name="isSecond">The same for the second.</param>
+        /// <returns>Null when the code asks for more, or does anything else than to give an answer.</returns>
+        public bool? Of(CilMethod method, bool isFirst, bool isSecond)
+        {
+            if (method.Address == 0 || !method.Signature.ReturnType.Is(PrimitiveTypeCode.Boolean) || CodeTypes.IsStruct(method.Assembly, method.DeclaringType)
+                || method.Signature.ParameterTypes.Length != (method.IsStatic ? 2 : 1) || method.Signature.ParameterTypes.Any(static t => t.IsPlace || !t.IsReference)) return null;
+            MethodBodyBlock body = method.BodyToFollow();
+            if (!body.ExceptionRegions.IsEmpty) return null;
+            Dictionary<int, CilInstruction> code = CilCode.Read(body.GetILReader(), method.Display).ToDictionary(static i => i.Offset);
+            // A reference is 0 or the object, and an answer is 0 or 1. The two are never compared with each other in code that can be verified.
+            var stack = new Stack<(bool IsReference, int Value)>();
+            var locals = new Dictionary<long, (bool IsReference, int Value)>();
+            for (int at = 0; _steps++ < MostSteps && code.TryGetValue(at, out CilInstruction now);)
+            {
+                at = now.Next;
+                switch (now.Operation)
+                {
+                    case ILOpCode.Nop:
+                        break;
+                    case ILOpCode.Ldarg_0:
+                        stack.Push((true, isFirst ? 1 : 0));
+                        break;
+                    case ILOpCode.Ldarg_1:
+                        stack.Push((true, isSecond ? 1 : 0));
+                        break;
+                    case ILOpCode.Ldnull:
+                        stack.Push((true, 0));
+                        break;
+                    case ILOpCode.Ldc_i4_0 or ILOpCode.Ldc_i4_1:
+                        stack.Push((false, now.Operation == ILOpCode.Ldc_i4_1 ? 1 : 0));
+                        break;
+                    case ILOpCode.Stloc_0 when stack.Count > 0:
+                        locals[0] = stack.Pop();
+                        break;
+                    case ILOpCode.Ldloc_0 when locals.TryGetValue(0, out (bool, int) kept):
+                        stack.Push(kept);
+                        break;
+                    case ILOpCode.Ceq or ILOpCode.Cgt_un or ILOpCode.Beq or ILOpCode.Beq_s or ILOpCode.Bne_un or ILOpCode.Bne_un_s when stack.Count > 1:
+                    {
+                        (bool IsReference, int Value) right = stack.Pop(), left = stack.Pop();
+                        if (right.IsReference != left.IsReference) return null;
+                        bool areEqual = left.Value == right.Value;
+                        if (now.Operation == ILOpCode.Ceq) stack.Push((false, areEqual ? 1 : 0));
+                        else if (now.Operation == ILOpCode.Cgt_un && right.Value == 0) stack.Push((false, left.Value));
+                        else if (now.Operation == ILOpCode.Cgt_un) return null;
+                        else if (areEqual == now.Operation is ILOpCode.Beq or ILOpCode.Beq_s) at = (int)now.Operand;
+                        break;
+                    }
+                    case ILOpCode.Br or ILOpCode.Br_s:
+                        at = (int)now.Operand;
+                        break;
+                    case ILOpCode.Brtrue or ILOpCode.Brtrue_s or ILOpCode.Brfalse or ILOpCode.Brfalse_s when stack.Count > 0:
+                        if ((stack.Pop().Value != 0) == now.Operation is ILOpCode.Brtrue or ILOpCode.Brtrue_s) at = (int)now.Operand;
+                        break;
+                    case ILOpCode.Call or ILOpCode.Callvirt when stack.Count > 1:
+                    {
+                        CilMethod callee = CilMethod.Resolve(method.Assembly, CilStack.TokenOf(now), method.Context);
+                        (bool IsReference, int Value) right = stack.Pop(), left = stack.Pop();
+                        if (!right.IsReference || !left.IsReference || (!callee.IsStatic && left.Value == 0) || MayRunStaticConstructor(callee)) return null;
+                        if (now.Operation == ILOpCode.Callvirt && callee.IsOverridable) Overridable.Add(callee);
+                        if (Of(callee, left.Value != 0, right.Value != 0) is not { } answer) return null;
+                        stack.Push((false, answer ? 1 : 0));
+                        break;
+                    }
+                    case ILOpCode.Ret when stack is { Count: 1 } && !stack.Peek().IsReference:
+                        return stack.Pop().Value != 0;
+                    default:
+                        return null;
+                }
+            }
+            return null;
+        }
     }
 
     /// <summary>
-    /// The model was made for two objects. One object that is given twice gets <c>true</c> from the code at once, which is looked at here for a method that no compiler wrote. So the model has to give
-    /// <c>true</c> for it as well.
+    /// The model was made for two objects. One object that is given twice gets <c>true</c> from the code at once, which is looked at here. So the model has to give <c>true</c> for it as well.
     /// </summary>
     private void RequireTrueOfOneObject(MethodModel model)
     {
-        bool isRecord = IsEqualityOfRecord(_method);
-        if (!model.IsTrueOfOne) throw Refuse(isRecord ? "a record that may not be equal to itself" : "a comparison of objects");
-        if (isRecord) return;
+        if (!model.IsTrueOfOne) throw Refuse(IsEqualityOfRecord(_method) ? "a record that may not be equal to itself" : "a comparison of objects");
         MethodModel ofOne = new MethodTranslator(_method, new ModelValues(), _models) { _isOne = true, _roundsMeet = _roundsMeet, _asksForNull = _asksForNull }.Run();
         if (!ofOne.IsTrueOfOne) throw Refuse("a comparison of objects");
     }

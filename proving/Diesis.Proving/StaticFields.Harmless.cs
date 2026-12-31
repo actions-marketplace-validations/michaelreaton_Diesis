@@ -79,11 +79,11 @@ internal sealed partial class StaticFields
                     if (stack.Pop() is not (null or string) || stack.Pop() is not int at || stack.Pop() is not ArrayOfTexts array || at < 0 || at >= array.Length) return false;
                     break;
                 // The object without fields of which the lambdas are methods.
-                case ILOpCode.Ldsfld when FieldOfLambdas(instruction) == "<>9":
+                case ILOpCode.Ldsfld when FieldOfLambdas(instruction) is { } field && field == LambdaClass.ObjectIn(home, home.Metadata.GetFieldDefinition(field).GetDeclaringType()):
                     stack.Push(new object());
                     break;
-                // The field in which the compiler keeps a delegate, and the question whether it is there. It is not, since nothing has run this before, so the next instruction takes the null away.
-                case ILOpCode.Ldsfld when FieldOfLambdas(instruction) is not null && i + 2 < part.Length && part[i + 1].Operation == ILOpCode.Dup && part[i + 2].Operation is ILOpCode.Brtrue or ILOpCode.Brtrue_s:
+                // The field in which the compiler keeps a delegate, and the question whether it is there. If another method has put it there, both ways meet with the same one. So it is followed as if it were not, and the next instruction takes the null away.
+                case ILOpCode.Ldsfld when FieldOfLambdas(instruction) is { } kept && home.KeptDelegates.Contains(kept) && i + 2 < part.Length && part[i + 1].Operation == ILOpCode.Dup && part[i + 2].Operation is ILOpCode.Brtrue or ILOpCode.Brtrue_s:
                     stack.Push(null);
                     i += 2;
                     break;
@@ -120,12 +120,12 @@ internal sealed partial class StaticFields
         }
         return stack.Count == 0;
 
-        // The name of a field in the class that the compiler makes for lambdas.
-        string? FieldOfLambdas(CilInstruction instruction)
+        // A field in the class that the compiler makes for lambdas.
+        FieldDefinitionHandle? FieldOfLambdas(CilInstruction instruction)
         {
             (CodeAssembly owner, FieldDefinitionHandle field) = CodeTypes.FieldOf(home, CilStack.TokenOf(instruction));
-            FieldDefinition definition = owner.Metadata.GetFieldDefinition(field);
-            return owner == home && owner.Metadata.GetString(owner.Metadata.GetTypeDefinition(definition.GetDeclaringType()).Name).StartsWith("<>c", StringComparison.Ordinal) ? owner.Metadata.GetString(definition.Name) : null;
+            TypeDefinitionHandle declaring = owner.Metadata.GetFieldDefinition(field).GetDeclaringType();
+            return owner == home && owner.Metadata.GetString(owner.Metadata.GetTypeDefinition(declaring).Name).StartsWith("<>c", StringComparison.Ordinal) && LambdaClass.CannotFail(home, declaring) ? field : null;
         }
 
         // Who writes a field of another type runs the static constructor of that type first.
@@ -135,12 +135,9 @@ internal sealed partial class StaticFields
             EntityHandle token = CilStack.TokenOf(instruction);
             (CodeAssembly owner, FieldDefinitionHandle field) = CodeTypes.FieldOf(home, token);
             TypeDefinitionHandle declaring = owner.Metadata.GetFieldDefinition(field).GetDeclaringType();
-            int parameters = owner.Metadata.GetTypeDefinition(declaring).GetGenericParameters().Count;
             // With other type arguments it is another type, too.
-            if (parameters > 0 && (token.Kind != HandleKind.MemberReference
-                || !CilMethod.TypeAt(home, home.Metadata.GetMemberReference((MemberReferenceHandle)token).Parent, CilContext.None).Arguments.Select(static a => a.Text).SequenceEqual(Enumerable.Range(0, parameters).Select(static n => $"!{n}")))) return false;
-            if (owner == home && declaring == type) return true;
-            if (parameters > 0) return false;
+            if (owner == home && declaring == type) return CodeTypes.IsOfItself(home, token, type);
+            if (owner.Metadata.GetTypeDefinition(declaring).GetGenericParameters().Count > 0) return false;
             try
             {
                 FieldsOf(owner, declaring, models);

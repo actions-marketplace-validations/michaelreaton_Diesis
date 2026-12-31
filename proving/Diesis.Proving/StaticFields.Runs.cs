@@ -39,7 +39,7 @@ internal sealed partial class StaticFields
         {
             if (home.Metadata.GetTypeDefinition(type).GetGenericParameters().Count != arguments.Count) throw new NotModeledException("a static field of a generic type");
             var run = new ConstructorRun(this, home, type, arguments);
-            MethodDefinitionHandle constructor = home.Metadata.GetTypeDefinition(type).GetMethods().FirstOrDefault(m => IsStaticConstructor(home, m, type));
+            MethodDefinitionHandle constructor = CilMethod.StaticConstructorOf(home, type);
             if (!constructor.IsNil) run.ToTheEnd(constructor);
             known.Run = run;
             return run;
@@ -57,7 +57,7 @@ internal sealed partial class StaticFields
     }
 
     private static bool IsStaticConstructor(CodeAssembly home, MethodDefinitionHandle method, TypeDefinitionHandle type)
-        => home.Metadata.GetMethodDefinition(method) is var definition && definition.GetDeclaringType() == type && home.Metadata.StringComparer.Equals(definition.Name, ".cctor");
+        => home.Metadata.GetMethodDefinition(method) is var definition && definition.GetDeclaringType() == type && CilMethod.IsNamedByTheRuntime(definition) && home.Metadata.StringComparer.Equals(definition.Name, ".cctor");
 
     /// <summary>Follows a static constructor as a whole, and takes the values from there.</summary>
     /// <param name="home">The assembly with the type.</param>
@@ -85,7 +85,7 @@ internal sealed partial class StaticFields
         }
         Dictionary<FieldDefinitionHandle, (ModelValue Value, CilMethod? Initializer)> parts = isKnownToEnd ? [] : PartsOf(home, type, models);
         MetadataReader metadata = home.Metadata;
-        MethodDefinitionHandle constructor = metadata.GetTypeDefinition(type).GetMethods().First(m => IsStaticConstructor(home, m, type));
+        MethodDefinitionHandle constructor = CilMethod.StaticConstructorOf(home, type);
         foreach (FieldDefinitionHandle field in metadata.GetTypeDefinition(type).GetFields())
         {
             FieldDefinition definition = metadata.GetFieldDefinition(field);

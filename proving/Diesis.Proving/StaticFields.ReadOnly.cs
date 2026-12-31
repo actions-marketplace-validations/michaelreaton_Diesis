@@ -65,22 +65,24 @@ internal sealed partial class StaticFields
         {
             var method = new CilMethod(from, handle);
             bool isOwn = from == home && method.DeclaringType == type;
+            // A constructor and an `init` setter write to the fields of their object. A static field is none, though the same instructions can name it.
+            bool writesOwn = isOwn && method.WritesReadOnlyFields && (home.Metadata.GetFieldDefinition(field).Attributes & FieldAttributes.Static) == 0;
             List<CilInstruction> code = CilCode.Read(from.BodyAt(method.Address).GetILReader(), "");
             return Enumerable.Range(0, code.Count).Any(i => code[i].Operation is ILOpCode.Ldflda or ILOpCode.Ldsflda or ILOpCode.Stfld or ILOpCode.Stsfld && CilStack.TokenOf(code[i]) == token && MayWriteAt(code, i));
 
             bool MayWriteAt(List<CilInstruction> code, int at) => code[at].Operation switch
             {
-                ILOpCode.Stfld => !(isOwn && method.WritesReadOnlyFields),
+                ILOpCode.Stfld => !writesOwn,
                 // A static constructor may write to its own fields in every way: nobody has a reference that it makes when it ends.
                 ILOpCode.Stsfld => !(isOwn && IsOfThisType()),
                 ILOpCode.Ldsflda => !(isOwn && IsOfThisType()) && !new ArrayUses(from, null, isDeep: false).IsOnlyRead(handle, code, at, 0, Lead.Place),
-                _ => !new ArrayUses(from, null, isDeep: false, mayWrite: isOwn && method.WritesReadOnlyFields && IsOfThis(code, at)).IsOnlyRead(handle, code, at, 0, Lead.Place),
+                _ => !new ArrayUses(from, null, isDeep: false, mayWrite: writesOwn && IsOfThis(code, at)).IsOnlyRead(handle, code, at, 0, Lead.Place),
             };
 
             // C# lets the static constructor of `Box<string>` write to the fields of `Box<int>`, which has its own one and may have ended it.
             bool IsOfThisType()
             {
-                if (method.Name != ".cctor") return false;
+                if (!method.IsStaticConstructor) return false;
                 int count = home.Metadata.GetTypeDefinition(type).GetGenericParameters().Count;
                 return count == 0 || (token.Kind == HandleKind.MemberReference
                     && CilMethod.TypeAt(from, from.Metadata.GetMemberReference((MemberReferenceHandle)token).Parent, CilContext.None).Arguments.Select(static a => a.Text).SequenceEqual(Enumerable.Range(0, count).Select(static n => $"!{n}")));

@@ -140,18 +140,18 @@ internal sealed partial class MethodTranslator
             }
         }
 
-        MethodBodyBlock body = ctor.Assembly.BodyAt(ctor.Address);
-        if (body.ExceptionRegions.Length > 0) return false;
+        MethodBodyBlock body;
         List<CilInstruction> code;
         try
         {
+            body = ctor.BodyToFollow();
             code = CilCode.Read(body.GetILReader(), ctor.Display);
         }
         catch (NotModeledException)
         {
             return false;
         }
-        if (code.Count == 0) return false;
+        if (code.Count == 0 || body.ExceptionRegions.Length > 0) return false;
 
         int localCount = body.LocalSignature.IsNil ? 0 : ctor.Assembly.Metadata.GetStandaloneSignature(body.LocalSignature).DecodeLocalSignature(ctor.Assembly.Types, CilContext.None).Length;
 
@@ -415,8 +415,7 @@ internal sealed partial class MethodTranslator
         {
             try
             {
-                CilInstruction[] body = [.. CilCode.Read(called.Assembly.BodyAt(called.Address).GetILReader(), called.Display).Where(static i => i.Operation != ILOpCode.Nop)];
-                return body is [{ Operation: ILOpCode.Ldarg_0 }, { Operation: ILOpCode.Ldarg_1 }, { Operation: ILOpCode.Stfld }, { Operation: ILOpCode.Ret }];
+                return called.CodeToFollow() is [{ Operation: ILOpCode.Ldarg_0 }, { Operation: ILOpCode.Ldarg_1 }, { Operation: ILOpCode.Stfld }, { Operation: ILOpCode.Ret }];
             }
             catch (NotModeledException)
             {
@@ -474,6 +473,7 @@ internal sealed partial class MethodTranslator
         {
             callee = _constrained is { } type ? CilMethod.ResolveIn(type, _assembly, Token(instruction), _method.Context)
                 : CilMethod.Resolve(_assembly, Token(instruction), _method.Context);
+            _assembly.Library.LoadedTypes.Require(callee);
         }
         catch (NotModeledException)
         {
@@ -573,10 +573,12 @@ internal sealed partial class MethodTranslator
                     ? MakeExceptionValue(ex.Type.Name, TryGetExceptionType(model, ex.Type.Name))
                     : _null;
                 Push(branchState, pushed);
+                if (HasEffect(model)) branchState.Effects++;
                 Follow(block, branchState, currentPlace, nextIndex);
                 return;
             }
             case ThrowStep fail:
+                _ended[instruction.Offset] = _operands;
                 _before = callBefore;
                 Raise(fail.Exception, currentPlace, fail.Type ?? TryGetExceptionType(model, fail.Exception));
                 return;

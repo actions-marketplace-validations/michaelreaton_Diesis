@@ -74,14 +74,23 @@ internal static class ModelCommand
         var asked = new List<string>();
         foreach (string name in known.Concat(options.Names).Distinct())
         {
-            IReadOnlyList<CilMethod> methods = CodeModels.Find(assembly, name);
+            IReadOnlyList<CilMethod>? methods = null;
             int before = named.Count;
-            if (methods.Count == 0)
+            try
+            {
+                methods = CodeModels.Find(assembly, name);
+            }
+            catch (NotModeledException problem)
+            {
+                Console.Error.WriteLine(SafeText.Of(problem.Message));
+                refused++;
+            }
+            if (methods is { Count: 0 })
             {
                 Console.Error.WriteLine($"{SafeText.Of(options.Assembly)} has no {SafeText.Of(name)}.");
                 refused++;
             }
-            foreach (CilMethod method in methods)
+            foreach (CilMethod method in methods ?? [])
             {
                 try
                 {

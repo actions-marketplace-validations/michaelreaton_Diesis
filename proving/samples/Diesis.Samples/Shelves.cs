@@ -150,4 +150,14 @@ internal static class ForATypeParameter
 
         public override int GetHashCode() => Number & 1;
     }
+
+    internal sealed record ParityOf<T>(T Content, int Number)
+    {
+        public bool Equals(ParityOf<T>? other) => other is not null && ((Number ^ other.Number) & 1) == 0;
+
+        public override int GetHashCode() => Number & 1;
+    }
+
+    /// <summary>What a person has written behind <c>=</c> runs also when the property is only written.</summary>
+    internal static class Middle { public static int Last { get; set; } = Integers.Midpoint(2, 4); }
 }

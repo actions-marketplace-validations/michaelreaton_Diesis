@@ -156,12 +156,12 @@ internal sealed class LoadedCode : IDisposable
         return uses;
     }
 
-    /// <summary>The same for a method that ran. Null when the compiler has written it.</summary>
+    /// <summary>The same for a method that ran. Null when it follows from other code.</summary>
     [RequiresAssemblyFiles("The code of a method is read from the file of its assembly.")]
     public CodeUse? UseOf(MethodBase method)
     {
         var read = new CilMethod(Read(method.Module.Assembly), (MethodDefinitionHandle)MetadataTokens.EntityHandle(method.MetadataToken));
-        return read.IsMadeByCompiler || read.Assembly.IsMadeByCompiler(read.DeclaringType) ? null : ReplacedTest.UseOf(read) with { IsOpen = read.IsOpen };
+        return read.FollowsFromOtherCode ? null : ReplacedTest.UseOf(read) with { IsOpen = read.IsOpen };
     }
 
     /// <summary>The method that a model is named after, in one of some assemblies or in one that was read for them.</summary>

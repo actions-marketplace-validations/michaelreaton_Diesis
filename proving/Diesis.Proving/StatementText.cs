@@ -250,7 +250,8 @@ internal sealed class StatementText(ExprArena terms, NameTable names, Func<NameI
                 Write(arguments[0], Atom);
                 return;
             // As C# writes them.
-            case "Dotnet.Double.mk" when arguments.Count == 1 && NumberIn(arguments[0]) is { } bits && bits <= ulong.MaxValue:
+            // Of the many bits that stand for no number, C# has one.
+            case "Dotnet.Double.mk" when arguments.Count == 1 && NumberIn(arguments[0]) is { } bits && bits <= ulong.MaxValue && (!double.IsNaN(BitConverter.UInt64BitsToDouble((ulong)bits)) || bits == BitConverter.DoubleToUInt64Bits(double.NaN)):
                 _text.Append(BitConverter.UInt64BitsToDouble((ulong)bits).ToString("R", CultureInfo.InvariantCulture)).Append('d');
                 return;
             case "Dotnet.Decimal.of" or "Dotnet.Decimal.negative" when arguments.Count == 2 && NumberIn(arguments[0]) is { } digits && NumberIn(arguments[1]) is { } scale && scale <= 28:

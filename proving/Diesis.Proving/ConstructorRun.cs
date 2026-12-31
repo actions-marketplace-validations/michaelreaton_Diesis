@@ -82,6 +82,12 @@ internal sealed partial class ConstructorRun(StaticFields fields, CodeAssembly h
 
         private int _next;
 
+        /// <summary>How often something may have been written that another variable leads to, too.</summary>
+        private int _writes;
+
+        /// <summary>For so many values on the stack, how many <see cref="_writes"/> there were when an instruction last found them there.</summary>
+        private readonly List<int> _begins = [];
+
         public Frame(ConstructorRun run, CilMethod method, object?[] given)
         {
             (_run, _method, _assembly, _context) = (run, method, method.Assembly, method.Context);
@@ -90,6 +96,7 @@ internal sealed partial class ConstructorRun(StaticFields fields, CodeAssembly h
             _code = CilCode.Read(body.GetILReader(), method.Display);
             for (int i = 0; i < _code.Count; i++) _at.Add(_code[i].Offset, i);
             ImmutableArray<CilType> locals = body.LocalSignature.IsNil ? [] : _assembly.Metadata.GetStandaloneSignature(body.LocalSignature).DecodeLocalSignature(_assembly.Types, _context);
+            _assembly.Library.LoadedTypes.Require(method, body, _code, locals);
             _locals = [.. locals.Select(t => new Slot(t, false) { Value = body.LocalVariablesInitialized ? run.ZeroOrUnset(t) : Unset.Value })];
             CilType self = new(CilTypeKind.Other, "this");
             _arguments = [.. (method.IsStatic ? Array.Empty<CilType>() : [self]).Concat(method.Signature.ParameterTypes).Select(static t => new Slot(t, false))];
@@ -125,6 +132,10 @@ internal sealed partial class ConstructorRun(StaticFields fields, CodeAssembly h
                 if (++_run._steps > MostSteps) throw Refuse("a static constructor with more than a million steps");
                 if (_next >= _code.Count) throw Refuse("code that cannot be read");
                 CilInstruction now = _code[_next++];
+                _begins.RemoveRange(_stack.Count, Math.Max(0, _begins.Count - _stack.Count));
+                while (_begins.Count <= _stack.Count) _begins.Add(_writes);
+                if (now.Operation is ILOpCode.Stfld or ILOpCode.Stsfld or ILOpCode.Newobj or ILOpCode.Initobj or ILOpCode.Stobj or ILOpCode.Stind_i or (>= ILOpCode.Stind_ref and <= ILOpCode.Stind_r8) or ILOpCode.Stelem
+                    or (>= ILOpCode.Stelem_i and <= ILOpCode.Stelem_ref)) _writes++;
                 switch (now.Operation)
                 {
                     case ILOpCode.Ret:
@@ -139,6 +150,9 @@ internal sealed partial class ConstructorRun(StaticFields fields, CodeAssembly h
                     {
                         CilMethod called = CilMethod.Resolve(_assembly, CilStack.TokenOf(now), _context);
                         object?[] given = Taken(called.Signature.ParameterTypes.Length + (called.IsStatic ? 0 : 1));
+                        RequireInOrder(called);
+                        // What is given only numbers and texts by .NET itself has nothing to write to.
+                        if (called.Assembly.Name != "System.Private.CoreLib" || !given.All(static g => g is null or string or int or long or SomeNumber)) _writes++;
                         object? gives = _run.Call(_assembly, now, _context, called, given, constrained);
                         constrained = null;
                         if (!called.IsConstructor && !called.Signature.ReturnType.Is(PrimitiveTypeCode.Void)) Push(gives);
@@ -161,6 +175,17 @@ internal sealed partial class ConstructorRun(StaticFields fields, CodeAssembly h
                         break;
                 }
             }
+        }
+
+        /// <summary>
+        /// .NET can run these before the operands that stand to their left, though the code has them in the order in which they are followed here: a comparison with a constant text, and on some processors a count
+        /// of zeros, which shows with a variable that another operand changes through a reference. To be asked when the operands of the call itself are off the stack.
+        /// </summary>
+        private void RequireInOrder(CilMethod called)
+        {
+            if (_begins[_stack.Count] == _begins[0] || called.Assembly.Name != "System.Private.CoreLib") return;
+            if (called is { TypeName: "System.String", Name: "Equals" or "StartsWith" or "EndsWith" } || (called.Name is "LeadingZeroCount" or "TrailingZeroCount"
+                && _code.Any(static i => i.Operation is ILOpCode.Ldloca or ILOpCode.Ldloca_s or ILOpCode.Ldarga or ILOpCode.Ldarga_s))) throw Refuse($"the method {called.Display} behind another operand");
         }
 
         private object?[] Taken(int count)
@@ -416,7 +441,7 @@ internal sealed partial class ConstructorRun(StaticFields fields, CodeAssembly h
             }
             // One of them begins with bytes of the file, and the other has a value of its own in every thread.
             if ((definition.Attributes & FieldAttributes.HasFieldRVA) != 0 || owner.HasAttribute(definition.GetCustomAttributes(), "System.ThreadStaticAttribute")) throw Refuse("a static field that begins with bytes of the file or has a value for each thread");
-            if (_run.IsOwn(owner, declaring, with) || IsForDelegate(owner, definition))
+            if (_run.IsOwn(owner, declaring, with) || IsForDelegate(owner, field, definition))
             {
                 Slot slot = _run.StaticOf(owner, field, with);
                 if (isPlace) _stack.Push(new Place(slot.Type, () => slot.Value, v => slot.Value = Written(slot.Value, v), null));
@@ -440,9 +465,9 @@ internal sealed partial class ConstructorRun(StaticFields fields, CodeAssembly h
         /// <summary>
         /// Whether the compiler keeps the delegate of a lambda in a field. Whether it is there already when this runs makes no difference: it is one that calls the same method.
         /// </summary>
-        private bool IsForDelegate(CodeAssembly owner, FieldDefinition field)
-            => owner == _assembly && owner.IsMadeByCompiler(field.GetDeclaringType()) && owner.Metadata.GetString(field.Name).StartsWith('<')
-                && owner.Metadata.GetString(owner.Metadata.GetTypeDefinition(field.GetDeclaringType()).Name).StartsWith("<>", StringComparison.Ordinal) && CodeTypes.IsDelegate(field.DecodeSignature(owner.Types, CilContext.None));
+        private bool IsForDelegate(CodeAssembly owner, FieldDefinitionHandle handle, FieldDefinition field)
+            => owner == _assembly && owner.IsMadeByCompiler(field.GetDeclaringType()) && owner.KeptDelegates.Contains(handle) && owner.Metadata.GetString(field.Name).StartsWith('<')
+                && owner.Metadata.GetString(owner.Metadata.GetTypeDefinition(field.GetDeclaringType()).Name).StartsWith("<>", StringComparison.Ordinal) && LambdaClass.CannotFail(owner, field.GetDeclaringType()) && CodeTypes.IsDelegate(field.DecodeSignature(owner.Types, CilContext.None));
 
         private void NewArray(CilInstruction now)
         {

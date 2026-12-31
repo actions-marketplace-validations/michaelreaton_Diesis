@@ -33,6 +33,10 @@ internal static class Takers
     internal static int Checked(int x, Func<int, int> f) { ArgumentNullException.ThrowIfNull(f); if (f == null) throw new InvalidOperationException(); return f?.Invoke(x) ?? 0; }
     internal static int Through(int x, Func<int, int> f) => Twice(x, f) + 1;
     internal static int AtTwoPlaces(int x, Func<int, int> f) => f(x) + f(x + 1);
+    internal static T Next<T>(T item, Func<T, T> next) => next(item);
+    internal static T Itself<T>(T item) => item;
+    /// <summary>The compiler keeps one delegate for each T, and names its field twice here.</summary>
+    internal static T NextTwice<T>(T item) => Next(Next(item, Itself), Itself);
 }
 
 /// <summary>Methods that hand a lambda, a local function or the name of a method to another one.</summary>
@@ -45,6 +49,7 @@ internal static class Functions
     public static int Mixed(int x) => Both(x, y => y * 3, y => y - 7);
     public static int Named(int x) => Twice(x, Half) + Twice(x, Math.Abs);
     private static int Half(int x) => x / 2;
+    public static long NamedTwice(int x, long y) => NextTwice(x) ^ NextTwice(y);
     public static bool AnyIsNegative(int[] values) => AnyIs(values, v => v < 0);
     public static int Fails(int x) => Twice(x, y => 100 / y);
     public static int Asked(int x) => Checked(x, y => ~y);

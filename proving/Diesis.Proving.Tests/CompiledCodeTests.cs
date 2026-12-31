@@ -444,6 +444,21 @@ public class CompiledCodeTests
         });
     }
 
+    /// <summary>Many bits stand for no number, and in Lean they are different values. Only those that C# writes for <c>double.NaN</c> are shown so.</summary>
+    [Theory]
+    [InlineData(0x3ff4000000000000UL, "1.25d")]
+    [InlineData(0xfff8000000000000UL, "NaNd")]
+    [InlineData(0x7ff8000000000000UL, null)]
+    [InlineData(0x7ff0000000000001UL, null)]
+    public void A_double_is_shown_as_the_number_that_its_bits_stand_for(ulong bits, string? shown)
+        => CompiledCodeSupport.WithExport(CompiledCodeSupport.LibraryExport, export =>
+        {
+            LeanTerm number = LeanTerm.Apply(LeanTerm.Const("Dotnet.Double.mk"), LeanTerm.Apply(LeanTerm.Const("BitVec.ofNat"), LeanSyntax.Nat(64), LeanSyntax.Nat((System.Numerics.BigInteger)bits)));
+            string text = new StatementText(export.File.Exprs, export.File.Names, static _ => null).Of(new KernelTerms(export.File.Exprs, export.File.Names).Of(number));
+            if (shown is null) Assert.DoesNotContain("NaN", text, StringComparison.Ordinal);
+            else Assert.Equal(shown, text);
+        });
+
     /// <summary>With one name for both, a theorem about one would count for a test of the other.</summary>
     [Fact]
     public void Methods_that_differ_only_in_what_they_give_have_two_names()
@@ -617,6 +632,10 @@ public class CompiledCodeTests
     [InlineData("Shared", "a field for an array or object that others have")]
     [InlineData("Unmarked", "a test whether a field is null")]
     [InlineData("UnmarkedAny", "a test whether a field is null")]
+    [InlineData("LastGiven", "a loop that gives a variable an object that may be null")]
+    [InlineData("LastInAField", "a loop that gives a variable an object that may be null")]
+    [InlineData("GoneAfterOne", "a loop that gives a variable an object that may be null")]
+    [InlineData("LastOfTheInner", "a loop that gives a variable an object that may be null")]
     public void What_a_model_cannot_say_about_null_is_refused_by_name(string method, string construct)
     {
         foreach (bool optimized in new[] { true, false })

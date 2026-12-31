@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using System.Reflection.Metadata;
 
 namespace Diesis.Proving;
@@ -33,7 +34,6 @@ internal sealed partial class MethodTranslator
     /// <summary>Puts null or the array or object in the place of what may be either.</summary>
     private void Decide(bool isNull, CilInstruction instruction, CodeState state)
     {
-        _instructionHasEffect = false;
         ModelValue top = Pop(state, instruction);
         if (TestedAt(instruction) is { } tested)
         {
@@ -182,7 +182,11 @@ internal sealed partial class MethodTranslator
             ILOpCode.Stelem or (>= ILOpCode.Stelem_i and <= ILOpCode.Stelem_ref) => 2,
             _ => -1,
         };
-        return above >= 0 && IsNullAt(above, state) ? Fails(_values.True, "System.NullReferenceException", ref place) : null;
+        if (above < 0 || !IsNullAt(above, state)) return null;
+        // An instruction for the fields of an object may name a static field, too. .NET does not look at the object then.
+        if (instruction.Operation is ILOpCode.Ldfld or ILOpCode.Ldflda or ILOpCode.Stfld && CodeTypes.FieldOf(_assembly, Token(instruction)) is var (home, field)
+            && (home.Metadata.GetFieldDefinition(field).Attributes & FieldAttributes.Static) != 0) throw Refuse("a static field that is used as one of an object", instruction);
+        return Fails(_values.True, "System.NullReferenceException", ref place);
     }
 
     /// <summary>Whether null stands on the stack below so many other values.</summary>

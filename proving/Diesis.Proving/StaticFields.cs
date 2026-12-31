@@ -143,7 +143,7 @@ internal sealed partial class StaticFields
     {
         MetadataReader metadata = home.Metadata;
         TypeDefinition definition = metadata.GetTypeDefinition(type);
-        MethodDefinitionHandle constructor = definition.GetMethods().FirstOrDefault(m => metadata.GetString(metadata.GetMethodDefinition(m).Name) == ".cctor");
+        MethodDefinitionHandle constructor = CilMethod.StaticConstructorOf(home, type);
         FieldDefinitionHandle[] fixedFields = [.. definition.GetFields().Where(f => (metadata.GetFieldDefinition(f).Attributes & (FieldAttributes.Static | FieldAttributes.InitOnly | FieldAttributes.HasFieldRVA)) == (FieldAttributes.Static | FieldAttributes.InitOnly))];
         List<CilInstruction> code = [];
         if (!constructor.IsNil)
@@ -151,6 +151,8 @@ internal sealed partial class StaticFields
             MethodBodyBlock body = home.BodyAt(metadata.GetMethodDefinition(constructor).RelativeVirtualAddress);
             if (body.ExceptionRegions.Length > 0) throw new NotModeledException(Unknown);
             code = CilCode.Read(body.GetILReader(), home.NameOf(type));
+            // A part that is only known to end has no model that would ask for it.
+            home.Library.LoadedTypes.Require(home.Declared(constructor));
         }
         FieldDefinitionHandle?[] written = [.. code.Select(i => i.Operation is ILOpCode.Stsfld or ILOpCode.Ldsflda ? OwnField(i) : null)];
         // What is not written has the zeros with which every field begins.
@@ -752,7 +754,7 @@ internal sealed partial class StaticFields
             try
             {
                 CilType? result = isNew ? null : called.Signature.ReturnType;
-                return (result is null || !MayLead(result)) && (called.IsStatic || !IsRefStruct(called.Assembly, called.DeclaringType)) && called.Signature.ParameterTypes.All(static p => !p.IsPlace || !MayLead(p.Element!));
+                return (result is null || !MayLead(result)) && (called.IsStatic || !CodeTypes.IsRefStruct(called.Assembly, called.DeclaringType)) && called.Signature.ParameterTypes.All(static p => !p.IsPlace || !MayLead(p.Element!));
             }
             catch (NotModeledException)
             {
@@ -767,10 +769,8 @@ internal sealed partial class StaticFields
                 // A type parameter can stand for a span, and a pointer leads everywhere.
                 if ((type.Kind == CilTypeKind.Generic ? type.Element! : type) is not { Kind: CilTypeKind.Named, Assembly: { } from } declared) return true;
                 (CodeAssembly assembly, TypeDefinitionHandle handle) = from.Resolve(declared.Handle);
-                return IsRefStruct(assembly, handle);
+                return CodeTypes.IsRefStruct(assembly, handle);
             }
-
-            static bool IsRefStruct(CodeAssembly assembly, TypeDefinitionHandle type) => assembly.HasAttribute(assembly.Metadata.GetTypeDefinition(type).GetCustomAttributes(), "System.Runtime.CompilerServices.IsByRefLikeAttribute");
         }
 
         /// <summary>

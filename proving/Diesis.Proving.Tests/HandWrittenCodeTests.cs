@@ -11,6 +11,7 @@ using System.Reflection.Emit;
 using System.Reflection.Metadata;
 using System.Runtime.CompilerServices;
 using System.Runtime.Loader;
+using Diesis.Cli;
 using Xunit;
 
 namespace Diesis.Proving.Tests;
@@ -279,6 +280,39 @@ public sealed class HandWrittenCodeTests
         finally
         {
             context.Unload();
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    /// <summary>To write down by which name the method of a claim can be asked for, those of the same name are read, also in the assembly of the test. One of them can have a type that no model knows.</summary>
+    [Fact]
+    public void A_claim_about_a_method_with_a_namesake_that_nobody_can_read_gets_a_refusal()
+    {
+        string folder = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            var project = new PersistedAssemblyBuilder(new AssemblyName("Project"), typeof(object).Assembly);
+            TypeBuilder steps = project.DefineDynamicModule("Project").DefineType("Steps", OnlyShared | TypeAttributes.Public);
+            MethodBuilder next = Method(steps, "Next", Shared, typeof(int), [typeof(int)], OpCodes.Ldarg_0, OpCodes.Ldc_I4_1, OpCodes.Add);
+            steps.CreateType();
+            project.Save(Path.Combine(folder, "Project.dll"));
+
+            var tests = new PersistedAssemblyBuilder(new AssemblyName("Tests"), typeof(object).Assembly);
+            ModuleBuilder module = tests.DefineDynamicModule("Tests");
+            TypeBuilder assert = module.DefineType("Assert", OnlyShared), namesake = module.DefineType("Steps", OnlyShared), user = module.DefineType("User", OnlyShared);
+            MethodBuilder isTrue = Method(assert, "True", Shared, typeof(void), [typeof(bool)], OpCodes.Nop);
+            Method(namesake, "Next", Shared, typeof(int), [assert.MakeArrayType(33)], OpCodes.Ldc_I4_1);
+            Method(user, "Use", Shared, typeof(void), [typeof(int)], OpCodes.Ldarg_0, (OpCodes.Call, next), OpCodes.Ldarg_0, OpCodes.Ldc_I4_1, OpCodes.Add, OpCodes.Ceq, (OpCodes.Call, isTrue));
+            foreach (TypeBuilder type in (TypeBuilder[])[assert, namesake, user]) type.CreateType();
+            string path = Path.Combine(folder, "Tests.dll");
+            tests.Save(path);
+
+            var text = new StringWriter();
+            int exit = ConsoleOfTest.Run(() => ProposeCommand.Run([path, "User.Use", "--out", Path.Combine(folder, "Proofs")], static (_, run) => run()), text, both: true);
+            Assert.Equal((CheckExport.ExitRefused, true), (exit, text.ToString().Contains("No model for an array with more than 32 dimensions.", StringComparison.Ordinal)));
+        }
+        finally
+        {
             Directory.Delete(folder, recursive: true);
         }
     }

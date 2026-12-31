@@ -206,7 +206,7 @@ internal sealed partial class MethodTranslator
     {
         if (CodeTypes.Underlying(written).SameAs(written) || Token(instruction) is not { Kind: HandleKind.MemberReference } token) return false;
         MemberReference member = _assembly.Metadata.GetMemberReference((MemberReferenceHandle)token);
-        if (_assembly.Metadata.GetString(member.Name) != "ToString" || member.Parent.Kind == HandleKind.TypeSpecification || _assembly.NameOf(member.Parent) != "System.Object") return false;
+        if (_assembly.Metadata.GetString(member.Name) != "ToString" || member.Parent.Kind == HandleKind.TypeSpecification || _assembly.NameOf(member.Parent) != "System.Object" || !_assembly.IsOfCoreLib(member.Parent)) return false;
         Pop(state, instruction);
         Push(state, _opaque);
         return true;

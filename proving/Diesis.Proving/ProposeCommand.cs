@@ -180,11 +180,23 @@ internal sealed class ProposeCommand
     {
         var models = new CodeModels();
         var names = new List<string>();
-        foreach (string name in folder.Modeled.Concat(claims.SelectMany(static c => c.Names)).Distinct())
+        string[] wanted;
+        try
         {
-            IReadOnlyList<CilMethod> methods = CodeModels.Find(assembly, name);
+            wanted = [.. folder.Modeled.Concat(claims.SelectMany(static c => c.Names)).Distinct()];
+        }
+        catch (NotModeledException problem)
+        {
+            // To find the name by which a method can be asked for, those with the same name are read.
+            Console.Error.WriteLine(SafeText.Of(problem.Message));
+            return null;
+        }
+        foreach (string name in wanted)
+        {
+            IReadOnlyList<CilMethod> methods = [];
             try
             {
+                methods = CodeModels.Find(assembly, name);
                 foreach (CilMethod method in methods) models.AddWithCondition(method);
             }
             catch (NotModeledException problem)

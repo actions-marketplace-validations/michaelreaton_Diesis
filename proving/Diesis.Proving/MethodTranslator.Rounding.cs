@@ -23,7 +23,6 @@ internal sealed partial class MethodTranslator
         StepPlace rest = place.Below();
         place.Step = new CallStep(null, [number, places, mode], given, rest) { Function = RealFunction.Of(ModelType.Decimal, "roundWith") };
         place = rest;
-        _instructionHasEffect = true;
         Push(state, given);
         return true;
     }

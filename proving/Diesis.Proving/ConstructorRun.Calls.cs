@@ -19,7 +19,7 @@ internal sealed partial class ConstructorRun
     /// <summary>The functions of <c>Math</c> for <c>double</c> that give a number for every number, and never an exception.</summary>
     private static readonly HashSet<string> NeverFailingFunctions =
     [
-        "Abs", "Acos", "Asin", "Atan", "Atan2", "Cbrt", "Ceiling", "Cos", "Cosh", "Exp", "Floor", "Log", "Log10", "Log2", "Max", "Min", "Pow", "Round", "Sin", "Sinh", "Sqrt", "Tan", "Tanh", "Truncate",
+        "Abs", "Acos", "Asin", "Atan", "Atan2", "Cbrt", "Ceiling", "Cos", "Cosh", "Exp", "Floor", "Log", "Log10", "Log2", "Pow", "Round", "Sin", "Sinh", "Sqrt", "Tan", "Tanh", "Truncate",
     ];
 
     /// <summary>Makes an object or struct.</summary>

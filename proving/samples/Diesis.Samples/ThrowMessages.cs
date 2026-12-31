@@ -779,6 +779,25 @@ public static class RefusedThrowMessages
         }
     }
 
+    // The helper always throws, and never ends with an exception.
+    public static int MessageBeforeACallThatCatches(int x)
+    {
+        _ = string.Format("{0}", x);
+        ThrowsForItself();
+        return x;
+    }
+
+    private static void ThrowsForItself()
+    {
+        try
+        {
+            throw new InvalidOperationException();
+        }
+        catch (InvalidOperationException)
+        {
+        }
+    }
+
     public static int MessageOnNonThrowPathUnused(int x)
     {
         _ = string.Format("x={0}", x);

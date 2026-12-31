@@ -316,7 +316,7 @@ Debug and Release builds of the same source give the same model for the shapes i
 Where they do not, the test reports changed code. It never compares less.
 
 **Everything else is refused, by name.** `diesis --model` prints the method, the instruction and the reason. Among the things
-without a model today: `float`, the bits of a `double` (`BitConverter.DoubleToInt64Bits`: "not a number" has many patterns, and a model one), texts and hash codes of a `BigInteger`, `Count`, `Remove` and `foreach` of a dictionary, a static field that can change, `when` behind a `catch`, `throw;`, a call that can fail in a `try` that catches it, an object with a finalizer, two methods that call each other, a method that calls itself with an array, an object or a `ref`, a call of a delegate from a field or from the caller of the method that you name, and calls through an interface other than those above, except of [its properties](#an-object-behind-an-interface).
+without a model today: `float`, the bits of a `double` (`BitConverter.DoubleToInt64Bits`: "not a number" has many patterns, and a model does not say which), texts and hash codes of a `BigInteger`, `Count`, `Remove` and `foreach` of a dictionary, a static field that can change, `when` behind a `catch`, `throw;`, a call that can fail in a `try` that catches it, `new` for an object with a finalizer, two methods that call each other, a method that calls itself with an array, an object or a `ref`, a call of a delegate from a field or from the caller of the method that you name, and calls through an interface other than those above, except of [its properties](#an-object-behind-an-interface).
 Of LINQ, these are refused:
 
 - `values.Sum()` over whole numbers in an array or a list, without a step before it, unless the array is made in the same method with fewer than 16 elements. From 16 elements on, .NET adds such numbers in several sums side by side, as many as the processor has room for. One of them can overflow where a sum from the first to the last does not, so what the method does depends on the machine. The same goes for `Average()` of `long`. `values.Sum(x => x)` goes from the first to the last, throws on every machine for the same inputs, and has a model.
@@ -502,18 +502,24 @@ These are in both .NET 10.0.16 and 11.0.1, except where one version is named:
 - `b + checked(i * 2) * 4` gives a wrong number where it has to end with an `OverflowException`, from the first call on ([133782](https://github.com/dotnet/runtime/issues/133782)).
 - In a loop, an exception from a later line can come before that of an earlier one, and before a local variable is stored. So the wrong exception can come,
   and with a `catch` in the method or its caller also a wrong result ([133585](https://github.com/dotnet/runtime/issues/133585), [134937](https://github.com/dotnet/runtime/issues/134937), [134379](https://github.com/dotnet/runtime/issues/134379)).
-- `Math.Min` and `Math.Max` with a "not a number" that the compiler knows leave out the other argument, with all that it does ([133718](https://github.com/dotnet/runtime/issues/133718)).
+- `Math.Min` and `Math.Max` with a "not a number" that the compiler knows leave out the other argument, with all that it does ([133718](https://github.com/dotnet/runtime/issues/133718)). A method
+  has no model when the other argument can throw or write, and .NET may know the "not a number" while it compiles: from a constant, by a calculation or a call. It does not know what a variable has
+  that is written in several places, as in `best = Math.Max(best, a[i])`.
+- A comparison with a short constant text, such as `string.Equals(name, "ab")`, runs before what stands to its left in the same expression ([133966](https://github.com/dotnet/runtime/issues/133966)). A method has no
+  model when that can throw or write, and the text is not a variable that nothing else can change, or may be null where null is an exception. `==` is not affected.
 - A rotation written with `^` is wrong for a count of zero ([133864](https://github.com/dotnet/runtime/issues/133864)).
 - A comparison with a rotation of two constants can go the wrong way when its result is negative ([135814](https://github.com/dotnet/runtime/issues/135814)).
 - `(uint)i < (uint)n` can make the compiler believe that `i` is not negative ([134453](https://github.com/dotnet/runtime/issues/134453)).
 - A loop reads past the end of its array without an exception, in 11.0.1 ([133762](https://github.com/dotnet/runtime/issues/133762)).
 - `TrailingZeroCount(x) == 0` can give the wrong answer on an x64 processor without BMI1 or LZCNT ([133783](https://github.com/dotnet/runtime/issues/133783)).
+  On such a processor, `LeadingZeroCount` and `TrailingZeroCount` of a variable also run before what stands to their left. A method has no model when that changes the variable through a reference.
 
 No proof about the compiled code finds such a fault. So keep .NET up to date, and keep a cheap test that runs the Release build. Most of these faults appear only after a method has run many times. When the environment variable
 `DOTNET_TieredCompilation` is `0`, .NET compiles each method with all its optimizations before the first call, so run that test this way too.
 
 Also assumed:
 
+- `int.Log2`, `long.Log2` and `nint.Log2` do not do what their IL says, and with a negative constant .NET mostly does not run the method that has the call, also when nothing comes to it. A method with such a call has no model.
 - `Math.Max`, `Math.Min`, `Math.Abs` and their like on integers, and rotations such as `BitOperations.RotateLeft`, do what their IL says, although the runtime may replace them. Every other
   method that it replaces is refused.
 - `new DateTime(year, month, day)` runs in two ways: .NET leaves out the question for a leap year when the compiler knows that the month is January. The model asks always, and both ways give the same, which the tests
@@ -523,7 +529,9 @@ Also assumed:
 - A few more methods have no model on Windows, because .NET asks the system there or has other code: `DateTime.FromFileTimeUtc`, `Stopwatch.Frequency`, `Stopwatch.GetElapsedTime` with two times, `Path.GetPathRoot`,
   and some calendars. What is not the same on each system, such as `Environment.NewLine` and `Path.DirectorySeparatorChar`, has a model of its own on each. A proof with one of these that was made on Linux does not
   count on Windows: the old test runs there, and on a build server the test fails.
-- A calculation with `double` gives the same for the same operands, wherever in the program it is made. .NET on x64 and Arm64 does so. Which bits stand for "not a number" is left open.
+- A calculation with `double` gives the same for the same operands, wherever in the program it is made. .NET on x64 and Arm64 does so. "Not a number" counts as one operand here, whichever bits it has.
+  Only `Math.Pow` looks at them: `Math.Pow(1, x)` is 1 for most, and not for those that are called signalling. A program gets such a number from
+  `BitConverter.Int64BitsToDouble` or `UInt64BitsToDouble`, and a model says no more of it than that it is no number. A method that makes a number of bits that may be one of these and calls `Math.Pow` is refused.
 - The processor always gives the same answer to `Bmi2.X64.IsSupported`. A model does not say which: it is `Dotnet.Processor.bmi2X64`, and nothing is known about that. So a theorem
   holds on a processor that has these instructions and on one that has not. Begin its proof with `cases Dotnet.Processor.bmi2X64`. Every other question of this kind is refused.
 - A `bool` that comes from outside is 0 or 1. Code with pointers can make others.
@@ -622,7 +630,9 @@ did what [your first proof](first-proof.md) says on both, word for word. The cal
   (one megabyte is a common size), and no `catch` stops that. So a proof about `SumTo(int n)` can hold for every `n`, and `SumTo(1_000_000)` still ends the program. If callers can give large numbers, write a loop,
   or put a limit for the number into the method and prove what it does with that.
 - **Time and memory.** That a method ends says nothing about how long it takes. An end of the memory that the method itself catches is not in the model either. A new array of any length is refused there, since .NET has a limit for that. It has one for a `string` too, 1,073,741,791 characters, and a method that joins texts beyond it and catches the end of the memory gives something else than its model.
-- **Other threads.** What has a model today reads no shared state that can change. A finalizer runs on a thread of its own, so a method that makes an object with one is refused.
+- **Other threads.** What has a model today reads no shared state that can change. A finalizer runs on a thread of its own as soon as nobody needs its object any more, and it can change what the method still works with, such as an array out of the object.
+  So a method that makes an object with a finalizer is refused. One that is given such an object has a model, and the model takes for granted that somebody else keeps the object until the method ends. That goes for `this`, for an argument, for what is in
+  its fields, in an array or in a list, and for an object of which only the derived class has a finalizer.
 - **Static constructors.** One is followed to its end, as the runtime would run it: with loops, tables that it fills, objects of the program and calls of its own methods, up to 1,000,000 steps. What a
   `static readonly` field has then is its value, for each choice of type arguments its own. For the .NET side Diesis has written down what cannot fail for what it is given: an empty collection or one with
   texts, an object to lock, a delegate, calculations with `BigInteger` and `decimal`. Every other call into .NET is followed like the program's own. The field has no value, and the method is refused,
@@ -632,6 +642,14 @@ did what [your first proof](first-proof.md) says on both, word for word. The cal
   - when an array that it has made is known by a second name, so that somebody else could write to it,
   - and when the number has more than 8,192 bits.
 - **Module initializers.** Code that a `[ModuleInitializer]` runs when the assembly is loaded is not looked at. When it throws, .NET ends every use of the assembly.
+- **Types that .NET cannot load.** Where a method names one, .NET can end it with an exception, also in code that never runs. Diesis refuses such a method. The C# compiler says nothing of some of these types: one with an object over a number,
+  a generic one with offsets, one with too many bytes, one that needs itself without an end, such as `class Row<T> : List<Row<Row<T>>>`, and one with `~Name()` below a class that has a `public virtual void Finalize()`. Of others only another tool than the
+  C# compiler, or a new version of a package, makes one: a class derived from a `sealed` one, or a static constructor with parameters. Of these Diesis knows many and not all: somebody who changes the bytes
+  of an assembly can make one that .NET does not load and Diesis takes for a good one. The same holds for a type that names such a one in a field, in a method, after `where` or around it, although .NET may load that.
+  Diesis also refuses types that .NET loads, among them those with more than 64 MB, some that have offsets and a struct with an object in it, and generic ones that hold a struct for a larger one of themselves, such as
+  `class Row<T> { (T, Row<T[]>) next; }`. And it refuses a method that reads a static field of a generic type whose constructors read one of a larger one of itself, and so on.
+  But it takes for granted that the files were compiled as they lie there together. When a package is replaced by another version without a new build, a class can lack a method that its interface asks for or have
+  one in the place of a method that is `sealed` now, a struct can have become a class, and a type may no longer be allowed as a type argument.
 - **An object after an exception.** The model of a call that throws says which exception, and nothing about what the call had changed before.
 - **An object that is not finished.** A constructor and an `init` setter can write `readonly` fields. While one of them runs, and between `new` and the last `init` setter in the braces behind it, whoever has the
   object already would see that. So it is refused to give the object away before: to store it or to give it back, also by a call that does it, however many methods lie between, such as `Register(rows); _count = count;`

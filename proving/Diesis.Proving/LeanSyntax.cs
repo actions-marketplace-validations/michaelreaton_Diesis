@@ -714,7 +714,7 @@ internal static class LeanNames
         // Methods that share a name are told apart by their parameters.
         if (method.IsConstructor) name = "new";
         CilMethod declared = new(method.Assembly, method.Handle);
-        CilMethod[] all = ofLambda is not null ? [declared] : [.. CilMethod.OfType(method.Assembly, method.DeclaringType).Where(m => m.Name == method.Name)];
+        CilMethod[] all = ofLambda is not null ? [declared] : [.. CilMethod.OfType(method.Assembly, method.DeclaringType, method.Name)];
         if (all.Length > 1) name = string.Join('_', [name, .. TextsOf(declared)]);
         // Of the conversions of a type, several can differ only in what they give.
         CilMethod[] same = [.. all.Where(m => TextsOf(m).SequenceEqual(TextsOf(declared)))];

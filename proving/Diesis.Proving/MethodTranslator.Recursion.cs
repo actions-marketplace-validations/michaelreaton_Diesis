@@ -41,7 +41,6 @@ internal sealed partial class MethodTranslator
         StepPlace rest = place.Below();
         place.Step = new CallStep(_method, [.. given.Select(static g => g!)], result, rest);
         place = rest;
-        _instructionHasEffect = true;
         Push(state, Widen(result, returns, instruction));
     }
 

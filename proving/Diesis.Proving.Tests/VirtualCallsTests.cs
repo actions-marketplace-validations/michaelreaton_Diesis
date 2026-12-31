@@ -400,8 +400,10 @@ public class VirtualCallsTests
         foreach (string right in (string[])["AbroadThereIsNoTax", "AFifthIsTax"]) Assert.DoesNotContain("ExactClass", Assert.Single(Read(right)).InLean().Before, StringComparison.Ordinal);
         foreach (string open in (string[])["OfAnyInvoice", "OverAMethod"]) Assert.Equal(Another, Assert.Throws<NotModeledException>(() => Read(open)).Construct);
 
-        CilMethod lambda = Assert.Single(assembly.Metadata.MethodDefinitions.Select(m => new CilMethod(assembly, m)),
-            static m => m.Name.Contains("<.cctor>", StringComparison.Ordinal) && m.TypeName.StartsWith("Diesis.Proving.Tests.OldInvoiceTests", StringComparison.Ordinal));
+        // By their names first: there are methods in this assembly that nobody can read.
+        CilMethod lambda = Assert.Single(assembly.Metadata.MethodDefinitions
+            .Where(m => assembly.Metadata.GetString(assembly.Metadata.GetMethodDefinition(m).Name).Contains("<.cctor>", StringComparison.Ordinal)).Select(m => new CilMethod(assembly, m)),
+            static m => m.TypeName.StartsWith("Diesis.Proving.Tests.OldInvoiceTests", StringComparison.Ordinal));
         Assert.Equal(Another, Assert.Throws<NotModeledException>(() => MethodClaim.Of(ClaimKind.Same, lambda, lambda, null)).Construct);
 
         List<MethodClaim> Read(string test) => MethodClaim.InTest(Assert.Single(CodeModels.Find(assembly, $"{typeof(OldInvoiceTests).FullName}.{test}")), null);

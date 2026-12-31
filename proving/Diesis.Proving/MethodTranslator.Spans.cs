@@ -437,7 +437,7 @@ internal sealed partial class MethodTranslator
             MethodModel model = ModelOfOneThatKeepsNothing(target, instruction);
             if (_handled.Count > 0) RequireNothingCaught(ThrownBy(model), instruction);
             if (_handled.Count > 0) RequireRoom(model, instruction);
-            if (HasEffect(model)) _instructionHasEffect = true;
+            _callIsHarmless = !HasEffect(model);
             ModelValue result = _values.Variable(model.Result, null);
             StepPlace rest = place.Below();
             place.Step = new CallStep(target, [Read(state, first, instruction), Read(state, second, instruction)], result, rest);
@@ -468,7 +468,7 @@ internal sealed partial class MethodTranslator
             MethodModel model = ModelOfOneThatKeepsNothing(noComparer, instruction);
             if (_handled.Count > 0) RequireNothingCaught(ThrownBy(model), instruction);
             if (_handled.Count > 0) RequireRoom(model, instruction);
-            if (HasEffect(model)) _instructionHasEffect = true;
+            _callIsHarmless = !HasEffect(model);
             ModelValue result = _values.Variable(model.Result, null);
             StepPlace rest = place.Below();
             place.Step = new CallStep(noComparer, args, result, rest);

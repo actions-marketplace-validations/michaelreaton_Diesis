@@ -36,6 +36,7 @@ public class ClosedLibraryTests
 
         // What a message says of a method is there all the same.
         Assert.Equal("Diesis.Samples.Integers.Midpoint(int, int)", method.Display);
+        Assert.False(method.IsConstructor || method.IsStaticConstructor);
     }
 
     [Fact]

@@ -138,11 +138,11 @@ internal sealed partial class CodeAssembly : IDisposable
     /// <summary>Which private fields have an array or object that nobody else has.</summary>
     public OwnFields OwnFields => field ??= new OwnFields(this);
 
-    /// <summary>The own static fields that exactly one instruction of this assembly writes, and none makes a reference to.</summary>
+    /// <summary>The own fields that exactly one instruction of this assembly writes, and none makes a reference to.</summary>
     public HashSet<FieldDefinitionHandle> FieldsWrittenOnce => field ??= FindFieldsWrittenOnce();
 
-    /// <summary>The own static fields that are only ever given a delegate for one and the same static method.</summary>
-    public HashSet<FieldDefinitionHandle> FieldsOfOneMethod => field ??= FindFieldsOfOneMethod();
+    /// <summary>The own static fields in which the compiler keeps a delegate.</summary>
+    public HashSet<FieldDefinitionHandle> KeptDelegates => field ??= Proving.KeptDelegates.In(this);
 
     /// <summary>For each own static field, the methods of this assembly that read it.</summary>
     public Dictionary<FieldDefinitionHandle, HashSet<MethodDefinitionHandle>> UsesOfStaticFields => field ??= FindUsesOfStaticFields();
@@ -232,36 +232,7 @@ internal sealed partial class CodeAssembly : IDisposable
     private HashSet<FieldDefinitionHandle> FindReferredFields() => [.. FieldsNamedBy(static o => o is ILOpCode.Ldflda or ILOpCode.Ldsflda).Keys];
 
     private HashSet<FieldDefinitionHandle> FindFieldsWrittenOnce()
-        => [.. FieldsNamedBy(static o => o is ILOpCode.Stsfld).Where(f => f.Value == 1 && !ReferredFields.Contains(f.Key)).Select(static f => f.Key)];
-
-    /// <summary>
-    /// The static fields that several places write, and each of them the same: a new delegate for the same static method. The compiler has such a field for a method that is named as a delegate
-    /// more than once.
-    /// </summary>
-    private HashSet<FieldDefinitionHandle> FindFieldsOfOneMethod()
-    {
-        var written = new Dictionary<FieldDefinitionHandle, (long Method, long Constructor)?>();
-        foreach (MethodDefinitionHandle handle in Metadata.MethodDefinitions)
-        {
-            int address = Metadata.GetMethodDefinition(handle).RelativeVirtualAddress;
-            if (address == 0) continue;
-            List<CilInstruction> code = CilCode.Read(BodyAt(address).GetILReader(), "");
-            HashSet<int>? targets = null;
-            for (int i = 0; i < code.Count; i++)
-            {
-                if (code[i].Operation != ILOpCode.Stsfld || CodeTypes.OwnFieldOf(this, CilStack.TokenOf(code[i])) is not { } field) continue;
-                (long, long)? value = null;
-                if (i >= 4 && code[i - 4].Operation == ILOpCode.Ldnull && code[i - 3].Operation == ILOpCode.Ldftn && code[i - 2].Operation == ILOpCode.Newobj && code[i - 1].Operation == ILOpCode.Dup)
-                {
-                    targets ??= [.. code.Where(static c => c.IsBranch).Select(static c => (int)c.Operand).Concat(code.SelectMany(static c => c.Targets))];
-                    if (!Enumerable.Range(i - 3, 4).Any(k => targets.Contains(code[k].Offset))) value = (code[i - 3].Operand, code[i - 2].Operand);
-                }
-                written[field] = !written.TryGetValue(field, out (long, long)? before) || before == value ? value : null;
-            }
-        }
-        // A generic type has such a field for each choice of its type arguments.
-        return [.. written.Where(f => f.Value is not null && !ReferredFields.Contains(f.Key) && Metadata.GetTypeDefinition(Metadata.GetFieldDefinition(f.Key).GetDeclaringType()).GetGenericParameters().Count == 0).Select(static f => f.Key)];
-    }
+        => [.. FieldsNamedBy(static o => o is ILOpCode.Stsfld or ILOpCode.Stfld).Where(f => f.Value == 1 && !ReferredFields.Contains(f.Key)).Select(static f => f.Key)];
 
     private Dictionary<FieldDefinitionHandle, HashSet<MethodDefinitionHandle>> FindUsesOfStaticFields()
     {
@@ -396,6 +367,26 @@ internal sealed partial class CodeAssembly : IDisposable
         .ToLookup(t => t.Namespace.IsNil ? Metadata.GetString(t.Name) : $"{Metadata.GetString(t.Namespace)}.{Metadata.GetString(t.Name)}",
             t => Metadata.GetString(Metadata.GetAssemblyReference((AssemblyReferenceHandle)t.Implementation).Name));
 
+    private readonly Dictionary<EntityHandle, bool> _coreTypes = [];
+
+    /// <summary>Whether a type is the one of .NET itself. Anybody can write a type with the name of another.</summary>
+    public bool IsOfCoreLib(EntityHandle type)
+    {
+        if (!_coreTypes.TryGetValue(type, out bool isCore))
+        {
+            try
+            {
+                isCore = Resolve(type).Assembly.Name == "System.Private.CoreLib";
+            }
+            catch (NotModeledException)
+            {
+                isCore = false;
+            }
+            _coreTypes.Add(type, isCore);
+        }
+        return isCore;
+    }
+
     private readonly Dictionary<MethodDefinitionHandle, CilMethod> _declared = [];
 
     /// <summary>A method as it is declared, with its type parameters open. Its signature is read once.</summary>
@@ -414,9 +405,36 @@ internal sealed partial class CodeAssembly : IDisposable
     public bool IsMadeByCompiler(TypeDefinitionHandle type)
     {
         for (; !type.IsNil; type = Metadata.GetTypeDefinition(type).GetDeclaringType())
-            if (HasAttribute(Metadata.GetTypeDefinition(type).GetCustomAttributes(), "System.Runtime.CompilerServices.CompilerGeneratedAttribute")) return true;
+            if (HasAttribute(Metadata.GetTypeDefinition(type).GetCustomAttributes(), CompilerMark)) return true;
         return false;
     }
+
+    /// <summary>
+    /// Whether a type is a <c>record</c>. The compiler writes a method into it whose name nobody can write in C#. A struct has nothing of that kind, and is taken for one when it has both operators and either
+    /// <c>PrintMembers</c> or <c>ToString</c> with the mark of the compiler. In a <c>record struct</c> nobody else may write the operators, but anybody can put the mark on them in another struct. And one whose author wrote
+    /// both of the other methods is not found. So for a struct nothing follows from this but which methods a list names.
+    /// </summary>
+    public bool IsRecord(TypeDefinitionHandle type)
+    {
+        MethodDefinition[] methods = [.. Metadata.GetTypeDefinition(type).GetMethods().Select(Metadata.GetMethodDefinition)];
+        return methods.Any(m => Metadata.StringComparer.Equals(m.Name, "<Clone>$")) || (CodeTypes.IsStruct(this, type) && IsMarked("op_Equality") && IsMarked("op_Inequality") && (IsMarked("PrintMembers") || IsMarked("ToString")));
+
+        bool IsMarked(string name) => methods.Any(m => Metadata.StringComparer.Equals(m.Name, name) && HasAttribute(m.GetCustomAttributes(), CompilerMark));
+    }
+
+    private const string CompilerMark = "System.Runtime.CompilerServices.CompilerGeneratedAttribute";
+
+    /// <summary>Whether a type has a name that nobody can write in C#, or stands in one, or is one of the attributes that the compiler puts into an assembly for itself.</summary>
+    public bool HasHiddenName(TypeDefinitionHandle type)
+    {
+        for (; !type.IsNil; type = Metadata.GetTypeDefinition(type).GetDeclaringType())
+            if (Metadata.GetTypeDefinition(type) is var definition && ((Metadata.GetString(definition.Name) is var name && name.Contains('<') && !IsForOneFile(name)) || HasAttribute(definition.GetCustomAttributes(), "Microsoft.CodeAnalysis.EmbeddedAttribute"))) return true;
+        return false;
+    }
+
+    /// <summary>Whether a person wrote the type with this name, with the word <c>file</c>. The compiler puts the name of the file and a number of 64 digits in front of its own: <c>&lt;Prices&gt;F…__Rate</c>.</summary>
+    private static bool IsForOneFile(string name)
+        => name.IndexOf(">F", StringComparison.Ordinal) is > 0 and var end && name.Length > end + 68 && name.Skip(end + 2).Take(64).All(char.IsAsciiHexDigitUpper) && name.AsSpan(end + 66).StartsWith("__");
 
     /// <summary>
     /// Whether no class is derived from this one: it is sealed, or only the code of this assembly can name it, and has no such class.
@@ -543,6 +561,9 @@ internal sealed class CodeLibrary(Func<string, string?> find, Action<CodeAssembl
 
     /// <summary>What is known of the static fields.</summary>
     public StaticFields StaticFields { get; } = new();
+
+    /// <summary>Which types .NET loads.</summary>
+    public LoadedTypes LoadedTypes { get; } = new();
 
     /// <summary>The methods that walk LINQ pipelines, by their names. Each has an assembly of its own, which no other refers to.</summary>
     private readonly Dictionary<string, CodeAssembly> _pipelines = [];
@@ -719,6 +740,7 @@ internal sealed class CodeLibrary(Func<string, string?> find, Action<CodeAssembl
 internal sealed partial class CilMethod : IEquatable<CilMethod>
 {
     private readonly string? _about;
+    private readonly bool _isNamedByTheRuntime;
 
     /// <param name="assembly">Where it is defined.</param>
     /// <param name="handle">Which one it is there.</param>
@@ -736,6 +758,7 @@ internal sealed partial class CilMethod : IEquatable<CilMethod>
         Handle = handle;
         MethodDefinition definition = Definition;
         IsStatic = (definition.Attributes & MethodAttributes.Static) != 0;
+        _isNamedByTheRuntime = IsNamedByTheRuntime(definition);
         Name = assembly.Metadata.GetString(definition.Name);
         // What a message asks for has to be there when the file is closed already.
         _about = Name.StartsWith('<') ? assembly.CompilerNames.AboutOf(handle) : null;
@@ -783,21 +806,133 @@ internal sealed partial class CilMethod : IEquatable<CilMethod>
     public CilType? On { get; init; }
 
     /// <summary>Whether it is a lambda without captured variables. It has an object without fields, of which nobody ever asks anything.</summary>
-    public bool HasNoObject => !IsStatic && !IsConstructor && Assembly.IsMadeByCompiler(DeclaringType) && !CodeTypes.IsStruct(Assembly, DeclaringType)
-        && Assembly.Metadata.GetTypeDefinition(DeclaringType).GetFields().All(f => (Assembly.Metadata.GetFieldDefinition(f).Attributes & FieldAttributes.Static) != 0);
+    /// <remarks>Anybody can write the mark of the compiler. So the code is asked whether that is so.</remarks>
+    public bool HasNoObject => _hasNoObject ??= !IsStatic && !IsConstructor && !IsVirtual && Assembly.IsMadeByCompiler(DeclaringType) && !CodeTypes.IsStruct(Assembly, DeclaringType) && Assembly.IsLast(DeclaringType)
+        && Assembly.Metadata.GetTypeDefinition(DeclaringType) is var type && type.GetFields().All(f => (Assembly.Metadata.GetFieldDefinition(f).Attributes & FieldAttributes.Static) != 0)
+        && CodeTypes.IsPlainClass(Assembly, DeclaringType) && Address != 0
+        && !CilCode.Read(Assembly.BodyAt(Address).GetILReader(), Display).Any(static i => i.Operation == ILOpCode.Ldarg_0
+            || (i.Operation is ILOpCode.Ldarg_s or ILOpCode.Ldarg or ILOpCode.Ldarga_s or ILOpCode.Ldarga or ILOpCode.Starg_s or ILOpCode.Starg && i.Operand == 0));
+
+    private bool? _hasNoObject;
 
     /// <summary>What a call hands over, <c>this</c> first.</summary>
     public IReadOnlyList<CodeParameter> Parameters => field ??= ReadParameters();
 
-    public bool IsConstructor => Name == ".ctor";
+    public bool IsConstructor => _isNamedByTheRuntime && Name == ".ctor";
+
+    /// <summary>Whether the method runs before the first use of its class. Without the mark for the runtime, one of the same name is a method like any other.</summary>
+    public bool IsStaticConstructor => _isNamedByTheRuntime && Name == ".cctor" && IsStatic && Signature is { GenericParameterCount: 0, ParameterTypes.Length: 0 } && Signature.ReturnType.Is(PrimitiveTypeCode.Void);
+
+    /// <summary>The method that .NET runs before the first use of a class. Nil when there is none.</summary>
+    /// <exception cref="NotModeledException">
+    /// There is one with a parameter, a result, an object or type parameters, and .NET does not load such a class. Or there are several, and .NET runs only one of them.
+    /// </exception>
+    public static MethodDefinitionHandle StaticConstructorOf(CodeAssembly assembly, TypeDefinitionHandle type)
+    {
+        MethodDefinitionHandle[] marked = [.. assembly.Metadata.GetTypeDefinition(type).GetMethods()
+            .Where(m => assembly.Metadata.GetMethodDefinition(m) is var method && IsNamedByTheRuntime(method) && assembly.Metadata.StringComparer.Equals(method.Name, ".cctor"))];
+        if (marked is []) return default;
+        return marked is [var only] && assembly.Declared(only).IsStaticConstructor ? only : throw new NotModeledException("a static constructor that .NET does not take");
+    }
+
+    public static bool IsNamedByTheRuntime(MethodDefinition method) => (method.Attributes & MethodAttributes.RTSpecialName) != 0;
 
     /// <summary>Whether it can write the <c>readonly</c> fields of its object: a constructor, or a setter that C# writes with <c>init</c>, whose result has a mark that says so.</summary>
     public bool WritesReadOnlyFields => IsConstructor || Signature.ReturnType.Modifier is { IsRequired: true, Type.Text: "System.Runtime.CompilerServices.IsExternalInit" };
 
     public bool IsMadeByCompiler => Assembly.HasAttribute(Definition.GetCustomAttributes(), "System.Runtime.CompilerServices.CompilerGeneratedAttribute");
 
-    /// <summary>Whether it is <c>==</c>, <c>!=</c> or <c>Equals</c> as the compiler writes them for a record. Whoever calls one of these with null gets the answer without a model of it.</summary>
-    public bool IsEqualityOfRecord => Name is "op_Equality" or "op_Inequality" or "Equals" && IsMadeByCompiler;
+    /// <summary>
+    /// Whether the compiler has written the method for something that stands in the code in another way: a lambda, a property without a body, an event, a record. Then no list of methods has to name it.
+    /// The mark of the compiler alone does not say so, since anybody can write it, and generators of code do. In a record, a method that has the mark and the name of one that the compiler writes there counts as such.
+    /// </summary>
+    public bool FollowsFromOtherCode
+        => (IsMadeByCompiler || Assembly.IsMadeByCompiler(DeclaringType)) && (Name.StartsWith('<') || Assembly.HasHiddenName(DeclaringType) || (IsMadeByCompiler && (IsPlainAccessor() || IsOfRecord() || IsOfEvent())));
+
+    /// <summary>Whether it does nothing but read or write a field whose name nobody can write in C#.</summary>
+    private bool IsPlainAccessor()
+    {
+        if (!(Name.StartsWith("get_", StringComparison.Ordinal) || Name.StartsWith("set_", StringComparison.Ordinal))) return false;
+        try
+        {
+            if (Address == 0) return false;
+            CilInstruction[] code = [.. CilCode.Read(Assembly.BodyAt(Address).GetILReader(), Display).Where(static i => i.Operation is not (ILOpCode.Nop or ILOpCode.Ldarg_0 or ILOpCode.Ldarg_1 or ILOpCode.Volatile))];
+            return code is [{ Operation: ILOpCode.Ldfld or ILOpCode.Ldsfld or ILOpCode.Stfld or ILOpCode.Stsfld } field, { Operation: ILOpCode.Ret }]
+                && CodeTypes.FieldOf(Assembly, CilStack.TokenOf(field)) is var (owner, handle) && owner == Assembly && owner.Metadata.GetString(owner.Metadata.GetFieldDefinition(handle).Name).Contains('<');
+        }
+        catch (Exception problem) when (problem is NotModeledException or BadImageFormatException)
+        {
+            // Its code cannot be read. So it is listed, and refused when a model of it is asked for.
+            return false;
+        }
+    }
+
+    private bool IsOfRecord() => Assembly.IsRecord(DeclaringType) && (Name is "Equals" or "op_Equality" or "op_Inequality" or "GetHashCode" or "ToString" or "PrintMembers" or "Deconstruct" or "get_EqualityContract"
+        || (IsConstructor && Signature.ParameterTypes is [var copied] && IsOfOwnType(copied)));
+
+    /// <summary>Whether it adds to an event without a body, which has a field of its own name, or takes away from it.</summary>
+    private bool IsOfEvent()
+    {
+        MetadataReader metadata = Assembly.Metadata;
+        TypeDefinition type = metadata.GetTypeDefinition(DeclaringType);
+        return type.GetEvents().Select(metadata.GetEventDefinition).Any(e => e.GetAccessors() is var both && (both.Adder == Handle || both.Remover == Handle)
+            && type.GetFields().Any(f => metadata.StringComparer.Equals(metadata.GetFieldDefinition(f).Name, metadata.GetString(e.Name))));
+    }
+
+    /// <summary>
+    /// Whether it is <c>==</c>, <c>!=</c> or <c>Equals</c> for two objects of a record, with the signature that the compiler gives them. Its own can all be given null, and do nothing with it but to say no. So a model leaves
+    /// null out: whoever writes <c>a == null</c> gets the answer without it. Somebody else may have written an <c>Equals</c> with the mark of the compiler that says something else about null. Its model does not speak about that
+    /// case, and a method that calls it with null is refused.
+    /// </summary>
+    private bool LeavesOutNull => IsMadeByCompiler && Assembly.IsRecord(DeclaringType) && Signature.ParameterTypes.All(IsOfOwnType)
+        && (IsStatic ? Name is "op_Equality" or "op_Inequality" && Signature.ParameterTypes.Length == 2 : Name == "Equals" && Signature.ParameterTypes.Length == 1 && AsksForNullFirst());
+
+    /// <summary>Whether <c>Equals</c> does nothing with its parameter before it has asked whether it is null, or leaves that question to the <c>Equals</c> of the record above.</summary>
+    private bool AsksForNullFirst()
+    {
+        try
+        {
+            CilInstruction[] code = Address == 0 ? [] : [.. CilCode.Read(Assembly.BodyAt(Address).GetILReader(), Display).Where(static i => i.Operation != ILOpCode.Nop)];
+            for (int i = 0; i + 1 < code.Length; i++)
+            {
+                if (code[i].Operation != ILOpCode.Ldarg_1) continue;
+                // It may ask first whether both are one object.
+                if (code[i + 1].Operation is ILOpCode.Beq or ILOpCode.Beq_s or ILOpCode.Bne_un or ILOpCode.Bne_un_s or ILOpCode.Ceq) continue;
+                return code[i + 1].Operation is ILOpCode.Brfalse or ILOpCode.Brfalse_s or ILOpCode.Brtrue or ILOpCode.Brtrue_s
+                    || (code[i + 1].Operation is ILOpCode.Call or ILOpCode.Callvirt && Resolve(Assembly, CilStack.TokenOf(code[i + 1]), Context) is { Name: "Equals" } above && !above.Equals(this) && above.LeavesOutNull);
+            }
+        }
+        catch (Exception problem) when (problem is NotModeledException or BadImageFormatException)
+        {
+            // The translator reads the same code, and refuses it by name.
+        }
+        return false;
+    }
+
+    /// <summary>Whether a parameter has the type in which the method stands.</summary>
+    private bool IsOfOwnType(CilType parameter)
+        => (parameter is { IsPlace: true, Element: { } at } ? at : parameter) is var type && (type.Kind == CilTypeKind.Generic ? type.Element! : type) is { Kind: CilTypeKind.Named, Assembly: { } home } own
+            && home.Resolve(own.Handle) == (Assembly, DeclaringType);
+
+    /// <summary>
+    /// Whether .NET can have the calculation of the result where a call of the method stands. It has it when the code has a single <c>ret</c> and runs straight into that from the calculation. In every other case the result goes
+    /// through a variable: with several <c>ret</c>, with a jump to the only one, and when it was in a variable before.
+    /// </summary>
+    public bool ReturnsCalculation => _returnsCalculation ??= Address == 0 || EndsInCalculation(CilCode.Read(Assembly.BodyAt(Address).GetILReader(), Display));
+
+    private bool? _returnsCalculation;
+
+    private static bool EndsInCalculation(List<CilInstruction> code)
+    {
+        if (code.Count(static i => i.Operation == ILOpCode.Ret) > 1) return false;
+        // To .NET, a jump to the next instruction is none, unless it asks something.
+        HashSet<int> targets = [.. code.Where(static i => i.IsBranch && !IsNothing(i)).Select(static i => (int)i.Operand).Concat(code.SelectMany(static i => i.Targets))];
+        int at = code.FindIndex(static i => i.Operation == ILOpCode.Ret);
+        while (at > 0 && !targets.Contains(code[at].Offset) && IsNothing(code[at - 1])) at--;
+        return at <= 0 || !(targets.Contains(code[at].Offset) || code[at - 1].Operation is ILOpCode.Ldloc_0 or ILOpCode.Ldloc_1 or ILOpCode.Ldloc_2 or ILOpCode.Ldloc_3 or ILOpCode.Ldloc_s or ILOpCode.Ldloc);
+
+        static bool IsNothing(CilInstruction i) => i.Operation == ILOpCode.Nop || (i.Operation is ILOpCode.Br or ILOpCode.Br_s && i.Operand == i.Next);
+    }
 
     /// <summary>Whether a call that names this method may run another one. A class can fill the place of each virtual method of an interface, also when the interface says that this is the last one.</summary>
     public bool IsOverridable => IsVirtual && (CodeTypes.IsInterface(Assembly, DeclaringType) || (!IsFinal && !Assembly.IsLast(DeclaringType)));
@@ -824,7 +959,7 @@ internal sealed partial class CilMethod : IEquatable<CilMethod>
             if (parameter.SequenceNumber >= 1 && parameter.SequenceNumber <= names.Length)
                 written[parameter.SequenceNumber - 1] = (parameter.Attributes & (ParameterAttributes.Out | ParameterAttributes.In)) == ParameterAttributes.Out;
             if (parameter.SequenceNumber >= 1 && parameter.SequenceNumber <= names.Length)
-                marked[parameter.SequenceNumber - 1] = !IsEqualityOfRecord && Assembly.NullMarkOf(parameter, Definition) == 2;
+                marked[parameter.SequenceNumber - 1] = Assembly.NullMarkOf(parameter, Definition) == 2 && !LeavesOutNull;
         }
         CilType nothing = Assembly.Types.GetPrimitiveType(PrimitiveTypeCode.Object);
         CilType?[] tested = TestedTypes();
@@ -884,6 +1019,25 @@ internal sealed partial class CilMethod : IEquatable<CilMethod>
 
     public int Address => Definition.RelativeVirtualAddress;
 
+    /// <summary>What a method has beside its signature, for whoever says from its code what a call of it does, without a model of the method.</summary>
+    /// <exception cref="NotModeledException">It names a type that .NET may not load. Then a call fails, whatever the code does.</exception>
+    public MethodBodyBlock BodyToFollow()
+    {
+        Assembly.Library.LoadedTypes.Require(this);
+        return Assembly.BodyAt(Address);
+    }
+
+    /// <summary>
+    /// The instructions of <see cref="BodyToFollow"/> that do something, for whoever knows what a method does when they are the ones that a compiler writes. There are none with a <c>try</c> block: the same instructions can
+    /// say something else in it, and .NET does not run each of them there.
+    /// </summary>
+    /// <exception cref="NotModeledException">The method names a type that .NET may not load.</exception>
+    public CilInstruction[] CodeToFollow()
+    {
+        MethodBodyBlock body = BodyToFollow();
+        return body.ExceptionRegions.Length > 0 ? [] : [.. CilCode.Read(body.GetILReader(), Display).Where(static i => i.Operation != ILOpCode.Nop)];
+    }
+
     public MethodImplAttributes Implementation => Definition.ImplAttributes;
 
     public bool IsIntrinsic => Assembly.HasAttribute(Definition.GetCustomAttributes(), "System.Runtime.CompilerServices.IntrinsicAttribute");
@@ -940,7 +1094,7 @@ internal sealed partial class CilMethod : IEquatable<CilMethod>
         MethodSignature<CilType> signature = reference.DecodeMethodSignature(from.Types, CilContext.None);
         CilType owner = CodeTypes.AsInSignature(TypeAt(from, reference.Parent, context));
         (CodeAssembly assembly, TypeDefinitionHandle type) = DefinitionOf(owner, from);
-        CilMethod[] all = [.. OfType(assembly, type).Where(m => m.Name == name && SameSignature(m.Signature, signature))];
+        CilMethod[] all = [.. OfType(assembly, type, name).Where(m => SameSignature(m.Signature, signature))];
         if (all.Length == 0) throw new NotModeledException($"the missing method {assembly.NameOf(type)}.{name}");
         // Their types have one name, and stand in different assemblies.
         if (all.Length > 1) throw new NotModeledException($"one of two methods {assembly.NameOf(type)}.{name} with types of the same names");
@@ -960,6 +1114,10 @@ internal sealed partial class CilMethod : IEquatable<CilMethod>
 
     public static IEnumerable<CilMethod> OfType(CodeAssembly assembly, TypeDefinitionHandle type)
         => assembly.Metadata.GetTypeDefinition(type).GetMethods().Select(assembly.Declared);
+
+    /// <summary>Those with a name. The others are not read, and can have a type in them that no model knows.</summary>
+    public static IEnumerable<CilMethod> OfType(CodeAssembly assembly, TypeDefinitionHandle type, string name)
+        => assembly.Metadata.GetTypeDefinition(type).GetMethods().Where(m => assembly.Metadata.StringComparer.Equals(assembly.Metadata.GetMethodDefinition(m).Name, name)).Select(assembly.Declared);
 
     internal static bool SameSignature(MethodSignature<CilType> a, MethodSignature<CilType> b)
         => a.Header == b.Header && a.GenericParameterCount == b.GenericParameterCount && a.ReturnType.SameAs(b.ReturnType)

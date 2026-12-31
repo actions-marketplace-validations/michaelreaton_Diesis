@@ -94,6 +94,18 @@ internal sealed class OldTests
         Require(new ForATypeParameter.Parity(3) == new ForATypeParameter.Parity(5));
     }
 
+    public static void SignAndTwoRecordsOfAType()
+    {
+        Sign();
+        Require(new ForATypeParameter.ParityOf<string>("a", 3) == new ForATypeParameter.ParityOf<string>("b", 5));
+    }
+
+    public static void SignAndAWrittenProperty()
+    {
+        Sign();
+        ForATypeParameter.Middle.Last = 7;
+    }
+
     private static int Gone<T>(int x) where T : ForATypeParameter.IGoes => T.Go(x);
 
     private static int First<T>() where T : ForATypeParameter.IStarts => T.First;
@@ -269,5 +281,17 @@ internal sealed class SignAfterMidpoint : SignOfAnObject
     public SignAfterMidpoint()
     {
         if (Integers.Midpoint(2, 4) != 3) throw new InvalidOperationException("Not in the middle.");
+    }
+}
+
+/// <summary>An old test of a record, one method of which only has the mark of the compiler.</summary>
+internal static class MarkedTests
+{
+    public static void Prices()
+    {
+        var price = new MarkedPrice(2) { Rate = 3 };
+        price.Changed += static () => { };
+        price.Tell();
+        if (price.Gross(1) != 6 || price.Twice != 6 || price.More()(1) != 3 || price == new MarkedPrice(4)) throw new InvalidOperationException("A price is wrong.");
     }
 }

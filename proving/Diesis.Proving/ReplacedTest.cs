@@ -324,26 +324,27 @@ internal sealed class ReplacedTest
     private CodeUse Use(CilMethod method)
     {
         CodeUse use = UseOf(method);
-        if (!method.IsMadeByCompiler) Add(use);
+        // The methods of a property without a body, for example, follow from the declaration.
+        if (!(method.IsMadeByCompiler && method.FollowsFromOtherCode)) Add(use);
         else if (_madeByCompiler.Add(use.Text)) LookThrough(method, use);
         return use;
     }
 
     /// <summary>
     /// What the compiler writes itself, such as the methods of a property without a body, follows from the declaration. It can still call what a person has written: <c>==</c> of a record calls its
-    /// <c>Equals</c>. And the value of a <c>static</c> property comes from the code behind its <c>=</c>.
+    /// <c>Equals</c>. And the value of a <c>static</c> property comes from the code behind its <c>=</c>, which also runs before somebody else writes to it.
     /// </summary>
     private void LookThrough(CilMethod method, CodeUse use)
     {
         if (method.Address == 0) return;
         foreach (CilInstruction instruction in CilCode.Read(method.Assembly.BodyAt(method.Address).GetILReader(), method.Display))
         {
-            if (instruction.Operation is ILOpCode.Ldsfld or ILOpCode.Ldsflda && method.Name.StartsWith("get_", StringComparison.Ordinal)) Add(use);
+            if (instruction.Operation is ILOpCode.Ldsfld or ILOpCode.Ldsflda or ILOpCode.Stsfld && (method.Name.StartsWith("get_", StringComparison.Ordinal) || method.Name.StartsWith("set_", StringComparison.Ordinal))) Add(use);
             if (instruction.Operation is not (ILOpCode.Call or ILOpCode.Callvirt or ILOpCode.Newobj) || !IsOfProject(method.Assembly, CilStack.TokenOf(instruction))) continue;
             CilMethod called;
             try
             {
-                called = CilMethod.Resolve(method.Assembly, CilStack.TokenOf(instruction), CilContext.None);
+                called = CilMethod.Resolve(method.Assembly, CilStack.TokenOf(instruction), method.Context);
             }
             catch (NotModeledException)
             {

@@ -22,6 +22,8 @@ internal static class Catalog
         nameof(OldTests.SignAndAValueOfAType) => static _ => OldTests.SignAndAValueOfAType(),
         nameof(OldTests.SignAndEqualRecords) => static _ => OldTests.SignAndEqualRecords(),
         nameof(OldTests.SignAndTwoRecords) => static _ => OldTests.SignAndTwoRecords(),
+        nameof(OldTests.SignAndTwoRecordsOfAType) => static _ => OldTests.SignAndTwoRecordsOfAType(),
+        nameof(OldTests.SignAndAWrittenProperty) => static _ => OldTests.SignAndAWrittenProperty(),
         nameof(OldTests.Copied) => static _ => OldTests.Copied(),
         nameof(OldTests.InLambda) => static _ => OldTests.InLambda(),
         nameof(OldTests.AsDelegate) => static _ => OldTests.AsDelegate(),

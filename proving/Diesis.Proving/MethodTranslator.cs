@@ -84,6 +84,15 @@ internal sealed record MethodModel(
     /// <summary>The classes under whose name the method may leave an object of a derived class, in its result or anywhere else.</summary>
     public IReadOnlyCollection<ModelRecord> Mixed { get; init; } = [];
 
+    /// <summary>Where .NET may leave out an operand with what it does, if the method is given something that it knows. Null when there is no such place in it or in what it calls.</summary>
+    public OperandsLeftOut? LeftOut { get; init; }
+
+    /// <summary>Whether <c>Math.Pow</c> is called, by the method or by what it calls.</summary>
+    public bool HasPower { get; init; }
+
+    /// <summary>Whether the method, or what it calls, makes a number of bits that may stand for no number.</summary>
+    public bool MakesOfBits { get; init; }
+
     /// <summary>What a theorem about the method has to say, each once and always in the same order.</summary>
     public IEnumerable<ModelCondition> Conditions()
     {
@@ -274,16 +283,21 @@ internal sealed partial class MethodTranslator
             || method.Address == 0)
             throw Refuse("a method without code of its own");
         if ((method.Implementation & MethodImplAttributes.Synchronized) != 0) throw Refuse("a method that takes a lock");
-        if (IsSignedLogarithm(method)) throw Refuse("a logarithm of a signed number, which .NET 10 and 11 do not always calculate as its code says");
+        if (IsSignedLogarithm(method)) throw Refuse(SignedLogarithm);
         // For these the runtime has its own code on some processors. In the integer functions of Math and in rotations and counts of bits that code does the same.
         if (method.IsIntrinsic && !IsIntegerMath(method) && !IsRotationOrCount(method)) throw Refuse("a method that the runtime replaces");
-        if (method.Initializer is null && MayRunStaticConstructor(method)) RequireNoEffect(method.DeclaringType);
+        if (method.Initializer is null && MayRunStaticConstructor(method))
+        {
+            RequireNoEffect(method.DeclaringType);
+            _assembly.Library.LoadedTypes.RequireStart(method);
+        }
 
         MethodBodyBlock body = _assembly.BodyAt(method.Address);
         _localTypes = body.LocalSignature.IsNil ? []
             : [.. metadata.GetStandaloneSignature(body.LocalSignature).DecodeLocalSignature(_assembly.Types, method.Context)];
         _localsAreZero = body.LocalVariablesInitialized;
         List<CilInstruction> code = CilCode.Read(body.GetILReader(), method.Display);
+        _assembly.Library.LoadedTypes.Require(method, body, code, _localTypes);
         if (method.Initializer is { } part)
         {
             code = [.. code.Where(i => i.Offset >= part.From && i.Offset <= part.To)];
@@ -422,6 +436,9 @@ internal sealed partial class MethodTranslator
         ThereWhen? resultWhole = ResultWhole();
         foreach (StepPlace root in Roots()) MergeEnds(root);
         RequireNoLoopAroundItself();
+        // Before what nobody uses is dropped: .NET does that, too, but not with what an operand does.
+        OperandsLeftOut? leftOut = RequireAllOperands(inputs);
+        RequireOrderWhereItEnds();
         HashSet<ModelValue> used = OrderParameters();
         foreach ((ModelValue missing, string construct) in _missing)
             if (used.Contains(missing)) throw Refuse(construct);
@@ -452,6 +469,9 @@ internal sealed partial class MethodTranslator
             ExactClasses = ExactClasses(inputs),
             IsOfItsOwnClass = _method.IsConstructor && _parameters[0].IsThis && TypeOfPlace(_parameters[0]).Record is { } own && _exact.Contains(own),
             Mixed = _mixed,
+            LeftOut = leftOut,
+            HasPower = _hasPower,
+            MakesOfBits = _makesOfBits,
         };
     }
 
@@ -1172,10 +1192,10 @@ internal sealed partial class MethodTranslator
         var state = new CodeState(
             Choose(a.State.Arguments, b.State.Arguments), Choose(a.State.Locals, b.State.Locals), Choose(a.State.Places, b.State.Places),
             [.. Choose([.. a.State.Stack], [.. b.State.Stack]).OfType<ModelValue>()],
-            [.. a.State.StackHasEffect.Zip(b.State.StackHasEffect, static (x, y) => x || y)],
-            [.. a.State.LocalHasEffect.Zip(b.State.LocalHasEffect, static (x, y) => x || y)],
             MeetFormatArrays([a.State, b.State]),
-            MeetMessageHandlers([a.State, b.State]));
+            MeetMessageHandlers([a.State, b.State]),
+            [.. a.State.LocalHasEffect.Zip(b.State.LocalHasEffect, static (x, y) => x || y)],
+            [.. a.State.StackHasEffect.Zip(b.State.StackHasEffect, static (x, y) => x || y)]) { KeptBelow = a.State.KeptBelow };
         place.Step = new JumpStep(target, state);
         return true;
 
@@ -1266,9 +1286,9 @@ internal sealed partial class MethodTranslator
         ModelValue?[] joinedStack = Meet(static s => [.. s.Stack], static _ => null);
         for (int i = 0; i < places.Count; i++) places[i].Step = new GoStep(join, arguments[i]);
         Enter(target, new CodeState(joinedArguments, joinedLocals, joinedPlaces, [.. joinedStack.OfType<ModelValue>()],
-            [.. Enumerable.Range(0, joinedStack.Length).Select(k => states.Any(s => s.StackHasEffect[k]))],
+            MeetFormatArrays(states), MeetMessageHandlers(states),
             [.. Enumerable.Range(0, joinedLocals.Length).Select(k => states.Any(s => s.LocalHasEffect[k]))],
-            MeetFormatArrays(states), MeetMessageHandlers(states)), join.Joined);
+            [.. Enumerable.Range(0, joinedStack.Length).Select(k => states.Any(s => s.StackHasEffect[k]))]) { KeptBelow = states[0].KeptBelow }, join.Joined);
 
         ModelValue?[] Meet(Func<CodeState, ModelValue?[]> part, Func<int, string?> name)
         {
@@ -1448,6 +1468,9 @@ internal sealed partial class MethodTranslator
             if (now is null || (!path.IsEmpty && now.Type != ModelType.Enumerator) || SeenFrom(loop, _values.At(now, path.AsSpan()), place) != address) throw Refuse("a loop that changes which array or object a variable has");
             if (now.Type == ModelType.Enumerator && !IsOpen(now, place)) throw Refuse("a loop that goes on with a list after its end");
         }
+        // Each field of an object that never changes is a variable of the round. Of one that may be missing there are none.
+        foreach ((int number, ImmutableArray<int> path, ModelValue whole) in _wholesOfRounds[loop])
+            if (path.IsEmpty && state.Variable(number) is { } now && now.Type != whole.Type) throw Refuse("a loop that gives a variable an object that may be null");
         var step = new NextStep(loop, [.. loop.State.Select(v =>
             state.Variable(v.Number) is { } whole && _values.At(whole, v.Path.AsSpan()) is var value && value.Type == v.Variable.Type ? Checked(value, v.Variable)
                 : throw Refuse(state.Variable(v.Number) == _opaque ? "a text that is not known" : "a variable that is read before it is written"))]);
@@ -1535,11 +1558,11 @@ internal sealed partial class MethodTranslator
     }
 
     /// <summary>All places in the order in which they are written. A round stands where its loop does.</summary>
-    private static IEnumerable<StepPlace> EveryPlace(StepPlace root)
+    internal static IEnumerable<StepPlace> EveryPlace(StepPlace root)
         => PlacesUnder(root).SelectMany(static p => p.Step is LoopStep loop ? EveryPlace(loop.Round).Prepend(p) : [p]);
 
     /// <summary>For each variable of a round or of joined ways, every value that it is given.</summary>
-    private static Dictionary<ModelValue, List<ModelValue>> SourcesOf(List<StepPlace> places)
+    internal static Dictionary<ModelValue, List<ModelValue>> SourcesOf(List<StepPlace> places)
     {
         var sources = new Dictionary<ModelValue, List<ModelValue>>();
         foreach (StepPlace place in places)
@@ -1577,8 +1600,10 @@ internal sealed partial class MethodTranslator
     {
         _inThrowOnly = false;
         StepPlace? nowhere = null;
+        state.BeginBlock(nowhere, _blocks.IsSeenByDotnet(block));
         foreach (CilInstruction instruction in _blocks.Instructions(block))
         {
+            state.Begin(nowhere, CilStack.Of(_assembly, instruction).Takes);
             if (ConditionOf(instruction, state) is { } condition) return new Ending(condition);
             if (instruction.IsBranch || instruction.Operation is ILOpCode.Ret or ILOpCode.Throw or ILOpCode.Switch) return new Ending(null);
             if (!Execute(instruction, state, ref nowhere)) return null;
@@ -1589,6 +1614,7 @@ internal sealed partial class MethodTranslator
                 Decide(isNone == _values.True, instruction, state);
             }
         }
+        state.Begin(nowhere);
         return new Ending(null);
     }
 
@@ -1607,6 +1633,8 @@ internal sealed partial class MethodTranslator
         {
             CilInstruction instruction = instructions[i];
             _inThrowOnly = IsThrowOnly(block, i);
+            if (!isOpen && i == 0) state.BeginBlock(place, _blocks.IsSeenByDotnet(block));
+            if (!isOpen) state.Begin(place, CilStack.Of(_assembly, instruction).Takes);
             if (isOpen)
             {
                 isOpen = false;
@@ -1649,17 +1677,19 @@ internal sealed partial class MethodTranslator
                     return;
             }
 
-            if (instruction.Operation is ILOpCode.Call or ILOpCode.Callvirt)
-            {
-                _instructionHasEffect = false;
-                if (TryCallExceptionFactory(instruction, state, block, i, place!)) return;
-            }
+            int operands = _operands = state.Stack.Count - state.KeptBelow;
+            if (instruction.Operation is ILOpCode.Call or ILOpCode.Callvirt && TryCallExceptionFactory(instruction, state, block, i, place!)) return;
             if (_handled.Count > 0) RequireRoom(instruction, state);
             Execute(instruction, state, ref place);
-            // Something that always fails ends the way here.
-            if (place is null) return;
+            if (place is null)
+            {
+                // Something that always fails ends the way here.
+                _ended[instruction.Offset] = operands;
+                return;
+            }
             if (Asks(instruction, i)) return;
         }
+        state.Begin(place);
         Jump(place!, _blocks.BlockAt(last.Next), state);
 
         // Whether the way goes apart here, because what was just put on the stack may be null.
@@ -1676,7 +1706,6 @@ internal sealed partial class MethodTranslator
                     Decide(true, instruction, other);
                     Decide(false, instruction, state);
                     Follow(block, other, none, number + 1);
-                    if (state.StackHasEffect.Count > 0) state.StackHasEffect[^1] = true;
                     Follow(block, state, some, number + 1, isOpen: true);
                     FoldTests(place);
                     return true;
@@ -1877,7 +1906,7 @@ internal sealed partial class MethodTranslator
                 && a.State.Arguments.AsSpan().SequenceEqual(b.State.Arguments) && a.State.Locals.AsSpan().SequenceEqual(b.State.Locals)
                 && a.State.Places.AsSpan().SequenceEqual(b.State.Places)
                 && a.State.Stack.SequenceEqual(b.State.Stack)
-                && a.State.StackHasEffect.SequenceEqual(b.State.StackHasEffect)
+                && a.State.StackHasEffect.AsSpan().SequenceEqual(b.State.StackHasEffect)
                 && a.State.LocalHasEffect.AsSpan().SequenceEqual(b.State.LocalHasEffect));
     }
 
@@ -1963,13 +1992,29 @@ internal sealed partial class MethodTranslator
     /// <returns>False when there is a step to write and no place for it. The state is then of no use.</returns>
     private bool Execute(CilInstruction instruction, CodeState state, ref StepPlace? place)
     {
-        _instructionHasEffect = false;
-        _stackLow = state.Stack.Count;
+        _callIsHarmless = false;
+        StepPlace? before = place;
+        ModelValue?[]? variables = ChangesOnlyWhatItNames(instruction.Operation) ? null : [.. state.Arguments, .. state.Locals, .. state.Places];
         bool done = ExecuteCore(instruction, state, ref place);
-        if (_instructionHasEffect)
-            for (int k = _stackLow; k < state.Stack.Count; k++) state.StackHasEffect[k] = true;
+        // What an instruction does beside its result is in the model: as a step, or as another value of a variable. Nobody knows of a new object, and a call of a method that only calculates is no such step.
+        if ((place != before && !(_callIsHarmless && place?.Above == before && before?.Step is CallStep)) || (variables is not null && HasChanged(variables, state))) state.Effects++;
         return done;
     }
+
+    private bool HasChanged(ModelValue?[] before, CodeState state)
+    {
+        for (int i = 0; i < state.VariableCount; i++)
+        {
+            ModelValue? known = i < before.Length ? before[i] : null;
+            if (state.Variable(i) != known && (known is not null || i < FirstMade)) return true;
+        }
+        return false;
+    }
+
+    /// <summary>The instructions that change nothing but the stack and the variable that they name. Some of them can fail, which is a step.</summary>
+    private static bool ChangesOnlyWhatItNames(ILOpCode operation) => operation is (>= ILOpCode.Nop and <= ILOpCode.Stloc_3) or ILOpCode.Ldarg_s or ILOpCode.Starg_s or ILOpCode.Ldloc_s or ILOpCode.Stloc_s
+        or ILOpCode.Ldarg or ILOpCode.Starg or ILOpCode.Ldloc or ILOpCode.Stloc or ILOpCode.Ldarga or ILOpCode.Ldarga_s or ILOpCode.Ldloca or ILOpCode.Ldloca_s or (>= ILOpCode.Ldnull and <= ILOpCode.Pop)
+        or (>= ILOpCode.Add and <= ILOpCode.Conv_u8) or ILOpCode.Ldstr or ILOpCode.Ceq or ILOpCode.Cgt or ILOpCode.Cgt_un or ILOpCode.Clt or ILOpCode.Clt_un;
 
     private bool ExecuteCore(CilInstruction instruction, CodeState state, ref StepPlace? place)
     {
@@ -1988,7 +2033,7 @@ internal sealed partial class MethodTranslator
             case ILOpCode.Dup:
             {
                 ModelValue top = Peek(state, instruction);
-                _instructionHasEffect = state.StackHasEffect[^1];
+                if (state.HasEffect(1)) state.Effects++;
                 Push(state, top);
                 return true;
             }
@@ -2025,7 +2070,7 @@ internal sealed partial class MethodTranslator
                 Push(state, _values.Literal(64, (ulong)instruction.Operand));
                 return true;
             case ILOpCode.Ldc_r8:
-                Push(state, _values.Real(ModelType.Double, (ulong)instruction.Operand));
+                Push(state, NumberInCode((ulong)instruction.Operand, instruction));
                 return true;
             case ILOpCode.Ldind_r8 or ILOpCode.Ldelem_r8:
             {
@@ -2422,7 +2467,7 @@ internal sealed partial class MethodTranslator
         bool LoadLocal(int number)
         {
             Variable(number, state.Locals);
-            _instructionHasEffect |= state.LocalHasEffect[number];
+            if (state.LocalHasEffect[number]) state.Effects++;
             Push(state, Widen(state.Locals[number] ?? throw Refuse("a variable that is read before it is written", instruction), _localTypes[number], instruction));
             return true;
         }
@@ -2430,9 +2475,9 @@ internal sealed partial class MethodTranslator
         bool StoreLocal(int number)
         {
             Variable(number, state.Locals);
+            state.LocalHasEffect[number] = state.Stack.Count > 0 && state.HasEffect(1);
             ModelValue value = Pop(state, instruction);
             if (_localTypes[number].IsPlace && value.Place is { Path.IsEmpty: false } && IsMemoryAt(value, instruction)) throw Refuse("a reference to a Memory", instruction);
-            state.LocalHasEffect[number] = _instructionHasEffect;
             if (TryStoreMessageHandler(number, value, state)) return true;
             // What is put together for a text is nowhere read as a value.
             if (value == _opaque && _localTypes[number].Text == Interpolation) return true;
@@ -2455,7 +2500,6 @@ internal sealed partial class MethodTranslator
         if (place is null) return false;
         condition = Known(condition, place);
         if (condition == _values.False) return true;
-        _instructionHasEffect = true;
         if (condition == _values.True)
         {
             Raise(exception, place);
@@ -2629,26 +2673,33 @@ internal sealed partial class MethodTranslator
     {
         CilType? constrained = _constrained;
         _constrained = null;
+        if (place is not null) _calls.Add(instruction.Offset);
         if (constrained is not null && (CallOfConstrainedEnumHasFlag(constrained, instruction, state) is true || CallOfWrittenEnum(constrained, instruction, state))) return true;
         CilMethod callee;
         try
         {
             callee = constrained is { } type ? CilMethod.ResolveIn(type, _assembly, Token(instruction), _method.Context)
                 : CilMethod.Resolve(_assembly, Token(instruction), _method.Context);
+            _assembly.Library.LoadedTypes.Require(callee);
         }
         catch (NotModeledException problem)
         {
             throw Refuse(problem.Construct, instruction);
         }
         bool isOfValue = constrained is not null;
-        if (instruction.Operation == ILOpCode.Callvirt && !isOfValue && !callee.IsStatic && IsNullAt(callee.Signature.ParameterTypes.Length, state)) return Fails(_values.True, "System.NullReferenceException", ref place);
+        if (instruction.Operation == ILOpCode.Callvirt && !isOfValue && !callee.IsStatic && IsNullAt(callee.Signature.ParameterTypes.Length, state))
+        {
+            if (place is null) return false;
+            RequireNoOrderWithNull(callee, instruction, state);
+            return Fails(_values.True, "System.NullReferenceException", ref place);
+        }
         if (CallOfTest(callee, instruction, state, ref place) is { } asked) return asked;
         if ((CallOfTypeObject(callee, instruction, state) ?? CallOfNullQuestion(callee, instruction, state) ?? CallOfEnumHasFlag(callee, instruction, state) ?? CallOfKnownType(callee, instruction, state, ref place)) is { } answered) return answered;
         if (CallOfMessage(callee, instruction, state) || CallOfThrowMessage(callee, instruction, state, place) || CallOfInterpolation(callee, instruction, state) || CallOfWrittenNumber(callee, instruction, state)
             || CallOfCulture(callee, instruction, state) || CallOfReferenceQuestion(callee, state))
             return true;
-        // Every object begins with this call, and it does nothing.
-        if (callee.TypeName == "System.Object" && callee.IsConstructor)
+        // Every object begins with this call, and it does nothing. Another library can have a class of the same name.
+        if (callee is { TypeName: "System.Object", IsConstructor: true, Assembly.Name: "System.Private.CoreLib" })
         {
             Pop(state, instruction);
             return true;
@@ -2685,6 +2736,7 @@ internal sealed partial class MethodTranslator
         }
         if (CallOfSpan(callee, instruction, state, ref place) is { } seen) return seen;
         if (CallOfBinaryPrimitives(callee, instruction, state, ref place) is { } binary) return binary;
+        RequireCountInOrder(callee, instruction, state);
         if (CallOfText(callee, instruction, state, ref place) is { } read) return read;
         if (CallOfArray(callee, instruction, state, ref place) is { } copied) return copied;
         if (CallOfDelegate(callee, instruction, state, ref place) is { } called) return called;
@@ -2764,7 +2816,7 @@ internal sealed partial class MethodTranslator
         MethodModel model = _models(callee);
         if (model.GivesOwn && (model.GivesBack is not { } own || (given[own.Parameter] is { } from && from != _null && from.Place is null))) throw Refuse("a result that the caller may have already", instruction);
         RequireNotGivenAwayUnfinished(callee, model, given, state, instruction);
-        if (HasEffect(model, isNew)) _instructionHasEffect = true;
+        _callIsHarmless = !HasEffect(model, isNew);
         foreach (PlacesApart asked in model.Apart) RequireApart(asked, given, state, instruction);
         _restsOnInterfaces |= model.SteadyInterfaces.Count > 0;
         AskKeysOf(model, given);
@@ -2943,6 +2995,19 @@ internal sealed partial class MethodTranslator
         => _untouched.Any(made => made == content || (made.Type.Record is { } own && own.IsOrDerivesFrom(content.Type.Record!)
             && content.Type.Parts.Select((_, i) => _values.Part(content, i) == _values.Part(made, i)).All(static same => same)));
 
+    /// <summary>The code of a method that is called, for whoever says from it what the call does.</summary>
+    private CilInstruction[] CodeOf(CilMethod callee, CilInstruction instruction)
+    {
+        try
+        {
+            return callee.CodeToFollow();
+        }
+        catch (NotModeledException problem)
+        {
+            throw Refuse(problem.Construct, instruction);
+        }
+    }
+
     /// <summary>
     /// A property that does nothing but give the array or object in one of its object's fields is that field: the caller has a reference to the same thing.
     /// </summary>
@@ -2950,7 +3015,7 @@ internal sealed partial class MethodTranslator
     private bool GivesOwnField(CilMethod callee, ModelValue? self, CilInstruction instruction, CodeState state)
     {
         if (callee.IsStatic || !callee.Name.StartsWith("get_", StringComparison.Ordinal) || !callee.Signature.ReturnType.IsReference || callee.Address == 0 || self is null || MayRunStaticConstructor(callee)) return false;
-        CilInstruction[] code = [.. CilCode.Read(callee.Assembly.BodyAt(callee.Address).GetILReader(), callee.Display).Where(static i => i.Operation != ILOpCode.Nop)];
+        CilInstruction[] code = CodeOf(callee, instruction);
         // Without optimization the result goes through a variable.
         bool isField = code is [{ Operation: ILOpCode.Ldarg_0 }, { Operation: ILOpCode.Ldfld }, { Operation: ILOpCode.Ret }]
             or [{ Operation: ILOpCode.Ldarg_0 }, { Operation: ILOpCode.Ldfld }, { Operation: ILOpCode.Stloc_0 }, { Operation: ILOpCode.Br_s }, { Operation: ILOpCode.Ldloc_0 }, { Operation: ILOpCode.Ret }];
@@ -2968,7 +3033,7 @@ internal sealed partial class MethodTranslator
     private bool SetsOwnField(CilMethod callee, ModelValue?[] given, CilInstruction instruction, CodeState state)
     {
         if (callee.IsStatic || !callee.Name.StartsWith("set_", StringComparison.Ordinal) || callee.Address == 0 || given is not [{ Place: { } place } self, { } value] || MayRunStaticConstructor(callee)) return false;
-        CilInstruction[] code = [.. CilCode.Read(callee.Assembly.BodyAt(callee.Address).GetILReader(), callee.Display).Where(static i => i.Operation != ILOpCode.Nop)];
+        CilInstruction[] code = CodeOf(callee, instruction);
         if (code is not [{ Operation: ILOpCode.Ldarg_0 }, { Operation: ILOpCode.Ldarg_1 }, { Operation: ILOpCode.Stfld }, { Operation: ILOpCode.Ret }]) return false;
         ModelValue content = Read(state, self, instruction);
         if (content.Type.Record is not { } own || CodeTypes.OfThis(callee).Record is not { } declaring || !own.IsOrDerivesFrom(declaring)) throw Refuse("a method of a base class", instruction);
@@ -3067,14 +3132,10 @@ internal sealed partial class MethodTranslator
 
     // ---- the evaluation stack -------------------------------------------------------------
 
-    private bool _instructionHasEffect;
-    private int _stackLow;
+    /// <summary>Whether the instruction called a method that changes nothing and always ends.</summary>
+    private bool _callIsHarmless;
 
-    private void Push(CodeState state, ModelValue value)
-    {
-        state.Stack.Add(value);
-        state.StackHasEffect.Add(_instructionHasEffect);
-    }
+    private static void Push(CodeState state, ModelValue value) => state.Stack.Add(value);
 
     private ModelValue Peek(CodeState state, CilInstruction instruction)
         => state.Stack.Count > 0 ? state.Stack[^1] : throw Refuse("an empty stack", instruction);
@@ -3082,11 +3143,7 @@ internal sealed partial class MethodTranslator
     private ModelValue Pop(CodeState state, CilInstruction instruction)
     {
         ModelValue value = Peek(state, instruction);
-        int last = state.Stack.Count - 1;
-        state.Stack.RemoveAt(last);
-        _instructionHasEffect |= state.StackHasEffect[last];
-        state.StackHasEffect.RemoveAt(last);
-        if (last < _stackLow) _stackLow = last;
+        state.Stack.RemoveAt(state.Stack.Count - 1);
         return value;
     }
 
@@ -3122,7 +3179,7 @@ internal sealed partial class MethodTranslator
     {
         if (!method.IsStatic && !method.IsConstructor && !CodeTypes.IsStruct(method.Assembly, method.DeclaringType)) return false;
         TypeDefinition type = method.Assembly.Metadata.GetTypeDefinition(method.DeclaringType);
-        return (type.Attributes & TypeAttributes.BeforeFieldInit) == 0 && HasStaticConstructor(method.Assembly, type);
+        return HasStaticConstructor(method.Assembly, type) && (type.Attributes & TypeAttributes.BeforeFieldInit) == 0;
     }
 
     private NotModeledException Refuse(string construct, CilInstruction? instruction = null)
