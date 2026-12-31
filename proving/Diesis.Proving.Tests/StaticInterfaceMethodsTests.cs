@@ -248,7 +248,7 @@ public sealed class StaticInterfaceMethodsTests
             written.Save(path);
             if (who == "nobody writes") Assert.Single(CompiledCodeTests.ModelsOf(path, "User.Use").Methods);
             else Assert.Equal("a static field for an array that other code can change", Assert.Throws<NotModeledException>(() => CompiledCodeTests.ModelsOf(path, "User.Use")).Construct);
-            Type loaded = context.LoadFromAssemblyPath(path).GetType("User", throwOnError: true)!;
+            Type loaded = CompiledCodeSupport.LoadCopy(context, path).GetType("User", throwOnError: true)!;
             loaded.GetMethod("Hand")!.Invoke(null, []);
             Assert.Equal(who == "nobody writes" ? 0 : 9, loaded.GetMethod("Use")!.Invoke(null, []));
         }

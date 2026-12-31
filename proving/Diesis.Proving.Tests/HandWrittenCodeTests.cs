@@ -252,8 +252,8 @@ public sealed class HandWrittenCodeTests
             string path = Path.Combine(folder, "Tests.dll");
             tests.Save(path);
 
-            context.LoadFromAssemblyPath(Path.Combine(folder, "Project.dll"));
-            Assembly loaded = context.LoadFromAssemblyPath(path);
+            CompiledCodeSupport.LoadCopy(context, Path.Combine(folder, "Project.dll"));
+            Assembly loaded = CompiledCodeSupport.LoadCopy(context, path);
             Assert.Equal((6, 5), (Run(loaded, "Use"), Run(loaded, "UseObject")));
             using CodeLibrary library = CodeLibrary.Beside(path);
             CodeAssembly own = library.Open(path);
@@ -335,7 +335,7 @@ public sealed class HandWrittenCodeTests
         try
         {
             written.Save(path);
-            check(path, context.LoadFromAssemblyPath(path));
+            check(path, CompiledCodeSupport.LoadCopy(context, path));
         }
         finally
         {

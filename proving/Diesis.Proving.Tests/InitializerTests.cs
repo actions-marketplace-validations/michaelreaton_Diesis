@@ -131,7 +131,7 @@ public class InitializerTests
             Assert.True(read.TryFindType("Owner", out TypeDefinitionHandle type));
             if (isFinalizer) Assert.EndsWith("an object with a finalizer", Assert.Throws<NotModeledException>(() => library.StaticFields.RunOf(read, type, [])).Construct, StringComparison.Ordinal);
             else Assert.NotNull(library.StaticFields.RunOf(read, type, []));
-            Assembly loaded = context.LoadFromAssemblyPath(path);
+            Assembly loaded = CompiledCodeSupport.LoadCopy(context, path);
             System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(loaded.GetType("Owner")!.TypeHandle);
             GC.Collect();
             GC.WaitForPendingFinalizers();
