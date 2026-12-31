@@ -8,6 +8,7 @@ using System.Linq;
 using System.Text;
 using System.Text.Json.Nodes;
 using Xunit;
+using Core = Diesis.Rules.Rules;
 
 namespace Diesis.Largo.Tests;
 
@@ -25,6 +26,30 @@ public sealed class CheckerTests : IDisposable
         Assert.Equal(("", Verdict.Accepted), (checker.Reason, verdict));
         // Five basic declarations come before every file, and the file has two of them itself.
         Assert.Equal((34, 37), (checker.Declarations, checker.Accepted));
+    }
+
+    /// <summary>The kernel of Lean refuses a power or a shift if its second number does not fit into 32 bits, or if the result would be too large. So a true theorem about one is rejected, too.</summary>
+    [Theory]
+    [InlineData("power", "7", "13", "96889010407", Verdict.Accepted)]
+    [InlineData("power", "7", "13", "96889010408", Verdict.Rejected)]
+    [InlineData("power", "1", "4294967295", "1", Verdict.Accepted)]
+    [InlineData("power", "1", "4294967296", "1", Verdict.Rejected)]
+    [InlineData("power", "0", "4294967295", "0", Verdict.Accepted)]
+    [InlineData("power", "0", "4294967296", "0", Verdict.Rejected)]
+    [InlineData("power", "0", "0", "1", Verdict.Accepted)]
+    [InlineData("power", "2", "4294967295", "0", Verdict.Rejected)]
+    [InlineData("shift", "5", "11", "10240", Verdict.Accepted)]
+    [InlineData("shift", "5", "11", "10241", Verdict.Rejected)]
+    [InlineData("shift", "0", "4294967296", "0", Verdict.Accepted)]
+    [InlineData("shift", "1", "4294967296", "0", Verdict.Rejected)]
+    public void APowerAndAShiftAreAsLargeAsInLean(string theorem, string first, string second, string result, Verdict expected)
+    {
+        string[] numbers = theorem == "power" ? ["7", "13", "96889010407"] : ["5", "11", "10240"], others = [first, second, result];
+        string text = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "powers.ndjson")), path = Path.Combine(_folder, "file.ndjson");
+        for (int i = 0; i < 3; i++) text = text.Replace($"\"natVal\":\"{numbers[i]}\"", $"\"natVal\":\"{others[i]}\"");
+        File.WriteAllText(path, text);
+        Assert.Equal(expected, new Checker(AppContext.BaseDirectory).Check(path));
+        Assert.Equal(expected, new Checker(AppContext.BaseDirectory) { UseRules = false }.Check(path));
     }
 
     [Fact]
@@ -50,13 +75,13 @@ public sealed class CheckerTests : IDisposable
         // The machine throws the same exception for "full" as for "wrong", so the reader must stop before.
         string path = Path.Combine(_folder, "file.ndjson");
         File.WriteAllLines(path, Sample());
-        var machine = Machine.Checked();
+        var machine = new Core();
         int cells = machine.Cells();
         Assert.Equal(34, ExportFile.Read(new Trees(machine), path).Count);
         int needed = machine.Cells() - cells;
-        machine = Machine.Checked();
+        machine = new Core();
         Assert.Equal(34, ExportFile.Read(new Trees(machine, cells + needed), path).Count);
-        Assert.Throws<DeclinedException>(() => ExportFile.Read(new Trees(Machine.Checked(), cells + needed / 2), path));
+        Assert.Throws<DeclinedException>(() => ExportFile.Read(new Trees(new Core(), cells + needed / 2), path));
         Assert.Equal(Verdict.Declined, new Checker(AppContext.BaseDirectory) { MostCells = cells + needed }.Check(path));
     }
 
@@ -444,6 +469,34 @@ public sealed class CheckerTests : IDisposable
         """{"ie":0,"sort":0}""",
         """{"ie":1,"sort":1}""",
     ];
+
+    /// <summary>Lean has 32 bits for how late a definition is unfolded, and uses all of them.</summary>
+    [Theory]
+    [InlineData("2147483648")]
+    [InlineData("4294967295")]
+    [InlineData("99999999999999999999")]
+    public void ADefinitionMayBeUnfoldedVeryLate(string height)
+    {
+        (Verdict verdict, Checker checker) = Check([
+            .. s_types,
+            """{"in":2,"str":{"pre":0,"str":"User"}}""",
+            """{"const":{"name":1,"us":[]},"ie":2}""",
+            """{"def":{"hints":{"regular":""" + height + """},"levelParams":[],"name":1,"type":1,"safety":"safe","value":0}}""",
+            """{"def":{"hints":{"regular":1},"levelParams":[],"name":2,"type":1,"safety":"safe","value":2}}"""]);
+        Assert.Equal((Verdict.Accepted, 2), (verdict, checker.Answers!.Answered));
+    }
+
+    [Fact]
+    public void AFileThatIsNotSearchedHasNoSearchOfTheOneBefore()
+    {
+        var checker = new Checker(AppContext.BaseDirectory);
+        Assert.Equal(Verdict.Accepted, checker.Check(Path.Combine(AppContext.BaseDirectory, "sample.ndjson")));
+        Assert.NotNull(checker.Answers);
+        string path = Path.Combine(_folder, "empty.ndjson");
+        File.WriteAllText(path, "");
+        Assert.Equal(Verdict.Declined, checker.Check(path));
+        Assert.Null(checker.Answers);
+    }
 
     [Fact]
     public void EveryFileHasItsOwnCount()

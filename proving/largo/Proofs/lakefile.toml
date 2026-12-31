@@ -15,7 +15,16 @@ roots = [
   "AnyTree", "LargeNumbers", "SameValues", "Answers", "LearntAnswers", "RecentAnswers", "Bytecode", "Comparing", "ComparedNumbers", "Frames",
   "StepsInFrame", "Calls", "Returns", "Operations", "Calculations", "OperationsOnValues", "Instructions", "LoopRight", "Constants",
   "MakingConstants", "NewRunner", "Functions", "Given", "Checking", "Reachable", "AssemblyTables", "ReadTables", "Compiling", "Matching", "Matches0",
-  "Matches1", "Matches2", "Matches3", "Placing", "Assembled", "Loaded", "Stored",
+  "Matches1", "Matches2", "Matches3", "Placing", "Assembled", "Loaded",
+  "IndexMethods", "IndexedLists", "PartsOfTrees",
+  "Allegro.Adopting", "Allegro.Answers", "Allegro.Begin", "Allegro.Binders", "Allegro.Calculate", "Allegro.Depth", "Allegro.Derived",
+  "Allegro.Equalities", "Allegro.Eta", "Allegro.Fitting", "Allegro.Judge", "Allegro.Keeping", "Allegro.Keeps", "Allegro.Knowing", "Allegro.Laws",
+  "Allegro.Learning", "Allegro.Levels", "Allegro.LineOfValues", "Allegro.Lines", "Allegro.LinesOfLevels", "Allegro.Meaning", "Allegro.Mixed",
+  "Allegro.Numbers", "Allegro.Open", "Allegro.OpenEqualities", "Allegro.Projections", "Allegro.Questions", "Allegro.Reached", "Allegro.Read",
+  "Allegro.Recursors", "Allegro.Reduce", "Allegro.Registers", "Allegro.RuleShapes", "Allegro.Session", "Allegro.Shapes", "Allegro.Spines",
+  "Allegro.Starting", "Allegro.State", "Allegro.Steps", "Allegro.StructureShapes", "Allegro.Structures", "Allegro.Telescopes", "Allegro.Terms",
+  "Allegro.Texts", "Allegro.Together", "Allegro.Transport", "Allegro.Types", "Allegro.Write",
+  "Stored",
 ]
 
 # Only for a new prelude.trees.

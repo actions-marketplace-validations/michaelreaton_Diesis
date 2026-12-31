@@ -38,6 +38,6 @@ and a `diesis` for all versions with these commands. **This `diesis` is the one 
 | `scripts` | What makes the exports and the packages again |
 | `docs`, `example` | For people who use it |
 | `kernel` | [Four proofs about Diesis itself](kernel/README.md), which Lean's own kernel checks too |
-| `largo` | [Diesis Largo](largo/README.md), a small checker of its own, with a proof of consistency in Lean. That proof says nothing about Diesis itself |
+| `largo` | [Diesis Largo](largo/README.md), a checker of its own, fast enough for whole libraries, with a proof of consistency in Lean. That proof says nothing about Diesis itself |
 
 Licence: [Apache-2.0](../LICENSE), as Diesis. The calendar example describes methods of .NET, whose [MIT licence](example/Calendar.Tests/Proofs/DOTNET-LICENSE.txt) is beside it.

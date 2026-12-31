@@ -18,7 +18,7 @@ variable {T0 : TreeTable} {C : Nat → Option Nat} {K : List Val} {D : Giving} {
 /-- Only the place in the program changes. -/
 theorem jump_ok (s : State T0 C K D W0 r) {g n : BitVec 32} {l : List Val} {W : Val → Prop} (h : Active C K D W0 r g n l W) (rest : ∀ w, Rest C K D r._at.toNat l w → D g.toNat (l.take n.toNat) w)
     {to : BitVec 32} (step : ∀ w, Rest C K D to.toNat l w → Rest C K D r._at.toNat l w) : State T0 C K D W0 { r with _at := to } :=
-  go_on s.fixed ⟨s.tables.constants, s.tables.trees, s.tables.old, s.tables.answers, s.tables.stack⟩ h rest rfl rfl rfl rfl (.refl _) (fun _ _ => rfl) h.top h.values rfl h.enough step
+  go_on s.fixed ⟨s.tables.constants, s.tables.trees, s.tables.old, s.tables.answers, s.tables.stack, s.tables.index⟩ h rest rfl rfl rfl rfl (.refl _) (fun _ _ => rfl) h.top h.values rfl h.enough step
 
 /-- The value that an operation has left goes on the frame. -/
 theorem pushResult_ok (s : State T0 C K D W0 r) {g n : BitVec 32} {l : List Val} {W : Val → Prop} (h : Active C K D W0 r g n l W) (rest : ∀ w, Rest C K D r._at.toNat l w → D g.toNat (l.take n.toNat) w)

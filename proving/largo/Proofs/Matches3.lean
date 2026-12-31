@@ -3,7 +3,7 @@
 
 import Matching
 
-/-! The functions from 930 on, below 1240, or all that there are. -/
+/-! The functions from 930 on, below 1550, or all that there are. -/
 set_option maxRecDepth 1000000 in
 set_option maxHeartbeats 0 in
-#eval Machine.compareFunctions 930 1240
+#eval Machine.compareFunctions 930 1550

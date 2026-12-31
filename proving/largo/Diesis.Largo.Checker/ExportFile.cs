@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Numerics;
+using System.Text;
 using System.Text.Json;
 using System.Text.Unicode;
 
@@ -31,21 +32,22 @@ public sealed class ExportFile
     private static readonly string[] s_flags = ["isImpredicative", "isK", "hasProjections", "hasEta", "hasLargeElim"];
 
     private readonly Trees _trees;
-    private readonly Dictionary<BigInteger, int> _names = [];
-    private readonly Dictionary<BigInteger, int> _levels = [];
-    private readonly Dictionary<BigInteger, int> _terms = [];
+    private readonly Places _names = new();
+    private readonly Places _levels = new();
+    private readonly Places _terms = new();
     private readonly List<int> _declarations = [];
     private readonly HashSet<int> _unsafe = [];
 
     private ExportFile(Trees trees)
     {
         _trees = trees;
-        _names[0] = trees.Tree(0);
-        _levels[0] = trees.Tree(0);
+        _names.TryAdd(0, trees.Tree(0));
+        _levels.TryAdd(0, trees.Tree(0));
     }
 
     /// <summary>The declarations of the file, in their order.</summary>
-    public static List<int> Read(Trees trees, string path)
+    /// <param name="allLinesAlike">Whether no line takes the fast way. That is for tests.</param>
+    public static List<int> Read(Trees trees, string path, bool allLinesAlike = false)
     {
         var file = new ExportFile(trees);
         int number = 0;
@@ -55,6 +57,7 @@ public sealed class ExportFile
             number++;
             try
             {
+                if (number > 1 && !allLinesAlike && file.TryPlainLine(line.Span)) continue;
                 CheckTexts(line.Span);
                 using JsonDocument document = JsonDocument.Parse(line, new JsonDocumentOptions { MaxDepth = int.MaxValue });
                 file.Line(document.RootElement, number == 1);
@@ -137,13 +140,75 @@ public sealed class ExportFile
         if (place < 0) throw new RejectedException("a line without an index");
         BigInteger index = Number(members[place].Value);
         JsonProperty content = members[1 - place];
-        (Dictionary<BigInteger, int> table, int value) = members[place].Name switch
+        (Places table, int value) = members[place].Name switch
         {
             "in" => (_names, Name(content)),
             "il" => (_levels, Level(content)),
             _ => (_terms, Term(content)),
         };
         if (!table.TryAdd(index, value)) throw new RejectedException($"index {index} is already there");
+    }
+
+    // The lines of which a file has very many, as lean4export writes them.
+
+    /// <summary>Reads the line if it is one of these and nothing is wrong with it. If not, nothing has changed, and the other way says what is wrong.</summary>
+    private bool TryPlainLine(ReadOnlySpan<byte> text)
+    {
+        var line = new LineReader(text);
+        int one, two, three, index;
+        if (line.Is("{\"app\":{\"arg\":"u8))
+        {
+            return line.Number(out one) && line.Is(",\"fn\":"u8) && line.Number(out two) && IsLast(ref line, out index)
+                && _terms.TryFind(one, out one) && _terms.TryFind(two, out two) && _terms.TryAdd(index, _trees.Tree(4, two, one));
+        }
+        if (line.Is("{\"forallE\":"u8)) return Binder(ref line, out one, out two) && IsLast(ref line, out index) && _terms.TryAdd(index, _trees.Tree(6, one, two));
+        if (line.Is("{\"const\":{\"name\":"u8))
+        {
+            if (!line.Number(out one) || !line.Is(",\"us\":["u8) || !_names.TryFind(one, out one)) return false;
+            List<int> levels = [];
+            if (!line.Is("]"u8))
+            {
+                do
+                {
+                    if (!line.Number(out two) || !_levels.TryFind(two, out two)) return false;
+                    levels.Add(two);
+                } while (line.Is(","u8));
+                if (!line.Is("]"u8)) return false;
+            }
+            return IsLast(ref line, out index) && _terms.TryAdd(index, _trees.Tree(3, one, _trees.List(levels)));
+        }
+        if (line.Is("{\"in\":"u8))
+        {
+            if (!line.Number(out index)) return false;
+            if (line.Is(",\"str\":{\"pre\":"u8))
+            {
+                return line.Number(out one) && line.Is(",\"str\":\""u8) && line.Text(out ReadOnlySpan<byte> last) && line.Is("}}"u8) && line.IsAtEnd
+                    && _names.TryFind(one, out one) && _names.TryAdd(index, _trees.Tree(1, one, _trees.Text(Encoding.ASCII.GetString(last))));
+            }
+            return line.Is(",\"num\":{\"i\":"u8) && line.Number(out one) && line.Is(",\"pre\":"u8) && line.Number(out two) && line.Is("}}"u8) && line.IsAtEnd
+                && _names.TryFind(two, out two) && _names.TryAdd(index, _trees.Tree(2, two, Trees.SmallNumber(one)));
+        }
+        if (!line.Is("{\"ie\":"u8) || !line.Number(out index)) return false;
+        if (line.Is(",\"lam\":"u8)) return Binder(ref line, out one, out two) && line.Is("}}"u8) && line.IsAtEnd && _terms.TryAdd(index, _trees.Tree(5, one, two));
+        if (!line.Is(",\"letE\":{\"body\":"u8) || !line.Number(out one) || !line.Is(",\"name\":"u8) || !line.Number(out _) || !(line.Is(",\"nondep\":false,\"type\":"u8) || line.Is(",\"nondep\":true,\"type\":"u8))) return false;
+        return line.Number(out two) && line.Is(",\"value\":"u8) && line.Number(out three) && line.Is("}}"u8) && line.IsAtEnd
+            && _terms.TryFind(one, out one) && _terms.TryFind(two, out two) && _terms.TryFind(three, out three) && _terms.TryAdd(index, _trees.Tree(7, two, three, one));
+    }
+
+    /// <summary>The end of a line about a term, with the index of the term.</summary>
+    private static bool IsLast(ref LineReader line, out int index)
+    {
+        index = 0;
+        return line.Is("},\"ie\":"u8) && line.Number(out index) && line.Is("}"u8) && line.IsAtEnd;
+    }
+
+    /// <summary>What a binder has, up to the end of its object.</summary>
+    private bool Binder(ref LineReader line, out int type, out int body)
+    {
+        (type, body) = (0, 0);
+        return line.Is("{\"binderInfo\":\""u8) && (line.Is("default"u8) || line.Is("implicit"u8) || line.Is("strictImplicit"u8) || line.Is("instImplicit"u8))
+            && line.Is("\",\"body\":"u8) && line.Number(out body) && line.Is(",\"name\":"u8) && line.Number(out _) && line.Is(",\"type\":"u8) && line.Number(out type)
+            && _terms.TryFind(body, out body) && _terms.TryFind(type, out type);
     }
 
     // Names, levels and terms.
@@ -371,8 +436,8 @@ public sealed class ExportFile
 
     private int Term(JsonElement index) => Find(_terms, index);
 
-    private static int Find(Dictionary<BigInteger, int> table, JsonElement index) =>
-        table.TryGetValue(Number(index), out int value) ? value : throw new RejectedException($"nothing has the index {index}");
+    private static int Find(Places table, JsonElement index) =>
+        table.TryFind(Number(index), out int value) ? value : throw new RejectedException($"nothing has the index {index}");
 
     private List<int> Levels(JsonElement list) => [.. Objects(list).Select(Level)];
 
@@ -422,5 +487,45 @@ public sealed class ExportFile
         public bool Has(string name) => _values.ContainsKey(name);
 
         public bool? Truth(string name) => Has(name) ? _values[name].GetBoolean() : null;
+    }
+
+    /// <summary>What has which index. The indexes mostly come one after the other.</summary>
+    private sealed class Places
+    {
+        private const int Nothing = int.MinValue;
+
+        /// <summary>For the indexes that are at most twice as large as the number of them, and the others.</summary>
+        private int[] _values = new int[1 << 10];
+        private readonly Dictionary<BigInteger, int> _others = [];
+        private int _count;
+
+        public Places() => Array.Fill(_values, Nothing);
+
+        public bool TryFind(int index, out int value)
+        {
+            if ((uint)index >= (uint)_values.Length) return _others.TryGetValue(index, out value);
+            value = _values[index];
+            return value != Nothing || (_others.Count > 0 && _others.TryGetValue(index, out value));
+        }
+
+        public bool TryFind(BigInteger index, out int value) => index <= int.MaxValue ? TryFind((int)index, out value) : _others.TryGetValue(index, out value);
+
+        /// <summary>Whether nothing had this index before. If something had, nothing changes.</summary>
+        public bool TryAdd(int index, int value)
+        {
+            if (TryFind(index, out _)) return false;
+            while (index >= _values.Length && index < 2 * (long)_count + (1 << 10) && _values.Length < 1 << 30)
+            {
+                int length = _values.Length;
+                Array.Resize(ref _values, 2 * length);
+                Array.Fill(_values, Nothing, length, length);
+            }
+            if (index < _values.Length) _values[index] = value;
+            else _others[index] = value;
+            _count++;
+            return true;
+        }
+
+        public bool TryAdd(BigInteger index, int value) => index <= int.MaxValue ? TryAdd((int)index, value) : _others.TryAdd(index, value);
     }
 }

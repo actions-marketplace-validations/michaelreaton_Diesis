@@ -56,7 +56,7 @@ theorem begin_ok (fixed : Fixed C K D r) (tables : Tables T0 K D r) {f : BitVec 
     have four : (4#32).toNat = 4 := rfl
     rw [three] at i3 ⊢
     have all : vs.take (BitVec.ofNat 32 values.size).toNat = vs := by rw [vn, ← len, List.take_length]
-    refine ⟨fixed.of_same rfl rfl rfl, ⟨tables.constants, tables.trees, tables.old, tables.answers, by simp only [Array.size_setIfInBounds]; omega⟩, .inr ⟨f, _, vs, D f.toNat vs, ⟨Nat.le_refl 4, ?_, count, by omega, ?_, ?_, .bottom, by rw [all]; exact fun _ h => h⟩, ?_⟩⟩
+    refine ⟨fixed.of_same rfl rfl rfl, ⟨tables.constants, tables.trees, tables.old, tables.answers, by simp only [Array.size_setIfInBounds]; omega, tables.index⟩, .inr ⟨f, _, vs, D f.toNat vs, ⟨Nat.le_refl 4, ?_, count, by omega, ?_, ?_, .bottom, by rw [all]; exact fun _ h => h⟩, ?_⟩⟩
     · show (s.setIfInBounds 3 f)[3]? = some f
       simp [i3]
     · show (4#32 + BitVec.ofNat 32 values.size).toNat = 4 + vs.length
@@ -86,8 +86,8 @@ theorem run_ok (fixed : Fixed C K D r) (tables : Tables T0 K D r) {f : BitVec 32
   refine loop_ifReturns (fun s => State T0 C K D (D f.toNat vs)
     { _code := s.2.2.1, _starts := s.2.2.2.1, _counts := s.2.2.2.2.1, _remembered := s.2.2.2.2.2.1, _constants := s.2.2.2.2.2.2.1,
       _trees := { _cells := s.2.2.2.2.2.2.2.1, _end := s.2.2.2.2.2.2.2.2.1, _slots := s.2.2.2.2.2.2.2.2.2.1, _count := s.2.2.2.2.2.2.2.2.2.2.1, _large := s.2.2.2.2.2.2.2.2.2.2.2.1 },
-      _answers := { _cells := s.2.2.2.2.2.2.2.2.2.2.2.2.1, _end := s.2.2.2.2.2.2.2.2.2.2.2.2.2.1, _slots := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1, _count := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1, _recent := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 },
-      _stack := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1, _frame := s.1, _top := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1, _at := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2, _result := s.2.1 }) start ?_
+      _answers := { _cells := s.2.2.2.2.2.2.2.2.2.2.2.2.1, _end := s.2.2.2.2.2.2.2.2.2.2.2.2.2.1, _slots := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1, _count := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1, _recent := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 }, _indexed := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1, _index := { _newest := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1, _entries := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1, _end := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 },
+      _stack := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1, _frame := s.1, _top := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1, _at := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2, _result := s.2.1 }) start ?_
   intro s state
   unfold Runner.Run.loop1
   refine ite_ok (fun ended => ?_) fun going => ?_

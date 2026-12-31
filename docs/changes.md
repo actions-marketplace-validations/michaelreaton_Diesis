@@ -94,6 +94,11 @@ most of them because a library that they need was not there.
 every round of a loop. Of 500 true claims about public libraries that we work with it proves 393, and of 113 others that we had kept aside 74
 ([209](https://github.com/michaelreaton/Diesis/issues/209)).
 
+**Diesis Largo is fast enough for whole libraries** ([205](https://github.com/michaelreaton/Diesis/issues/205)). [Largo](../proving/largo/README.md) is our checker with
+a proof of consistency in Lean. 2.1.1 was too slow for the large libraries. Now it accepts Mathlib in 2,580 s with 11.9 GB of memory, and gives the right answer
+for 551 of 564 tests of the Lean Kernel Arena, up from 542. The other 13 are declined, and none is wrong. The rules of con-leche stand as methods in C# now, each
+one proved, and a search without a proof asks for one after the other. The claim is about what a theorem says, not about which proof of it was checked.
+
 **New commands and tools:**
 
 - `diesis --changed-tests` runs only [the tests that a change can reach](../proving/docs/changed-tests.md). It needs no proofs.

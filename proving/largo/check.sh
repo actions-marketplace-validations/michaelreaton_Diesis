@@ -14,13 +14,13 @@ if [[ $mode != check && $mode != remake ]]; then sed -n '5,11p' "$0" >&2; exit 6
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
 machine=Diesis.Largo.Machine
-classes=("$machine" Diesis.Largo.Acceptance)
+classes=("$machine" Diesis.Rules.Rules Diesis.Largo.Acceptance)
 libraries=(Dotnet DotnetProofs DotnetPatterns DotnetDecimal DotnetBits)
 work="$(mktemp -d)"
 trap 'rm -rf -- "$work"' EXIT
 mkdir "$work/Proofs" "$work/$machine"
 
-cp "$here"/Proofs/*.lean "$here/Proofs/lakefile.toml" "$here/Proofs/lean-toolchain" "$work/Proofs/"
+cp -r "$here"/Proofs/*.lean "$here/Proofs/Allegro" "$here/Proofs/lakefile.toml" "$here/Proofs/lean-toolchain" "$work/Proofs/"
 if [[ -n ${2:-} ]]; then
     wanted="$(sed -n 's/^rev = "\(.*\)"/\1/p' "$here/Proofs/lakefile.toml")"
     if [[ "$(git -C "$2" rev-parse HEAD)" != "$wanted" || -n "$(git -C "$2" status --porcelain)" ]]; then echo "$2 is not con-leche at $wanted, without changes" >&2; exit 1; fi
@@ -61,8 +61,8 @@ for file in Compiled "${libraries[@]}"; do cmp "$work/model/$file.lean" "$here/P
 
 echo "== The proofs"
 prove Stored
-for theorem in no_machine_accepts_everything accepted_is_stored no_accepted_theorem_says_everything; do
-    grep -q "'Machine.$theorem' depends on axioms: \[propext, Classical.choice, Quot.sound\]" "$work/lean.log"
+for theorem in nobody_accepts_everything accepted_is_stored no_accepted_theorem_says_everything; do
+    grep -q "'Allegro.$theorem' depends on axioms: \[propext, Classical.choice, Quot.sound\]" "$work/lean.log"
 done
 cmp "$work/$machine/CheckedProgram.cs" "$here/$machine/CheckedProgram.cs"
 echo "Lean has checked the proofs about the machine of today, with the three usual axioms."

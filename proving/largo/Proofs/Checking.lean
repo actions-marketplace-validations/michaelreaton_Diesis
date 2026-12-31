@@ -4,7 +4,7 @@
 import Given
 import Functions
 open Dotnet
-open Compiled.Diesis.Largo (TreeTable AnswerTable Runner)
+open Compiled.Diesis.Largo (TreeTable AnswerTable Runner ValueSet)
 
 /-!
 # What a machine holds
@@ -22,11 +22,23 @@ attribute [local irreducible] Array.getD
 
 variable {C : Nat → Option Nat} {K : List Val} {P : List Code} {m : Mach}
 
+/-- Everything in the set is a declaration that this environment stores. -/
+def Adopted (t : TreeTable) (e : BitVec 32) (s : ValueSet) : Prop :=
+  ∀ i, i.toNat < 2 ^ 31 → Has s i → ∃ (d : Declaration) (E : Env), Is t (enc d) i ∧ Is t (enc E) e ∧ Machine.Stored E d
+theorem Adopted.more {t u : TreeTable} {e : BitVec 32} {s : ValueSet} (h : Adopted t e s) (more : Grows t u) : Adopted u e s := fun i l has => by
+  obtain ⟨d, E, a, b, c⟩ := h i l has; exact ⟨d, E, more.is a, more.is b, c⟩
+/-- One environment after another. -/
+theorem Adopted.next {t : TreeTable} {e e' : BitVec 32} {s : ValueSet} (h : Adopted t e s) {E E' : Env} (a : Is t (enc E) e) (b : Is t (enc E') e') (more : ∀ c ∈ E.consts, c ∈ E'.consts) : Adopted t e' s := fun i l has => by
+  obtain ⟨d, F, x, y, z⟩ := h i l has
+  cases Machine.enc_inj.mp (At.same y a)
+  exact ⟨d, E', x, b, z.more more⟩
+
 /-- The object is in order. -/
 structure Right (C : Nat → Option Nat) (K : List Val) (P : List Code) (m : Mach) : Prop where
   fixed : Fixed C K (Does P) m._runner
   tables : Tables m._runner._trees K (Does P) m._runner
   marks : Marks m._runner._trees m._given
+  adopted : Adopted m._runner._trees m._environment m._adopted
 
 /-- What has been declared is an environment that con-leche's check has accepted, declaration by declaration, with these pins and no axioms but the usual ones. -/
 def Accepted (m : Mach) : Prop :=
@@ -45,9 +57,9 @@ theorem Accepted.keep {k : Mach} (h : Accepted m) (g : Keeps C K P m k) : Accept
   exact ⟨E, pins, ds, by rw [g.environment]; exact g.grows.is a, r, fun s => by rw [g.pins] at s ⊢; exact g.grows.is (b s), fun s => c (g.pins ▸ s)⟩
 
 /-- The tables after a call, seen from there. -/
-theorem Tables.here {T0 : TreeTable} {D : Giving} {r : Runner} (h : Tables T0 K D r) : Tables r._trees K D r := ⟨h.constants, h.trees, .refl _, h.answers, h.stack⟩
+theorem Tables.here {T0 : TreeTable} {D : Giving} {r : Runner} (h : Tables T0 K D r) : Tables r._trees K D r := ⟨h.constants, h.trees, .refl _, h.answers, h.stack, h.index⟩
 theorem Tables.with {T0 : TreeTable} {D : Giving} {r : Runner} (h : Tables T0 K D r) {t : TreeTable} (good : Good t) (grows : Grows r._trees t) : Tables t K D { r with _trees := t } :=
-  ⟨fun k c e => (h.constants k c e).imp fun _ ⟨x, y⟩ => ⟨x, grows.is y⟩, good, .refl _, h.answers.more grows, h.stack⟩
+  ⟨fun k c e => (h.constants k c e).imp fun _ ⟨x, y⟩ => ⟨x, grows.is y⟩, good, .refl _, h.answers.more grows, h.stack, h.index.more grows⟩
 
 /-! ### Making values -/
 
@@ -55,7 +67,7 @@ theorem Right.give (right : Right C K P m) {v : Val} {x : BitVec 32 × TreeTable
     (Compiled.Diesis.Largo.Machine.Give { m with _runner := { m._runner with _trees := x.2 } } x.1).ifReturns fun y => Keeps C K P m y.2 ∧ Is y.2._runner._trees v y.1 := by
   refine Outcome.ifReturns_mono (give_ok (m := { m with _runner := { m._runner with _trees := x.2 } }) (right.marks.more made.grows) made.is) ?_
   rintro ⟨i, k⟩ ⟨rfl, g, rfl, marks⟩
-  exact ⟨⟨⟨right.fixed.of_same rfl rfl rfl, right.tables.with made.good made.grows, marks⟩, made.grows, rfl, rfl⟩, made.is⟩
+  exact ⟨⟨⟨right.fixed.of_same rfl rfl rfl, right.tables.with made.good made.grows, marks, right.adopted.more made.grows⟩, made.grows, rfl, rfl⟩, made.is⟩
 
 theorem number_keeps (right : Right C K P m) (n : BigInteger) : (m.Number n).ifReturns fun y => Keeps C K P m y.2 := by
   simp only [Compiled.Diesis.Largo.Machine.Number, Runner.Number, Outcome.bind_ifReturns, Outcome.value_ifReturns]
@@ -111,7 +123,7 @@ theorem tree_keeps (right : Right C K P m) (t : BitVec 32) (branches : Array (Bi
 theorem forget_keeps (right : Right C K P m) : m.Forget.ifReturns (Keeps C K P m) := by
   simp only [Compiled.Diesis.Largo.Machine.Forget, Runner.Forget, Outcome.bind_ifReturns, Outcome.value_ifReturns]
   refine Outcome.ifReturns_mono (answers_new m._runner._trees (Does P)) fun a answers => ?_
-  exact ⟨⟨right.fixed.of_same rfl rfl rfl, ⟨right.tables.constants, right.tables.trees, .refl _, answers, right.tables.stack⟩, right.marks⟩, .refl _, rfl, rfl⟩
+  exact ⟨⟨right.fixed.of_same rfl rfl rfl, ⟨right.tables.constants, right.tables.trees, .refl _, answers, right.tables.stack, right.tables.index⟩, right.marks, right.adopted⟩, .refl _, rfl, rfl⟩
 
 /-! ### Checking -/
 
@@ -122,8 +134,8 @@ theorem run_gives (right : Right C K P m) {f : BitVec 32} {values : Array (BitVe
     obtain ⟨w, is, does⟩ := h.value
     exact ⟨w, is, does, h.tables.old, h.fixed, h.tables.here⟩
 
-theorem Right.after (right : Right C K P m) {r : Runner} (grows : Grows m._runner._trees r._trees) (fixed : Fixed C K (Does P) r) (tables : Tables r._trees K (Does P) r) (e p : BitVec 32) :
-    Right C K P { m with _runner := r, _environment := e, _pins := p } := ⟨fixed, tables, right.marks.more grows⟩
+theorem Right.after (right : Right C K P m) {r : Runner} (grows : Grows m._runner._trees r._trees) (fixed : Fixed C K (Does P) r) (tables : Tables r._trees K (Does P) r) (p : BitVec 32) :
+    Right C K P { m with _runner := r, _pins := p } := ⟨fixed, tables, right.marks.more grows, right.adopted.more grows⟩
 
 /-- An answer that is no error has one branch: the value. -/
 theorem answer_is {ε α : Type} [Machine.Enc ε] [Machine.Enc α] {x : Except ε α} {vs : List Val} (h : enc x = .con 1 vs) : ∃ a, x = .ok a ∧ vs = [enc a] := by
@@ -133,6 +145,19 @@ theorem answer_is {ε α : Type} [Machine.Enc ε] [Machine.Enc α] {x : Except �
 
 theorem runnerTag_ok {r : Runner} (good : Good r._trees) {v : Val} {i : BitVec 32} (h : Is r._trees v i) : (r.Tag i).ifReturns fun x => ∀ n, n < 2 ^ 22 → x = BitVec.ofNat 32 n → ∃ vs, v = .con n vs := tag_ok good h
 theorem runnerBranch_ok {r : Runner} (good : Good r._trees) {tag : Nat} {vs : List Val} {i : BitVec 32} (h : Is r._trees (.con tag vs) i) {j : BitVec 32} (l : j.toNat < vs.length) : (r.Branch i j).ifReturns fun x => Is r._trees vs[j.toNat] x := branch_ok good h l
+
+/-- The environment is the new one, and the index gets its constants. -/
+theorem accept_ok (right : Right C K P m) {E₀ E : Env} (before : Is m._runner._trees (enc E₀) m._environment) (more : ∀ c ∈ E₀.consts, c ∈ E.consts) {e : BitVec 32} (is : Is m._runner._trees (enc E) e) :
+    (m.Accept e).ifReturns fun k => Right C K P k ∧ k._runner._trees = m._runner._trees ∧ k._environment = e ∧ k._pins = m._pins := by
+  have adopted := right.adopted.next before is more
+  unfold Compiled.Diesis.Largo.Machine.Accept
+  have tree : enc E = .con 0 [enc E.consts, (enc E).part 1] := by cases E; rfl
+  rw [tree] at is
+  simp only [Outcome.bind_ifReturns]
+  refine Outcome.ifReturns_mono (runnerBranch_ok right.tables.trees is (j := 0#32) (by simp)) fun l hl => ?_
+  refine Outcome.ifReturns_mono (index_ok right.tables hl) ?_
+  rintro _ ⟨i, x, rfl, tables⟩
+  exact ⟨⟨right.fixed.of_same rfl rfl rfl, tables, right.marks, adopted⟩, rfl, rfl, rfl⟩
 
 theorem usePins_right (right : Right C K P m) (hP : (fun i => P[i]?) = program) (accepted : Accepted m) (i : BitVec 32) : (m.UsePins i).ifReturns fun k => Right C K P k ∧ Accepted k := by
   obtain ⟨E, pins, ds, a, r, _, none⟩ := accepted
@@ -162,7 +187,12 @@ theorem usePins_right (right : Right C K P m) (hP : (fun i => P[i]?) = program) 
   refine Outcome.ifReturns_mono (runnerBranch_ok tables.trees isw (j := 0#32) (by simp)) fun p hp => ?_
   cases none first
   cases r
-  exact ⟨right.after grows fixed tables _ _, Env.empty, new, [], grows.is a, .nil _, fun _ => hp, fun _ => rfl⟩
+  exact ⟨right.after grows fixed tables _, Env.empty, new, [], grows.is a, .nil _, fun _ => hp, fun _ => rfl⟩
+
+/-- con-leche's check only ever adds constants. -/
+theorem checkDecl_adds {pins : List NatOpPinSet} {E E' : Env} {d : Declaration} (h : ConLeche.checkDecl (.verified Machine.limit) (ConLeche.pureOps (.verified Machine.limit)) false pins E d = .ok E') : ∀ c ∈ E.consts, c ∈ E'.consts := by
+  rw [ConLeche.Cached.checkDecl_pushes h]
+  exact fun c there => List.mem_append_right _ there
 
 theorem declare_right (right : Right C K P m) (hP : (fun i => P[i]?) = program) (accepted : Accepted m) (i : BitVec 32) : (m.Declare i).ifReturns fun k => Right C K P k.2 ∧ Accepted k.2 := by
   obtain ⟨E, pins, ds, a, r, hp, no⟩ := accepted
@@ -195,26 +225,41 @@ theorem declare_right (right : Right C K P m) (hP : (fun i => P[i]?) = program) 
     rw [e] at isw
     simp only [Outcome.bind_ifReturns]
     refine Outcome.ifReturns_mono (runnerBranch_ok tables.trees isw (j := 0#32) (by simp)) fun p hn => ?_
-    exact ⟨right.after grows fixed tables _ _, new, pins, ds ++ [d], hn, r.append (.cons checked (.nil _)), fun s => grows.is (hp s), fun s => absurd s some⟩
+    have next := right.after grows fixed tables m._pins
+    refine Outcome.ifReturns_mono (accept_ok next (grows.is a) (checkDecl_adds checked) hn) fun k ⟨right', t, env, pin⟩ => ?_
+    refine ⟨right', new, pins, ds ++ [d], ?_, r.append (.cons checked (.nil _)), fun s => ?_, fun s => ?_⟩
+    · rw [t, env]; exact hn
+    · rw [t, pin]; rw [pin] at s; exact grows.is (hp s)
+    · rw [pin] at s; exact absurd s some
   · simp only [Outcome.bind_ifReturns]
     refine Outcome.ifReturns_mono (any_ifReturns _) fun p _ => ?_
-    exact ⟨right.after grows fixed tables _ _, E, pins, ds, grows.is a, r, fun s => grows.is (hp s), no⟩
+    exact ⟨right.after grows fixed tables _, E, pins, ds, grows.is a, r, fun s => grows.is (hp s), no⟩
 
 /-- Whether a declaration is stored in an environment. -/
 theorem stores_right (right : Right C K P m) (hP : (fun i => P[i]?) = program) {E : Env} (a : Is m._runner._trees (enc E) m._environment) (i : BitVec 32) :
     (m.Stores i).ifReturns fun x => Keeps C K P m x.2 ∧ (x.1 = true → ∃ d : Declaration, Is m._runner._trees (enc d) i ∧ Machine.Stored E d) := by
   unfold Compiled.Diesis.Largo.Machine.Stores
-  refine ite_ok (fun _ => ?_) fun _ => trivial
-  simp only [Outcome.bind_ifReturns]
+  rw [Outcome.bind_ifReturns]
   refine Outcome.ifReturns_mono (take_ok right.marks i) ?_
-  rintro _ ⟨rfl, v, is⟩
+  rintro i ⟨rfl, v, is⟩
+  extract_lets v1 next1
+  suffices other : (next1).ifReturns fun x => Keeps C K P m x.2 ∧ (x.1 = true → ∃ d : Declaration, Is m._runner._trees (enc d) i ∧ Machine.Stored E d) by
+    refine ite_ok (fun _ => other) fun pos => ?_
+    have pos : i.toNat < 2 ^ 31 := by rw [slt_zero] at pos; simpa using pos
+    rw [Outcome.bind_ifReturns]
+    refine Outcome.ifReturns_mono (has_ok m._adopted pos) fun r has => ?_
+    refine ite_ok (fun yes => ⟨⟨right, .refl _, rfl, rfl⟩, fun _ => ?_⟩) fun _ => other
+    obtain ⟨d, F, there, here, stored⟩ := right.adopted i pos (has yes)
+    cases Machine.enc_inj.mp (At.same here a)
+    exact ⟨d, there, stored⟩
+  refine ite_ok (fun _ => ?_) fun _ => trivial
   refine ite_ok (fun _ => ?_) fun _ => trivial
   simp only [Outcome.bind_ifReturns]
-  refine Outcome.ifReturns_mono (run_gives right (vs := [enc E, v]) ?_ rfl (by simp)) ?_
+  refine Outcome.ifReturns_mono (run_gives right (vs := [enc E, v]) ?_ (by simp [v1]) (by simp [v1])) ?_
   · intro j h
     match j, h with
-    | 0, _ => exact ⟨_, by simp, a⟩
-    | 1, _ => exact ⟨_, by simp, is⟩
+    | 0, _ => exact ⟨_, by simp [v1], a⟩
+    | 1, _ => exact ⟨_, by simp [v1], is⟩
   rintro ⟨x, r'⟩ ⟨w, isw, ⟨b, fb, g⟩, grows, fixed, tables⟩
   have : b = Machine.code_2 := by
     have e : P[2]? = program 2 := congrFun hP 2
@@ -222,7 +267,7 @@ theorem stores_right (right : Right C K P m) (hP : (fun i => P[i]?) = program) {
   subst this
   have ew := Machine.gives_checkStored hP g
   refine Outcome.ifReturns_mono (runnerTag_ok tables.trees isw) fun y shape => ?_
-  refine ⟨⟨right.after grows fixed tables _ _, grows, rfl, rfl⟩, fun one => ?_⟩
+  refine ⟨⟨right.after grows fixed tables _, grows, rfl, rfl⟩, fun one => ?_⟩
   obtain ⟨vs, e⟩ := shape 1 (by decide) (of_decide_eq_true one)
   obtain ⟨_, ok, _⟩ := answer_is (ew.symm.trans e)
   obtain ⟨d, rfl, there⟩ := Machine.checkStored_ok ok
