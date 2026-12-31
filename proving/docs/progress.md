@@ -42,10 +42,27 @@ We work on two larger steps:
 - **[A model for a method that calls something unknown](https://github.com/michaelreaton/Diesis/issues/208).** Today one call that Diesis cannot
   read stops the whole method. A model could say instead that any answer may come back, and a proof would have to hold for all of them.
 - **[A model for every method of Diesis's own kernel](https://github.com/michaelreaton/Diesis/issues/255).** It is C# as well, written for speed, and
-  the hardest that we know. We want to prove one day that it never accepts a proof of `False`.
+  the hardest that we know. We want to prove one day that it never accepts a proof of `False`. [More on that](#our-own-kernel) is below.
 
 And because the step from compiled code to Lean is [tested and not proved](compiled-code.md#what-you-trust), we also want to
 [prove it](https://github.com/michaelreaton/Diesis/issues/199), method by method.
+
+## Our own kernel
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../../docs/images/kernel-dark.svg">
+  <img alt="Of the 2,629 methods of Diesis's own kernel, 535 have a model in Lean, 20 %, and 7 have a proof about their answers." src="../../docs/images/kernel-light.svg" width="816">
+</picture>
+
+| | Methods | Counted on |
+|---|---:|---|
+| `Diesis.Core`, all methods that a person wrote | 2,629 | 31 December 2026 |
+| Have a model | 535 | 31 December 2026 |
+| Have a proof about their answers | 7 | 31 December 2026 |
+
+The count is for the kernel of version 2.2.0, which is not released yet, built for Lean 4.38.0-rc1. 26 of the 535 have a model under a condition. The seven are in
+[four proofs about Diesis itself](../kernel/README.md). It takes three steps to the goal, and the first one is not done: a model of every method, a statement of what the kernel as a whole must never
+do, and its proof.
 
 ## What stops the other methods
 

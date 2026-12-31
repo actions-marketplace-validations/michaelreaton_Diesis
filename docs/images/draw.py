@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright 2026 The Diesis contributors, https://github.com/michaelreaton/Diesis
 # SPDX-License-Identifier: Apache-2.0
-"""Draws the pictures of the README: the banner, the way of a proof, the progress of the translation and the times, each for a light and for a dark page, and the badges.
+"""Draws the pictures of the README: the banner, the way of a proof, the progress of the translation, also of our own kernel, and the times, each for a light and for a dark page, and the badges.
 
   python3 docs/images/draw.py
 
@@ -29,6 +29,11 @@ MODELS = [
     ("2.0.0", "26 December", 30648),
     ("2.1.1", "28 December", 39636),
     ("2.2.0", "not released yet", 47873),
+]
+KERNEL = 2629  # methods of Diesis.Core of 2.2.0 for Lean 4.38.0-rc1, as proving/docs/progress.md has them
+KERNEL_STEPS = [
+    ("Has a model", "in Lean", 535),
+    ("Has a proof", "in Lean", 7),
 ]
 BADGES = [  # file, words on the left and on the right with their widths, colour
     ("nuget", "NuGet", 34, "Diesis", 35, "#6d4aff"),
@@ -100,22 +105,34 @@ def times(c):
                                 "eight threads, and 14 on the clock.", out)
 
 
-def progress(c):
-    left, whole, y, out = 200, 440, 22, [text(0, 18, "Methods that Diesis can read, in 99 public .NET libraries", 16, c["ink"], 600)]
-    for version, when, models in MODELS:
+def bars(c, title, rows, whole, footer, said):
+    """One bar for each row: its two words, and how many of the whole."""
+    left, wide, y, out = 200, 440, 22, [text(0, 18, title, 16, c["ink"], 600)]
+    for name, more, count in rows:
         y += 34
-        length = round(whole * models / METHODS, 1)
+        length = max(2, round(wide * count / whole, 1))
         out.append(f'<text x="0" y="{y}" font-family="{SANS}" font-size="14" fill="{c["soft"]}"><tspan fill="{c["ink"]}" '
-                   f'font-weight="600">{version}</tspan>, {when}</text>')
+                   f'font-weight="600">{name}</tspan>, {more}</text>')
         out.append(f'<path d="M{left} {y - 14}h{length:.1f}v18h-{length:.1f}z" fill="{c["accent"]}"/>')
-        rest = whole - length - 2
+        rest = wide - length - 2
         out.append(f'<path d="M{left + length + 2:.1f} {y - 14}h{rest - 4:.1f}a4 4 0 0 1 4 4v10a4 4 0 0 1 -4 4h-{rest - 4:.1f}z" fill="{c["line"]}"/>')
-        out.append(text(left + whole + 10, y, f"{models:,}", 14, c["ink"], 600))
-        out.append(text(left + whole + 66, y, f"{100 * models / METHODS:.0f} %", 14, c["soft"]))
+        out.append(text(left + wide + 10, y, f"{count:,}", 14, c["ink"], 600))
+        share = 100 * count / whole
+        out.append(text(left + wide + 66, y, f"{share:.0f} %" if share >= 1 else f"{share:.1f} %", 14, c["soft"]))
     y += 28
-    out.append(text(left + whole, y, f"all {METHODS:,} methods", 13, c["soft"], anchor="end"))
+    out.append(text(left + wide, y, footer, 13, c["soft"], anchor="end"))
+    return picture(816, y + 8, said, out)
+
+
+def progress(c):
     said = ", ".join(f"{version} {models:,}" for version, _, models in MODELS)
-    return picture(816, y + 8, f"Methods with a model, of {METHODS:,} in 99 public .NET libraries: {said}.", out)
+    return bars(c, "Methods that Diesis can read, in 99 public .NET libraries", MODELS, METHODS, f"all {METHODS:,} methods",
+                f"Methods with a model, of {METHODS:,} in 99 public .NET libraries: {said}.")
+
+
+def kernel(c):
+    said = ", ".join(f"{name.lower()} {more}: {count:,}" for name, more, count in KERNEL_STEPS)
+    return bars(c, "Diesis on its own kernel", KERNEL_STEPS, KERNEL, f"all {KERNEL:,} methods", f"Of the {KERNEL:,} methods of Diesis's own kernel, {said}.")
 
 
 def badge(left, left_width, right, right_width, colour):
@@ -132,7 +149,7 @@ def badge(left, left_width, right, right_width, colour):
 
 def main():
     for theme, colours in THEMES.items():
-        for name, draw in (("banner", banner), ("how-it-works", way), ("progress", progress), ("mathlib", times)):
+        for name, draw in (("banner", banner), ("how-it-works", way), ("progress", progress), ("kernel", kernel), ("mathlib", times)):
             (OUT / f"{name}-{theme}.svg").write_text(draw(colours), encoding="utf-8")
     for name, *parts in BADGES:
         (OUT / f"badge-{name}.svg").write_text(badge(*parts), encoding="utf-8")
