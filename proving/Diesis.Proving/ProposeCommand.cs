@@ -99,7 +99,16 @@ internal sealed class ProposeCommand
             if (open.Count > 0) Console.WriteLine("With --out FOLDER the proof is tried, and the folder gets it. Read first whether this is what the old test meant: nobody but you can say that.");
             return worst;
         }
-        return open.Count == 0 ? worst : Math.Max(worst, Prove(assembly, open, options));
+        if (open.Count == 0) return worst;
+        try
+        {
+            return Math.Max(worst, Prove(assembly, open, options));
+        }
+        catch (Exception problem) when (problem is IOException or UnauthorizedAccessException)
+        {
+            Console.Error.WriteLine(SafeText.Of($"diesis: the proof cannot be tried in {options.Out}: {problem.Message}"));
+            return CheckExport.ExitNoInput;
+        }
     }
 
     /// <summary>Tries the claims and writes down what was found: a finished proof, or a file to go on with.</summary>
@@ -126,8 +135,8 @@ internal sealed class ProposeCommand
         }
         finally
         {
-            stop.Cancel();
-            walk.Wait();
+            // It was only started in advance. A try that needs it asks itself why it failed.
+            ClaimProof.StopAndWait(stop, walk);
         }
     }
 

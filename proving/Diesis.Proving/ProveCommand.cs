@@ -192,9 +192,9 @@ internal static class ProveCommand
             {
                 process.Kill(entireProcessTree: true);
             }
-            catch (Exception problem) when (problem is InvalidOperationException or Win32Exception)
+            catch (Exception problem) when (problem is InvalidOperationException or Win32Exception or AggregateException)
             {
-                // It has ended by itself.
+                // It has ended by itself, or one that it has started cannot be ended.
             }
         });
         // Both end when the process does, also when it is ended.

@@ -39,7 +39,7 @@ internal sealed partial class ClaimProof(MethodClaim claim, ProofFolder folder, 
         // The time of the walk begins when Lean has read its module.
         using var walkTime = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
         using var places = new SemaphoreSlim(AtOnce);
-        Task<ProofWay?>[] tries = [.. Ways().Where(way => !way.IsWalk || walk is not null).Select((way, number) => Task.Run(async () =>
+        ProofWay? found = FirstOf(Ways().Where(way => !way.IsWalk || walk is not null).Select((way, number) => Task.Run(async () =>
         {
             CancellationToken end = way.IsWalk ? walkTime.Token : time.Token;
             try
@@ -66,19 +66,46 @@ internal sealed partial class ClaimProof(MethodClaim claim, ProofFolder folder, 
             {
                 places.Release();
             }
-        }))];
-        var open = tries.ToList();
-        while (open.Count > 0)
-        {
-            Task<ProofWay?> done = Task.WhenAny(open).Result;
-            open.Remove(done);
-            if (done.Result is not { } way) continue;
-            stop.Cancel();
-            Task.WaitAll([.. open]);
-            return Text(way);
-        }
+        })), stop);
+        if (found is not null) return Text(found);
         IsTimeOver = time.IsCancellationRequested || walkTime.IsCancellationRequested;
         return null;
+    }
+
+    /// <summary>What the first try gives that gives anything, or null when all of them have ended without. No other one runs any more then, also when one has failed: all of them read a library that the caller closes.</summary>
+    /// <param name="tries">Gives the tries, and each is running then.</param>
+    /// <param name="stop">Stops the others.</param>
+    internal static T? FirstOf<T>(IEnumerable<Task<T?>> tries, CancellationTokenSource stop) where T : class
+    {
+        List<Task<T?>> open = [];
+        try
+        {
+            foreach (Task<T?> one in tries) open.Add(one);
+            while (open.Count > 0)
+            {
+                Task<T?> done = Task.WhenAny(open).GetAwaiter().GetResult();
+                open.Remove(done);
+                if (done.GetAwaiter().GetResult() is { } found) return found;
+            }
+            return null;
+        }
+        finally
+        {
+            if (open.Count > 0) StopAndWait(stop, Task.WhenAll(open));
+        }
+    }
+
+    /// <summary>Stops what runs beside the work, and comes back when it has ended. What it says then, and whether it failed, does not matter any more: the work has its answer, or its own fault.</summary>
+    internal static void StopAndWait(CancellationTokenSource stop, Task running)
+    {
+        try
+        {
+            stop.Cancel();
+        }
+        finally
+        {
+            running.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing).GetAwaiter().GetResult();
+        }
     }
 
     /// <summary>Whether the search ended because of its time, and not because each way gave up.</summary>

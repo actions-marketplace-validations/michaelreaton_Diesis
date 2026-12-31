@@ -65,6 +65,10 @@ meaning for these words behind the name of a definition. They stand in `«»` no
 from version 2.3 of the platform and the SDK of .NET 11 on. Older ones do not pass on what a passing test program says, and `DIESIS_PROOFS_REQUIRED=1` helps
 there. A build server was not affected: the test fails there, with every runner.
 
+**`diesis --propose` when a file cannot be written:** several ways to prove a claim run side by side. When one of them failed, for example on a full disk, the
+others went on, and the message could be that of another fault ([247](https://github.com/michaelreaton/Diesis/issues/247)). They are stopped now, and the
+message names the folder that cannot be written, and no longer the library.
+
 **An old test that a class inherits:** with `Otherwise = new InvoiceTests().Total`, what the constructor of `InvoiceTests` calls counts now, also when the
 test itself stands in a class above it. The same goes for `T.Next(x)` in a test: what the type that stands for `T` has for it counts. Three more things count:
 code that an interface has for a method of another interface, the value of a `static` property, and the `Equals` that you wrote for a record that a test
