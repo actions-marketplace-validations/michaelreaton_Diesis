@@ -242,7 +242,7 @@ internal sealed partial class CodeAssembly : IDisposable
             HashSet<int>? targets = null;
             for (int i = 0; i < code.Count; i++)
             {
-                if (code[i].Operation != ILOpCode.Stsfld || OwnField(CilStack.TokenOf(code[i])) is not { } field) continue;
+                if (code[i].Operation != ILOpCode.Stsfld || CodeTypes.OwnFieldOf(this, CilStack.TokenOf(code[i])) is not { } field) continue;
                 (long, long)? value = null;
                 if (i >= 4 && code[i - 4].Operation == ILOpCode.Ldnull && code[i - 3].Operation == ILOpCode.Ldftn && code[i - 2].Operation == ILOpCode.Newobj && code[i - 1].Operation == ILOpCode.Dup)
                 {
@@ -254,20 +254,6 @@ internal sealed partial class CodeAssembly : IDisposable
         }
         // A generic type has such a field for each choice of its type arguments.
         return [.. written.Where(f => f.Value is not null && !ReferredFields.Contains(f.Key) && Metadata.GetTypeDefinition(Metadata.GetFieldDefinition(f.Key).GetDeclaringType()).GetGenericParameters().Count == 0).Select(static f => f.Key)];
-
-        FieldDefinitionHandle? OwnField(EntityHandle token)
-        {
-            try
-            {
-                (CodeAssembly owner, FieldDefinitionHandle field) = CodeTypes.FieldOf(this, token);
-                return owner == this ? field : null;
-            }
-            catch (NotModeledException)
-            {
-                // It belongs to another assembly, which is not there.
-                return null;
-            }
-        }
     }
 
     private Dictionary<FieldDefinitionHandle, HashSet<MethodDefinitionHandle>> FindUsesOfStaticFields()
@@ -290,12 +276,11 @@ internal sealed partial class CodeAssembly : IDisposable
     /// <summary>The own field that an instruction reads, or of which it gives the place or the name. An expression tree has the name of a field, and whoever compiles it gets what is in the field.</summary>
     public FieldDefinitionHandle? StaticFieldAt(CilInstruction instruction)
     {
-        if (instruction.Operation is not (ILOpCode.Ldsfld or ILOpCode.Ldsflda or ILOpCode.Ldtoken)) return null;
+        // The instructions for the fields of an object may name a static one, too. .NET does not look at the object then.
+        if (instruction.Operation is not (ILOpCode.Ldsfld or ILOpCode.Ldsflda or ILOpCode.Ldtoken or ILOpCode.Ldfld or ILOpCode.Ldflda)) return null;
         EntityHandle token = CilStack.TokenOf(instruction);
-        // Another kind of name has a field of a generic type, which no model reads, or one of another assembly.
-        if (token.Kind == HandleKind.MemberReference && Metadata.GetMemberReference((MemberReferenceHandle)token) is var member && member.GetKind() == MemberReferenceKind.Field && member.Parent.Kind == HandleKind.TypeDefinition)
-            token = CodeTypes.FieldOf(this, token).Field;
-        return token.Kind == HandleKind.FieldDefinition ? (FieldDefinitionHandle)token : null;
+        bool isField = token.Kind == HandleKind.FieldDefinition || (token.Kind == HandleKind.MemberReference && Metadata.GetMemberReference((MemberReferenceHandle)token).GetKind() == MemberReferenceKind.Field);
+        return isField && CodeTypes.OwnFieldOf(this, token) is { } field && (Metadata.GetFieldDefinition(field).Attributes & FieldAttributes.Static) != 0 ? field : null;
     }
 
     /// <summary>The own fields that instructions of some kind name, each with the number of these instructions.</summary>
@@ -312,16 +297,8 @@ internal sealed partial class CodeAssembly : IDisposable
         var found = new Dictionary<FieldDefinitionHandle, int>();
         foreach ((EntityHandle token, int count) in tokens)
         {
-            try
-            {
-                // A field of a generic class has the name of the class with its type arguments in front of it.
-                (CodeAssembly owner, FieldDefinitionHandle field) = CodeTypes.FieldOf(this, token);
-                if (owner == this) found[field] = found.GetValueOrDefault(field) + count;
-            }
-            catch (NotModeledException)
-            {
-                // It belongs to another assembly, which is not there.
-            }
+            // A field of a generic class has the name of the class with its type arguments in front of it.
+            if (CodeTypes.OwnFieldOf(this, token) is { } field) found[field] = found.GetValueOrDefault(field) + count;
         }
         return found;
     }
@@ -422,7 +399,9 @@ internal sealed partial class CodeAssembly : IDisposable
     }
 
     public bool HasAttribute(CustomAttributeHandleCollection attributes, string name)
-        => attributes.Any(a => AttributeName(Metadata.GetCustomAttribute(a).Constructor) == name);
+        => attributes.Any(a => AttributeName(a) == name);
+
+    public string AttributeName(CustomAttributeHandle attribute) => AttributeName(Metadata.GetCustomAttribute(attribute).Constructor);
 
     /// <summary>Whether a type is one that the compiler has written, such as that behind an iterator, or stands inside of one.</summary>
     public bool IsMadeByCompiler(TypeDefinitionHandle type)
@@ -438,6 +417,8 @@ internal sealed partial class CodeAssembly : IDisposable
     public bool IsLast(TypeDefinitionHandle type)
     {
         TypeDefinition definition = Metadata.GetTypeDefinition(type);
+        // Of an interface there is no object at all, only of the types that have it. .NET does not mind when it says that it is sealed.
+        if ((definition.Attributes & TypeAttributes.Interface) != 0) return false;
         if ((definition.Attributes & TypeAttributes.Sealed) != 0) return true;
         // Behind a generic class there may be any other.
         return definition.GetGenericParameters().Count == 0 && IsHidden(type) && (_bases ??= FindBases()) is { } bases && !bases.Contains(type);
@@ -449,15 +430,49 @@ internal sealed partial class CodeAssembly : IDisposable
     private HashSet<TypeDefinitionHandle> FindBases()
     {
         var bases = new HashSet<TypeDefinitionHandle>();
-        foreach (TypeDefinitionHandle type in Metadata.TypeDefinitions)
+        foreach (EntityHandle of in Metadata.TypeDefinitions.Select(t => Metadata.GetTypeDefinition(t).BaseType).Where(static t => !t.IsNil).Distinct())
         {
-            EntityHandle of = Metadata.GetTypeDefinition(type).BaseType;
-            if (of.Kind == HandleKind.TypeDefinition && !of.IsNil) bases.Add((TypeDefinitionHandle)of);
-            // No compiler writes a type of the same file as one from elsewhere.
-            else if (of.Kind == HandleKind.TypeReference && !of.IsNil && Metadata.GetTypeReference((TypeReferenceHandle)of).ResolutionScope.Kind is HandleKind.ModuleDefinition or HandleKind.TypeReference)
-                if (TryFindType(NameOf(of), out TypeDefinitionHandle own)) bases.Add(own);
+            try
+            {
+                // No compiler writes a type of the same file as one from elsewhere, but .NET finds it by that name, too.
+                (CodeAssembly assembly, TypeDefinitionHandle type) = CilMethod.DefinitionOf(CilMethod.TypeAt(this, of, CilContext.None), this);
+                if (assembly == this) bases.Add(type);
+            }
+            catch (NotModeledException)
+            {
+                // Without its base class .NET does not load a class.
+            }
         }
         return bases;
+    }
+
+    /// <summary>The own name of a method that a token names, without its type.</summary>
+    public string NameOfMethod(EntityHandle method) => method.Kind switch
+    {
+        HandleKind.MethodDefinition => Metadata.GetString(Metadata.GetMethodDefinition((MethodDefinitionHandle)method).Name),
+        HandleKind.MemberReference => Metadata.GetString(Metadata.GetMemberReference((MemberReferenceHandle)method).Name),
+        _ => throw new NotModeledException("a damaged token"),
+    };
+
+    private readonly Dictionary<TypeDefinitionHandle, bool> _finalizers = [];
+
+    /// <summary>Whether .NET may run a method of a class at a time of its own, when nobody has the object any more. The class can have it from a base class.</summary>
+    public bool HasFinalizer(TypeDefinitionHandle type)
+    {
+        if (_finalizers.TryGetValue(type, out bool has)) return has;
+        try
+        {
+            CodeAssembly core = Library.Load("System.Private.CoreLib");
+            // A method with any name can say that it stands for this one, and one with this name can be a method like any other.
+            has = !core.TryFindType("System.Object", out TypeDefinitionHandle root) || CilMethod.OfType(core, root).FirstOrDefault(static m => m.Name == "Finalize") is not { } nothing
+                || VirtualMethods.On(this, type, [], nothing) is not { } found || !found.Equals(nothing);
+        }
+        catch (NotModeledException)
+        {
+            has = true;
+        }
+        _finalizers.Add(type, has);
+        return has;
     }
 
     /// <summary>Whether only the code of this assembly can name a type.</summary>
@@ -764,11 +779,13 @@ internal sealed partial class CilMethod : IEquatable<CilMethod>
     /// <summary>Whether it is <c>==</c>, <c>!=</c> or <c>Equals</c> as the compiler writes them for a record. Whoever calls one of these with null gets the answer without a model of it.</summary>
     public bool IsEqualityOfRecord => Name is "op_Equality" or "op_Inequality" or "Equals" && IsMadeByCompiler;
 
-    /// <summary>Whether a call that names this method may run another one.</summary>
-    public bool IsOverridable => (_definition.Attributes & (MethodAttributes.Virtual | MethodAttributes.Final)) == MethodAttributes.Virtual
-        && !Assembly.IsLast(DeclaringType);
+    /// <summary>Whether a call that names this method may run another one. A class can fill the place of each virtual method of an interface, also when the interface says that this is the last one.</summary>
+    public bool IsOverridable => IsVirtual && (CodeTypes.IsInterface(Assembly, DeclaringType) || (!IsFinal && !Assembly.IsLast(DeclaringType)));
 
     public bool IsVirtual => (_definition.Attributes & MethodAttributes.Virtual) != 0;
+
+    /// <summary>Whether it only says that there is such a method. The code for it stands elsewhere.</summary>
+    public bool IsAbstract => (_definition.Attributes & MethodAttributes.Abstract) != 0;
 
     /// <summary>Whether no class further down can have another method in its place.</summary>
     public bool IsFinal => (_definition.Attributes & MethodAttributes.Final) != 0;
@@ -912,7 +929,7 @@ internal sealed partial class CilMethod : IEquatable<CilMethod>
     }
 
     /// <summary>Where a type is defined. The numbers and <c>bool</c> have a definition in .NET's own core.</summary>
-    private static (CodeAssembly Assembly, TypeDefinitionHandle Type) DefinitionOf(CilType type, CodeAssembly from)
+    internal static (CodeAssembly Assembly, TypeDefinitionHandle Type) DefinitionOf(CilType type, CodeAssembly from)
     {
         if (type.Kind == CilTypeKind.Generic) type = type.Element!;
         if (type.Kind == CilTypeKind.Named) return type.Assembly!.Resolve(type.Handle);

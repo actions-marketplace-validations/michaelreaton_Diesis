@@ -7,7 +7,7 @@ The newest come first. Lines about speed are explained in [performance](performa
 This version is about [proofs of C# methods](../proving/docs/compiled-code.md): more methods have a model, more claims are proved without help, and the
 models that 2.1.1 had wrong are refused.
 
-**Please update if you prove C# methods with 2.1.1 or older.** In three cases a proof could say something false about the method. We found them ourselves, by
+**Please update if you prove C# methods with 2.1.1 or older.** In six cases a proof could say something false about the method. We found them ourselves, by
 attacking our own models; no user has reported one.
 
 **An object that is not finished** ([217](https://github.com/michaelreaton/Diesis/issues/217)). We asked for a model of 161,766 methods of 85 public
@@ -35,6 +35,18 @@ and one of your own can throw or change something. The model said nothing of it.
 the condition `(keys : UsualKeys)` now, and the test `CodeProofs` names the methods that you have to state again. A dictionary that the method made itself
 needs nothing.
 
+**A static method of an interface that is called for a type parameter** ([236](https://github.com/michaelreaton/Diesis/issues/236)). With `static virtual int
+Next(int x) => x + x;` in the interface, the type that stands for `T` can have another `Next`. `T.Next(x)` had the right model, but
+`new Func<int, int>(T.Next)` could have the method of the interface.
+
+**A method for which an `internal` or `private` interface has code** ([237](https://github.com/michaelreaton/Diesis/issues/237)). With
+`int Off(int price) => price - 1;` in the interface, `discount.Off(price)` had this code in the model, although the class of the object can have another
+`Off`. Such a call is refused now, as it was for a `public` interface.
+
+**A method that makes an object with a finalizer** ([240](https://github.com/michaelreaton/Diesis/issues/240)). As soon as nobody has the object any more,
+.NET may call `~Lease()`, also while the method still works with an array that it took out of the object. The model said nothing of what `~Lease()` writes
+there. Such a method is refused now.
+
 **A tool that ended with an error:** a method that carries a number in an object over a loop, as in `object box = x`, has a model now
 ([223](https://github.com/michaelreaton/Diesis/issues/223)).
 
@@ -49,7 +61,9 @@ meaning for these words behind the name of a definition. They stand in `«»` no
 ([190](https://github.com/michaelreaton/Diesis/issues/190)).
 
 **An old test that a class inherits:** with `Otherwise = new InvoiceTests().Total`, what the constructor of `InvoiceTests` calls counts now, also when the
-test itself stands in a class above it. Before, a claim could take the place of such a test without a word about these methods.
+test itself stands in a class above it. The same goes for `T.Next(x)` in a test: what the type that stands for `T` has for it counts. Three more things count:
+code that an interface has for a method of another interface, the value of a `static` property, and the `Equals` that you wrote for a record that a test
+compares with `==`. Before, a claim could take the place of such a test without a word about these methods.
 
 **New in models:**
 

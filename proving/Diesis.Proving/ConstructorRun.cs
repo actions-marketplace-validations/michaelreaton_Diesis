@@ -133,6 +133,7 @@ internal sealed partial class ConstructorRun(StaticFields fields, CodeAssembly h
                         return FittedInto(new Slot(result, false), Pop());
                     case ILOpCode.Constrained:
                         constrained = TypeAt(now);
+                        if (_next >= _code.Count || !CilStack.TakesType(_code[_next].Operation)) throw Refuse(CilStack.NothingTakesType);
                         break;
                     case ILOpCode.Call or ILOpCode.Callvirt:
                     {
@@ -143,6 +144,10 @@ internal sealed partial class ConstructorRun(StaticFields fields, CodeAssembly h
                         if (!called.IsConstructor && !called.Signature.ReturnType.Is(PrimitiveTypeCode.Void)) Push(gives);
                         break;
                     }
+                    case ILOpCode.Ldftn:
+                        _stack.Push(new Code(CilMethod.ResolveForDelegate(constrained, _assembly, CilStack.TokenOf(now), _context)));
+                        constrained = null;
+                        break;
                     case ILOpCode.Newobj:
                     {
                         CilMethod called = CilMethod.Resolve(_assembly, CilStack.TokenOf(now), _context);
@@ -285,7 +290,6 @@ internal sealed partial class ConstructorRun(StaticFields fields, CodeAssembly h
                     Put(place, value);
                     break;
                 }
-                case ILOpCode.Ldftn: _stack.Push(new Code(CilMethod.Resolve(_assembly, CilStack.TokenOf(now), _context))); break;
                 case ILOpCode.Ldtoken:
                 {
                     EntityHandle token = CilStack.TokenOf(now);

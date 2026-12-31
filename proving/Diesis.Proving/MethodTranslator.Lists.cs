@@ -100,6 +100,21 @@ internal sealed partial class MethodTranslator
         }
     }
 
+    private CilMethod ResolveForDelegate(CilInstruction instruction)
+    {
+        // The delegate of a static method of an interface runs that of the type which stands for the type parameter.
+        CilType? constrained = _constrained;
+        _constrained = null;
+        try
+        {
+            return CilMethod.ResolveForDelegate(constrained, _assembly, Token(instruction), _method.Context);
+        }
+        catch (NotModeledException problem)
+        {
+            throw Refuse(problem.Construct, instruction);
+        }
+    }
+
     /// <summary>A new list, or a new dictionary: for that, there is no type of its elements.</summary>
     private bool NewList(CilMethod constructor, CilType? listed, CilInstruction instruction, CodeState state, ref StepPlace? place)
     {

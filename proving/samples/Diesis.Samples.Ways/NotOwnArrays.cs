@@ -156,6 +156,251 @@ public sealed class BehindTheEndOfABlock
     public int Write(int value) { _one[0] = value; return _two[0]; }
 }
 
+/// <summary>A condition behind <c>catch</c> takes the array and says no. The next block that catches has it.</summary>
+public sealed class InAConditionThatSaysNo
+{
+    private readonly int[] _one;
+    private readonly int[] _two;
+
+    public InAConditionThatSaysNo(int divisor)
+    {
+        var made = new int[2];
+        int[] next = new int[2];
+        try
+        {
+            next = new int[2 / divisor];
+        }
+        catch (DivideByZeroException) when ((next = made).Length == 3)
+        {
+            next = new int[2];
+        }
+        catch (ArithmeticException)
+        {
+            divisor = 1;
+        }
+        _one = made;
+        _two = next;
+    }
+
+    public static object[] Call() => [new InAConditionThatSaysNo(0), 7];
+
+    public int Write(int value) { _one[0] = value; return _two[0]; }
+}
+
+/// <summary>.NET asks the condition of the outer <c>catch</c> before it runs the inner <c>finally</c>, which has the array then.</summary>
+public sealed class InAConditionBeforeAFinally
+{
+    private readonly int[] _one;
+    private readonly int[] _two = [];
+
+    public InAConditionBeforeAFinally(int divisor)
+    {
+        var made = new int[2];
+        int[] next = new int[2];
+        try
+        {
+            try
+            {
+                next[0] = 1 / divisor;
+            }
+            finally
+            {
+                _two = next;
+            }
+        }
+        catch (DivideByZeroException) when ((next = made).Length == 2)
+        {
+            next = new int[2];
+        }
+        _one = made;
+    }
+
+    public static object[] Call() => [new InAConditionBeforeAFinally(0), 7];
+
+    public int Write(int value) { _one[0] = value; return _two[0]; }
+}
+
+/// <summary>The same when that condition says no.</summary>
+public sealed class InAConditionThatSaysNoBeforeAFinally
+{
+    private readonly int[] _one;
+    private readonly int[] _two = [];
+
+    public InAConditionThatSaysNoBeforeAFinally(int divisor)
+    {
+        var made = new int[2];
+        int[] next = new int[2];
+        try
+        {
+            try
+            {
+                next[0] = 1 / divisor;
+            }
+            finally
+            {
+                _two = next;
+            }
+        }
+        catch (DivideByZeroException) when ((next = made).Length == 3)
+        {
+            next = new int[2];
+        }
+        catch (ArithmeticException)
+        {
+            divisor = 1;
+        }
+        _one = made;
+    }
+
+    public static object[] Call() => [new InAConditionThatSaysNoBeforeAFinally(0), 7];
+
+    public int Write(int value) { _one[0] = value; return _two[0]; }
+}
+
+/// <summary>The same when that condition fails.</summary>
+public sealed class InAConditionThatFailsBeforeAFinally
+{
+    private readonly int[] _one;
+    private readonly int[] _two = [];
+
+    public InAConditionThatFailsBeforeAFinally(int divisor)
+    {
+        var made = new int[2];
+        int[] next = new int[2];
+        try
+        {
+            try
+            {
+                next[0] = 1 / divisor;
+            }
+            finally
+            {
+                _two = next;
+            }
+        }
+        catch (DivideByZeroException) when ((next = made)[divisor + 2] == 0)
+        {
+            next = new int[2];
+        }
+        catch (ArithmeticException)
+        {
+            divisor = 1;
+        }
+        _one = made;
+    }
+
+    public static object[] Call() => [new InAConditionThatFailsBeforeAFinally(0), 7];
+
+    public int Write(int value) { _one[0] = value; return _two[0]; }
+}
+
+/// <summary>Two conditions are asked, the second one hands on what the first one took, and only then the inner <c>finally</c> runs.</summary>
+public sealed class InTwoConditionsBeforeAFinally
+{
+    private readonly int[] _one;
+    private readonly int[] _two = [];
+
+    public InTwoConditionsBeforeAFinally(int divisor)
+    {
+        var made = new int[2];
+        int[] first = new int[2], second = new int[2];
+        try
+        {
+            try
+            {
+                try
+                {
+                    first[0] = 1 / divisor;
+                }
+                finally
+                {
+                    _two = second;
+                }
+            }
+            catch (DivideByZeroException) when ((first = made).Length == 3)
+            {
+                first = new int[2];
+            }
+        }
+        catch (ArithmeticException) when ((second = first).Length == 2)
+        {
+            second = new int[2];
+        }
+        _one = made;
+    }
+
+    public static object[] Call() => [new InTwoConditionsBeforeAFinally(0), 7];
+
+    public int Write(int value) { _one[0] = value; return _two[0]; }
+}
+
+/// <summary>A condition that says no takes the array, a <c>finally</c> gives it away, and the exception leaves the method.</summary>
+public sealed class InAConditionThatLetsTheExceptionGo
+{
+    private readonly int[] _one = new int[2];
+
+    public static object[] Call()
+    {
+        var made = new InAConditionThatLetsTheExceptionGo();
+        var box = new Box();
+        try { made.Give(0, box); }
+        catch (DivideByZeroException) { }
+        return [made, box.Content, 7];
+    }
+
+    public void Give(int divisor, Box box)
+    {
+        int[] next = new int[2];
+        try
+        {
+            try
+            {
+                next[0] = 1 / divisor;
+            }
+            finally
+            {
+                box.Content = next;
+            }
+        }
+        catch (DivideByZeroException) when ((next = _one).Length == 3)
+        {
+        }
+    }
+
+    public int Write(int[] theirs, int value) { _one[0] = value; return theirs[0]; }
+}
+
+/// <summary>A condition behind <c>catch</c> takes the array and fails, which counts as no.</summary>
+public sealed class InAConditionThatFails
+{
+    private readonly int[] _one;
+    private readonly int[] _two;
+
+    public InAConditionThatFails(int divisor)
+    {
+        var made = new int[2];
+        int[] next = new int[2];
+        try
+        {
+            next = new int[2 / divisor];
+        }
+        catch (DivideByZeroException) when ((next = made)[divisor + 2] == 0)
+        {
+            next = new int[2];
+        }
+        catch (ArithmeticException)
+        {
+            divisor = 1;
+        }
+        _one = made;
+        _two = next;
+    }
+
+    public static object[] Call() => [new InAConditionThatFails(0), 7];
+
+    public int Write(int value) { _one[0] = value; return _two[0]; }
+}
+
 /// <summary>A condition behind <c>catch</c> takes the array.</summary>
 public sealed class InAConditionOfACatch
 {
@@ -1082,4 +1327,120 @@ public sealed class ReferenceToAnElement
     public int Write(int value) => Step(ref _one[0], value);
 
     private int Step(ref int place, int value) { _one[0] = value; return place; }
+}
+
+/// <summary>What a type has to have that is asked for something without an object. The methods here do no harm, and those of a type can do any.</summary>
+public interface IRowTaker
+{
+    static virtual void Take(int[] row) { }
+
+    static virtual int[] Make() => new int[2];
+
+    static virtual void Take(Cell part) { }
+}
+
+/// <summary>Its methods keep what they are given, and give the same array each time.</summary>
+public sealed class RowKeeper : IRowTaker
+{
+    private static readonly int[] Shared = new int[2];
+
+    public static int[] Row { get; private set; } = [];
+
+    public static Cell? Part { get; private set; }
+
+    public static void Take(int[] row) => Row = row;
+
+    public static int[] Make() => Shared;
+
+    public static void Take(Cell part) => Part = part;
+}
+
+/// <summary>A static method of an interface is called for a type parameter. The one of the type that stands for it keeps the array.</summary>
+public sealed class ThroughATypeParameter
+{
+    private readonly int[] _one = new int[2];
+
+    public static object[] Call()
+    {
+        var made = new ThroughATypeParameter();
+        made.Show<RowKeeper>();
+        return [made, RowKeeper.Row, 7];
+    }
+
+    public void Show<T>() where T : IRowTaker => T.Take(_one);
+
+    public int Write(int[] theirs, int value) { _one[0] = value; return theirs[0]; }
+}
+
+/// <summary>The same with an object of its own.</summary>
+public sealed class ThroughATypeParameterWithAnObject
+{
+    private readonly Cell _part = new();
+
+    public static object[] Call()
+    {
+        var made = new ThroughATypeParameterWithAnObject();
+        made.Show<RowKeeper>();
+        return [made, RowKeeper.Part!, 7];
+    }
+
+    public void Show<T>() where T : IRowTaker => T.Take(_part);
+
+    public int Write(Cell theirs, int value) { _part.Put(value); return theirs.First; }
+}
+
+/// <summary>The method of the interface makes a new array each time, and that of the type gives one array twice.</summary>
+public sealed class FromATypeParameter
+{
+    private readonly int[] _one = Made<RowKeeper>();
+    private readonly int[] _two = Made<RowKeeper>();
+
+    private static int[] Made<T>() where T : IRowTaker => T.Make();
+
+    public static object[] Call() => [new FromATypeParameter(), 7];
+
+    public int Write(int value) { _one[0] = value; return _two[0]; }
+}
+
+/// <summary>The attribute lets a serializer reach private fields, and what it reads can say that both have one object.</summary>
+public sealed class FilledByASerializer
+{
+    [System.Text.Json.Serialization.JsonInclude]
+    private Cell _left = new();
+
+    [System.Text.Json.Serialization.JsonInclude]
+    private Cell _right = new();
+
+    private static readonly System.Text.Json.JsonSerializerOptions s_options = new() { ReferenceHandler = System.Text.Json.Serialization.ReferenceHandler.Preserve };
+
+    public static object[] Call() => [System.Text.Json.JsonSerializer.Deserialize<FilledByASerializer>("""{"$id":"1","_left":{"$id":"2"},"_right":{"$ref":"2"}}""", s_options)!, 7];
+
+    public void Renew() => (_left, _right) = (new Cell(), new Cell());
+
+    public int Write(int value) { _left.Put(value); return _right.First; }
+}
+
+/// <summary>The mark on the class lets a serializer reach all of its fields.</summary>
+[Serializable]
+public sealed class FilledByASerializerOfFields
+{
+    private int[] _one = new int[2];
+    private int[] _two = new int[2];
+
+    public static object[] Call()
+    {
+        const string Text = """
+            <FilledByASerializerOfFields z:Id="1" xmlns="http://schemas.datacontract.org/2004/07/Diesis.Samples.Ways.NotOwn" xmlns:i="http://www.w3.org/2001/XMLSchema-instance" xmlns:z="http://schemas.microsoft.com/2003/10/Serialization/">
+              <_one z:Id="2" z:Size="2" xmlns:a="http://schemas.microsoft.com/2003/10/Serialization/Arrays"><a:int>0</a:int><a:int>0</a:int></_one>
+              <_two z:Ref="2" i:nil="true" />
+            </FilledByASerializerOfFields>
+            """;
+        var serializer = new System.Runtime.Serialization.DataContractSerializer(typeof(FilledByASerializerOfFields), new System.Runtime.Serialization.DataContractSerializerSettings { PreserveObjectReferences = true });
+        using var text = new System.IO.MemoryStream(System.Text.Encoding.UTF8.GetBytes(Text));
+        return [serializer.ReadObject(text)!, 7];
+    }
+
+    public void Renew() => (_one, _two) = (new int[2], new int[2]);
+
+    public int Write(int value) { _one[0] = value; return _two[0]; }
 }

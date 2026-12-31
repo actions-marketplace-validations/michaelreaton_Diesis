@@ -803,7 +803,7 @@ public class CodeProofsTests
         Assert.Equal(ClaimStatus.DoesNotReplace, ReplaceBeside("OnlyMidpoint", byType).Status);
     }
 
-    private const string Shelf = "Diesis.Samples.Shelf";
+    private const string Shelf = "Diesis.Samples.Shelf", ForAType = "Diesis.Samples.ForATypeParameter";
 
     [Theory]
     [InlineData("SignAndMidpoint", "Diesis.Samples.Integers.Midpoint(int, int)")]
@@ -816,6 +816,16 @@ public class CodeProofsTests
     [InlineData("WithObjectOfTheClass", "Diesis.Samples.Counter.Next()", "Diesis.Samples.Counter.new()")]
     // The test stands in the class above, and what is left out is called by the constructor of the class of the object.
     [InlineData("SignAfterMidpoint", "Diesis.Samples.Integers.Midpoint(int, int)")]
+    // Static methods of an interface, called for a type parameter. What fills their place is not virtual.
+    [InlineData("SignThroughATypeParameter", "Diesis.Samples.Integers.Midpoint(int, int)")]
+    [InlineData("SignThroughAnInheritedMethod", "Diesis.Samples.Integers.Midpoint(int, int)")]
+    [InlineData("SignThroughATypeOfTheProject", "Diesis.Samples.InterfaceCalls.MakesOne.Make(int)", "Diesis.Samples.InterfaceCalls.MakesStruct.Make(int)")]
+    [InlineData("SignThroughAnInterfaceBelow", ForAType + ".Goes.Go(int)", ForAType + ".IGoesOn.Diesis.Samples.ForATypeParameter.IGoes.Go(int)")]
+    [InlineData("SignThroughAnObjectWithAnInterfaceBelow", ForAType + ".Goes.Come(int)", ForAType + ".IGoesOn.Diesis.Samples.ForATypeParameter.IGoes.Come(int)")]
+    // The compiler has written these methods. What they give, or call, is written by a person.
+    [InlineData("SignAndAValueOfAType", ForAType + ".StartsInTheMiddle.get_First()")]
+    [InlineData("SignAndEqualRecords", ForAType + ".Parity.Equals(Diesis.Samples.ForATypeParameter.Parity)", ForAType + ".Parity.new(int)")]
+    [InlineData("SignAndTwoRecords", ForAType + ".Parity.Equals(Diesis.Samples.ForATypeParameter.Parity)", ForAType + ".Parity.new(int)")]
     public void A_method_that_the_old_test_calls_and_the_theorem_leaves_out_is_named(string oldTest, params string[] left)
         => Assert.Equal(left, LeftOut(Replace(oldTest)));
 

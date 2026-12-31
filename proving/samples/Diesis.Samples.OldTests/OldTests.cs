@@ -5,6 +5,7 @@ using System;
 using System.Runtime.CompilerServices;
 using System.Collections.Generic;
 using System.Linq;
+using System.Numerics;
 using System.Reflection;
 using System.Threading.Tasks;
 
@@ -36,6 +37,72 @@ internal sealed class OldTests
         Sign();
         Require(false);
     }
+
+    /// <summary>No instruction names the method that runs: the type is beside the test, and stands for a type parameter.</summary>
+    public static void SignThroughATypeParameter()
+    {
+        Sign();
+        Require(Through<Middle>(2) == 3);
+    }
+
+    /// <summary>Here the type has the method from the class above it.</summary>
+    public static void SignThroughAnInheritedMethod()
+    {
+        Sign();
+        Require(Through<InheritsTheMiddle>(2) == 3);
+    }
+
+    /// <summary>And here the type and the interface are of the project.</summary>
+    public static void SignThroughATypeOfTheProject()
+    {
+        Sign();
+        Require(Made<InterfaceCalls.MakesStruct>(2) == 7 && Made<InterfaceCalls.MakesOne>(2) == 3);
+    }
+
+    /// <summary>The code of one of the types stands in an interface that it has.</summary>
+    public static void SignThroughAnInterfaceBelow()
+    {
+        Sign();
+        Require(Gone<ForATypeParameter.GoesOn>(2) == 3 && Gone<ForATypeParameter.Goes>(2) == 3);
+    }
+
+    /// <summary>The same with a method of an object.</summary>
+    public static void SignThroughAnObjectWithAnInterfaceBelow()
+    {
+        Sign();
+        ForATypeParameter.IGoes[] both = [new ForATypeParameter.GoesOn(), new ForATypeParameter.Goes()];
+        Require(both[0].Come(2) == 4 && both[1].Come(2) == 4);
+    }
+
+    /// <summary>The compiler has written the method of the property, but not the value that it gives.</summary>
+    public static void SignAndAValueOfAType()
+    {
+        Sign();
+        Require(First<ForATypeParameter.StartsInTheMiddle>() == 3);
+    }
+
+    /// <summary>And it has written <c>==</c>, which calls what a person has written.</summary>
+    public static void SignAndEqualRecords()
+    {
+        Sign();
+        Require(AreEqual(new ForATypeParameter.Parity(3), new ForATypeParameter.Parity(5)));
+    }
+
+    public static void SignAndTwoRecords()
+    {
+        Sign();
+        Require(new ForATypeParameter.Parity(3) == new ForATypeParameter.Parity(5));
+    }
+
+    private static int Gone<T>(int x) where T : ForATypeParameter.IGoes => T.Go(x);
+
+    private static int First<T>() where T : ForATypeParameter.IStarts => T.First;
+
+    private static bool AreEqual<T>(T a, T b) where T : IEqualityOperators<T, T, bool> => a == b;
+
+    private static int Through<T>(int x) where T : IFind => T.Find(x);
+
+    private static int Made<T>(int x) where T : InterfaceCalls.IMakes<T> => T.Make(x);
 
     public static void Copied() => Require(Copy.Sign(-5) == -1);
 
@@ -150,6 +217,23 @@ internal sealed class OldTests
     {
         public int Compare(int x, int y) => Integers.Sign(x).CompareTo(Integers.Sign(y));
     }
+
+    private interface IFind
+    {
+        static abstract int Find(int x);
+    }
+
+    private readonly struct Middle : IFind
+    {
+        public static int Find(int x) => Integers.Midpoint(x, 4);
+    }
+
+    private class HasTheMiddle
+    {
+        public static int Find(int x) => Integers.Midpoint(x, 4);
+    }
+
+    private sealed class InheritsTheMiddle : HasTheMiddle, IFind;
 
     private static class Expected
     {

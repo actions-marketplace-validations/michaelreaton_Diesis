@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Numerics;
 
 namespace Diesis.Samples;
 
@@ -108,4 +109,45 @@ internal sealed class WaitsWithItsArray
     public int Count { get; set; }
     public int Own { get; set; }
     public int Length => _items.Length;
+}
+
+/// <summary>A type stands for a type parameter, and what it has for a method of an interface runs, although no code names it.</summary>
+internal static class ForATypeParameter
+{
+    internal interface IGoes
+    {
+        static abstract int Go(int x);
+
+        int Come(int x);
+    }
+
+    /// <summary>An interface can have the code for a method of the one that it asks for.</summary>
+    internal interface IGoesOn : IGoes
+    {
+        static int IGoes.Go(int x) => Integers.Midpoint(x, 4);
+
+        int IGoes.Come(int x) => Integers.Midpoint(x, 6);
+    }
+
+    internal readonly struct GoesOn : IGoesOn;
+
+    internal readonly struct Goes : IGoes
+    {
+        public static int Go(int x) => x + 1;
+
+        public int Come(int x) => x + 2;
+    }
+
+    internal interface IStarts { static abstract int First { get; } }
+
+    /// <summary>The compiler writes the method of the property, and a person has written what it gives.</summary>
+    internal readonly struct StartsInTheMiddle : IStarts { public static int First { get; } = Integers.Midpoint(2, 4); }
+
+    /// <summary>The compiler writes <c>==</c>, which calls <c>Equals</c>.</summary>
+    internal sealed record Parity(int Number) : IEqualityOperators<Parity, Parity, bool>
+    {
+        public bool Equals(Parity? other) => other is not null && ((Number ^ other.Number) & 1) == 0;
+
+        public override int GetHashCode() => Number & 1;
+    }
 }

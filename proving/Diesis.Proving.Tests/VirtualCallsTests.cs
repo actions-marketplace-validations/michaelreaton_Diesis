@@ -31,6 +31,36 @@ internal sealed class ForeignInvoice : Invoice
     public override long Tax() => 0;
 }
 
+/// <summary>Only this assembly can name it. Its methods have code, which a class that has the interface replaces.</summary>
+internal interface IDiscount
+{
+    int Rate { get; }
+
+    int Off(int price) => price - 1;
+
+    InvalidOperationException Refuses() => new();
+}
+
+internal sealed class HalfPrice : IDiscount
+{
+    public int Rate => 2;
+
+    public int Off(int price) => price / Rate;
+
+    InvalidOperationException IDiscount.Refuses() => new ObjectDisposedException("shop");
+}
+
+internal static class Discounts
+{
+    public static int Off(IDiscount discount, int price) => discount.Off(price);
+
+    public static int OffOrPrice(IDiscount? discount, int price) => discount is null ? price : discount.Off(price);
+
+    public static int Half(HalfPrice discount, int price) => discount.Off(price);
+
+    public static int Refuse(IDiscount discount) => throw discount.Refuses();
+}
+
 /// <summary>Old tests, which are read and not run. In the first two the test itself makes the object that the call is made on.</summary>
 internal static class OldInvoiceTests
 {
@@ -327,6 +357,21 @@ public class VirtualCallsTests
         Assert.True(wrong.Count == 0, $"{wrong.Count} of {runs}: {string.Join("\n", wrong.Take(5))}");
         Assert.True(runs > 500, $"only {runs} runs");
     }
+
+    /// <summary>Of an interface there is no object, so the class is always another one, also when no other assembly can name the interface.</summary>
+    [Fact]
+    public void The_code_that_an_interface_has_for_a_method_is_not_what_an_object_runs()
+    {
+        IDiscount half = new HalfPrice();
+        Assert.Equal((5, 10), (Discounts.Off(half, 10), Discounts.OffOrPrice(null, 10)));
+        Assert.Throws<ObjectDisposedException>(() => Discounts.Refuse(half));
+        foreach (string method in (string[])[nameof(Discounts.Off), nameof(Discounts.OffOrPrice), nameof(Discounts.Refuse)])
+            Assert.Equal(Another, Assert.Throws<NotModeledException>(() => OwnModelsOf($"{typeof(Discounts).FullName}.{method}")).Construct);
+        // Here the class is known.
+        Assert.Contains(OwnModelsOf($"{typeof(Discounts).FullName}.{nameof(Discounts.Half)}").Methods, static m => m.Model.Method.TypeName.EndsWith(nameof(HalfPrice), StringComparison.Ordinal));
+    }
+
+    private static CodeModels OwnModelsOf(string method) => CompiledCodeTests.ModelsOf(typeof(Discounts).Assembly.Location, method);
 
     /// <summary>Why the condition has to be there: for an object of a class below, two methods with one model differ.</summary>
     [Fact]

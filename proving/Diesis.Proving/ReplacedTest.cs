@@ -58,6 +58,7 @@ internal sealed class ReplacedTest
     private readonly HashSet<(string Name, int Parameters)> _calledByName = [];
     private readonly Dictionary<string, (string Name, int Parameters)> _abstract = [];
     private readonly Dictionary<string, CodeUse> _uses = [];
+    private readonly HashSet<string> _madeByCompiler = [];
 
     private ReplacedTest(CodeAssembly own, Func<string, bool> isProject, IEnumerable<CilMethod> claimed)
     {
@@ -176,15 +177,13 @@ internal sealed class ReplacedTest
                     MethodDefinition declared = Metadata.GetMethodDefinition(method);
                     if ((declared.Attributes & MethodAttributes.Virtual) != 0 || Metadata.StringComparer.Equals(declared.Name, ".cctor")) Reach(method);
                 }
+                foreach ((EntityHandle method, _) in FillersOf(_own, (TypeDefinitionHandle)type)) Member(method);
                 if (!definition.BaseType.IsNil) Mention(definition.BaseType);
                 foreach (InterfaceImplementationHandle filled in definition.GetInterfaceImplementations()) Mention(Metadata.GetInterfaceImplementation(filled).Interface);
                 break;
             }
             case HandleKind.TypeReference when IsOfProject(type):
-                (CodeAssembly Assembly, TypeDefinitionHandle Type) found = _own.Resolve(type);
-                // A base type can have what the type itself does not override.
-                while (_types.Add(found) && found.Assembly.Metadata.GetTypeDefinition(found.Type).BaseType is { IsNil: false } above
-                    && GenericOf(found.Assembly, above) is { IsNil: false } named && _isProject(AssemblyOf(found.Assembly, named))) found = found.Assembly.Resolve(named);
+                MentionOfProject(_own.Resolve(type));
                 break;
             case HandleKind.TypeSpecification:
                 Mention([Metadata.GetTypeSpecification((TypeSpecificationHandle)type).DecodeSignature(NamedTypes.Provider, null)]);
@@ -192,6 +191,16 @@ internal sealed class ReplacedTest
             default:
                 break;
         }
+    }
+
+    /// <summary>Notes a type of the project. A base class can have what the type itself does not override, and an interface can have code for a method of another one that it asks for.</summary>
+    private void MentionOfProject((CodeAssembly Assembly, TypeDefinitionHandle Type) found)
+    {
+        if (!_types.Add(found)) return;
+        MetadataReader metadata = found.Assembly.Metadata;
+        TypeDefinition definition = metadata.GetTypeDefinition(found.Type);
+        foreach (EntityHandle above in definition.GetInterfaceImplementations().Select(i => metadata.GetInterfaceImplementation(i).Interface).Prepend(definition.BaseType))
+            if (!above.IsNil && GenericOf(found.Assembly, above) is { IsNil: false } named && _isProject(AssemblyOf(found.Assembly, named))) MentionOfProject(found.Assembly.Resolve(named));
     }
 
     private bool IsOfProject(EntityHandle type) => _isProject(AssemblyOf(_own, type));
@@ -294,9 +303,7 @@ internal sealed class ReplacedTest
                 .Any(m => m.RelativeVirtualAddress == 0 && assembly.Metadata.StringComparer.Equals(m.Name, name))) _abstract[text] = (name, parameters);
             return;
         }
-        if (called.IsOverridable) _calledByName.Add((name, parameters));
-        if (called.Address == 0 && called.IsOverridable) _abstract[Use(called).Text] = (name, parameters);
-        else Use(called);
+        NoteCall(called);
     }
 
     public static CodeUse UseOf(CilMethod method)
@@ -317,10 +324,51 @@ internal sealed class ReplacedTest
     private CodeUse Use(CilMethod method)
     {
         CodeUse use = UseOf(method);
-        // What the compiler writes itself, such as the methods of a property without a body, follows from the declaration.
         if (!method.IsMadeByCompiler) Add(use);
+        else if (_madeByCompiler.Add(use.Text)) LookThrough(method, use);
         return use;
     }
+
+    /// <summary>
+    /// What the compiler writes itself, such as the methods of a property without a body, follows from the declaration. It can still call what a person has written: <c>==</c> of a record calls its
+    /// <c>Equals</c>. And the value of a <c>static</c> property comes from the code behind its <c>=</c>.
+    /// </summary>
+    private void LookThrough(CilMethod method, CodeUse use)
+    {
+        if (method.Address == 0) return;
+        foreach (CilInstruction instruction in CilCode.Read(method.Assembly.BodyAt(method.Address).GetILReader(), method.Display))
+        {
+            if (instruction.Operation is ILOpCode.Ldsfld or ILOpCode.Ldsflda && method.Name.StartsWith("get_", StringComparison.Ordinal)) Add(use);
+            if (instruction.Operation is not (ILOpCode.Call or ILOpCode.Callvirt or ILOpCode.Newobj) || !IsOfProject(method.Assembly, CilStack.TokenOf(instruction))) continue;
+            CilMethod called;
+            try
+            {
+                called = CilMethod.Resolve(method.Assembly, CilStack.TokenOf(instruction), CilContext.None);
+            }
+            catch (NotModeledException)
+            {
+                // It cannot be named. The method that a person has written for the record is found where the test names it.
+                continue;
+            }
+            NoteCall(called);
+        }
+    }
+
+    private void NoteCall(CilMethod called)
+    {
+        (string, int) key = (called.Name, called.Signature.ParameterTypes.Length);
+        if (called.IsOverridable) _calledByName.Add(key);
+        if (called.Address == 0 && called.IsOverridable) _abstract[Use(called).Text] = key;
+        else Use(called);
+    }
+
+    /// <summary>Whether a method is one of the project, and neither one of .NET nor of a package.</summary>
+    private bool IsOfProject(CodeAssembly from, EntityHandle method) => method.Kind switch
+    {
+        HandleKind.MethodDefinition => true,
+        HandleKind.MethodSpecification => IsOfProject(from, from.Metadata.GetMethodSpecification((MethodSpecificationHandle)method).Method),
+        _ => GenericOf(from, from.Metadata.GetMemberReference((MemberReferenceHandle)method).Parent) is { IsNil: false } parent && _isProject(AssemblyOf(from, parent)),
+    };
 
     private void UseType(EntityHandle token)
     {
@@ -342,23 +390,44 @@ internal sealed class ReplacedTest
     {
         var filled = new HashSet<(string, int)>();
         foreach (TypeDefinitionHandle type in _ownTypes)
-            foreach (MethodDefinitionHandle method in Metadata.GetTypeDefinition(type).GetMethods())
-                if (Metadata.GetMethodDefinition(method) is { RelativeVirtualAddress: not 0 } declared && (declared.Attributes & MethodAttributes.Virtual) != 0)
-                    filled.Add((LastPart(Metadata.GetString(declared.Name)), declared.GetParameters().Count(p => Metadata.GetParameter(p).SequenceNumber > 0)));
-        foreach ((CodeAssembly assembly, TypeDefinitionHandle type) in _types)
         {
-            foreach (CilMethod method in CilMethod.OfType(assembly, type))
+            foreach (MethodDefinitionHandle method in Metadata.GetTypeDefinition(type).GetMethods())
+                if ((Metadata.GetMethodDefinition(method).Attributes & MethodAttributes.Virtual) != 0) Fill(method, Metadata.GetString(Metadata.GetMethodDefinition(method).Name));
+            foreach ((EntityHandle method, string name) in FillersOf(_own, type))
+                if (method.Kind == HandleKind.MethodDefinition) Fill((MethodDefinitionHandle)method, name);
+        }
+        // What is found can call more by name.
+        for (int before = -1; before != _calledByName.Count;)
+        {
+            before = _calledByName.Count;
+            foreach ((CodeAssembly assembly, TypeDefinitionHandle type) in _types)
             {
-                (string, int) key = (LastPart(method.Name), method.Signature.ParameterTypes.Length);
-                if (!method.IsVirtual || method.Address == 0 || !_calledByName.Contains(key)) continue;
-                filled.Add(key);
-                Use(method);
+                IEnumerable<(CilMethod, string)> named = FillersOf(assembly, type).Where(f => IsOfProject(assembly, f.Body)).Select(f => (CilMethod.Resolve(assembly, f.Body, CilContext.None), f.Name));
+                foreach ((CilMethod method, string name) in CilMethod.OfType(assembly, type).Where(static m => m.IsVirtual).Select(static m => (m, m.Name)).Concat(named))
+                {
+                    (string, int) key = (LastPart(name), method.Signature.ParameterTypes.Length);
+                    if (method.Address == 0 || !_calledByName.Contains(key)) continue;
+                    filled.Add(key);
+                    Use(method);
+                }
             }
         }
         // A method without a body stands for those that were just found.
         foreach ((string text, (string Name, int Parameters) key) in _abstract)
             if (filled.Contains(key)) _uses.Remove(text);
+
+        void Fill(MethodDefinitionHandle method, string name)
+        {
+            if (Metadata.GetMethodDefinition(method) is { RelativeVirtualAddress: not 0 } declared) filled.Add((LastPart(name), declared.DecodeSignature(NamedTypes.Provider, null).ParameterTypes.Length));
+        }
     }
+
+    /// <summary>
+    /// The methods that a type names for a place of an interface or of a base class, each with the name that the place has there. A static one is not virtual, and nothing else tells what it is there for.
+    /// It can be one of a base class, and it can have another name than the place.
+    /// </summary>
+    private static IEnumerable<(EntityHandle Body, string Name)> FillersOf(CodeAssembly assembly, TypeDefinitionHandle type)
+        => assembly.Metadata.GetTypeDefinition(type).GetMethodImplementations().Select(assembly.Metadata.GetMethodImplementation).Select(i => (i.MethodBody, assembly.NameOfMethod(i.MethodDeclaration)));
 
     /// <summary>A method that fills a place of one interface only has the name of that interface before its own.</summary>
     private static string LastPart(string name) => name.LastIndexOf('.') is > 0 and int dot ? name[(dot + 1)..] : name;

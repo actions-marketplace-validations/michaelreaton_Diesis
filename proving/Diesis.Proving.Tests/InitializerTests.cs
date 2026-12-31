@@ -3,8 +3,10 @@
 
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Reflection.Emit;
 using System.Reflection.Metadata;
 using Xunit;
 
@@ -74,6 +76,71 @@ public class InitializerTests
             CodeAssembly samples = library.Open(path);
             Assert.True(samples.TryFindType("Diesis.Samples.WholeConstructors." + name, out TypeDefinitionHandle type));
             Assert.EndsWith(reason, Assert.Throws<NotModeledException>(() => library.StaticFields.RunOf(samples, type, [])).Construct, StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>In CIL a method with any name can be the finalizer, which the runtime calls at a time of its own. And a new method with that name is a method like any other.</summary>
+    [Theory]
+    [InlineData("End", false)]
+    [InlineData("End", true)]
+    [InlineData("Finalize", false)]
+    public void A_finalizer_is_known_by_its_place_and_not_by_its_name(string name, bool isFinalizer)
+    {
+        var written = new PersistedAssemblyBuilder(new AssemblyName("Written"), typeof(object).Assembly);
+        ModuleBuilder module = written.DefineDynamicModule("Written");
+        TypeBuilder part = module.DefineType("Part", TypeAttributes.Public | TypeAttributes.Sealed);
+        ConstructorBuilder made = part.DefineDefaultConstructor(MethodAttributes.Public);
+        FieldBuilder ended = part.DefineField("Ended", typeof(int), FieldAttributes.Public | FieldAttributes.Static);
+        MethodBuilder end = part.DefineMethod(name, MethodAttributes.Private | MethodAttributes.Virtual | MethodAttributes.NewSlot | MethodAttributes.HideBySig, typeof(void), []);
+        ILGenerator code = end.GetILGenerator();
+        code.Emit(OpCodes.Ldc_I4_1);
+        code.Emit(OpCodes.Stsfld, ended);
+        code.Emit(OpCodes.Ret);
+        if (isFinalizer) part.DefineMethodOverride(end, typeof(object).GetMethod("Finalize", BindingFlags.Instance | BindingFlags.NonPublic)!);
+        part.CreateType();
+
+        TypeBuilder owner = module.DefineType("Owner", TypeAttributes.Public | TypeAttributes.Sealed);
+        FieldBuilder numbers = owner.DefineField("Numbers", typeof(int[]), FieldAttributes.Private | FieldAttributes.Static | FieldAttributes.InitOnly);
+        code = owner.DefineTypeInitializer().GetILGenerator();
+        LocalBuilder left = code.DeclareLocal(typeof(int));
+        Label again = code.DefineLabel();
+        code.Emit(OpCodes.Ldc_I4_2);
+        code.Emit(OpCodes.Stloc, left);
+        code.MarkLabel(again);
+        code.Emit(OpCodes.Newobj, made);
+        code.Emit(OpCodes.Pop);
+        code.Emit(OpCodes.Ldloc, left);
+        code.Emit(OpCodes.Ldc_I4_1);
+        code.Emit(OpCodes.Sub);
+        code.Emit(OpCodes.Stloc, left);
+        code.Emit(OpCodes.Ldloc, left);
+        code.Emit(OpCodes.Brtrue, again);
+        code.Emit(OpCodes.Ldc_I4_2);
+        code.Emit(OpCodes.Newarr, typeof(int));
+        code.Emit(OpCodes.Stsfld, numbers);
+        code.Emit(OpCodes.Ret);
+        owner.CreateType();
+
+        string path = Path.Combine(Directory.CreateTempSubdirectory().FullName, "Written.dll");
+        var context = new System.Runtime.Loader.AssemblyLoadContext("Written", isCollectible: true);
+        try
+        {
+            written.Save(path);
+            using CodeLibrary library = CodeLibrary.Beside(path);
+            CodeAssembly read = library.Open(path);
+            Assert.True(read.TryFindType("Owner", out TypeDefinitionHandle type));
+            if (isFinalizer) Assert.EndsWith("an object with a finalizer", Assert.Throws<NotModeledException>(() => library.StaticFields.RunOf(read, type, [])).Construct, StringComparison.Ordinal);
+            else Assert.NotNull(library.StaticFields.RunOf(read, type, []));
+            Assembly loaded = context.LoadFromAssemblyPath(path);
+            System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(loaded.GetType("Owner")!.TypeHandle);
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            Assert.Equal(isFinalizer ? 1 : 0, loaded.GetType("Part")!.GetField("Ended")!.GetValue(null));
+        }
+        finally
+        {
+            context.Unload();
+            Directory.Delete(Path.GetDirectoryName(path)!, recursive: true);
         }
     }
 

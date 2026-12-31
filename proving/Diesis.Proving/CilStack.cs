@@ -47,6 +47,21 @@ internal static class CilStack
         }
     }
 
+    /// <summary>Whether an instruction can have <c>constrained.</c> before it. .NET runs no code where another one stands there.</summary>
+    public static bool TakesType(ILOpCode operation) => operation is ILOpCode.Call or ILOpCode.Callvirt or ILOpCode.Ldftn or ILOpCode.Tail;
+
+    public const string NothingTakesType = "a type for an instruction that takes none";
+
+    /// <summary>What <c>constrained.</c> says to a call. Another prefix can stand between them.</summary>
+    /// <param name="code">The instructions.</param>
+    /// <param name="at">Which one is the call.</param>
+    public static CilInstruction? TypeBefore(IReadOnlyList<CilInstruction> code, int at)
+    {
+        while (--at >= 0 && code[at].Operation is ILOpCode.Constrained or ILOpCode.Readonly or ILOpCode.Tail or ILOpCode.Unaligned or ILOpCode.Volatile)
+            if (code[at].Operation == ILOpCode.Constrained) return code[at];
+        return null;
+    }
+
     /// <summary>What an instruction names.</summary>
     /// <exception cref="BadImageFormatException">It names nothing that there could be.</exception>
     public static EntityHandle TokenOf(CilInstruction instruction)

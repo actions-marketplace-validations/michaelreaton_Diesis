@@ -92,7 +92,7 @@ internal sealed partial class MethodTranslator
             {
                 CilInstruction ins = instructions[k];
                 if (ins.Operation is not (ILOpCode.Call or ILOpCode.Callvirt)) continue;
-                CilMethod? called = TryResolveForThrowAnalysis(_assembly, ins, _method.Context);
+                CilMethod? called = TryResolveForThrowAnalysis(_assembly, ins, _method.Context, CilStack.TypeBefore(instructions, k));
                 if (called is null || (ins.Operation == ILOpCode.Callvirt && called.IsOverridable)) continue;
                 if (AlwaysThrowsCached(called, alwaysThrowsCache))
                 {
@@ -123,11 +123,13 @@ internal sealed partial class MethodTranslator
     private bool IsThrowOnly(int block, int index)
         => _mustThrowBefore[block] >= 0 ? index <= _mustThrowBefore[block] : _mustThrowBlock[block];
 
-    private static CilMethod? TryResolveForThrowAnalysis(CodeAssembly assembly, CilInstruction instruction, CilContext context)
+    private static CilMethod? TryResolveForThrowAnalysis(CodeAssembly assembly, CilInstruction instruction, CilContext context, CilInstruction? named = null)
     {
         try
         {
-            return CilMethod.Resolve(assembly, CilStack.TokenOf(instruction), context);
+            // A method of an interface that is called for a type parameter is the one of the type that stands for it.
+            return named is { } type
+                ? CilMethod.ResolveIn(CilMethod.TypeAt(assembly, CilStack.TokenOf(type), context), assembly, CilStack.TokenOf(instruction), context) : CilMethod.Resolve(assembly, CilStack.TokenOf(instruction), context);
         }
         catch (NotModeledException)
         {
@@ -173,7 +175,7 @@ internal sealed partial class MethodTranslator
             }
             else if (ins.Operation is ILOpCode.Call or ILOpCode.Callvirt)
             {
-                CilMethod? sub = TryResolveForThrowAnalysis(callee.Assembly, ins, callee.Context);
+                CilMethod? sub = TryResolveForThrowAnalysis(callee.Assembly, ins, callee.Context, CilStack.TypeBefore(code, i));
                 if (sub is not null && (ins.Operation == ILOpCode.Call || !sub.IsOverridable) && AlwaysThrows(sub, visited, depth + 1))
                     must[i] = true;
             }
