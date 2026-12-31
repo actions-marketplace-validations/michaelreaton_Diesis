@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using System.Reflection.Metadata;
 
 namespace Diesis.Proving;
@@ -16,6 +17,10 @@ namespace Diesis.Proving;
 /// <para>
 /// A <c>finally</c> is copied: once for each place to which a way out of its block leads, and once for an exception, which goes on from the end of the copy.
 /// </para>
+/// <para>
+/// A condition behind <c>catch</c> is code like any other. The exception is put aside before it, in a variable of its own, and what comes after it is written here as code: with yes the block is entered with the exception, and with
+/// no the exception goes on to what is asked next, with everything that the condition has changed. An exception in the condition is dropped, and counts as no. <c>throw;</c> throws what was put aside before the block was entered.
+/// </para>
 /// </remarks>
 internal sealed partial class MethodTranslator
 {
@@ -23,14 +28,33 @@ internal sealed partial class MethodTranslator
     /// <param name="First">Where the part begins.</param>
     /// <param name="End">Where the code after it begins.</param>
     /// <param name="Handler">Where the exception goes on.</param>
-    /// <param name="Type">The type that is caught. Null for a <c>finally</c>, which every exception runs through.</param>
-    private sealed record Handled(int First, int End, int Handler, (CodeAssembly Assembly, TypeDefinitionHandle Type)? Type);
+    /// <param name="Kind">What is there.</param>
+    /// <param name="Type">The type that is caught, or for which there is a condition. Null where every exception goes on.</param>
+    private sealed record Handled(int First, int End, int Handler, HandlerKind Kind, (CodeAssembly Assembly, TypeDefinitionHandle Type)? Type);
+
+    private enum HandlerKind
+    {
+        /// <summary>A block that catches.</summary>
+        Catch,
+
+        /// <summary>A condition, which says whether the block after it catches.</summary>
+        Condition,
+
+        /// <summary>A block that every exception runs through.</summary>
+        Finally,
+
+        /// <summary>The end of a condition that fails. Nobody sees its exception.</summary>
+        FailedCondition,
+    }
 
     /// <summary>In the order of the file, in which the runtime asks them: from inside to outside.</summary>
     private readonly List<Handled> _handled = [];
 
-    /// <summary>For each instruction of a copy, where the one is that it was made from.</summary>
+    /// <summary>For each instruction of a copy, where the one is that it was made from. For one that was written here, where in the code it stands for.</summary>
     private readonly Dictionary<int, int> _copiedFrom = [];
+
+    /// <summary>For each instruction after a condition that said no, what was asked, and where the condition ends. The exception goes on to what is asked after it.</summary>
+    private readonly Dictionary<int, (Handled Asked, int End)> _saidNo = [];
 
     /// <summary>The instruction that is followed, and what everything was before it. Null in a method that catches nothing.</summary>
     private (CilInstruction Instruction, CodeState State)? _before;
@@ -41,7 +65,11 @@ internal sealed partial class MethodTranslator
     /// <summary>A method with more copies than that is no calculation.</summary>
     private const int MostInstructions = 20_000;
 
-    private int OriginOf(int offset) => _copiedFrom.GetValueOrDefault(offset, offset);
+    private int OriginOf(int offset)
+    {
+        int from = _copiedFrom.GetValueOrDefault(offset, offset);
+        return _saidNo.TryGetValue(from, out (Handled Asked, int End) no) ? no.End : from;
+    }
 
     // ---- the blocks of the code -----------------------------------------------------------
 
@@ -55,6 +83,7 @@ internal sealed partial class MethodTranslator
         int count = code.Count, end = code[^1].Next;
         HashSet<int> starts = [.. code.Select(static i => i.Offset), end];
         var last = new List<ExceptionRegion>();
+        ILookup<ExceptionRegion, int> thrownAgain = ThrownAgain(body, code);
         foreach (ExceptionRegion region in body.ExceptionRegions)
         {
             CilInstruction handler = code.Find(i => i.Offset == region.HandlerOffset);
@@ -66,17 +95,22 @@ internal sealed partial class MethodTranslator
                 continue;
             }
             if (region.TryLength <= 0 || region.HandlerLength <= 0 || !starts.IsSupersetOf([region.TryOffset, tryEnd, region.HandlerOffset, handlerEnd])) throw Refuse("a damaged try block", handler);
+            RequireOneWayIn(region.HandlerOffset, handlerEnd, [.. code.Take(count)], handler);
+            RequireDepths([.. code.Take(count).Where(i => i.Offset >= region.HandlerOffset && i.Offset < handlerEnd)], region.Kind == ExceptionRegionKind.Finally ? 0 : 1, handler);
             switch (region.Kind)
             {
                 case ExceptionRegionKind.Catch:
-                    _handled.Add(new Handled(region.TryOffset, tryEnd, region.HandlerOffset, CaughtType(region.CatchType, handler)));
+                    int entry = thrownAgain[region].Any() ? PutAside(region.HandlerOffset, region.HandlerOffset, thrownAgain[region]).Entry : region.HandlerOffset;
+                    _handled.Add(new Handled(region.TryOffset, tryEnd, entry, HandlerKind.Catch, CaughtType(region.CatchType, handler)));
                     break;
                 case ExceptionRegionKind.Filter:
-                    throw Refuse("a catch block with a condition", handler);
+                    if (!starts.Contains(region.FilterOffset)) throw Refuse("a damaged try block", handler);
+                    AddCondition(region, tryEnd, handler);
+                    break;
                 case ExceptionRegionKind.Finally:
                     if (body.ExceptionRegions.Any(r => r.TryOffset >= region.HandlerOffset && r.TryOffset < handlerEnd)) throw Refuse("a try block in a finally block", handler);
                     last.Add(region);
-                    _handled.Add(new Handled(region.TryOffset, tryEnd, Copy(region, static i => i with { Operation = ILOpCode.Throw, Operand = 0 }), null));
+                    _handled.Add(new Handled(region.TryOffset, tryEnd, Copy(region, static i => i with { Operation = ILOpCode.Throw, Operand = 0 }), HandlerKind.Finally, null));
                     break;
                 default:
                     throw Refuse("a try block", handler);
@@ -102,6 +136,57 @@ internal sealed partial class MethodTranslator
                 aim = copy;
             }
             code[i] = leave with { Operand = aim };
+        }
+
+        // Code that is written here, behind all other code. It stands for what is at an offset.
+        int Write(int origin, params ReadOnlySpan<(ILOpCode Operation, long Operand)> written)
+        {
+            int first = code[^1].Next;
+            foreach ((ILOpCode operation, long operand) in written)
+            {
+                int at = code[^1].Next;
+                code.Add(new CilInstruction(at, at + 1, operation, operand, []));
+                if (origin >= 0) _copiedFrom.Add(at, origin);
+            }
+            return first;
+        }
+
+        // Before a condition or a block with throw; the exception is put into a new variable. That cannot fail, so it stands for the beginning of the block, also before a condition.
+        (int Entry, int Variable) PutAside(int into, int block, IEnumerable<int> again)
+        {
+            int variable = _localTypes.Length;
+            _localTypes = [.. _localTypes, TypeOfExceptions()];
+            foreach (int offset in again)
+            {
+                int thrown = Write(offset, (ILOpCode.Ldloc, variable), (ILOpCode.Throw, 0));
+                Replace(offset, ILOpCode.Br, thrown);
+            }
+            return (Write(block, (ILOpCode.Dup, 0), (ILOpCode.Stloc, variable), (ILOpCode.Br, into)), variable);
+        }
+
+        void Replace(int offset, ILOpCode operation, int operand)
+        {
+            int at = code.FindIndex(i => i.Offset == offset);
+            code[at] = code[at] with { Operation = operation, Operand = operand };
+        }
+
+        void AddCondition(ExceptionRegion region, int tryEnd, CilInstruction handler)
+        {
+            CilInstruction[] condition = [.. code.Take(count).Where(i => i.Offset >= region.FilterOffset && i.Offset < region.HandlerOffset)];
+            RequireCondition(body, region, [.. code.Take(count)], condition, handler);
+            int end = condition[^1].Offset;
+            (int entry, int variable) = PutAside(region.FilterOffset, region.HandlerOffset, thrownAgain[region]);
+            var asked = new Handled(region.TryOffset, tryEnd, entry, HandlerKind.Condition, AskedType(condition, handler));
+            _handled.Add(asked);
+
+            int no = Write(-1, (ILOpCode.Ldloc, variable), (ILOpCode.Throw, 0));
+            _saidNo.Add(no, (asked, end));
+            _saidNo.Add(no + 1, (asked, end));
+            int answer = Write(end, (ILOpCode.Brfalse, no));
+            Write(region.HandlerOffset, (ILOpCode.Ldloc, variable), (ILOpCode.Br, region.HandlerOffset));
+            Replace(end, ILOpCode.Br, answer);
+            // There is no try block in a condition, so this one is asked first.
+            _handled.Insert(0, new Handled(region.FilterOffset, region.HandlerOffset, Write(region.HandlerOffset, (ILOpCode.Pop, 0), (ILOpCode.Br, no)), HandlerKind.FailedCondition, null));
         }
 
         // Without optimization a way out first leads to a jump to where it goes on.
@@ -133,12 +218,123 @@ internal sealed partial class MethodTranslator
         }
     }
 
+    /// <summary>For each block that catches, where <c>throw;</c> stands in it, and not in a block that is in it.</summary>
+    private ILookup<ExceptionRegion, int> ThrownAgain(MethodBodyBlock body, List<CilInstruction> code)
+    {
+        var found = new List<(ExceptionRegion Region, int Offset)>();
+        foreach (CilInstruction instruction in code)
+        {
+            if (instruction.Operation != ILOpCode.Rethrow) continue;
+            ExceptionRegion[] around = [.. body.ExceptionRegions.Where(r => instruction.Offset >= r.HandlerOffset && instruction.Offset < r.HandlerOffset + r.HandlerLength).OrderBy(static r => r.HandlerLength)];
+            if (around is not [{ Kind: ExceptionRegionKind.Catch or ExceptionRegionKind.Filter } nearest, ..]) throw Refuse("the instruction rethrow outside of a catch block", instruction);
+            RequireOneWayIn(nearest.HandlerOffset, nearest.HandlerOffset + nearest.HandlerLength, code, instruction);
+            found.Add((nearest, instruction.Offset));
+        }
+        return found.ToLookup(static f => f.Region, static f => f.Offset);
+    }
+
+    /// <summary>
+    /// .NET reads a block that handles an exception also when none ever comes to it, and runs nothing of the method when an instruction in it takes more from the stack than there is, or when two ways to one place bring a
+    /// different number of values.
+    /// </summary>
+    /// <param name="block">Its instructions.</param>
+    /// <param name="depth">How many values there are at its beginning: the exception, or nothing.</param>
+    /// <param name="handler">The first of them.</param>
+    private void RequireDepths(CilInstruction[] block, int depth, CilInstruction handler)
+    {
+        const string Damaged = "a damaged block for an exception";
+        Dictionary<int, CilInstruction> at = block.ToDictionary(static i => i.Offset);
+        var depths = new Dictionary<int, int> { [handler.Offset] = depth };
+        var open = new Stack<int>([handler.Offset]);
+        while (open.TryPop(out int offset))
+        {
+            // What a call through a pointer takes, only its signature says. No model has one.
+            if (!at.TryGetValue(offset, out CilInstruction instruction) || instruction.Operation == ILOpCode.Calli) continue;
+            if (instruction.Operation is ILOpCode.Ret or ILOpCode.Jmp or ILOpCode.Endfilter) throw Refuse(Damaged, handler);
+            (int takes, int puts) = CilStack.Of(_assembly, instruction);
+            if (takes > depths[offset]) throw Refuse(Damaged, handler);
+            int after = instruction.Operation is ILOpCode.Leave or ILOpCode.Leave_s ? 0 : depths[offset] - takes + puts;
+            foreach (int next in (IEnumerable<int>)[.. instruction.IsBranch ? [(int)instruction.Operand] : instruction.Targets, .. instruction.FallsThrough ? [instruction.Next] : Array.Empty<int>()])
+            {
+                if (depths.TryAdd(next, after)) open.Push(next);
+                else if (depths[next] != after) throw Refuse(Damaged, handler);
+            }
+        }
+    }
+
+    /// <summary>C# has no other way into a block that handles an exception, or into its condition, than an exception. .NET takes the code for damaged when another one leads there.</summary>
+    private void RequireOneWayIn(int first, int end, List<CilInstruction> code, CilInstruction handler)
+    {
+        foreach (CilInstruction instruction in code)
+        {
+            if (instruction.Offset >= first && instruction.Offset < end) continue;
+            if ((instruction.IsBranch && IsWithin(instruction.Operand)) || instruction.Targets.Any(t => IsWithin(t)) || (instruction.FallsThrough && instruction.Next == first)) throw Refuse("a jump into a block for an exception", handler);
+        }
+
+        bool IsWithin(long offset) => offset >= first && offset < end;
+    }
+
+    /// <summary>
+    /// A condition ends with its last instruction and says 0 or 1 there: a comparison or one of these numbers stands before each way to it. What the runtime does with another number, no rule says. C# writes nothing else.
+    /// </summary>
+    private void RequireCondition(MethodBodyBlock body, ExceptionRegion region, List<CilInstruction> code, CilInstruction[] condition, CilInstruction handler)
+    {
+        const string Damaged = "a damaged condition of a catch block";
+        if (condition is not [var first, .., { Operation: ILOpCode.Endfilter } last]) throw Refuse(Damaged, handler);
+        if (body.ExceptionRegions.Any(r => IsWithin(r.TryOffset) || IsWithin(r.HandlerOffset))) throw Refuse(Damaged, handler);
+        RequireOneWayIn(first.Offset, handler.Offset, code, handler);
+        RequireOneWayIn(handler.Offset, handler.Offset + region.HandlerLength, code, handler);
+        var entered = new HashSet<int>(condition.SelectMany(static i => i.IsBranch ? [(int)i.Operand] : i.Targets));
+        if (!entered.All(t => IsWithin(t))) throw Refuse(Damaged, handler);
+        for (int i = 0; i < condition.Length; i++)
+        {
+            CilInstruction instruction = condition[i];
+            if (instruction.Operation is ILOpCode.Ret or ILOpCode.Jmp or ILOpCode.Rethrow or ILOpCode.Leave or ILOpCode.Leave_s or ILOpCode.Endfinally || (instruction.Operation == ILOpCode.Endfilter && instruction.Offset != last.Offset)) throw Refuse(Damaged, handler);
+            bool isLast = instruction.Offset == last.Offset;
+            if (instruction.Targets.Contains(last.Offset)) throw Refuse(Damaged, handler);
+            if (!isLast && !(instruction.IsBranch && instruction.Operand == last.Offset)) continue;
+            // What a jump to the end brings along was put on the stack right before it.
+            if (!isLast && (instruction.Operation is not (ILOpCode.Br or ILOpCode.Br_s) || entered.Contains(instruction.Offset))) throw Refuse(Damaged, handler);
+            if (i == 0 || (condition[i - 1].FallsThrough && !SaysYesOrNo(condition[i - 1].Operation))) throw Refuse(Damaged, handler);
+        }
+        // .NET reads a condition also when no exception ever comes to it, and runs nothing of the method when there is anything but the answer at its end, or less on the stack than an instruction takes.
+        var depths = new Dictionary<int, int> { [first.Offset] = 1 };
+        foreach (CilInstruction instruction in condition)
+        {
+            if (!depths.TryGetValue(instruction.Offset, out int depth)) continue;
+            (int takes, int puts) = CilStack.Of(_assembly, instruction);
+            if (takes > depth || (instruction.Offset == last.Offset && depth != 1)) throw Refuse(Damaged, handler);
+            foreach (int next in (IEnumerable<int>)[.. instruction.IsBranch ? [(int)instruction.Operand] : instruction.Targets, .. instruction.FallsThrough ? [instruction.Next] : Array.Empty<int>()])
+                if (depths.TryGetValue(next, out int known) ? known != depth - takes + puts : next <= instruction.Offset || !depths.TryAdd(next, depth - takes + puts)) throw Refuse(Damaged, handler);
+        }
+
+        bool IsWithin(int offset) => offset >= first.Offset && offset < handler.Offset;
+
+        static bool SaysYesOrNo(ILOpCode operation) => operation is ILOpCode.Ceq or ILOpCode.Cgt or ILOpCode.Cgt_un or ILOpCode.Clt or ILOpCode.Clt_un or ILOpCode.Ldc_i4_0 or ILOpCode.Ldc_i4_1;
+    }
+
+    /// <summary>
+    /// The type before <c>when</c>. C# has it in the condition: <c>isinst</c>, and for another type 0 and out. Null when the condition does not begin that way, and is asked about every exception.
+    /// </summary>
+    private (CodeAssembly, TypeDefinitionHandle)? AskedType(CilInstruction[] condition, CilInstruction handler)
+        => condition is [{ Operation: ILOpCode.Isinst } asks, { Operation: ILOpCode.Dup }, { Operation: ILOpCode.Brtrue or ILOpCode.Brtrue_s } passes, { Operation: ILOpCode.Pop }, { Operation: ILOpCode.Ldc_i4_0 }, { Operation: ILOpCode.Br or ILOpCode.Br_s } ends, var next, ..]
+            && passes.Operand == next.Offset && ends.Operand == condition[^1].Offset ? CaughtType(CilStack.TokenOf(asks), handler) : null;
+
+    private CilType TypeOfExceptions()
+    {
+        CodeAssembly core = _assembly.Library.Load("System.Private.CoreLib");
+        return core.TryFindType("System.Exception", out TypeDefinitionHandle type) ? new CilType(CilTypeKind.Named, "System.Exception") { Assembly = core, Handle = type } : throw Refuse("a .NET without exceptions");
+    }
+
     private (CodeAssembly, TypeDefinitionHandle) CaughtType(EntityHandle type, CilInstruction handler)
     {
         if (type.Kind is not (HandleKind.TypeDefinition or HandleKind.TypeReference)) throw Refuse("a catch block for a generic type", handler);
         try
         {
-            return _assembly.Resolve(type);
+            (CodeAssembly assembly, TypeDefinitionHandle found) = _assembly.Resolve(type);
+            // Whether an exception is of an interface, its base classes do not say. In C# there is always a class here.
+            if ((assembly.Metadata.GetTypeDefinition(found).Attributes & TypeAttributes.Interface) != 0) throw Refuse("a catch block for an interface", handler);
+            return (assembly, found);
         }
         catch (NotModeledException problem)
         {
@@ -149,16 +345,31 @@ internal sealed partial class MethodTranslator
     /// <summary>The first instructions of all blocks to which an exception can lead from an instruction.</summary>
     private int[] HandlersOf(int offset) => [.. HandledAt(offset).Select(static h => h.Handler)];
 
-    private IEnumerable<Handled> HandledAt(int offset) => OriginOf(offset) is var origin ? _handled.Where(h => origin >= h.First && origin < h.End) : [];
+    private IEnumerable<Handled> HandledAt(int offset)
+    {
+        int from = _copiedFrom.GetValueOrDefault(offset, offset);
+        return _saidNo.TryGetValue(from, out (Handled Asked, int End) no)
+            ? _handled.SkipWhile(h => h != no.Asked).Skip(1).Where(h => h.First <= no.Asked.First && h.End >= no.Asked.End)
+            : _handled.Where(h => from >= h.First && from < h.End);
+    }
 
     // ---- which block catches what ---------------------------------------------------------
 
     /// <summary>Where an exception of an instruction goes on, or null when it ends the method.</summary>
-    private int? HandlerOf(string exception, CilInstruction instruction, (CodeAssembly Assembly, TypeDefinitionHandle Type)? knownType = null)
+    /// <remarks>
+    /// .NET first asks from inside to outside who catches the exception, and only then runs each <c>finally</c> up to there. So a condition runs before a <c>finally</c> that stands inside, and here it would run after it.
+    /// </remarks>
+    private Handled? HandlerOf(string exception, CilInstruction instruction, (CodeAssembly Assembly, TypeDefinitionHandle Type)? knownType = null)
     {
+        Handled? first = null;
         foreach (Handled handled in HandledAt(instruction.Offset))
-            if (handled.Type is not { } caught || IsOrDerivesFrom(exception, caught, instruction, knownType)) return handled.Handler;
-        return null;
+        {
+            if (handled.Type is { } caught && !IsOrDerivesFrom(exception, caught, instruction, knownType)) continue;
+            if (first is not null && handled.Kind == HandlerKind.Condition) throw Refuse("a condition of a catch block that is asked before a finally block runs", instruction);
+            first ??= handled;
+            if (handled.Kind != HandlerKind.Finally) return first;
+        }
+        return first;
     }
 
     private bool IsOrDerivesFrom(string exception, (CodeAssembly Assembly, TypeDefinitionHandle Type) wanted, CilInstruction instruction, (CodeAssembly Assembly, TypeDefinitionHandle Type)? knownType = null)
@@ -195,7 +406,7 @@ internal sealed partial class MethodTranslator
     {
         if (knownType is { } type) NameException(exception, type);
         else if (_exceptionTypes.TryGetValue(exception, out (CodeAssembly Assembly, TypeDefinitionHandle Type) seen)) knownType = seen;
-        if (_before is not var (instruction, before) || HandlerOf(exception, instruction, knownType) is not { } handler)
+        if (_before is not var (instruction, before) || HandlerOf(exception, instruction, knownType) is not { Handler: var handler, Kind: var kind })
         {
             place.Step = new ThrowStep(exception, knownType);
             return;
@@ -206,13 +417,13 @@ internal sealed partial class MethodTranslator
         LeaveRegions(instruction with { Operand = handler }, state);
         int block = _blocks.BlockAt(handler);
         // Most blocks do not look at the exception. Then all that are caught there are one.
-        bool isUnused = !_copiedFrom.ContainsKey(handler) && _blocks.Instructions(block).First(static i => i.Operation != ILOpCode.Nop).Operation == ILOpCode.Pop;
+        bool isUnused = kind is HandlerKind.Catch or HandlerKind.FailedCondition && _blocks.Instructions(block).FirstOrDefault(static i => i.Operation != ILOpCode.Nop).Operation == ILOpCode.Pop;
         string name = isUnused ? "System.Exception" : exception;
         if (!_caught.TryGetValue(name, out ModelValue? caught))
             _caught.Add(name, caught = MakeExceptionValue(name, isUnused ? null : knownType));
         Push(state, caught);
         // In a copy of a finally block it stays there until the end.
-        if (_handled.Any(h => h.Handler == handler && h.Type is null)) state.KeptBelow = 1;
+        if (kind == HandlerKind.Finally) state.KeptBelow = 1;
         Jump(place, block, state);
     }
 
@@ -261,7 +472,10 @@ internal sealed partial class MethodTranslator
         {
             foreach (StepPlace place in EveryPlace(called.Root))
             {
-                if (place.Step is ThrowStep end) thrown.Add((end.Exception, end.Type ?? TryGetExceptionType(called, end.Exception)));
+                if (place.Step is ThrowStep end)
+                {
+                    if (!end.IsAskedBefore) thrown.Add((end.Exception, end.Type ?? TryGetExceptionType(called, end.Exception)));
+                }
                 else if (place.Step is CallStep { Function: not null })
                     foreach (string name in OfCalculations) thrown.Add((name, null));
             }
@@ -312,7 +526,7 @@ internal sealed partial class MethodTranslator
     {
         if (!CatchesEndOfMemory(instruction)) return;
         var seen = new HashSet<ModelValue>();
-        var open = new Stack<ModelValue>(WithCallees(model).SelectMany(static m => EveryPlace(m.Root)).SelectMany(static p => p.Step.Values));
+        var open = new Stack<ModelValue>(WithCallees(model).Where(static m => !m.MakesNoLonger).SelectMany(static m => EveryPlace(m.Root)).SelectMany(static p => p.Step.Values));
         while (open.TryPop(out ModelValue? value))
         {
             if (!seen.Add(value)) continue;
@@ -321,10 +535,17 @@ internal sealed partial class MethodTranslator
         }
     }
 
+    /// <summary>The same for a text, which a method makes of one character as often as it is told.</summary>
+    private void RequireRoomForText(ModelValue length, CilInstruction instruction)
+    {
+        if (_handled.Count > 0 && !IsShort(length) && CatchesEndOfMemory(instruction)) throw Refuse("a new text of any length where the end of the memory is caught", instruction);
+    }
+
     private const string AnyLength = "a new array of any length where the end of the memory is caught";
 
-    private static bool IsShort(ModelValue length) => length is { IsLiteral: true } && length.Literal <= 1 << 20;
+    /// <summary>With a number that is less than zero nothing is made: that was asked before.</summary>
+    private static bool IsShort(ModelValue length) => length is { IsLiteral: true } && (length.Literal <= 1 << 20 || length.Literal >> (length.Type.Width - 1) != 0);
 
     private bool CatchesEndOfMemory(CilInstruction instruction)
-        => HandledAt(instruction.Offset).Any(h => h.Type is { } caught && IsOrDerivesFrom("System.OutOfMemoryException", caught, instruction));
+        => HandledAt(instruction.Offset).Any(h => h.Kind != HandlerKind.Finally && (h.Type is not { } caught || IsOrDerivesFrom("System.OutOfMemoryException", caught, instruction)));
 }

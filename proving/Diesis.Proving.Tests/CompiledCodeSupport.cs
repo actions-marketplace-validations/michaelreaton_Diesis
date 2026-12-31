@@ -163,7 +163,8 @@ internal static class CompiledCodeSupport
             return ([], null, null);
         }
         ModelValue[] inputs = [.. before.OfType<ModelValue>()];
-        if (mayRun is not null && !mayRun(given, inputs)) return (inputs, null, null);
+        // A model of a method of string can be asked about a text that is null. Without an object no method is called.
+        if (mayRun is not null && ((!compiled.IsStatic && given[0] is null) || !mayRun(given, inputs))) return (inputs, null, null);
         for (int i = 0; i < given.Length; i++)
         {
             if (parameters[i].Function is not { } function) continue;
@@ -278,12 +279,12 @@ internal static class CompiledCodeSupport
     /// <summary>Whether a model stands for a struct as <c>int?</c>. As an object it is the number itself or null, and has no fields.</summary>
     private static bool IsNullable(ModelType model) => model.Record?.About.StartsWith("`struct System.Nullable<", StringComparison.Ordinal) == true;
 
-    /// <summary>The type of the elements of an array, a list, or an interface that both have.</summary>
-    private static Type ElementOf(Type list) => list.IsArray ? list.GetElementType()! : list.GetGenericArguments()[0];
+    /// <summary>The type of the elements of an array, a list, or an interface that both have. The model of a method of .NET can have a text as its characters.</summary>
+    private static Type ElementOf(Type list) => list == typeof(string) ? typeof(char) : list.IsArray ? list.GetElementType()! : list.GetGenericArguments()[0];
 
     /// <summary>What a method is given for a list: a copy, since it may write to it. An interface is sometimes an array and sometimes a list.</summary>
     private static object ListFor(Type type, Array elements)
-        => type.IsArray || (type.IsInterface && elements.Length % 2 == 0) ? elements.Clone()
+        => type == typeof(string) ? new string((char[])elements) : type.IsArray || (type.IsInterface && elements.Length % 2 == 0) ? elements.Clone()
             : type.IsGenericType && (type.GetGenericTypeDefinition() == typeof(Memory<>) || type.GetGenericTypeDefinition() == typeof(ReadOnlyMemory<>)) ? Activator.CreateInstance(type, elements.Clone())!
             : Activator.CreateInstance(typeof(List<>).MakeGenericType(ElementOf(type)), elements)!;
 
@@ -422,7 +423,7 @@ internal static class CompiledCodeSupport
         if (model.IsOptional) return value is null ? values.None(model) : values.Some(ValueOf(values, model.Element!, value));
         if (model == ModelType.Characters) return values.Characters((string?)value);
         ArgumentNullException.ThrowIfNull(value);
-        if (value is string text) return values.Text(ModelType.Text, text);
+        if (value is string text && model.Kind != ModelTypeKind.Array) return values.Text(ModelType.Text, text);
         if (model.Kind == ModelTypeKind.Tuple) return values.Whole(model, [ValueOf(values, model.Parts[0].Type, PartOf(value, "Key")), ValueOf(values, model.Parts[1].Type, PartOf(value, "Value"))]);
         if (model.Record is { IsInterface: true }) return values.Whole(model, [.. model.Parts.Select(p => ValueOf(values, p.Type, GetterOf(value.GetType(), p).Invoke(value, null)))]);
         if (model.Kind == ModelTypeKind.Record)

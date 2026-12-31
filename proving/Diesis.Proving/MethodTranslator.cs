@@ -66,6 +66,12 @@ internal sealed record MethodModel(
     /// <summary>Whether the result is a dictionary that was made without a comparer.</summary>
     public bool GivesUsualKeys { get; init; }
 
+    /// <summary>Whether its result is a part of the array that it is given, as with <c>Trim</c> of a span. The model says what is in that part when the method ends, and only a caller that knows this may go on with it.</summary>
+    public bool GivesPart { get; init; }
+
+    /// <summary>Whether each new array or text in it is at most as long as one that it is given. .NET has a limit for the length, and those stay below it.</summary>
+    public bool MakesNoLonger { get; init; }
+
     /// <summary>Whether it is what a test asks, with the unknown values in the test as its inputs, and not the parameters of the method.</summary>
     public bool IsOfTest { get; init; }
 
@@ -221,7 +227,7 @@ internal sealed partial class MethodTranslator
     private readonly CodeAssembly _assembly;
     private readonly CodeBlocks _blocks;
     private readonly IReadOnlyList<CodeParameter> _parameters;
-    private readonly CilType[] _localTypes;
+    private CilType[] _localTypes;
     private readonly Func<CilMethod, MethodModel> _models;
     private readonly bool _localsAreZero;
     private readonly StepPlace _root = new(null);
@@ -303,7 +309,10 @@ internal sealed partial class MethodTranslator
             code = [.. code.Where(i => i.Offset >= part.From && i.Offset <= part.To)];
             code[^1] = code[^1] with { Operation = ILOpCode.Ret, Operand = 0 };
         }
-        ForgetKeptDelegates(code);
+        // For .NET that is a damaged method, also when no way leads to the instruction.
+        int arguments = method.Signature.ParameterTypes.Length + (method.IsStatic ? 0 : 1);
+        if (code.FindIndex(i => CilStack.LocalOf(i) >= _localTypes.Length || CilStack.ArgumentOf(i) >= arguments) is >= 0 and var none) throw Refuse("a variable that does not exist", code[none]);
+        ForgetKeptDelegates(body, code);
         ReadRegions(body, code);
         HashSet<int>? directOnly = null;
         if (!_localTypes.Any(static t => t.IsPlace))
@@ -343,7 +352,7 @@ internal sealed partial class MethodTranslator
     /// <param name="roundsMeet">Whether ways out of different loops meet also where the model has few copies without that.</param>
     public static MethodModel Translate(CilMethod method, Func<CilMethod, MethodModel> models, bool roundsMeet = false)
     {
-        if (SpanSearchModel(method) is { } search) return search;
+        if ((SpanSearchModel(method) ?? ChangedTextModel(method) ?? TextModel(method)) is { } known) return known;
         MethodTranslator translator;
         MethodModel? model = null;
         bool asksForNull = false;
@@ -650,9 +659,6 @@ internal sealed partial class MethodTranslator
     /// <param name="Owner">The object with that field, when it is an object and not a struct.</param>
     private sealed record Reached(int Parameter, ImmutableArray<int> Path, ModelType Type, CilType Code, bool IsWithin, bool IsElement = false, ModelField? Field = null, Reached? Owner = null);
 
-    /// <summary>All that the method can reach through its parameters.</summary>
-    private readonly List<Reached> _reached = [];
-
     /// <summary>
     /// Everything that is reached through a reference has its own value in the model. That is right as long as no two of these are the same thing, or none of them is written.
     /// Which two that would be is part of the model, for those who call the method.
@@ -661,7 +667,7 @@ internal sealed partial class MethodTranslator
     {
         // A model has the content of an object that can change, and not which one is in the caller's variable. Two variables that are different places can have the same.
         if (_method.Signature.ParameterTypes.Any(p => p.IsPlace && TypeOf(p.Element!, null).LeadsToReference)) throw Refuse("a reference to a reference");
-        List<Reached> all = _reached;
+        var all = new List<Reached>();
         for (int i = 0; i < _parameters.Count; i++)
         {
             CodeParameter parameter = _parameters[i];
@@ -686,8 +692,7 @@ internal sealed partial class MethodTranslator
                 (Reached a, Reached b) = (all[i], all[j]);
                 // An object can also be in a field of its own, when the field is for a class that its own is derived from.
                 if (!(changed[i] || changed[j]) || AreTwoAlways(a, b)) continue;
-                bool mayBeOne = !a.IsWithin && !b.IsWithin && CodeTypes.MayBeOne(a.Type, b.Type) && !CodeTypes.AreApart(a.Code, b.Code);
-                if (mayBeOne || MayLead(a, b) || MayLead(b, a))
+                if (MayMeet(a, b))
                 {
                     // Which object of an array it is, nobody can say.
                     if (a.IsElement || b.IsElement) throw Refuse(OnePlace);
@@ -696,10 +701,11 @@ internal sealed partial class MethodTranslator
             }
         }
 
-        // Behind ref, in and out is something that is somewhere else, and a span or memory is no array of its own either.
-        static bool MayLead(Reached from, Reached to)
-            => (from.IsWithin ? from.Type : CodeTypes.ElementShown(from.Code) is not null ? from.Type.Element : null) is { } shown
-                && (to.IsWithin ? CodeTypes.MayLeadTo(to.Type, shown) : CodeTypes.MayLeadInto(to.Type, shown));
+        // A method that is called asks for two things apart, and knows less about them: a caller with a byte[] and a char[] has two.
+        _apart.RemoveWhere(p => Find(p.First, p.FirstPath) is { } one && Find(p.Second, p.SecondPath) is { } other && (AreTwoAlways(one, other) || !MayMeet(one, other)));
+
+        // There is no index in these paths, so no element of an array is meant.
+        Reached? Find(int parameter, ImmutableArray<int> path) => all.Find(r => !r.IsElement && r.Parameter == parameter && r.Path.AsSpan().SequenceEqual(path.AsSpan()));
 
         // What is in one that was found, or is found with it. Its owner is the object that the next fields belong to.
         void Nested(Reached around)
@@ -734,6 +740,17 @@ internal sealed partial class MethodTranslator
                 Nested(inside.IsReference ? content with { Owner = content } : content);
             }
         }
+    }
+
+    /// <summary>Whether the types of two places let them be one, or one of them be in the other.</summary>
+    private static bool MayMeet(Reached a, Reached b)
+    {
+        return (!a.IsWithin && !b.IsWithin && CodeTypes.MayBeOne(a.Type, b.Type) && !CodeTypes.AreApart(a.Code, b.Code)) || MayLead(a, b) || MayLead(b, a);
+
+        // Behind ref, in and out is something that is somewhere else, and a span or memory is no array of its own either.
+        static bool MayLead(Reached from, Reached to)
+            => (from.IsWithin ? from.Type : CodeTypes.ElementShown(from.Code) is not null ? from.Type.Element : null) is { } shown
+                && (to.IsWithin ? CodeTypes.MayLeadTo(to.Type, shown) : CodeTypes.MayLeadInto(to.Type, shown));
     }
 
     /// <summary>
@@ -791,12 +808,7 @@ internal sealed partial class MethodTranslator
         // What a variable has, and what was made here, nobody can have brought along.
         if (ParameterOf(a) is not { } first || ParameterOf(b) is not { } second) return;
         if (a.Path.Concat(b.Path).Any(static s => s.Index is not null)) throw Refuse(OnePlace, instruction);
-        var pair = new PlacesApart(first, FieldsOf(first, a), second, FieldsOf(second, b));
-        if (Find(pair.First, pair.FirstPath) is { } reached && Find(pair.Second, pair.SecondPath) is { } also && AreTwoAlways(reached, also)) return;
-        _apart.Add(pair);
-
-        // There is no index in these paths, so no element of an array is meant.
-        Reached? Find(int parameter, ImmutableArray<int> path) => _reached.Find(r => !r.IsElement && r.Parameter == parameter && r.Path.AsSpan().SequenceEqual(path.AsSpan()));
+        _apart.Add(new PlacesApart(first, FieldsOf(first, a), second, FieldsOf(second, b)));
 
         // The path to what is there begins behind the question whether it is null.
         ImmutableArray<int> FieldsOf(int parameter, ModelPlace place) => [.. place.Path.Skip(PathToContent(parameter).Length).Select(static s => s.Field)];
@@ -2657,7 +2669,7 @@ internal sealed partial class MethodTranslator
             Push(state, _opaque);
             return true;
         }
-        if (NewText(constructor, instruction, state) is { } text) return text;
+        if (NewText(constructor, instruction, state, ref place) is { } text) return text;
         if (NewInterpolation(constructor, instruction, state)) return true;
         if (IsDecimal(constructor)) return NewDecimal(constructor, instruction, state);
         if (IsWide(constructor)) return NewWide(constructor, instruction, state);
@@ -2739,6 +2751,8 @@ internal sealed partial class MethodTranslator
             return true;
         }
         if (CallOfSpan(callee, instruction, state, ref place) is { } seen) return seen;
+        if (CallOfPath(callee, instruction, state, ref place) is { } path) return path;
+        if (CallOfAsciiInvariant(callee, instruction, state, ref place) is { } asciiChar) return asciiChar;
         if (CallOfBinaryPrimitives(callee, instruction, state, ref place) is { } binary) return binary;
         RequireCountInOrder(callee, instruction, state);
         if (CallOfText(callee, instruction, state, ref place) is { } read) return read;
@@ -2747,7 +2761,7 @@ internal sealed partial class MethodTranslator
         if (CallOfLinq(callee, instruction, state, ref place) is { } walked) return walked;
         if (CallOfKnownConstant(callee, instruction, state) is { } isAsked) return isAsked;
         if (CallOfDateTime(callee, instruction, state, ref place) is { } date) return date;
-        if ((CallOfList(callee, instruction, state, ref place) ?? CallOfDictionary(callee, instruction, state, ref place) ?? CallOfComparer(callee, instruction, state, ref place) ?? CallOfReals(callee, instruction, state, ref place) ?? CallOfWide(callee, instruction, state, ref place) ?? CallOfBits(callee, instruction, state) ?? CallOfBigInteger(callee, instruction, state, ref place)) is { } done) return done;
+        if ((CallOfList(callee, instruction, state, ref place) ?? CallOfDictionary(callee, instruction, state, ref place) ?? CallOfComparer(callee, instruction, state, ref place) ?? CallOfReals(callee, instruction, state, ref place) ?? CallOfWide(callee, instruction, state, ref place) ?? CallOfBits(callee, instruction, state) ?? CallOfLetters(callee, instruction, state) ?? CallOfBigInteger(callee, instruction, state, ref place)) is { } done) return done;
         if (CallOfInterface(callee, instruction, state) is { } known) return known;
         // Nothing is derived from a struct, which generic code calls in this way too, nor from a last class.
         if (instruction.Operation == ILOpCode.Callvirt && callee.IsOverridable) callee = Overriding(callee, instruction, state);
@@ -2818,6 +2832,7 @@ internal sealed partial class MethodTranslator
             parameters = callee.Parameters;
         }
         MethodModel model = _models(callee);
+        if (model.GivesPart) throw Refuse("a part of an array that is given back", instruction);
         if (model.GivesOwn && (model.GivesBack is not { } own || (given[own.Parameter] is { } from && from != _null && from.Place is null))) throw Refuse("a result that the caller may have already", instruction);
         RequireNotGivenAwayUnfinished(callee, model, given, state, instruction);
         _callIsHarmless = !HasEffect(model, isNew);

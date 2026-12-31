@@ -53,6 +53,7 @@ public class CompiledCodeTests
     private const string Recursions = "Diesis.Samples.Recursions";
     private const string Records = "Diesis.Samples.Records";
     private const string Attempts = "Diesis.Samples.Attempts Diesis.Samples.Tank";
+    private const string Conditions = "Diesis.Samples.Conditions Diesis.Samples.Valve";
     /// <summary>LINQ over arrays and lists.</summary>
     private const string Queries = "Diesis.Samples.Queries Diesis.Samples.Cart Diesis.Samples.Busy.Add Diesis.Samples.Busy.ReadsItsOwnList Diesis.Samples.Busy.TakesAnotherArray Diesis.Samples.Busy.CountsItsCalls";
     private const string QueriesOfReals = "Diesis.Samples.QueriesOfReals";
@@ -91,8 +92,8 @@ public class CompiledCodeTests
     /// <summary>Structs and an object that say where their fields lie.</summary>
     private const string Placed = "Diesis.Samples.LongKey Diesis.Samples.KeyRange Diesis.Samples.PlacedCounter";
 
-    /// <summary>Calculations with <c>double</c>, <c>float</c> and <c>decimal</c>.</summary>
-    private const string Reals = "Diesis.Samples.Doubles Diesis.Samples.Decimals Diesis.Samples.Batch Diesis.Samples.Mean Diesis.Samples.SortedNumbers Diesis.Samples.StaticReals Diesis.Samples.Rounding Diesis.Samples.SpansOfReals Diesis.Samples.Floats Diesis.Samples.Dot";
+    /// <summary>Calculations with <c>double</c>, <c>float</c> and <c>decimal</c>, and questions about characters.</summary>
+    private const string Reals = "Diesis.Samples.Doubles Diesis.Samples.Decimals Diesis.Samples.Batch Diesis.Samples.Mean Diesis.Samples.SortedNumbers Diesis.Samples.StaticReals Diesis.Samples.Rounding Diesis.Samples.SpansOfReals Diesis.Samples.Floats Diesis.Samples.Dot Diesis.Samples.Letters Diesis.Samples.Names";
     private const string BigIntegers = "Diesis.Samples.BigIntegers";
 
     /// <summary>What a dictionary has for a key. The model of a method that is given the dictionary has a condition.</summary>
@@ -150,6 +151,8 @@ public class CompiledCodeTests
     [InlineData(Functions, false, 24, 1000)]
     [InlineData(Attempts, true, 40, 1200)]
     [InlineData(Attempts, false, 40, 1200)]
+    [InlineData(Conditions, true, 40, 900)]
+    [InlineData(Conditions, false, 40, 900)]
     [InlineData(Records, true, 40, 500)]
     [InlineData(Records, false, 40, 500)]
     [InlineData(Recursions, true, 24, 300)]
@@ -248,6 +251,8 @@ public class CompiledCodeTests
     [InlineData(Functions, false, 200, 7000)]
     [InlineData(Attempts, true, 1000, 25000)]
     [InlineData(Attempts, false, 1000, 25000)]
+    [InlineData(Conditions, true, 1000, 20000)]
+    [InlineData(Conditions, false, 1000, 20000)]
     [InlineData("Diesis.Samples.RecordsOfReals", true, 1000, 3000)]
     [InlineData("Diesis.Samples.RecordsOfReals", false, 1000, 3000)]
     [InlineData(Records, true, 1000, 12000)]
@@ -264,6 +269,8 @@ public class CompiledCodeTests
     [InlineData(Texts, false, 1000, 25000)]
     [InlineData(LongSwitch, true, 1000, 250)]
     [InlineData(LongSwitch, false, 1000, 500)]
+    [InlineData("Diesis.Samples.LettersOfAText", true, 1000, 1000)]
+    [InlineData("Diesis.Samples.LettersOfAText", false, 1000, 1000)]
     public void Following_a_model_with_the_numbers_of_dotnet_gives_what_the_compiled_method_gives(string type, bool optimized, int inputs, int atLeast)
     {
         string path = CompiledCodeSupport.Samples(optimized);
@@ -314,7 +321,7 @@ public class CompiledCodeTests
     [Fact]
     public void Lean_reads_the_text_of_each_model_as_the_term_that_is_compared()
     {
-        CodeModels models = ModelsOf(CompiledCodeSupport.Samples(true), $"{Integers} {Corners} {Wide} {Bits} {Loops} {LoopNests} Diesis.Samples.Endless {Arrays} {Places} {Lists} {Generics} {Derived} {Functions} {Attempts} {Records} Diesis.Samples.RecordsOfReals {Recursions} Diesis.Samples.DeepRecursions {ArrayMethods} {Statics} {Reals} {Processors} {Spans} {Texts} {Words} {Placed} {LongSwitch} {Nulls} {Equality} {OfOneType} {InTwoWays} {Handed}", $"{BigIntegers} {Written} {Lookups}");
+        CodeModels models = ModelsOf(CompiledCodeSupport.Samples(true), $"{Integers} {Corners} {Wide} {Bits} {Loops} {LoopNests} Diesis.Samples.Endless {Arrays} {Places} {Lists} {Generics} {Derived} {Functions} {Attempts} {Conditions} {Records} Diesis.Samples.RecordsOfReals {Recursions} Diesis.Samples.DeepRecursions {ArrayMethods} {Statics} {Reals} {Processors} {Spans} {Texts} {Words} {Placed} {LongSwitch} {Nulls} {Equality} {OfOneType} {InTwoWays} {Handed}", $"{BigIntegers} {Written} {Lookups}");
         if (Environment.GetEnvironmentVariable("DIESIS_SAMPLE_MODELS") is { Length: > 0 } write)
         {
             File.WriteAllText(write, models.Write());
@@ -346,6 +353,7 @@ public class CompiledCodeTests
     [InlineData(Equality)]
     [InlineData(Functions)]
     [InlineData(Attempts)]
+    [InlineData(Conditions)]
     [InlineData(Recursions)]
     [InlineData(Records)]
     [InlineData(Texts)]
@@ -521,7 +529,6 @@ public class CompiledCodeTests
     [InlineData("Itself", "a method that calls itself")]
     [InlineData("Short", "the instruction conv.u4 with a float")]
     [InlineData("Static", "a static field that can change")]
-    [InlineData("Try", "a catch block with a condition")]
     [InlineData("Generic", "a generic method or type without its type arguments")]
     [InlineData("Reference", "a reference, a pointer or a type parameter")]
     [InlineData("MayBeOne", "two references that may be to one place")]
@@ -566,11 +573,10 @@ public class CompiledCodeTests
     [InlineData("ByLanguage", "the method System.String.Equals(string, System.StringComparison) with another comparison than StringComparison.Ordinal")]
     [InlineData("BySomeRule", "the method System.String.Equals(string, string, System.StringComparison) with another comparison than StringComparison.Ordinal")]
     [InlineData("Starts", "the method System.String.StartsWith(string)")]
-    [InlineData("StartsByLanguage", "the method System.String.StartsWith(string, System.StringComparison)")]
+    [InlineData("StartsByLanguage", "the method System.String.StartsWith(string, System.StringComparison) with another comparison than StringComparison.Ordinal")]
     [InlineData("Upper", "the method System.String.ToUpper()")]
     [InlineData("UpperInvariant", "the method System.String.ToUpperInvariant()")]
-    [InlineData("Trimmed", "the method System.String.Trim()")]
-    [InlineData("Repeated", "the method System.String.new(char, int)")]
+    [InlineData("Repeated", "the method System.String.new(char[], int, int)")]
     [InlineData("UpperOfOne", "a type with a static constructor")]
     [InlineData("Hashed", "a call that may be of another method")]
     [InlineData("HashOf", "the method System.Collections.Generic.EqualityComparer<System.Type>.get_Default()")]
@@ -762,8 +768,6 @@ public class CompiledCodeTests
     }
 
     [Theory]
-    [InlineData("WithACondition", "a catch block with a condition")]
-    [InlineData("Again", "the instruction rethrow")]
     [InlineData("CallsWhatFails", "a call that can fail in a try block")]
     [InlineData("CallsWhatChanges", "a call that can fail in a try block")]
     [InlineData("CallsThenFinally", "a call that can fail in a try block")]

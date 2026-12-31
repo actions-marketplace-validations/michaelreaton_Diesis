@@ -439,7 +439,7 @@ internal sealed partial class MethodTranslator
                 "Contains" => "IndexOf",
                 _ => callee.Name,
             };
-            CilMethod target = FindCharSpanSearch(callee, targetName) ?? throw Refuse($"the method {callee.Display}", instruction);
+            CilMethod target = FindCharSpanSearch(callee.Assembly, targetName) ?? throw Refuse($"the method {callee.Display}", instruction);
             ModelValue result = Search(target, [Read(state, first, instruction), Read(state, second, instruction)], instruction, ref place);
             Push(state, callee.Name == "Contains"
                 ? _values.FromBool(_values.Not(_values.Equal(result, _values.Literal(32, NotFound))))
@@ -468,6 +468,10 @@ internal sealed partial class MethodTranslator
             Push(state, result.Type == ModelType.Bool ? _values.FromBool(result) : result);
             return true;
         }
+        if (CallOfMemoryTrim(callee, types, returns, instruction, state, ref place) is { } trimmed)
+            return trimmed;
+        if (CallOfAsciiMemoryInvariant(callee, types, instruction, state, ref place) is { } asciiCased)
+            return asciiCased;
         return null;
 
         static bool IsCharReadOnlySpan(CilType type)
@@ -492,12 +496,13 @@ internal sealed partial class MethodTranslator
         return null;
     }
 
-    private static CilMethod? FindCharSpanSearch(CilMethod callee, string name)
+    /// <summary>The method of <c>MemoryExtensions</c> with this name for two spans of characters.</summary>
+    private static CilMethod? FindCharSpanSearch(CodeAssembly core, string name)
     {
-        CodeAssembly core = callee.Assembly;
+        if (!core.TryFindType("System.MemoryExtensions", out TypeDefinitionHandle type)) return null;
         CilType charType = core.Types.GetPrimitiveType(PrimitiveTypeCode.Char);
         var context = new CilContext([], [charType]);
-        foreach (MethodDefinitionHandle handle in core.Metadata.GetTypeDefinition(callee.DeclaringType).GetMethods())
+        foreach (MethodDefinitionHandle handle in core.Metadata.GetTypeDefinition(type).GetMethods())
         {
             MethodDefinition def = core.Metadata.GetMethodDefinition(handle);
             if ((def.Attributes & MethodAttributes.Static) == 0 || core.Metadata.GetString(def.Name) != name || def.GetGenericParameters().Count != 1) continue;

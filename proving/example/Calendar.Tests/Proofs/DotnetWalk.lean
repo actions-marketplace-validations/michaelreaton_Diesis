@@ -505,6 +505,10 @@ theorem loop_throws {σ α : Type} {round : σ → Outcome (Step σ α)} {s : σ
 theorem looked_up {α : Type} {t : Array α} {i k : Nat} {d v : α} (h : (i : Int) = (k : Int)) (hv : t.getD k d = v) : t.getD i d = v := by rw [Int.ofNat.inj h, hv]
 theorem size_replicated {α : Type} {t : Array α} {n : Nat} {v : α} {a : Int} (h : t = Array.replicate n v) (k : (n : Int) = a) : (t.size : Int) = a := by rw [h, Array.size_replicate, k]
 theorem size_table {α : Type u} {A B : Array α} {n : Nat} (h : A = B) (k : B.size = n) : (A.size : Int) = n := by rw [h, k]
+theorem size_written {α : Type} {t u : Array α} {i : Nat} {v : α} {a : Int} (h : t = u.setIfInBounds i v) (k : (u.size : Int) = a) : (t.size : Int) = a := by rw [h, Array.size_setIfInBounds, k]
+theorem size_least {α : Type} {t : Array α} {s : Int} (h : s = (t.size : Int)) : 0 ≤ s := by rw [h]; exact Int.natCast_nonneg _
+theorem size_most {α : Type} {t : Array α} {s : Int} {k : Nat} (h : s = (t.size : Int)) (l : t.size < k) : s < (k : Int) := by rw [h]; exact Int.ofNat_lt.mpr l
+theorem size_same {α : Type} {t u : Array α} {s : Int} (h : t = u) (k : s = (u.size : Int)) : (t.size : Int) = s := by rw [h, k]
 theorem size_pushed {α : Type} {t u : Array α} {v : α} {a : Int} (h : t = u.push v) (k : (u.size : Int) = a) : (t.size : Int) = a + 1 := by rw [h, Array.size_push, Int.natCast_add, k]; rfl
 theorem u_ofNat {w M n : Nat} {a : Int} (hM : 2 ^ w = 2 * M) (h : (n : Int) = a) (k : a < 2 * (M : Int)) : ((BitVec.ofNat w n).toNat : Int) = a := by
   rw [BitVec.toNat_ofNat, hM, Nat.mod_eq_of_lt (by omega), h]
@@ -2213,7 +2217,9 @@ def plan (round start : Expr) : W (Option Plan) := do
     return some (i, states, last.isSome)
   -- Short names written out, so that only the values from outside are left.
   let (roundOut, startOut) := (written st round, written st start)
-  let vars ← inGoal (do (varsOf (mkApp roundOut startOut)).mapM fun v => return (mkFVar v, ((← getNatValue? (← whnfR (← inferType (mkFVar v))).appArg!).getD 0)))
+  let vars ← inGoal (do (varsOf (mkApp roundOut startOut)).mapM fun v => do
+    let t ← whnfR (← inferType (mkFVar v))
+    if t.isAppOfArity ``BitVec 1 then return (mkFVar v, (← getNatValue? t.appArg!).getD 0) else return (mkFVar v, 0))
   let many (which : Array Nat) (limit : Nat) : W (Array (Nat × Array (Array (Option Nat)) × Bool)) := do
     let given := which.filterMap fun i =>
       let values := vars.map fun (v, _) => (st.inputs[v]?.bind fun (_, a) => a[i]?)
@@ -2919,21 +2925,30 @@ partial def headOf (x : Expr) : W (Expr × Option Expr) := do
       let p ← inGoal (if c == ``ite then mkAppOptM (if yes then ``taken else ``left_out) #[q, a[2]!, h, a[0]!, a[3]!, a[4]!]
         else mkAppOptM (if yes then ``cond_yes else ``cond_no) #[a[0]!, a[1]!, a[2]!, a[3]!, h])
       return ← go (mkAppN (if yes then a[rest-2]! else a[rest-1]!) a[rest:]) (some (← applied p))
+  -- `field` is what this gives for `s'`, and `p` says that this is the last argument.
+  let ofLast (s' field : Expr) (p : Option Expr) : W (Expr × Option Expr) := do
+    let last := a.size - 1
+    let own ← inGoal (do mkExpectedTypeHint (← mkEqRefl field) (← mkEq (mkAppN f (a.set! last s')) field))
+    let p ← match p with
+      | none => pure own
+      | some p => do
+        let fn ← inGoal (do withLocalDeclD `x (← inferType a[last]!) fun v => mkLambdaFVars #[v] (mkAppN f (a.set! last v)))
+        let y := mkAppN f (a.set! last s')
+        chain x y field (← inGoal (do mkExpectedTypeHint (← mkCongrArg fn p) (← mkEq x y))) own
+    go field (some p)
+  -- A text in the code.
+  if (c == ``Text.units || c == ``Text.isNull) && a.size == 1 then
+    let (s', p) ← head a[0]!
+    if s'.isAppOfArity ``Text.of 1 then return ← ofLast s' (if c == ``Text.units then s'.appArg! else mkConst ``Bool.false) p
+    if s'.isConstOf ``Text.null then
+      let empty ← inGoal (mkArrayLit (mkApp (mkConst ``BitVec) (mkRawNatLit 16)) [])
+      return ← ofLast s' (if c == ``Text.units then empty else mkConst ``Bool.true) p
+    return (x, none)
   if let some info ← getProjectionFnInfo? c then
     if a.size == info.numParams + 1 && !info.fromClass then
-      let s := a[info.numParams]!
-      let (s', p) ← head s
+      let (s', p) ← head a[info.numParams]!
       if let some ctor := s'.getAppFn.constName? then
-        if (← getEnv).isConstructor ctor then
-          let field := s'.getAppArgs[info.numParams + info.i]!
-          let own ← inGoal (do mkExpectedTypeHint (← mkEqRefl field) (← mkEq (mkAppN f (a.set! info.numParams s')) field))
-          let p ← match p with
-            | none => pure own
-            | some p => do
-              let fn ← inGoal (do withLocalDeclD `x (← inferType s) fun v => mkLambdaFVars #[v] (mkAppN f (a.set! info.numParams v)))
-              let y := mkAppN f (a.set! info.numParams s')
-              chain x y field (← inGoal (do mkExpectedTypeHint (← mkCongrArg fn p) (← mkEq x y))) own
-          return ← go field (some p)
+        if (← getEnv).isConstructor ctor then return ← ofLast s' s'.getAppArgs[info.numParams + info.i]! p
       return (x, none)
   if c == `Compiled.System.DateTime.DateToTicks && a.size == 3 then
     unless (← get).composed.contains (a[0]!, a[1]!, a[2]!) do modify fun s => { s with composed := s.composed.push (a[0]!, a[1]!, a[2]!) }
@@ -2963,10 +2978,25 @@ partial def natural (e : Expr) : W (Option Num) := do
       let some n ← natural (← inGoal (do mkAppM ``Array.size #[t.getArg! 1])) | return none
       let l ← limitsOf n.val
       return some (← value (← inGoal (do mkAppM ``size_pushed #[same, n.is])) (l.lo + 1) (l.hi + 1) (← bounds n.val)).1
-    let some entries := table? t | return none
+    if t.isAppOfArity ``Array.setIfInBounds 4 then
+      let some n ← natural (← inGoal (do mkAppM ``Array.size #[t.getArg! 1])) | return none
+      return some { n with is := ← inGoal (do mkAppM ``size_written #[same, n.is]), atom := false }
+    let some entries := table? t | return ← sizeOf t same
     let n := entries.size
     if p.isSome then return some { val := lit n, is := ← inGoal (do mkExpectedTypeHint (← mkAppM ``size_table #[same, refl n]) (← mkEq (← mkAppOptM ``Nat.cast #[int, none, e]) (lit n))) }
     return some { val := lit n, is := ← inGoal (do mkExpectedTypeHint (mkApp2 (mkConst ``Eq.refl [1]) int (lit n)) (← mkEq (← mkAppOptM ``Nat.cast #[int, none, e]) (lit n))) }
+  return none
+
+/-- The length of an array of which nothing is known but a condition that says how long it can be. Without one it is no number that a value of fixed size could have. -/
+partial def sizeOf (t same : Expr) : W (Option Num) := do
+  let size ← inGoal (do mkAppM ``Array.size #[t])
+  for h in (← get).facts do
+    let some k ← inGoal (do
+      let P ← instantiateMVars (← inferType h)
+      if P.isAppOfArity ``LT.lt 4 && P.getArg! 2 == size then getNatValue? P.appArg! else return none) | continue
+    let (s, hs) ← name (← inGoal (do mkAppOptM ``Nat.cast #[int, none, size]))
+    unless (← get).limits.contains s do limitBy s 0 (k - 1) #[← inGoal (do mkAppM ``size_least #[hs]), ← inGoal (do mkAppM ``size_most #[hs, h])]
+    return some { val := s, is := ← inGoal (do mkAppM ``size_same #[same, hs]) }
   return none
 
 partial def number (sign : Bool) (e : Expr) : W Num := do

@@ -6,6 +6,8 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Reflection.Emit;
+using System.Reflection.Metadata;
+using System.Reflection.PortableExecutable;
 using System.Runtime.CompilerServices;
 using System.Runtime.Loader;
 using Xunit;
@@ -69,6 +71,107 @@ public class KeptDelegateTests
             }
             return [holder, user];
         });
+
+    /// <summary>With <c>Func&lt;string?, int&gt;</c> the compiler puts a new delegate into a variable and reads it again, and the way of the one that is there passes over both. Nobody else may read that variable.</summary>
+    [Theory]
+    [InlineData("nobody", null)]
+    [InlineData("another delegate", null)]
+    [InlineData("later", "a static field that can change")]
+    [InlineData("its address", "a static field that can change")]
+    [InlineData("after a jump", "a static field that can change")]
+    [InlineData("its address after it was written", "a static field that can change")]
+    [InlineData("in a block that catches", "a jump into a block for an exception")]
+    [InlineData("in a block that always runs", "a jump into a block for an exception")]
+    [InlineData("not itself", "a static field that can change")]
+    public void A_new_delegate_can_go_through_a_variable_that_nobody_else_reads(string reads, string? construct)
+        => Check(construct, "Halve", module =>
+        {
+            TypeBuilder holder = Class(module, "Holder", true), user = Class(module, "User", false);
+            FieldBuilder kept = holder.DefineField("Kept", typeof(Func<int, int>), FieldAttributes.Assembly | FieldAttributes.Static);
+            ILGenerator code = Method(user, "Halve", out MethodBuilder half);
+            code.Emit(OpCodes.Ldarg_0);
+            code.Emit(OpCodes.Ldc_I4_2);
+            code.Emit(OpCodes.Div);
+            code.Emit(OpCodes.Ret);
+            code = Method(user, "Use", out _);
+            LocalBuilder variable = code.DeclareLocal(typeof(Func<int, int>)), second = code.DeclareLocal(typeof(Func<int, int>));
+            bool isInABlock = reads.StartsWith("in a block", StringComparison.Ordinal);
+            Label end = isInABlock ? code.BeginExceptionBlock() : default;
+            for (int i = 0; i < (reads == "another delegate" ? 2 : 1); i++)
+            {
+                Label isThere = code.DefineLabel(), isRead = code.DefineLabel();
+                code.Emit(OpCodes.Ldsfld, kept);
+                code.Emit(OpCodes.Dup);
+                code.Emit(OpCodes.Brtrue_S, isThere);
+                code.Emit(OpCodes.Pop);
+                code.Emit(OpCodes.Ldnull);
+                code.Emit(OpCodes.Ldftn, half);
+                code.Emit(OpCodes.Newobj, typeof(Func<int, int>).GetConstructors()[0]);
+                code.Emit(OpCodes.Dup);
+                code.Emit(OpCodes.Stsfld, kept);
+                code.Emit(OpCodes.Stloc, variable);
+                code.MarkLabel(isRead);
+                code.Emit(OpCodes.Ldloc, reads == "not itself" ? second : variable);
+                code.MarkLabel(isThere);
+                code.Emit(OpCodes.Ldarg_0);
+                code.Emit(OpCodes.Callvirt, typeof(Func<int, int>).GetMethod("Invoke")!);
+                code.Emit(OpCodes.Starg_S, (byte)0);
+                if (reads == "after a jump")
+                {
+                    code.Emit(OpCodes.Ldarg_0);
+                    code.Emit(OpCodes.Ldc_I4, 1000);
+                    code.Emit(OpCodes.Bgt, isRead);
+                }
+            }
+            if (isInABlock)
+            {
+                code.Emit(OpCodes.Leave, end);
+                if (reads == "in a block that catches") code.BeginCatchBlock(typeof(Exception));
+                else code.BeginFinallyBlock();
+                code.Emit(OpCodes.Ldloc, variable);
+                code.Emit(OpCodes.Ldarg_0);
+                code.Emit(OpCodes.Callvirt, typeof(Func<int, int>).GetMethod("Invoke")!);
+                code.Emit(OpCodes.Starg_S, (byte)0);
+                if (reads == "in a block that catches") code.Emit(OpCodes.Pop);
+                code.EndExceptionBlock();
+            }
+            if (reads == "its address after it was written")
+            {
+                code.Emit(OpCodes.Ldnull);
+                code.Emit(OpCodes.Stloc, variable);
+            }
+            if (reads is "later" or "its address" or "its address after it was written")
+            {
+                code.Emit(reads == "later" ? OpCodes.Ldloc : OpCodes.Ldloca, variable);
+                if (reads != "later") code.Emit(OpCodes.Ldind_Ref);
+                code.Emit(OpCodes.Ldarg_0);
+                code.Emit(OpCodes.Callvirt, typeof(Func<int, int>).GetMethod("Invoke")!);
+                code.Emit(OpCodes.Starg_S, (byte)0);
+            }
+            code.Emit(OpCodes.Ldarg_0);
+            code.Emit(OpCodes.Ret);
+            return [holder, user];
+        }, save: reads.StartsWith("in a block", StringComparison.Ordinal) ? SaveWithAWriteBeforeTheBlock : null, runs: reads.StartsWith("in a block", StringComparison.Ordinal) ? false : null);
+
+    /// <summary>
+    /// The writer of .NET puts a jump before a block that handles an exception. Here two instructions that nobody reaches take its place, and they write the variable that the block reads first.
+    /// </summary>
+    private static void SaveWithAWriteBeforeTheBlock(PersistedAssemblyBuilder assembly, string path)
+    {
+        assembly.Save(path);
+        byte[] file = File.ReadAllBytes(path);
+        using var reader = new PEReader(new MemoryStream(file, writable: false));
+        MetadataReader metadata = reader.GetMetadataReader();
+        int address = metadata.GetMethodDefinition(metadata.MethodDefinitions.Single(m => metadata.StringComparer.Equals(metadata.GetMethodDefinition(m).Name, "Use"))).RelativeVirtualAddress;
+        SectionHeader section = reader.PEHeaders.SectionHeaders[reader.PEHeaders.GetContainingSectionIndex(address)];
+        int block = Assert.Single(reader.GetMethodBody(address).ExceptionRegions).HandlerOffset, begin = section.PointerToRawData + address - section.VirtualAddress + 12 + block;
+        // `leave` with four bytes for the way becomes `nop; nop; nop; ldnull; stloc.0`.
+        Assert.Equal(0xDD, file[begin - 5]);
+        file.AsSpan(begin - 5, 3).Clear();
+        file[begin - 2] = 0x14;
+        file[begin - 1] = 0x0A;
+        File.WriteAllBytes(path, file);
+    }
 
     /// <summary>The compiler has one hidden field for a method that is named as a delegate in several places.</summary>
     [Theory]
@@ -727,7 +830,8 @@ public class KeptDelegateTests
     /// <param name="write">Writes the types.</param>
     /// <param name="isLoaded">Whether .NET loads all that the method needs, to be tried out. Null when that is not the question.</param>
     /// <param name="save">Writes the file, when it is to have something that the writer of .NET does not write.</param>
-    internal static void Check(string? construct, string expected, Func<ModuleBuilder, TypeBuilder[]> write, bool? isLoaded = null, Action<PersistedAssemblyBuilder, string>? save = null)
+    /// <param name="runs">Whether .NET runs the method, to be tried out. Null when that is not the question.</param>
+    internal static void Check(string? construct, string expected, Func<ModuleBuilder, TypeBuilder[]> write, bool? isLoaded = null, Action<PersistedAssemblyBuilder, string>? save = null, bool? runs = null)
     {
         string folder = Directory.CreateTempSubdirectory("diesis-written-").FullName;
         try
@@ -738,6 +842,12 @@ public class KeptDelegateTests
             if (save is null) assembly.Save(path);
             else save(assembly, path);
             if (isLoaded is { } answer) Assert.Equal(answer, Loads(path));
+            if (runs is { } does)
+            {
+                Exception? problem = Record.Exception(() => Loads(path));
+                if (does) Assert.Null(problem);
+                else Assert.IsType<InvalidProgramException>(Assert.IsType<TargetInvocationException>(problem).InnerException);
+            }
             if (construct is not null)
             {
                 Assert.Equal(construct, Assert.Throws<NotModeledException>(() => TextOf(path)).Construct);

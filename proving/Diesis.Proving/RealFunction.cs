@@ -9,8 +9,8 @@ using System.Linq;
 namespace Diesis.Proving;
 
 /// <summary>
-/// A calculation with <c>double</c>, <c>float</c>, <c>decimal</c> or <c>BigInteger</c>, a count of bits, or a question about the processor. Of those with <c>double</c> and <c>float</c>, and of <c>/</c> and <c>%</c> with <c>decimal</c>, the Lean library
-/// knows no more than that they are calculations, and of the processor no more than that the answer is always the same. The others are written out there.
+/// A calculation with <c>double</c>, <c>float</c>, <c>decimal</c> or <c>BigInteger</c>, a count of bits, or a question about a character or the processor. Of those with <c>double</c> and <c>float</c>, and of <c>/</c> and <c>%</c> with <c>decimal</c>, the Lean library
+/// knows no more than that they are calculations, and of the processor and the kind of a character no more than that the answer is always the same. The others are written out there.
 /// </summary>
 /// <param name="Name">Its name in Lean.</param>
 /// <param name="Arguments">The types of what it is given.</param>
@@ -55,8 +55,16 @@ internal sealed record RealFunction(string Name, ImmutableArray<ModelType> Argum
         .. new[] { 8, 16, 32, 64, 128 }.SelectMany(static w => new[] { "toInt", "toUInt" }.Select(n => new RealFunction($"Dotnet.BigInteger.{n}{w}", [ModelType.BigInteger], ModelType.Bits(w), true))),
         new("Dotnet.Double.ofBits", [ModelType.Bits64], ModelType.Double, false),
         .. new[] { 32, 64 }.SelectMany(static w => new[] { "popCount", "leadingZeros", "trailingZeros" }.Select(n => new RealFunction($"Dotnet.BitOperations.{n}{w}", [ModelType.Bits(w)], ModelType.Bits32, false))),
+        new("Dotnet.Unicode.category", [ModelType.Bits32], ModelType.Bits32, false),
+        new("Dotnet.Unicode.isWhiteSpace", [ModelType.Bits16], ModelType.Bool, false),
         new("Dotnet.Processor.bmi2X64", [], ModelType.Bool, false),
     ];
+
+    /// <summary>The number of the <c>UnicodeCategory</c> of a character, by the number that the character has.</summary>
+    public static RealFunction UnicodeCategory => ByName["Dotnet.Unicode.category"];
+
+    /// <summary>Whether a character is white space.</summary>
+    public static RealFunction IsWhiteSpace => ByName["Dotnet.Unicode.isWhiteSpace"];
 
     /// <summary>Whether the processor has the instructions of <c>Bmi2.X64</c>.</summary>
     public static RealFunction HasBmi2X64 => All[^1];

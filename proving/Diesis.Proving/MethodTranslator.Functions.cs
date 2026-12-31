@@ -22,12 +22,12 @@ internal sealed partial class MethodTranslator
     /// The compiler makes a delegate without captured variables once, and keeps it in a hidden field: <c>field ?? (field = new Func(…))</c>. What is left here is to make it. That is right when both ways give a delegate
     /// with the same method, which <see cref="KeptDelegates"/> finds out, and when the first use of the class with the field cannot fail.
     /// </summary>
-    private void ForgetKeptDelegates(List<CilInstruction> code)
+    private void ForgetKeptDelegates(MethodBodyBlock body, List<CilInstruction> code)
     {
         HashSet<int>? targets = null;
         for (int i = 0; i + 8 < code.Count; i++)
         {
-            if (code[i].Operation != ILOpCode.Ldsfld || !KeptDelegates.IsAskedAt(code, i, targets ??= KeptDelegates.TargetsIn(code))) continue;
+            if (code[i].Operation != ILOpCode.Ldsfld || !KeptDelegates.IsAskedAt(code, i, targets ??= KeptDelegates.TargetsIn(body, code))) continue;
             if (FieldOf(code[i]) is not { } kept || kept.Assembly != _assembly || !_assembly.KeptDelegates.Contains(kept.Field) || !LambdaClass.CannotFail(_assembly, _assembly.Metadata.GetFieldDefinition(kept.Field).GetDeclaringType())) continue;
             // The object of a lambda that captures nothing has no fields. Without an object .NET refuses to make the delegate.
             if (code[i + 4].Operation == ILOpCode.Ldsfld && !(Resolve(code[i + 5]) is { HasNoObject: true } lambda && FieldOf(code[i + 4]) is { } holder && holder == (lambda.Assembly, LambdaClass.ObjectIn(lambda.Assembly, lambda.DeclaringType)))) continue;
@@ -148,10 +148,14 @@ internal sealed partial class MethodTranslator
         if (method.IsStatic)
         {
             state.Stack.RemoveAt(at);
+            // What these give back is a part of the array that they are given.
+            if ((CallOfMemoryTrim(method, [.. method.Signature.ParameterTypes], method.Signature.ReturnType, instruction, state, ref place) ?? CallOfPath(method, instruction, state, ref place)) is { } part) return part;
         }
         else
         {
             state.Stack[at] = ObjectOf(function) ?? _opaque;
+            // The models of these are given the characters of the text.
+            if (ChangedTextModel(method) is not null && CallOfText(method, instruction, state, ref place) is { } changed) return changed;
         }
         return Call(method, false, instruction, state, ref place);
     }

@@ -498,7 +498,7 @@ public class CodeProofsTests
         Assert.Contains("\n  1 in the statement of a theorem.\n", output, StringComparison.Ordinal);
         Assert.Contains("a model and no theorem, so only tests look at them:\n", output, StringComparison.Ordinal);
         Assert.Contains("\n    Diesis.Samples.Money: new(int, Diesis.Samples.Kind), new(int), ", output, StringComparison.Ordinal);
-        Assert.Contains(" because of a catch block with a condition\n", output, StringComparison.Ordinal);
+        Assert.Contains(" because of a generic method or type without its type arguments\n", output, StringComparison.Ordinal);
         // What the compiler has written is nobody's work.
         Assert.DoesNotContain("Diesis.Samples.Point: get_Across", output, StringComparison.Ordinal);
 
