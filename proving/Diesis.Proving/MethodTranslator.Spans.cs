@@ -403,6 +403,12 @@ internal sealed partial class MethodTranslator
             MakeImmutableSpan(units, returns, instruction, state);
             return true;
         }
+        if (callee is { Name: "Reverse", TypeArguments.Count: 1 } && types is [var only] && CodeTypes.ElementOfSpan(only) is not null)
+        {
+            ModelValue span = SpanOf(Pop(state, instruction), state, instruction);
+            Write(state, span, _values.Reverse(Read(state, span, instruction)), instruction);
+            return true;
+        }
         if (callee is { Name: "AsMemory", TypeArguments.Count: 1 } && types.Length is >= 1 and <= 3 && types[0].Kind == CilTypeKind.Array && types.Skip(1).All(static t => t.Is(PrimitiveTypeCode.Int32)))
         {
             ModelValue? count = types.Length == 3 ? PopNumber(state, instruction) : null, start = types.Length >= 2 ? PopNumber(state, instruction) : null;
@@ -434,14 +440,7 @@ internal sealed partial class MethodTranslator
                 _ => callee.Name,
             };
             CilMethod target = FindCharSpanSearch(callee, targetName) ?? throw Refuse($"the method {callee.Display}", instruction);
-            MethodModel model = ModelOfOneThatKeepsNothing(target, instruction);
-            if (_handled.Count > 0) RequireNothingCaught(ThrownBy(model), instruction);
-            if (_handled.Count > 0) RequireRoom(model, instruction);
-            _callIsHarmless = !HasEffect(model);
-            ModelValue result = _values.Variable(model.Result, null);
-            StepPlace rest = place.Below();
-            place.Step = new CallStep(target, [Read(state, first, instruction), Read(state, second, instruction)], result, rest);
-            place = rest;
+            ModelValue result = Search(target, [Read(state, first, instruction), Read(state, second, instruction)], instruction, ref place);
             Push(state, callee.Name == "Contains"
                 ? _values.FromBool(_values.Not(_values.Equal(result, _values.Literal(32, NotFound))))
                 : result.Type == ModelType.Bool ? _values.FromBool(result) : result);
@@ -465,14 +464,7 @@ internal sealed partial class MethodTranslator
                     : Narrow(state, raw, elemArg, instruction);
             }
             if (place is null) return false;
-            MethodModel model = ModelOfOneThatKeepsNothing(noComparer, instruction);
-            if (_handled.Count > 0) RequireNothingCaught(ThrownBy(model), instruction);
-            if (_handled.Count > 0) RequireRoom(model, instruction);
-            _callIsHarmless = !HasEffect(model);
-            ModelValue result = _values.Variable(model.Result, null);
-            StepPlace rest = place.Below();
-            place.Step = new CallStep(noComparer, args, result, rest);
-            place = rest;
+            ModelValue result = Search(noComparer, args, instruction, ref place);
             Push(state, result.Type == ModelType.Bool ? _values.FromBool(result) : result);
             return true;
         }

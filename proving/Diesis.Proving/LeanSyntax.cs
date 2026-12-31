@@ -422,6 +422,8 @@ internal static class LeanSyntax
             case ModelOperation.Append:
                 return LeanTerm.Written(LeanTerm.Apply(LeanTerm.Const("Array.append", 0), TypeOf(of.Element!), a[0], a[1]), "{0}.append {1}", LeanTightness.Application,
                     (Before(of, a[0]), LeanTightness.Name), (a[1], LeanTightness.Atom));
+            case ModelOperation.Reverse:
+                return LeanTerm.Written(LeanTerm.Apply(LeanTerm.Const("Array.reverse", 0), TypeOf(of.Element!), a[0]), "{0}.reverse", LeanTightness.Name, (Before(of, a[0]), LeanTightness.Name));
             case ModelOperation.Copy:
             {
                 LeanTerm start = Number(a[1]), place = Number(a[3]), count = Number(a[4]);
@@ -546,7 +548,7 @@ internal static class LeanSyntax
             // Of these, a variable and an address are no words, and the others are among the words below.
             if (operation is ModelOperation.Variable or ModelOperation.Select or ModelOperation.Part or ModelOperation.Whole or ModelOperation.Address or ModelOperation.Function) continue;
             if (operation is ModelOperation.Element or ModelOperation.SetElement or ModelOperation.Length or ModelOperation.InRange or ModelOperation.NewArray
-                or ModelOperation.EmptyArray or ModelOperation.Push or ModelOperation.Fill or ModelOperation.Append or ModelOperation.Copy or ModelOperation.Text or ModelOperation.IsNull or ModelOperation.Units or ModelOperation.TextOf or ModelOperation.None or ModelOperation.Some or ModelOperation.IsNone or ModelOperation.Content or ModelOperation.Lookup or ModelOperation.Real or ModelOperation.Calculate or ModelOperation.Elements or ModelOperation.Constant) continue;
+                or ModelOperation.EmptyArray or ModelOperation.Push or ModelOperation.Fill or ModelOperation.Append or ModelOperation.Reverse or ModelOperation.Copy or ModelOperation.Text or ModelOperation.IsNull or ModelOperation.Units or ModelOperation.TextOf or ModelOperation.None or ModelOperation.Some or ModelOperation.IsNone or ModelOperation.Content or ModelOperation.Lookup or ModelOperation.Real or ModelOperation.Calculate or ModelOperation.Elements or ModelOperation.Constant) continue;
             bool ofBools = operation is ModelOperation.BoolNot or ModelOperation.BoolAnd or ModelOperation.BoolOr;
             ModelType type = ofBools ? ModelType.Bool : ModelType.Bits32;
             var a = new ModelValue(ModelOperation.Variable, type, [], 0, null, 0);
@@ -567,7 +569,7 @@ internal static class LeanSyntax
         ModelValue array = values.Variable(ModelType.ArrayOf(ModelType.Bits32), null);
         ModelValue some = values.Variable(ModelType.Bits32, null);
         foreach (ModelValue value in new[] { values.Element(array, some), values.SetElement(array, some, some), values.Length(array), values.InRange(some, array), values.NewArray(ModelType.Bits32, some),
-            values.EmptyArray(ModelType.Bits32), values.Push(array, some), values.Elements(ModelType.Bits32, [some]), values.Fill(array, some), values.Append(array, array), values.Copy(array, some, array, some, some) })
+            values.EmptyArray(ModelType.Bits32), values.Push(array, some), values.Elements(ModelType.Bits32, [some]), values.Fill(array, some), values.Append(array, array), values.Reverse(array), values.Copy(array, some, array, some, some) })
             yield return Of(value, [.. value.Arguments.Select(_ => zero)]);
         yield return LeanTerm.Apply(TypeOf(array.Type), IfInRange(outcome, array.Type, zero, zero, zero, zero));
         foreach (ModelType real in new[] { ModelType.Double, ModelType.Decimal }) yield return LeanTerm.Apply(TypeOf(real), Of(values.Real(real, 0), []));

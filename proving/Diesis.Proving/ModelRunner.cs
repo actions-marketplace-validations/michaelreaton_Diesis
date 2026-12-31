@@ -415,7 +415,7 @@ internal sealed class ModelRunner(CodeModels models)
             ulong elements = value.Operation switch
             {
                 ModelOperation.NewArray => Low(a[0]),
-                ModelOperation.Fill or ModelOperation.Push or ModelOperation.SetElement => (ulong)((object[])a[0]).Length,
+                ModelOperation.Fill or ModelOperation.Push or ModelOperation.SetElement or ModelOperation.Reverse => (ulong)((object[])a[0]).Length,
                 ModelOperation.Append => (ulong)((object[])a[0]).Length + (ulong)((object[])a[1]).Length,
                 ModelOperation.Copy => (ulong)((object[])a[2]).Length,
                 _ => 0,
@@ -456,6 +456,7 @@ internal sealed class ModelRunner(CodeModels models)
                 case ModelOperation.Push: return (object[])[.. (object[])a[0], a[1]];
                 case ModelOperation.Fill: return Enumerable.Repeat(a[1], ((object[])a[0]).Length).ToArray();
                 case ModelOperation.Append: return (object[])[.. (object[])a[0], .. (object[])a[1]];
+                case ModelOperation.Reverse: return ((object[])a[0]).AsEnumerable().Reverse().ToArray();
                 case ModelOperation.Copy:
                 {
                     // As Dotnet.copy says it, and not as .NET does it.

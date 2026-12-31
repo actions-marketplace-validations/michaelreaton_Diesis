@@ -99,6 +99,9 @@ internal enum ModelOperation
     /// <summary>The elements of one array and then those of another.</summary>
     Append,
 
+    /// <summary>An array with its elements in the other order.</summary>
+    Reverse,
+
     /// <summary>An array into which a part of another was copied: that one, the number of the first element there, the array, the number of the first element here, and how many.</summary>
     Copy,
 
@@ -464,6 +467,12 @@ internal sealed partial class ModelValues
     {
         Require(array.Type.Kind == ModelTypeKind.Array && array.Type == other.Type);
         return other.Operation == ModelOperation.EmptyArray ? array : array.Operation == ModelOperation.EmptyArray ? other : Make(ModelOperation.Append, array.Type, 0, array, other);
+    }
+
+    public ModelValue Reverse(ModelValue array)
+    {
+        Require(array.Type.Kind == ModelTypeKind.Array);
+        return Make(ModelOperation.Reverse, array.Type, 0, array);
     }
 
     /// <summary>An array after a part of another was copied into it. The caller has made sure that both have that many elements there.</summary>

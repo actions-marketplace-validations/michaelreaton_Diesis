@@ -60,7 +60,7 @@ public class CompiledCodeTests
     private const string Spans = "Diesis.Samples.Spans";
 
     /// <summary>What .NET does to whole arrays.</summary>
-    private const string ArrayMethods = "Diesis.Samples.ArrayMethods";
+    private const string ArrayMethods = "Diesis.Samples.ArrayMethods Diesis.Samples.SearchedArrays";
 
     /// <summary>Fields that are written once, and arrays that begin with bytes of the file.</summary>
     private const string Statics = "Diesis.Samples.StaticFields Diesis.Samples.StaticNumbers Diesis.Samples.Exact Diesis.Samples.ChosenTables";
@@ -825,6 +825,17 @@ public class CompiledCodeTests
     [InlineData("IntoTheCallers", "two references that may be to one place")]
     [InlineData("AddsRows", "an array or object that others have in a list or dictionary")]
     [InlineData("AddsSacks", "an array or object that others have in a list or dictionary")]
+    [InlineData("FindsARow", "a new array of objects")]
+    [InlineData("FindsMoney", "the method System.Array.IndexOf<Diesis.Samples.Money>(Diesis.Samples.Money[], Diesis.Samples.Money)")]
+    [InlineData("FindsANumber", "the method System.Array.IndexOf<double>(double[], double)")]
+    [InlineData("FindsAnObject", "the method System.Array.IndexOf(System.Array, object)")]
+    [InlineData("FindsTheLastBefore", "the method System.Array.LastIndexOf<int>(int[], int, int)")]
+    [InlineData("TurnsRows", "a new array of objects")]
+    [InlineData("TurnsAListOfRows", "a change in a list of objects that can change")]
+    [InlineData("ClearsRows", "a new array of objects")]
+    [InlineData("TurnsASlice", "a part of an array in a method that changes such an array")]
+    [InlineData("HasASack", "a copy of a struct that has an array or object")]
+    [InlineData("WhileWalking", "a change in a list while a loop goes through it")]
     public void What_a_method_of_an_array_does_that_has_no_exact_model_is_refused_by_name(string method, string construct)
     {
         foreach (bool optimized in new[] { true, false })

@@ -3,6 +3,7 @@ Array.append
 Array.getD
 Array.push
 Array.replicate
+Array.reverse
 Array.setIfInBounds
 Array.size
 BitVec
