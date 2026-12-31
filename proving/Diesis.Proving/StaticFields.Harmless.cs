@@ -178,7 +178,7 @@ internal sealed partial class StaticFields
     public static bool NeverFails(CodeAssembly home, CilMethod called, object?[] given)
     {
         // .NET refuses to make a delegate that would call a method of an object on null. A static method needs no object.
-        if (CodeTypes.IsDelegate(called.Assembly, called.DeclaringType)) return called.IsConstructor && given is [var target, MethodOfDelegate method] && (target is not null || CilMethod.Resolve(home, method.Token, CilContext.None).IsStatic);
+        if (CodeTypes.IsDelegate(called.Assembly, called.DeclaringType)) return called.IsConstructor && given is [var target, MethodOfDelegate method] && CilMethod.ResolveForDelegate(null, home, method.Token, CilContext.None) is var runs && (target is not null || runs.IsStatic);
         string type = CodeTypes.WithoutNumbers(called.Assembly.NameOf(called.DeclaringType));
         string parameters = string.Join(", ", called.Signature.ParameterTypes.Select(static p => p.Text));
         // What a program of its own puts in the place of a name of the runtime is not the runtime's.

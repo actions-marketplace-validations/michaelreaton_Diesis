@@ -133,6 +133,7 @@ internal sealed partial class ConstructorRun(StaticFields fields, CodeAssembly h
                         return FittedInto(new Slot(result, false), Pop());
                     case ILOpCode.Constrained:
                         constrained = TypeAt(now);
+                        if (_next >= _code.Count || !CilStack.TakesType(_code[_next].Operation)) throw Refuse(CilStack.NothingTakesType);
                         break;
                     case ILOpCode.Call or ILOpCode.Callvirt:
                     {
@@ -144,7 +145,7 @@ internal sealed partial class ConstructorRun(StaticFields fields, CodeAssembly h
                         break;
                     }
                     case ILOpCode.Ldftn:
-                        _stack.Push(new Code(constrained is null ? CilMethod.Resolve(_assembly, CilStack.TokenOf(now), _context) : CilMethod.ResolveIn(constrained, _assembly, CilStack.TokenOf(now), _context)));
+                        _stack.Push(new Code(CilMethod.ResolveForDelegate(constrained, _assembly, CilStack.TokenOf(now), _context)));
                         constrained = null;
                         break;
                     case ILOpCode.Newobj:

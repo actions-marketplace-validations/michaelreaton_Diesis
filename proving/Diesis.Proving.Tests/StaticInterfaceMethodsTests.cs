@@ -85,7 +85,7 @@ internal static class Steps
         for (int i = 0; i < all.Length; i++)
         {
             var next = new Func<int, int>(T.Next);
-            // The call after it is one of another class, and the one below changes a struct in its place.
+            // Neither the call after it nor the one below, which changes a struct in its place, is one for the type parameter.
             var sum = new Total { All = Plain(5) };
             sum.Add(i);
             all[i] = next(sum.All);
@@ -177,6 +177,8 @@ public sealed class StaticInterfaceMethodsTests
     [InlineData("nobody writes")]
     [InlineData("a static method writes")]
     [InlineData("by the long name")]
+    [InlineData("as a field of an object")]
+    [InlineData("at the place of a field of an object")]
     public void An_element_that_other_code_writes_has_no_fixed_value(string who)
     {
         const TypeAttributes OnlyStatic = TypeAttributes.Public | TypeAttributes.Sealed | TypeAttributes.Abstract;
@@ -213,7 +215,11 @@ public sealed class StaticInterfaceMethodsTests
         code = user.DefineMethod("Hand", Static, typeof(void), []).GetILGenerator();
         if (who != "nobody writes")
         {
-            code.Emit(OpCodes.Ldsfld, who == "by the long name" ? sameNumbers : numbers);
+            // .NET does not look at the object when an instruction for the fields of one names a static field.
+            bool isOfAnObject = who.EndsWith("of an object", StringComparison.Ordinal), isAPlace = who.StartsWith("at the place", StringComparison.Ordinal);
+            if (isOfAnObject) code.Emit(OpCodes.Ldnull);
+            code.Emit(!isOfAnObject ? OpCodes.Ldsfld : isAPlace ? OpCodes.Ldflda : OpCodes.Ldfld, who == "by the long name" ? sameNumbers : numbers);
+            if (isAPlace) code.Emit(OpCodes.Ldind_Ref);
             code.Emit(OpCodes.Ldc_I4_0);
         }
         if (who == "a static method writes")
@@ -222,7 +228,7 @@ public sealed class StaticInterfaceMethodsTests
             code.Emit(OpCodes.Constrained, nine);
             code.Emit(OpCodes.Call, change);
         }
-        if (who == "by the long name")
+        else if (who != "nobody writes")
         {
             code.Emit(OpCodes.Ldc_I4, 9);
             code.Emit(OpCodes.Stelem_I4);

@@ -212,10 +212,10 @@ internal sealed class OwnFields(CodeAssembly assembly)
     /// <summary>Whether what a constructor makes is only known to whoever called it, if the constructor does not give it away. A finalizer has the object when nobody else has it any more.</summary>
     private bool HasNoFinalizer(TypeDefinitionHandle type)
     {
+        if (assembly.HasFinalizer(type)) return false;
         while (true)
         {
             TypeDefinition definition = assembly.Metadata.GetTypeDefinition(type);
-            if (assembly.HasFinalizer(definition)) return false;
             if (definition.BaseType.Kind != HandleKind.TypeDefinition) return !definition.BaseType.IsNil && assembly.NameOf(definition.BaseType) == "System.Object";
             type = (TypeDefinitionHandle)definition.BaseType;
         }

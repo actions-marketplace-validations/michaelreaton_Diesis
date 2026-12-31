@@ -62,6 +62,21 @@ internal sealed partial class CilMethod
         return last is { Assembly.Name: "System.Private.CoreLib", TypeName: "System.Object" or "System.ValueType" or "System.Enum" } ? throw doubt : last;
     }
 
+    /// <summary>The method of which <c>ldftn</c> gives the address, which a delegate runs.</summary>
+    /// <param name="constrained">The type that <c>constrained.</c> before it names, or null.</param>
+    /// <param name="from">The assembly with the code.</param>
+    /// <param name="token">What the instruction names.</param>
+    /// <param name="context">What stands for the type parameters of the method with the code.</param>
+    /// <exception cref="NotModeledException">Among others for what .NET refuses with a <c>BadImageFormatException</c>: an abstract method, and a type for a method that is not a static one of an interface.</exception>
+    public static CilMethod ResolveForDelegate(CilType? constrained, CodeAssembly from, EntityHandle token, CilContext context)
+    {
+        CilMethod named = Resolve(from, token, context);
+        if (constrained is null) return named.IsAbstract ? throw new NotModeledException(WithoutCode) : named;
+        return named.IsStatic && named.IsVirtual ? ResolveIn(constrained, from, token, context) : throw new NotModeledException("a delegate for a method of an object that names a type");
+    }
+
+    internal const string WithoutCode = "a delegate for a method without code";
+
     /// <summary>The method that an object of exactly this type runs for one of an interface.</summary>
     /// <param name="assembly">Where the type is defined.</param>
     /// <param name="type">Which one it is there.</param>

@@ -88,11 +88,26 @@ internal sealed partial class MethodTranslator
         _followsFields |= value.Type.CanBeNull && value.Operation != ModelOperation.Variable;
     }
 
-    private CilMethod Resolve(CilInstruction instruction, CilType? constrained = null)
+    private CilMethod Resolve(CilInstruction instruction)
     {
         try
         {
-            return constrained is null ? CilMethod.Resolve(_assembly, Token(instruction), _method.Context) : CilMethod.ResolveIn(constrained, _assembly, Token(instruction), _method.Context);
+            return CilMethod.Resolve(_assembly, Token(instruction), _method.Context);
+        }
+        catch (NotModeledException problem)
+        {
+            throw Refuse(problem.Construct, instruction);
+        }
+    }
+
+    private CilMethod ResolveForDelegate(CilInstruction instruction)
+    {
+        // The delegate of a static method of an interface runs that of the type which stands for the type parameter.
+        CilType? constrained = _constrained;
+        _constrained = null;
+        try
+        {
+            return CilMethod.ResolveForDelegate(constrained, _assembly, Token(instruction), _method.Context);
         }
         catch (NotModeledException problem)
         {

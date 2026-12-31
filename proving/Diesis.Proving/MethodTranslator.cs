@@ -2058,9 +2058,7 @@ internal sealed partial class MethodTranslator
                 Push(state, _null);
                 return true;
             case ILOpCode.Ldftn:
-                // The delegate of a static method of an interface runs that of the type which stands for the type parameter.
-                Push(state, _values.Function(ModelType.Opaque, Resolve(instruction, _constrained), null));
-                _constrained = null;
+                Push(state, _values.Function(ModelType.Opaque, ResolveForDelegate(instruction), null));
                 return true;
             case ILOpCode.Box:
                 BoxValue(instruction, state);
@@ -2334,6 +2332,7 @@ internal sealed partial class MethodTranslator
                 return NewObject(instruction, state, ref place);
             case ILOpCode.Constrained:
                 _constrained = CilMethod.TypeAt(_assembly, Token(instruction), _method.Context);
+                if (!_blocks.After(instruction.Offset).Take(1).Any(static n => CilStack.TakesType(n.Operation))) throw Refuse(CilStack.NothingTakesType, instruction);
                 return true;
             case ILOpCode.Call or ILOpCode.Callvirt:
                 return Call(instruction, state, ref place);
@@ -2597,6 +2596,8 @@ internal sealed partial class MethodTranslator
         CilMethod constructor = Resolve(instruction);
         if (!constructor.IsConstructor) throw Refuse("a new object without a constructor", instruction);
         if (CodeTypes.IsDelegate(constructor.Assembly, constructor.DeclaringType)) return NewDelegate(constructor, instruction, state, ref place);
+        // The runtime calls it while this method goes on, or later, and it can write to anything that the object has.
+        if (!CodeTypes.IsStruct(constructor.Assembly, constructor.DeclaringType) && constructor.Assembly.HasFinalizer(constructor.DeclaringType)) throw Refuse("an object with a finalizer", instruction);
         if (IsForVariables(constructor))
         {
             Make(Nothing(CodeTypes.OfThis(constructor)), constructor.Parameters[0].Type, instruction, state);
