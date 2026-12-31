@@ -1411,11 +1411,9 @@ public sealed class FilledByASerializer
     [System.Text.Json.Serialization.JsonInclude]
     private Cell _right = new();
 
-    public static object[] Call()
-    {
-        var options = new System.Text.Json.JsonSerializerOptions { ReferenceHandler = System.Text.Json.Serialization.ReferenceHandler.Preserve };
-        return [System.Text.Json.JsonSerializer.Deserialize<FilledByASerializer>("""{"$id":"1","_left":{"$id":"2"},"_right":{"$ref":"2"}}""", options)!, 7];
-    }
+    private static readonly System.Text.Json.JsonSerializerOptions s_options = new() { ReferenceHandler = System.Text.Json.Serialization.ReferenceHandler.Preserve };
+
+    public static object[] Call() => [System.Text.Json.JsonSerializer.Deserialize<FilledByASerializer>("""{"$id":"1","_left":{"$id":"2"},"_right":{"$ref":"2"}}""", s_options)!, 7];
 
     public void Renew() => (_left, _right) = (new Cell(), new Cell());
 
