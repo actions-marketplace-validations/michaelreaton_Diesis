@@ -16,10 +16,10 @@ namespace Diesis.Proving;
 /// </remarks>
 internal sealed partial class CilMethod
 {
-    private bool IsPublic => (_definition.Attributes & MethodAttributes.MemberAccessMask) == MethodAttributes.Public;
+    private bool IsPublic => (Definition.Attributes & MethodAttributes.MemberAccessMask) == MethodAttributes.Public;
 
     /// <summary>Whether only the type that has it can name it.</summary>
-    public bool IsPrivate => (_definition.Attributes & MethodAttributes.MemberAccessMask) == MethodAttributes.Private;
+    public bool IsPrivate => (Definition.Attributes & MethodAttributes.MemberAccessMask) == MethodAttributes.Private;
 
     /// <summary>A class or struct, or a class below it, with what stands for its type parameters.</summary>
     private sealed record Level(CodeAssembly Assembly, TypeDefinitionHandle Type, CilContext Context)

@@ -513,6 +513,9 @@ internal sealed class CodeLibrary(Func<string, string?> find, Action<CodeAssembl
 {
     private readonly Dictionary<string, CodeAssembly> _loaded = [];
 
+    /// <summary>All that were read from a file. When a file is opened again, the first one of it is only here.</summary>
+    private readonly List<CodeAssembly> _read = [];
+
     /// <summary>Those that were only read to see what they do to the fields of others, by their paths.</summary>
     private readonly Dictionary<string, CodeAssembly> _besides = [];
 
@@ -566,7 +569,14 @@ internal sealed class CodeLibrary(Func<string, string?> find, Action<CodeAssembl
     }
 
     /// <summary>Reads an assembly, or takes the one that was read already to see what it does.</summary>
-    private CodeAssembly Take(string path) => _besides.Remove(Path.GetFullPath(path), out CodeAssembly? read) ? read : CodeAssembly.Open(this, path);
+    private CodeAssembly Take(string path) => _besides.Remove(Path.GetFullPath(path), out CodeAssembly? read) ? read : Read(path);
+
+    private CodeAssembly Read(string path)
+    {
+        CodeAssembly assembly = CodeAssembly.Open(this, path);
+        _read.Add(assembly);
+        return assembly;
+    }
 
     private List<CodeAssembly> FindProgram()
     {
@@ -592,7 +602,7 @@ internal sealed class CodeLibrary(Func<string, string?> find, Action<CodeAssembl
         try
         {
             if (!File.Exists(path)) return null;
-            _besides.Add(path, known = CodeAssembly.Open(this, path));
+            _besides.Add(path, known = Read(path));
             return known;
         }
         catch (Exception problem) when (problem is IOException or UnauthorizedAccessException or BadImageFormatException)
@@ -697,7 +707,8 @@ internal sealed class CodeLibrary(Func<string, string?> find, Action<CodeAssembl
 
     public void Dispose()
     {
-        foreach (CodeAssembly assembly in _loaded.Values.Concat(_pipelines.Values).Concat(_besides.Values)) assembly.Dispose();
+        foreach (CodeAssembly assembly in _read.Concat(_pipelines.Values)) assembly.Dispose();
+        _read.Clear();
         _loaded.Clear();
         _besides.Clear();
         _pipelines.Clear();
@@ -707,7 +718,6 @@ internal sealed class CodeLibrary(Func<string, string?> find, Action<CodeAssembl
 /// <summary>A method of an assembly, with what its signature says.</summary>
 internal sealed partial class CilMethod : IEquatable<CilMethod>
 {
-    private readonly MethodDefinition _definition;
     private readonly string? _about;
 
     /// <param name="assembly">Where it is defined.</param>
@@ -724,13 +734,13 @@ internal sealed partial class CilMethod : IEquatable<CilMethod>
         Context = context ?? CilContext.None;
         Assembly = assembly;
         Handle = handle;
-        _definition = assembly.Metadata.GetMethodDefinition(handle);
-        IsStatic = (_definition.Attributes & MethodAttributes.Static) != 0;
-        Name = assembly.Metadata.GetString(_definition.Name);
+        MethodDefinition definition = Definition;
+        IsStatic = (definition.Attributes & MethodAttributes.Static) != 0;
+        Name = assembly.Metadata.GetString(definition.Name);
         // What a message asks for has to be there when the file is closed already.
         _about = Name.StartsWith('<') ? assembly.CompilerNames.AboutOf(handle) : null;
-        TypeName = CodeTypes.TextOf(assembly.NameOf(_definition.GetDeclaringType()), Context.OfType);
-        Signature = _definition.DecodeSignature(assembly.Types, Context);
+        TypeName = CodeTypes.TextOf(assembly.NameOf(definition.GetDeclaringType()), Context.OfType);
+        Signature = definition.DecodeSignature(assembly.Types, Context);
         if (initializer is null) return;
         FieldDefinition field = assembly.Metadata.GetFieldDefinition(initializer.Field);
         Name = CodeTypes.NameOf(assembly.Metadata.GetString(field.Name));
@@ -739,6 +749,9 @@ internal sealed partial class CilMethod : IEquatable<CilMethod>
     }
 
     public CodeAssembly Assembly { get; }
+
+    /// <summary>What the file says of it. It is asked for each time, since it has a way into the file of its own, which stays when the file is closed.</summary>
+    private MethodDefinition Definition => Assembly.Metadata.GetMethodDefinition(Handle);
 
     public MethodDefinitionHandle Handle { get; }
 
@@ -781,7 +794,7 @@ internal sealed partial class CilMethod : IEquatable<CilMethod>
     /// <summary>Whether it can write the <c>readonly</c> fields of its object: a constructor, or a setter that C# writes with <c>init</c>, whose result has a mark that says so.</summary>
     public bool WritesReadOnlyFields => IsConstructor || Signature.ReturnType.Modifier is { IsRequired: true, Type.Text: "System.Runtime.CompilerServices.IsExternalInit" };
 
-    public bool IsMadeByCompiler => Assembly.HasAttribute(_definition.GetCustomAttributes(), "System.Runtime.CompilerServices.CompilerGeneratedAttribute");
+    public bool IsMadeByCompiler => Assembly.HasAttribute(Definition.GetCustomAttributes(), "System.Runtime.CompilerServices.CompilerGeneratedAttribute");
 
     /// <summary>Whether it is <c>==</c>, <c>!=</c> or <c>Equals</c> as the compiler writes them for a record. Whoever calls one of these with null gets the answer without a model of it.</summary>
     public bool IsEqualityOfRecord => Name is "op_Equality" or "op_Inequality" or "Equals" && IsMadeByCompiler;
@@ -789,29 +802,29 @@ internal sealed partial class CilMethod : IEquatable<CilMethod>
     /// <summary>Whether a call that names this method may run another one. A class can fill the place of each virtual method of an interface, also when the interface says that this is the last one.</summary>
     public bool IsOverridable => IsVirtual && (CodeTypes.IsInterface(Assembly, DeclaringType) || (!IsFinal && !Assembly.IsLast(DeclaringType)));
 
-    public bool IsVirtual => (_definition.Attributes & MethodAttributes.Virtual) != 0;
+    public bool IsVirtual => (Definition.Attributes & MethodAttributes.Virtual) != 0;
 
     /// <summary>Whether it only says that there is such a method. The code for it stands elsewhere.</summary>
-    public bool IsAbstract => (_definition.Attributes & MethodAttributes.Abstract) != 0;
+    public bool IsAbstract => (Definition.Attributes & MethodAttributes.Abstract) != 0;
 
     /// <summary>Whether no class further down can have another method in its place.</summary>
-    public bool IsFinal => (_definition.Attributes & MethodAttributes.Final) != 0;
+    public bool IsFinal => (Definition.Attributes & MethodAttributes.Final) != 0;
 
     /// <summary>Whether a derived class in any assembly can see it.</summary>
-    public bool IsForDerivedClasses => (_definition.Attributes & MethodAttributes.MemberAccessMask) is MethodAttributes.Public or MethodAttributes.Family or MethodAttributes.FamORAssem;
+    public bool IsForDerivedClasses => (Definition.Attributes & MethodAttributes.MemberAccessMask) is MethodAttributes.Public or MethodAttributes.Family or MethodAttributes.FamORAssem;
 
     private CodeParameter[] ReadParameters()
     {
         string?[] names = ParameterNames();
         var written = new bool[names.Length];
         var marked = new bool[names.Length];
-        foreach (ParameterHandle handle in _definition.GetParameters())
+        foreach (ParameterHandle handle in Definition.GetParameters())
         {
             Parameter parameter = Assembly.Metadata.GetParameter(handle);
             if (parameter.SequenceNumber >= 1 && parameter.SequenceNumber <= names.Length)
                 written[parameter.SequenceNumber - 1] = (parameter.Attributes & (ParameterAttributes.Out | ParameterAttributes.In)) == ParameterAttributes.Out;
             if (parameter.SequenceNumber >= 1 && parameter.SequenceNumber <= names.Length)
-                marked[parameter.SequenceNumber - 1] = !IsEqualityOfRecord && Assembly.NullMarkOf(parameter, _definition) == 2;
+                marked[parameter.SequenceNumber - 1] = !IsEqualityOfRecord && Assembly.NullMarkOf(parameter, Definition) == 2;
         }
         CilType nothing = Assembly.Types.GetPrimitiveType(PrimitiveTypeCode.Object);
         CilType?[] tested = TestedTypes();
@@ -869,13 +882,13 @@ internal sealed partial class CilMethod : IEquatable<CilMethod>
 
     public bool IsStatic { get; }
 
-    public int Address => _definition.RelativeVirtualAddress;
+    public int Address => Definition.RelativeVirtualAddress;
 
-    public MethodImplAttributes Implementation => _definition.ImplAttributes;
+    public MethodImplAttributes Implementation => Definition.ImplAttributes;
 
-    public bool IsIntrinsic => Assembly.HasAttribute(_definition.GetCustomAttributes(), "System.Runtime.CompilerServices.IntrinsicAttribute");
+    public bool IsIntrinsic => Assembly.HasAttribute(Definition.GetCustomAttributes(), "System.Runtime.CompilerServices.IntrinsicAttribute");
 
-    public TypeDefinitionHandle DeclaringType => _definition.GetDeclaringType();
+    public TypeDefinitionHandle DeclaringType => Definition.GetDeclaringType();
 
     /// <summary>The method as a person writes it, with the types of its parameters. Of the conversions of a type, several can differ only in what they give.</summary>
     public string Display => _about ?? $"{TypeName}.{(IsConstructor ? "new" : Name)}{TypeArgumentText}({string.Join(", ", Signature.ParameterTypes.Select(static p => p.Text))}){(Name is "op_Implicit" or "op_Explicit" or "op_CheckedExplicit" ? " to " + Signature.ReturnType.Text : "")}";
@@ -886,7 +899,7 @@ internal sealed partial class CilMethod : IEquatable<CilMethod>
     public string?[] ParameterNames()
     {
         var names = new string?[Signature.ParameterTypes.Length];
-        foreach (ParameterHandle handle in _definition.GetParameters())
+        foreach (ParameterHandle handle in Definition.GetParameters())
         {
             Parameter parameter = Assembly.Metadata.GetParameter(handle);
             // Number 0 is the result.
