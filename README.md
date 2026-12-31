@@ -172,7 +172,7 @@ the proofs have to be written. This is how far we are:
   <img alt="Of the 2,629 methods of Diesis's own kernel, 535 have a model in Lean, 20 %, and 7 have a proof about their answers." src="docs/images/kernel-light.svg" width="816">
 </picture>
 
-- **Proved so far:** [four small calculations](proving/kernel/README.md) in seven methods, for every input. Among them are the keys under which the kernel remembers answers. Every test run compares these
+- **Proved so far:** [four small calculations](proving/kernel/README.md) in seven methods, for every input that the kernel can give them. Among them are the keys under which the kernel remembers answers. Every test run compares these
   proofs with the compiled kernel, and Lean's own kernel checks them too, so Diesis is not its own judge.
 - **What stops most of the others:** the kernel is written for speed. Several names lead to one piece of memory, and it reads the same bytes in more than one way. We are
   building a kind of model that can say this ([255](https://github.com/michaelreaton/Diesis/issues/255)).
