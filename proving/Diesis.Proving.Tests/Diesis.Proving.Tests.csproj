@@ -13,7 +13,7 @@
 
   <ItemGroup>
     <None Include="..\fixtures\*.gz;..\fixtures\*.txt" Link="fixtures\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="..\Diesis.Proving\build\*.targets" Link="fixtures\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\Diesis.Proving\build\*" Link="fixtures\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <!-- How the tool for all versions finds the version, as in src/Diesis.Tool. -->
     <Compile Include="..\..\src\Diesis.Tool\LeanInUse.cs" Link="LeanInUse.cs" />
     <Compile Include="..\..\src\Diesis.Cli\Project\LeanProject.cs" Link="LeanProject.cs" />

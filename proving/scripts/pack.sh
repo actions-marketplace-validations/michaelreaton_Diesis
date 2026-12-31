@@ -86,6 +86,23 @@ sed -i 's/price > highest/price >= highest/' "$tmp/changed/Shop/Pricing.cs"
 if cmp -s "$tmp/example/Shop/Pricing.cs" "$tmp/changed/Shop/Pricing.cs"; then echo "Pricing.cs is as before." >&2; exit 1; fi
 cp -r "$tmp/changed" "$tmp/required"
 
+# The same with the runner in which the test program runs itself.
+cp -r "$tmp/changed" "$tmp/platform"
+# What was restored for the other test packages would say that this project does not have the runner.
+rm -r "$tmp"/platform/*/obj
+sed -i '0,/{/s//{ "test": { "runner": "Microsoft.Testing.Platform" },/' "$tmp/platform/global.json"
+sed -i 's:"xunit" Version="[^"]*":"xunit.v3" Version="4.0.4":; /Microsoft.NET.Test.Sdk/d; /xunit.runner.visualstudio/d; s:<IsPackable>:<OutputType>Exe</OutputType>&:' "$tmp/platform/Shop.Tests/Shop.Tests.csproj"
+# A second test project with an old C# that sees the internal types of the first one. Both have the file with the warning in them.
+sed -i 's:</Project>:<ItemGroup><InternalsVisibleTo Include="Old.Tests" /></ItemGroup></Project>:' "$tmp/platform/Shop.Tests/Shop.Tests.csproj"
+mkdir "$tmp/platform/Old.Tests"
+cat > "$tmp/platform/Old.Tests/Old.Tests.csproj" <<XML
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework>net11.0</TargetFramework><OutputType>Exe</OutputType><LangVersion>7.3</LangVersion><TreatWarningsAsErrors>true</TreatWarningsAsErrors></PropertyGroup>
+  <ItemGroup><PackageReference Include="xunit.v3" Version="4.0.4" /><ProjectReference Include="../Shop.Tests/Shop.Tests.csproj" /></ItemGroup>
+</Project>
+XML
+echo 'public class OldTests { [Xunit.Fact] public void One() { Xunit.Assert.Equal(1, 1); } }' > "$tmp/platform/Old.Tests/OldTests.cs"
+
 # The same proofs in a test project for .NET 10. That of the calendar is about the code of .NET 11.
 cp -r "$tmp/example" "$tmp/older"
 rm -r "$tmp/older/Calendar.Tests"
@@ -108,6 +125,17 @@ changed() {
     CI= dotnet test "$tmp/changed/Shop.Tests" -c Release --nologo | tee "$tmp/changed.txt"
     grep -q 'warning DIESIS001: NOT PROVED: Shop.clamp' "$tmp/changed.txt"
 }
+platform() {
+    local other="$tmp/platform/Shop.Tests/bin/Release/net11.0/diesis-not-proved/other.txt"
+    dotnet build "$tmp/platform/Old.Tests" -c Release --nologo -v:q
+    # A note of another run that is not over yet is neither shown nor deleted.
+    mkdir -p "$(dirname "$other")"
+    echo 'NOT PROVED: Something of another run' > "$other"
+    (cd "$tmp/platform" && CI= dotnet test --project Shop.Tests -c Release) | tee "$tmp/platform.txt"
+    grep -q 'warning DIESIS001: NOT PROVED: Shop.clamp' "$tmp/platform.txt"
+    if grep 'of another run' "$tmp/platform.txt"; then return 1; fi
+    [[ -f "$other" ]]
+}
 required() {
     if CI=true dotnet test "$tmp/required/Shop.Tests" -c Release --nologo > "$tmp/required.txt"; then echo "A build server took the old test for a proof." >&2; return 1; fi
     grep 'The old test was not run in its place, because this is a build server' "$tmp/required.txt"
@@ -128,7 +156,7 @@ page() {
 cp -r "$tmp/example/Shop" "$tmp/shop"
 # They share nothing but the packages, which are there already.
 pids=()
-checks=(proved older calendar changed required tool "page net10.0" "page net11.0")
+checks=(proved older calendar changed platform required tool "page net10.0" "page net11.0")
 for check in "${checks[@]}"; do
     (set -e; $check) > "$tmp/$check.log" 2>&1 &
     pids+=("$!")
