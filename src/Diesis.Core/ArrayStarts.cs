@@ -16,12 +16,8 @@ internal static class ArrayStarts
     internal const string Wrong = "This program does not fit its runtime: the elements of an array do not begin where it expects them.";
 
     internal static bool AreAsExpected()
-#if DIESIS_V5
         => Is<uint>() && Is<int>() && Is<ulong>() && Is<byte>()
             && ValueStore.ArraysStartAsExpected() && ValueChecker.ArraysStartAsExpected() && LevelArena.ArraysStartAsExpected();
-#else
-        => true;
-#endif
 
     private sealed class Holder<T>
     {
@@ -37,14 +33,13 @@ internal static class ArrayStarts
     }
 }
 
-#if DIESIS_V5
 internal partial class ValueStore
 {
     internal static bool ArraysStartAsExpected()
-        => ArrayStarts.Is<Key2ValSlot>() && ArrayStarts.Is<MonoSlot>()
+        => ArrayStarts.Is<Key2ValSlot>() && ArrayStarts.Is<EvalConstSlot>() && ArrayStarts.Is<MonoSlot>()
             && ArrayStarts.Is<ConversionEntry>() && ArrayStarts.Is<CheckedExprSlot>() && ArrayStarts.Is<LevelSubNode>()
             && ArrayStarts.Is<TripleKeySlot>() && ArrayStarts.Is<ValueSlot>() && ArrayStarts.Is<ExactClosure>()
-            && ArrayStarts.Is<Key1EpochSlot>() && ArrayStarts.Is<Slot>();
+            && ArrayStarts.Is<Key1EpochSlot>() && ArrayStarts.Is<Slot>() && ArrayStarts.Is<ListPicks>() && ArrayStarts.Is<LevelId>();
 }
 
 internal sealed partial class ValueChecker
@@ -59,7 +54,7 @@ internal sealed partial class ValueChecker
             && ArrayStarts.Is<ShiftedSlot>() && ArrayStarts.Is<ShapeCheck>() && ArrayStarts.Is<FieldRead>()
             && ArrayStarts.Is<DefProjEntry>() && ArrayStarts.Is<CheckedList>() && ArrayStarts.Is<(ExprId, ExprId)>()
             && ArrayStarts.Is<PrefixSlot>() && ArrayStarts.Is<CheckOnlySlot>() && ArrayStarts.Is<HeadResult>()
-            && ArrayStarts.Is<CallLink>() && ArrayStarts.Is<RevLambda>() && ArrayStarts.Is<LevelId>()
+            && ArrayStarts.Is<CallLink>() && ArrayStarts.Is<RevLambda>()
             && Unsafe.SizeOf<TelescopeHeader>() == HeaderStep * sizeof(ulong)
             && Unsafe.SizeOf<TelescopeApp>() == (int)AppStep * sizeof(ulong);
 }
@@ -68,4 +63,3 @@ public sealed partial class LevelArena
 {
     internal static bool ArraysStartAsExpected() => ArrayStarts.Is<LNode>();
 }
-#endif

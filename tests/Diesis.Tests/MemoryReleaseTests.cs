@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Xunit;
 using static Diesis.Tests.TermArrays;
 
@@ -105,7 +106,6 @@ public sealed class MemoryReleaseTests
         for (int i = 0; i < small.Length; i++) Assert.Equal((uint)i + 1, small[i]);
     }
 
-#if DIESIS_V5
     /// <summary>
     /// An application is evaluated from a span over the spine pool, and evaluating it can grow
     /// the pool. Giving the old pool back as it is replaced would turn the arguments not yet
@@ -295,9 +295,42 @@ public sealed class MemoryReleaseTests
         Assert.Equal(a, store.MkNatSmall(10_000));
         Assert.Equal(b, store.MkNatSmall(10_001));
     }
-#endif
 
-#if DIESIS_V5
+    // The second store has the room of a long session from the start, also for its levels.
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1 << 21)]
+    public void An_abandoned_store_gives_back_every_large_table(int valueRoom)
+    {
+        // Elsewhere nothing is given back before a collection.
+        if (!OperatingSystem.IsLinux()) return;
+        var store = new ValueStore(initialCapacity: 65_536, valueRoom: valueRoom);
+        MethodInfo size = typeof(MemoryReleaseTests).GetMethod(nameof(Size), BindingFlags.Static | BindingFlags.NonPublic)!;
+        var tables = new Dictionary<string, (Array Table, int Bytes)>();
+        foreach (FieldInfo field in typeof(ValueStore).GetFields(BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public))
+        {
+            if (field.GetValue(store) is not Array table) continue;
+            int bytes = (int)size.MakeGenericMethod(table.GetType().GetElementType()!).Invoke(null, [table])!;
+            if (bytes < LargePages.MinDeadBytes) continue;
+            tables.Add(field.Name, (table, bytes));
+            Content(table, bytes).Fill(0xFF);
+        }
+        Assert.Contains("_listPicks", tables);
+        Assert.Contains("NodeUnits", tables);
+
+        store.Abandon();
+        // All but the first and the last page, which it may share with other objects.
+        var kept = new List<string>();
+        foreach ((string name, (Array table, int bytes)) in tables)
+            if (Content(table, bytes)[Environment.SystemPageSize..^Environment.SystemPageSize].IndexOfAnyExcept((byte)0) >= 0) kept.Add($"{name}, {bytes} bytes");
+        Assert.Empty(kept);
+    }
+
+    // The bytes of the elements, or none if the collector looks into them.
+    private static int Size<T>(T[] array) => RuntimeHelpers.IsReferenceOrContainsReferences<T>() ? 0 : checked(array.Length * Unsafe.SizeOf<T>());
+
+    private static Span<byte> Content(Array array, int bytes) => MemoryMarshal.CreateSpan(ref MemoryMarshal.GetArrayDataReference(array), bytes);
+
     /// <summary>What is dead and not collected yet counts as taken at first. How a file is loaded must not depend on when the collector ran last.</summary>
     [Theory]
     [InlineData(true)]
@@ -321,7 +354,6 @@ public sealed class MemoryReleaseTests
         }
         finally { ExprArena.FreeMemory = usual; }
     }
-#endif
 
     [Theory]
     [InlineData(1 << 18, (2 << 18) + 123)]
@@ -330,12 +362,7 @@ public sealed class MemoryReleaseTests
     public void Every_loaded_term_survives_the_move_to_one_array(int expected, int actual)
     {
         var a = new ExprArena(new LevelArena(), blockShift: 18);
-#if DIESIS_V5
         a.BeginBulkLoad(expected);
-#else
-        _ = expected;
-        a.BeginBulkLoad();
-#endif
         for (int i = 0; i < actual; i++) a.BVar((uint)(i % 4_093));
         a.EndBulkLoad();
         Assert.True(a.CompactLoadedBlocks());

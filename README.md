@@ -38,11 +38,11 @@ Diesis finds an amount for which it is wrong, and proves it right for every amou
 <p align="center"><sub>The output of a real run (<a href="proving/scripts/record-demo.py">script</a>)</sub></p>
 
 Diesis is two things in one tool: **a prover for C# methods**, and the **independent proof checker for
-[Lean 4](https://lean-lang.org/)** that it stands on, which checks all of Mathlib in 16 seconds.
+[Lean 4](https://lean-lang.org/)** that it stands on, which checks all of Mathlib in 13 seconds.
 
 > [!IMPORTANT]
-> Please update to 2.1.1 if you prove C# methods. Some models of earlier versions [did not say what .NET does](docs/changes.md#changes-in-211).
-> Versions before 1.7.4 accept some invalid files made by hand, those before 1.7.1 even [proofs of `False`](docs/changes.md#changes-in-171).
+> Please update to 2.2.0. Versions 2.0.0 to 2.1.1 can accept a proof of `False` from a large file made for it, [when several workers check it](docs/changes.md#changes-in-220),
+> and some of their models of C# methods did not say what .NET does. Versions before 1.7.4 accept [other invalid files made by hand](docs/changes.md#changes-in-171).
 
 <a id="is-your-c-method-right-for-every-input"></a>
 
@@ -93,7 +93,7 @@ We want one for all C# code that has a definite meaning. This is how far we are,
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/progress-dark.svg">
-  <img alt="Methods with a model, of 202,185 in 99 public .NET libraries. Version 2.0.0: 30,648, 15 %. Version 2.1.1: 39,636, 20 %. Version 2.2.0, not released yet: 47,873, 24 %." src="docs/images/progress-light.svg" width="816">
+  <img alt="Methods with a model, of 202,185 in 99 public .NET libraries. Version 2.0.0: 30,648, 15 %. Version 2.1.1: 39,636, 20 %. Version 2.2.0: 47,873, 24 %." src="docs/images/progress-light.svg" width="816">
 </picture>
 
 **[The progress report](proving/docs/progress.md)** has the count for each library, what stops the other methods, and what comes next. We count again for
@@ -209,7 +209,7 @@ A wrong proof, a `sorry` or a new axiom fails the run and is marked at its line:
 ```yaml
     steps:
       - uses: actions/checkout@v7
-      - uses: michaelreaton/Diesis@v2.1.1
+      - uses: michaelreaton/Diesis@v2.2.0
 ```
 
 <a id="give-it-to-an-ai-agent"></a>**From an AI agent** such as Claude Code, through a
@@ -252,8 +252,8 @@ Lean 4.38.0-rc1 and the same type of machine, from runs on different days:
 [Lean's kernel](https://github.com/leanprover/lean-kernel-arena/actions/runs/50504251074/job/155834633679) on 19 December.
 
 <a id="lean-kernel-arena-benchmarks"></a><a id="published-mathlib-results"></a><a id="measured-results"></a>In that Arena,
-**Diesis 2.0.0 placed 4th of 35** and gave the expected verdict on all 502 tests that have one. The first three
-have no wrong verdict either and use fewer instructions; by time on the clock, five other checkers are faster.
+**Diesis 2.1.0 placed 5th of 44** on 31 December and gave the expected verdict on all 503 tests that have one. The first
+four have no wrong verdict either and use fewer instructions; by time on the clock, ten other checkers without a wrong verdict are faster.
 [The ranking and all figures](docs/arena.md)
 
 <a id="what-it-tells-you-and-what-it-does-not"></a>

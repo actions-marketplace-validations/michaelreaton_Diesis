@@ -1,7 +1,6 @@
 // Copyright 2026 The Diesis contributors, https://github.com/michaelreaton/Diesis
 // SPDX-License-Identifier: Apache-2.0
 
-#if DIESIS_V5
 using System;
 using System.IO;
 using System.Linq;
@@ -101,7 +100,8 @@ public sealed class Round34Slot258Tests
         Assert.True(expected.Count(m => (m & 0x7FFF_F800u) != 0) > 10_000);
         if (width > 31) Assert.True(expected.Count(m => m >> 31 != 0) > 1000);
         uint[] words = a.PlacedShapes();
-        Assert.True(words.Length >= a.LoadedCount && a.LoadedCount >= 2 * Block);
+        Assert.Equal(a.LoadedCount, words.Length);
+        Assert.True(a.LoadedCount >= 2 * Block);
         for (int id = 0; id < a.LoadedCount; id++)
             if ((a[Nth(id)].Reads >> 63 != 0) != ((words[id] & ShapeNumbers.Named) != 0)) Assert.Fail($"number {id}");
         Same(expected, a);
@@ -172,4 +172,3 @@ public sealed class Round34Slot258Tests
         Same(expected, a);
     }
 }
-#endif

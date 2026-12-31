@@ -1,0 +1,76 @@
+"""Run with python3 -B scripts/test_check_reports.py."""
+
+import runpy
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+reports = runpy.run_path(str(Path(__file__).with_name("check-reports.py")))
+VERSION = "9.9.9"
+
+
+class ReportTests(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.root = Path(self.folder.name)
+        pictures = [f"docs/images/{name}-{theme}.svg" for name in ("progress", "kernel") for theme in ("light", "dark")]
+        for name in (reports["README"], reports["PROGRESS"], reports["BUGS"], reports["DRAW"], *reports["PROJECTS"], *pictures):
+            (self.root / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(ROOT / name, self.root / name)
+
+    def wrong(self, release=False):
+        return list(reports["check"](self.root, release))
+
+    def change(self, name, before, after):
+        path = self.root / name
+        text = path.read_text(encoding="utf-8")
+        self.assertIn(before, text)
+        path.write_text(text.replace(before, after, 1), encoding="utf-8")
+
+    def test_what_is_in_the_repository_agrees(self):
+        self.assertEqual(self.wrong(), [])
+
+    def test_a_report_that_changes_its_state_changes_the_numbers(self):
+        self.change(reports["BUGS"], "| open |", "| [released](https://example.org) today |")
+        self.assertEqual([w.split(":")[0] for w in self.wrong()], [reports["BUGS"], reports["README"]])
+
+    def test_a_state_that_is_none_is_named(self):
+        self.change(reports["BUGS"], "| open |", "| sleeping |")
+        self.assertIn(f"{reports['BUGS']}: 'sleeping' is no state of a report", self.wrong())
+
+    def test_a_new_count_has_to_be_in_every_place(self):
+        path = self.root / reports["DRAW"]
+        text = path.read_text(encoding="utf-8")
+        last = runpy.run_path(str(path))["MODELS"][-1][2]
+        path.write_text(text.replace(str(last), str(last + 1)), encoding="utf-8")
+        self.assertEqual({w.split(":")[0] for w in self.wrong()},
+                         {reports["PROGRESS"], reports["README"], "docs/images/progress-light.svg", "docs/images/progress-dark.svg"})
+
+    def test_the_kernel_has_the_same_numbers_everywhere(self):
+        path = self.root / reports["DRAW"]
+        steps = runpy.run_path(str(path))["KERNEL_STEPS"]
+        self.change(reports["DRAW"], f"{steps[0][2]})", f"{steps[0][2] + 1})")
+        self.assertEqual({w.split(":")[0] for w in self.wrong()},
+                         {reports["PROGRESS"], reports["README"], "docs/images/kernel-light.svg", "docs/images/kernel-dark.svg"})
+
+    def test_a_release_needs_reports_of_its_own(self):
+        for project in reports["PROJECTS"]:
+            path = self.root / project
+            text = path.read_text(encoding="utf-8")
+            path.write_text(text.replace(text.split("<Version>")[1].split("</Version>")[0], VERSION, 1), encoding="utf-8")
+        self.assertEqual(self.wrong(), [])
+        wrong = self.wrong(release=True)
+        for name, word in ((reports["PROGRESS"], "counted"), (reports["BUGS"], "looked"), (reports["DRAW"], "picture")):
+            self.assertTrue(any(w.startswith(name) and word in w and VERSION in w for w in wrong), (name, wrong))
+
+    def test_the_packages_have_one_version(self):
+        text = (self.root / reports["PROJECTS"][0]).read_text(encoding="utf-8")
+        (self.root / reports["PROJECTS"][0]).write_text(text.replace("<Version>", "<Version>9", 1), encoding="utf-8")
+        self.assertTrue(any("different versions" in w for w in self.wrong()))
+
+
+if __name__ == "__main__":
+    unittest.main()

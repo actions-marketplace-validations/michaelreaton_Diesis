@@ -24,6 +24,15 @@ that a file does not choose the rules it is checked by. A file of another versio
 with commands such as `diesis-4.37.1`. All of them can be installed side by side. Lean 4.38.0-rc1 uses `lean4export` format 3.2.0, the
 earlier versions 3.1.0.
 
+**New in 2.2:**
+
+- A repair: 2.0.0 to 2.1.1 can accept a proof of `False` from a large file that was made for it, when more than one worker checks it.
+  [What was wrong](https://github.com/michaelreaton/Diesis/blob/main/docs/changes.md#changes-in-220). Some models of C# methods were wrong, too.
+- `diesis --model` reads more C#: `float`, more of texts, objects that keep an array, loops in static constructors and more.
+  [How much it can read](https://github.com/michaelreaton/Diesis/blob/main/proving/docs/progress.md).
+- `diesis --changed-tests` runs only the tests that a change can reach. `diesis --slow-tests` finds the tests that a proof could replace.
+- The kernel needs 6.7% fewer instructions than 2.1.1 on Mathlib with eight workers.
+
 **New in 2.1:**
 
 - Many more C# methods can be proved: texts, spans, `BigInteger`, the rounding of `decimal`, LINQ over arrays and lists, `try` with `catch`, dates and flags.
@@ -41,8 +50,8 @@ earlier versions 3.1.0.
 - `diesis mcp` answers an AI agent's questions about a project and checks one new file at a time.
 - 19% fewer instructions than 1.7.4 on Mathlib with eight threads, in the native program that enters the Lean Kernel Arena.
 
-**Please update from any version before 1.7.4.** They accept some invalid files that were made by hand, those before 1.7.1
-even [proofs of `False`](https://github.com/michaelreaton/Diesis/blob/main/docs/changes.md#changes-in-171).
+**Please update from any earlier version.** Those before 1.7.4 accept other invalid files that were made by hand, and those before 1.7.1
+even [proofs of `False`](https://github.com/michaelreaton/Diesis/blob/main/docs/changes.md#changes-in-171) with one worker.
 Up to 1.7.4 the kernels for Lean 4.35 and 4.36 also accept some equations that Lean refuses. No false statement is known to follow from them.
 [All changes](https://github.com/michaelreaton/Diesis/blob/main/docs/changes.md) are listed.
 
@@ -175,8 +184,8 @@ source can make a tactic choose another proof.
 
 ## How fast is it?
 
-**Diesis 2.0.0 placed 4th of 35** in the
-[27 December 2026 Lean Kernel Arena results](https://github.com/leanprover/lean-kernel-arena/actions/runs/52032793062).
+**Diesis 2.1.0 placed 5th of 44** in the
+[31 December 2026 Lean Kernel Arena results](https://github.com/leanprover/lean-kernel-arena/actions/runs/52930826364).
 It accepted every valid proof and rejected every invalid one. These results
 include startup on Lean 4.38.0-rc1 with eight workers. The Arena runs a native
 build of the same source. These tools run on the .NET runtime, which needs more
@@ -184,11 +193,9 @@ time to start.
 
 | Export | Retired instructions | Virtual CPU time | Wall time | Peak RSS |
 | --- | ---: | ---: | ---: | ---: |
-| Init.Prelude | 1,421,999,060 | 237 ms | 365 ms | 327.7 MiB |
-| Init | 5,973,710,740 | 1.00 s | 1.02 s | 2.11 GiB |
-| Mathlib | 86,425,817,299 | 14.40 s | 13.53 s | 9.56 GiB |
-
-Init.Prelude is small enough to be checked twice, the second time by a second kernel.
+| Init.Prelude | 118,231,822 | 20 ms | 114 ms | 75.5 MiB |
+| Init | 5,790,354,770 | 0.97 s | 0.97 s | 2.07 GiB |
+| Mathlib | 83,246,225,281 | 13.87 s | 13.32 s | 8.91 GiB |
 
 The [Arena](https://arena.lean-lang.org/) ranks checkers by correctness
 first, then by Mathlib instructions. It calculates virtual CPU time at

@@ -2,13 +2,30 @@
 
 The newest come first. Lines about speed are explained in [performance](performance.md).
 
-## Changes in 2.2.0 (not released yet)
+## Changes in 2.2.0
 
 This version is about [proofs of C# methods](../proving/docs/compiled-code.md): more methods have a model, more claims are proved without help, and the
-models that 2.1.1 had wrong are refused.
+models that 2.1.1 had wrong are refused. The kernel does the same checks with [fewer instructions](performance.md#changes-for-220).
 
-**Please update if you prove C# methods with 2.1.1 or older.** In eleven cases a proof could say something false about the method. We found them ourselves, by
-attacking our own models; no user has reported one.
+**Please update, whatever you use Diesis for.** This version repairs a wrong verdict of the kernel, and models of C# methods that did not say what .NET does.
+
+**Several workers could accept a proof of `False`.** When more than one worker checks an exported file, 2.0.0, 2.1.0 and 2.1.1 can accept a false theorem without
+naming an axiom. Several workers check with `--jobs`, with `--changed`, in the [GitHub Action](github-action.md), and in the library with `Threads`. `--changed` and
+the action take up to eight by themselves. The file has to be made for it: with 1.4 million terms or more, and none of them in its last 64 KB. Diesis gives every
+loaded term a number, so that it knows quickly which terms are the same. Without a term near the end it guesses from the size of the file how many there are. It
+guessed too many here, and the places that were left over stood for terms that it made later, all with one number.
+
+- Lean's own exporter can write a file that ends like that, if its last declaration is a type with several hundred constructors: with 900 of them, the last 133 KB had no term. So somebody who
+  wants to mislead you may get there with a Lean project as well. We have not built one. The verdict on an honest file was right all the same: where every proof is right, there is nothing
+  wrong to accept. For `Init` and for the first 100,000 declarations of Mathlib every number belongs to a loaded term.
+- One worker refuses the file, and so does 1.7.4, the version before 2.0.0. The second kernel refuses it too, but 2.1.1 asks it about a file of this size only with `--second all`.
+- `diesis` in a project folder is not affected. It reads what Lean has compiled, without these numbers.
+
+We found this ourselves on 31 December 2026, in a review before this version. A model of another maker suspected the place, and two more made files that show it.
+There are numbers for loaded terms only now, and `PlacesWithoutATermTests` checks such files with a right and with a false proof.
+
+**If you prove C# methods:** in eleven cases a proof could say something false about the method. We found them ourselves, by
+looking for examples where a model and .NET differ; no user has reported one. Two more are known and not repaired yet. They are the last ones in this list.
 
 **An object that is not finished** ([217](https://github.com/michaelreaton/Diesis/issues/217)). We asked for a model of 161,766 methods of 85 public
 libraries, and none of the 33,262 that get one is of this kind:
@@ -81,6 +98,18 @@ Next(int x) => x + x;` in the interface, the type that stands for `T` can have a
 there. Such a method is refused now. For a method that is given such an object, the documents now say what its model takes for granted: that somebody else
 keeps the object until the method ends.
 
+**A `Memory<T>` or span that a method reads before it writes it.** C# does not allow that, but Visual Basic does. .NET gives an empty one, and the model had null for it,
+which a `Memory<T>` cannot be. Such a method is refused now.
+
+**Known, and not repaired in this version.** Both need unusual code, and 2.1.1 has them, too. We found them in the last review and did not want to keep the
+repair of the kernel waiting for them:
+
+- **Two types that look the same to Diesis** ([259](https://github.com/michaelreaton/Diesis/issues/259)). Two libraries of a program can each have an
+  `internal enum Level` in one namespace, made of `byte` in one and of `sbyte` in the other. Where both stand for a type parameter, as in `Level?`, or where an object is
+  asked whether it is one, Diesis can take the second for the first. The same goes for a type with the name `@int`, and for `A<int>.B` beside `A.B<int>`.
+- **A `readonly` field that a constructor hands on by `ref` or `out`, together with its object** ([260](https://github.com/michaelreaton/Diesis/issues/260)).
+  With `Fill(this, ref _count)` in a constructor or an `init` setter, the model of `Fill` takes for granted that `_count` of the object stays as it is.
+
 **A tool that ended with an error:** a method that carries a number in an object over a loop, as in `object box = x`, has a model now
 ([223](https://github.com/michaelreaton/Diesis/issues/223)). A loop after which a variable may have no object any more, as in
 `for (…) last = given;` with a `Stamp? given`, ended with an internal error. It is refused with its reason now
@@ -142,9 +171,9 @@ compares with `==`. Before, a claim could take the place of such a test without 
 - Static constructors with loops, tables and calls of the program's own methods. They are followed to their end.
 - A private array that an object made for itself needs no condition about different places any more.
 
-Of the 161,766 methods of the 85 public libraries, 36,865 have a model now, 3,659 more than with 2.1.1, and none of them has lost its model. We ran 33,565 of
-them on .NET 11 and 33,424 on .NET 10 beside their models, more than two million runs on each, and all gave the same. The others could not be run here,
-most of them because a library that they need was not there.
+Of the 202,185 methods of 99 public libraries, 47,873 have a model now, 8,237 more than with 2.1.1. 93 that had one are refused now, 66 of them for one struct of
+one library. The [progress report](../proving/docs/progress.md) has the count for each library. For 85 of them we ran the methods beside their models, 36,591 on .NET 11 and
+36,450 on .NET 10, with more than two million inputs on each, and all gave the same. The others could not be run here, most of them because a library that they need was not there.
 
 **More claims proved without help.** The new tactic `by_its_walk` goes through a method in the order in which it runs, and finds by itself what holds before
 every round of a loop. Of 500 true claims about public libraries that we work with it proves 393, and of 113 others that we had kept aside 74
@@ -162,6 +191,11 @@ one proved, and a search without a proof asks for one after the other. The claim
 - `proving/Diesis.Proving.Agreement` runs the methods of any library beside their models and compares them
   ([188](https://github.com/michaelreaton/Diesis/issues/188)).
 - A build server can [keep the answer of the second kernel](../proving/docs/compiled-code.md#a-build-server-that-remembers).
+
+**One kernel in the source** ([180](https://github.com/michaelreaton/Diesis/issues/180)). The source still had the earlier forms of the kernel, which only
+a build with `DiesisV5=false` and similar options used, and that build had stopped working. They are gone, with the options. Packages and the builds of our
+tests had the newest one before, so leaving out the others changes no answer. Whoever builds Diesis from its source gets the same kernel as in the
+packages now, without an option.
 
 ## Changes in 2.1.1
 

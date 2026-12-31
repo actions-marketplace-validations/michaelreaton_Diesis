@@ -8,7 +8,6 @@ namespace Diesis.Tests;
 
 public sealed class Round24ValueStoreTests
 {
-#if DIESIS_V5
     [Fact]
     public void Fixed_arity_insertions_survive_node_and_spine_growth_without_aliasing()
     {
@@ -67,7 +66,7 @@ public sealed class Round24ValueStoreTests
             Assert.Equal(i == 777, store.Envs[envB[i]].IsOpen);
         }
 
-        // Negative case: ResetSession advances epoch so old _pushSlots entries are never returned
+        // Negative case: ResetSession clears the index so old _pushSlots entries are never returned
         // as stale IDs in the new session, and ExceedsRetention reflects trimmed state.
         store.ResetSession(maxRetainedValues: 4_096, compactNow: false);
         Assert.False(store.ExceedsRetention(4_096));
@@ -274,7 +273,6 @@ public sealed class Round24ValueStoreTests
                 tiny.MkConstMono(new NameId(i + 1));
         });
     }
-#endif
 
     [Fact]
     public void Shifted_open_application_reuse_typechecks_equivalent_terms_and_rejects_mismatched_args()

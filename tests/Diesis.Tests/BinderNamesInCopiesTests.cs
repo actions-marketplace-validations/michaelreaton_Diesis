@@ -1,7 +1,6 @@
 // Copyright 2026 The Diesis contributors, https://github.com/michaelreaton/Diesis
 // SPDX-License-Identifier: Apache-2.0
 
-#if DIESIS_V5
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -77,11 +76,12 @@ public sealed class BinderNamesInCopiesTests
         return numbers[term] & ShapeNumbers.Name;
     }
 
-    // Slots zero stands for the table that most files get. One slot makes every search meet others.
+    // Slots zero stands for the table that most files get. One slot makes every search meet others, and
+    // 64 give the binders just more places than there are of them here.
     [Theory]
     [InlineData(0)]
     [InlineData(1)]
-    [InlineData(16)]
+    [InlineData(64)]
     public void Only_the_name_of_a_binder_may_differ(int slots)
     {
         if (!ProcessorParts.NamesOfTerms) return;
@@ -209,4 +209,3 @@ public sealed class BinderNamesInCopiesTests
         }
     }
 }
-#endif

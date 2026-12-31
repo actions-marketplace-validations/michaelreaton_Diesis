@@ -2484,7 +2484,11 @@ internal sealed partial class MethodTranslator
         {
             Variable(number, state.Locals);
             if (state.LocalHasEffect[number]) state.Effects++;
-            Push(state, Widen(state.Locals[number] ?? throw Refuse("a variable that is read before it is written", instruction), _localTypes[number], instruction));
+            ModelValue? there = state.Locals[number];
+            // .NET makes every variable empty before the method begins. For an array that is null, and a span or a Memory has no elements then. In C# nobody reads one before it is written, and
+            // for other languages there is no model.
+            if (there is null || (there == _null && CodeTypes.ElementShown(_localTypes[number]) is not null)) throw Refuse("a variable that is read before it is written", instruction);
+            Push(state, Widen(there, _localTypes[number], instruction));
             return true;
         }
 

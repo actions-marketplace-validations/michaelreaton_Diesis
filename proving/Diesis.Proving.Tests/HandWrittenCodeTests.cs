@@ -317,6 +317,37 @@ public sealed class HandWrittenCodeTests
         }
     }
 
+    /// <summary>
+    /// Visual Basic lets a method read a variable that it has not written, and C# does not. .NET made it empty, which is null for an array and not for a
+    /// <c>Memory</c> or a span.
+    /// </summary>
+    [Theory]
+    [InlineData(typeof(Memory<int>))]
+    [InlineData(typeof(ReadOnlyMemory<char>))]
+    [InlineData(typeof(ReadOnlySpan<int>))]
+    [InlineData(typeof(int[]))]
+    public void A_variable_that_was_never_written_is_null_only_if_it_can_be(Type type)
+        => Check(module =>
+        {
+            TypeBuilder user = module.DefineType("User", OnlyShared);
+            MethodBuilder left = user.DefineMethod("Left", Shared, type, []);
+            ILGenerator code = left.GetILGenerator();
+            code.DeclareLocal(type);
+            code.Emit(OpCodes.Ldloc_0);
+            code.Emit(OpCodes.Ret);
+            user.CreateType();
+        }, (path, loaded) =>
+        {
+            if (type.IsArray)
+            {
+                Assert.Null(Run(loaded, "Left"));
+                Assert.Contains("Option", CompiledCodeTests.ModelsOf(path, "User.Left").Write(), StringComparison.Ordinal);
+                return;
+            }
+            if (!type.IsByRefLike) Assert.Equal(0, type.GetProperty("Length")!.GetValue(Run(loaded, "Left")));
+            Assert.Equal("a variable that is read before it is written", Reason(path, "User.Left"));
+        });
+
     /// <summary>A module with the name of the one that is written. What stands in it is found by the name that is meant for other assemblies.</summary>
     private static ModuleBuilder Second(ModuleBuilder module) => new PersistedAssemblyBuilder(new AssemblyName(module.Assembly.GetName().Name!), typeof(object).Assembly).DefineDynamicModule("Written");
 

@@ -227,7 +227,6 @@ public sealed class ExportReader
         // Where the length of the input is known, the term table is sized from it: see
         // ProjectTerms. In bulk-load mode the main intern table is not populated.
         long bytesToRead = stream.CanSeek ? stream.Length - stream.Position : 0;
-#if DIESIS_V5
         if (bulkLoad)
         {
             _exprs.BeginBulkLoad(ExpectedTerms(stream, bytesToRead));
@@ -241,9 +240,6 @@ public sealed class ExportReader
             _names.ExpectNames(expectedNames);
             _nameTable.EnsureDenseCapacity(expectedNames);
         }
-#else
-        if (bulkLoad) _exprs.BeginBulkLoad();
-#endif
 
         var progress = new ReadProgress
         {
@@ -299,19 +295,14 @@ public sealed class ExportReader
         _exprIdentityCount = 0;
         _exprIdentityLocked = false;
         _annotated = null;
-#if DIESIS_V5
         _runCount = -1;
         _nameRunCount = -1;
-#endif
 
         if (bulkLoad) _exprs.CompactLoadedBlocks();
-#if DIESIS_V5
         if (bulkLoad) _exprs.NumberLoadedTerms();
-#endif
         return new ExportFile(_metadata, _names, _levels, _exprs, _decls);
     }
 
-#if DIESIS_V5
     /// <summary>
     /// How many terms to make room for. A file numbers its terms in order, so its last lines
     /// say how many it has.
@@ -349,7 +340,6 @@ public sealed class ExportReader
         }
         return usual;
     }
-#endif
 
     /// <summary>What the loop over the lines keeps between one line and the next.</summary>
     private struct ReadProgress
@@ -691,7 +681,6 @@ public sealed class ExportReader
                 int pos = start;
                 while (true)
                 {
-#if DIESIS_V5
                     if (end - pos >= 128)
                     {
                         byte c2 = buf[pos + 2];
@@ -724,7 +713,6 @@ public sealed class ExportReader
                             }
                         }
                     }
-#endif
 
                     if (end - pos >= 128 && buf[pos] == (byte)'{' && buf[pos + 1] == (byte)'"'
                         && TryConsumePlainLineInPlace(buf, ref pos, end, maxLineBytes))
@@ -816,7 +804,6 @@ public sealed class ExportReader
     private static ulong NonDigits(ReadOnlySpan<byte> fields)
     {
         if (!Vector256.IsHardwareAccelerated) return 0;
-#if DIESIS_V5
         // Shifting by +0x50 maps '0'..'9' (0x30..0x39) to 0x80..0x89 (-128..-119 as sbyte),
         // and every other byte to -118..+127 (> -119 as sbyte), avoiding unsigned vector compare.
         Vector256<sbyte> first = (Vector256.Create(fields[..32]) + Vector256.Create((byte)0x50)).AsSByte();
@@ -824,13 +811,6 @@ public sealed class ExportReader
         uint low = Vector256.GreaterThan(first, Vector256.Create((sbyte)-119)).ExtractMostSignificantBits();
         uint high = Vector128.GreaterThan(last, Vector128.Create((sbyte)-119)).ExtractMostSignificantBits();
         return low | ((ulong)high << 32);
-#else
-        var first = Vector256.Create(fields[..32]) - Vector256.Create((byte)'0');
-        var last = Vector128.Create(fields.Slice(32, 16)) - Vector128.Create((byte)'0');
-        uint low = Vector256.GreaterThan(first, Vector256.Create((byte)9)).ExtractMostSignificantBits();
-        uint high = Vector128.GreaterThan(last, Vector128.Create((byte)9)).ExtractMostSignificantBits();
-        return low | ((ulong)high << 32);
-#endif
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -874,7 +854,6 @@ public sealed class ExportReader
         return true;
     }
 
-#if DIESIS_V5
     // Little-endian words for `,"fn":` (six bytes).
     private const ulong AppSepFn = 0x00003A226E66222CUL;
     private const ulong AppSepFnMask = 0x0000FFFFFFFFFFFFUL;
@@ -1248,43 +1227,33 @@ public sealed class ExportReader
         if (_runCount != idCount)
         {
             if (idCount >= MostRunTerms) return pos;
-            TailState init = MakeAppTail(idCount);
-            _runCount = idCount;
-            _runLength = init.Length;
-            _runTailExpected = init.Expected;
-            _runTailMask = init.Mask;
-            _runTailWide = init.Wide;
-            _runTailStep = init.Step;
-            _runTailCarry10 = init.Carry10;
-            _runTailCarry100 = init.Carry100;
-            _runTailCarry1000 = init.Carry1000;
+            StartTail(idCount);
         }
 
         int firstId = idCount;
 
         ExprArena.BulkCursor cursor = exprs.GetBulkCursor();
         if (cursor.CurNodes is null) return pos;
-        RunBulkState st = new()
-        {
-            Blocks = cursor.Blocks!,
-            Reader = this,
-            Contiguous = cursor.Contiguous,
-            CurNodes = cursor.CurNodes,
-            BlockBase = cursor.BlockBase,
-            BlockEnd = cursor.BlockEnd,
-            Pos = pos,
-            IdCount = idCount,
-            IndexLength = _runLength,
-            TailLen = 9 + _runLength,
-            TailExpected = _runTailExpected,
-            TailMask = _runTailMask,
-            TailWide = _runTailWide,
-            TailStep = _runTailStep,
-            TailCarry10 = _runTailCarry10,
-            TailTens = _runTailCarry10 - _runTailStep,
-            TailCarry100 = _runTailCarry100,
-            TailCarry1000 = _runTailCarry1000,
-        };
+        // Filled in place: an initializer would build it beside this one and copy it.
+        RunBulkState st = default;
+        st.Blocks = cursor.Blocks!;
+        st.Reader = this;
+        st.Contiguous = cursor.Contiguous;
+        st.CurNodes = cursor.CurNodes;
+        st.BlockBase = cursor.BlockBase;
+        st.BlockEnd = cursor.BlockEnd;
+        st.Pos = pos;
+        st.IdCount = idCount;
+        st.IndexLength = _runLength;
+        st.TailLen = 9 + _runLength;
+        st.TailExpected = _runTailExpected;
+        st.TailMask = _runTailMask;
+        st.TailWide = _runTailWide;
+        st.TailStep = _runTailStep;
+        st.TailCarry10 = _runTailCarry10;
+        st.TailTens = _runTailCarry10 - _runTailStep;
+        st.TailCarry100 = _runTailCarry100;
+        st.TailCarry1000 = _runTailCarry1000;
 
         ref byte bufBase = ref MemoryMarshal.GetArrayDataReference(buf);
         ref ulong nodesBase = ref MemoryMarshal.GetArrayDataReference(st.CurNodes);
@@ -1431,20 +1400,7 @@ public sealed class ExportReader
                         break;
                     }
 
-                    TailState next = MakeAppTail(st.IdCount);
-                    st.IndexLength = next.Length;
-                    st.TailExpected = next.Expected;
-                    st.TailMask = next.Mask;
-                    st.TailWide = next.Wide;
-                    st.TailStep = next.Step;
-                    st.TailCarry10 = next.Carry10;
-                    st.TailTens = next.Carry10 - next.Step;
-                    st.TailCarry100 = next.Carry100;
-                    st.TailCarry1000 = next.Carry1000;
-                    _runTailCarry10 = next.Carry10;
-                    _runTailCarry100 = next.Carry100;
-                    _runTailCarry1000 = next.Carry1000;
-                    st.TailLen = 9 + next.Length;
+                    StartNextTail(ref st);
                 }
             }
             else
@@ -1468,6 +1424,42 @@ public sealed class ExportReader
             }
         }
         return st.Pos;
+    }
+
+    // The two parts of a run that build a tail anew. They are rare, and here
+    // what they build does not lie in the frame of the run, which is cleared on every entry.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void StartTail(int idCount)
+    {
+        TailState init = MakeAppTail(idCount);
+        _runCount = idCount;
+        _runLength = init.Length;
+        _runTailExpected = init.Expected;
+        _runTailMask = init.Mask;
+        _runTailWide = init.Wide;
+        _runTailStep = init.Step;
+        _runTailCarry10 = init.Carry10;
+        _runTailCarry100 = init.Carry100;
+        _runTailCarry1000 = init.Carry1000;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void StartNextTail(ref RunBulkState st)
+    {
+        TailState next = MakeAppTail(st.IdCount);
+        st.IndexLength = next.Length;
+        st.TailExpected = next.Expected;
+        st.TailMask = next.Mask;
+        st.TailWide = next.Wide;
+        st.TailStep = next.Step;
+        st.TailCarry10 = next.Carry10;
+        st.TailTens = next.Carry10 - next.Step;
+        st.TailCarry100 = next.Carry100;
+        st.TailCarry1000 = next.Carry1000;
+        _runTailCarry10 = next.Carry10;
+        _runTailCarry100 = next.Carry100;
+        _runTailCarry1000 = next.Carry1000;
+        st.TailLen = 9 + next.Length;
     }
 
     private const ulong AppSepFnShifted = AppSepFn << 16;
@@ -2008,6 +2000,12 @@ public sealed class ExportReader
         return ref Unsafe.Add(ref words, at - origin);
     }
 
+    // The place of the node being entered. In the first block nothing may be taken away, not even a zero:
+    // the difference would be worked out before it is known to be one, in an instruction of its own.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static nint InBlock<TPlace>(nint next, nint origin) where TPlace : struct, IRunPlace
+        => TPlace.Tail ? next - origin : next;
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static ref BinderFields FieldsAt<TPlace>(ref byte tables, nint slot) where TPlace : struct, IRunPlace
         => ref Unsafe.As<ulong, BinderFields>(ref Unsafe.Add(ref Unsafe.As<byte, ulong>(ref Unsafe.AddByteOffset(ref tables, TPlace.Nine ? BinderLayouts.NineFields : BinderLayouts.Fields)), slot));
@@ -2103,8 +2101,19 @@ public sealed class ExportReader
                             appPairs += Ssse3.MultiplyAddAdjacent(
                                 Ssse3.Shuffle(appFields.GetLower(), AppAt<TPlace>(ref tables, appSlot).Lead) & Vector128.Create((byte)3), LeadWeights);
                         Vector128<int> appQuads = Sse2.MultiplyAddAdjacent(appPairs, Vector128.Create((short)100, 1, 100, 1, 100, 1, 100, 1));
-                        Vector128<int> appParts = Sse41.MultiplyLow(appQuads, Vector128.Create(TermNodes.Step * 10_000, TermNodes.Step, TermNodes.Step * 10_000, TermNodes.Step));
-                        Vector128<uint> ids = Ssse3.HorizontalAdd(appParts, appParts).AsUInt32();
+                        Vector128<uint> ids;
+                        if (TPlace.Nine)
+                        {
+                            Vector128<int> appParts = Sse41.MultiplyLow(appQuads, Vector128.Create(TermNodes.Step * 10_000, TermNodes.Step, TermNodes.Step * 10_000, TermNodes.Step));
+                            ids = Ssse3.HorizontalAdd(appParts, appParts).AsUInt32();
+                        }
+                        else
+                        {
+                            // Four digits and the weights fit in 16 bits. A ninth digit would not.
+                            ids = Sse2.MultiplyAddAdjacent(
+                                Sse2.PackSignedSaturate(appQuads, appQuads), Vector128.Create((short)(TermNodes.Step * 10_000), TermNodes.Step, TermNodes.Step * 10_000, TermNodes.Step,
+                                    TermNodes.Step * 10_000, TermNodes.Step, TermNodes.Step * 10_000, TermNodes.Step)).AsUInt32();
+                        }
                         nint fn = (nint)ids.ToScalar();
                         nint fnAt = fn;
                         nint argAt = (nint)ids.GetElement(1);
@@ -2119,7 +2128,7 @@ public sealed class ExportReader
                         // stored between, so that the compiler does not keep the node in a register.
                         Vector128<ushort> argument = Vector128.LoadUnsafe(ref NodeWords<TPlace>(ref below, ref words, argAt, origin)).AsUInt16();
                         Vector128<ushort> larger = Sse41.Max(argument, Vector128.LoadUnsafe(ref NodeWords<TPlace>(ref below, ref words, fnAt, origin)).AsUInt16());
-                        Unsafe.Add(ref Unsafe.Add(ref words, 2), next - origin) = ids.AsUInt64().ToScalar();
+                        Unsafe.Add(ref Unsafe.Add(ref words, 2), InBlock<TPlace>(next, origin)) = ids.AsUInt64().ToScalar();
                         // A leaf holds its own number where an application holds the head of its spine, so
                         // the function's is the head of this one. An application's kind has every bit of
                         // that of a constant, a variable or an application. Any other function is seen to below.
@@ -2129,7 +2138,7 @@ public sealed class ExportReader
                             larger, 0x02);
                         if (((byte)NodeWords<TPlace>(ref below, ref words, fnAt, origin) & 0xFA) != 0)
                             node = Sse41.Insert((node & Vector128.Create(0xFFFFFFFF_FFFF0F00UL | (ulong)ExprKind.App, ulong.MaxValue).AsUInt16()).AsUInt32(), (uint)fn, 1).AsUInt16();
-                        node.AsUInt64().StoreUnsafe(ref Unsafe.Add(ref words, next - origin));
+                        node.AsUInt64().StoreUnsafe(ref Unsafe.Add(ref words, InBlock<TPlace>(next, origin)));
 
                         if (Avx.TestZ(appErrors | tailErrors, st.TailWide))
                         {
@@ -2233,7 +2242,7 @@ public sealed class ExportReader
                         uint self = (uint)next;
                         if (first == 0) first = self + 1;
 
-                        ref ulong made = ref Unsafe.Add(ref words, next - origin);
+                        ref ulong made = ref Unsafe.Add(ref words, InBlock<TPlace>(next, origin));
                         made = list.Head | ((ulong)self << 32);
                         Unsafe.Add(ref made, 1) = 0;
                         Unsafe.Add(ref made, 2) = list.List | constant;
@@ -2334,7 +2343,7 @@ public sealed class ExportReader
                     if (!Avx.TestZ(under.AsDouble(), Vector128.Create(0UL, 1UL << 63).AsDouble()))
                         reads = FarBody(dom, under);
                     front = Sse41.Blend(front, reads, 0xF0) | knownHead.AsUInt16();
-                    ref ulong own = ref Unsafe.Add(ref words, next - origin);
+                    ref ulong own = ref Unsafe.Add(ref words, InBlock<TPlace>(next, origin));
                     front.AsUInt64().StoreUnsafe(ref own);
                     Unsafe.Add(ref own, 2) = typeAndBody.AsUInt64().ToScalar();
                     Unsafe.Add(ref Unsafe.As<ulong, uint>(ref own), 1) = (uint)Unsafe.Add(ref MemoryMarshal.GetReference(st.DenseNames), (nint)name).Value;
@@ -2405,7 +2414,6 @@ public sealed class ExportReader
     }
 
     // As Node.ReadsUnder: the last bit of a body stands for all later variables and stays where it is.
-    [MethodImpl(MethodImplOptions.NoInlining)]
     private static Vector128<ushort> FarBody(Vector128<ushort> dom, Vector128<ushort> under)
     {
         ulong body = under.AsUInt64().GetElement(1);
@@ -2772,9 +2780,7 @@ public sealed class ExportReader
         ref readonly Node stNode = ref RefBulkNode(uStruct, contiguous, curNodes, blockBase, blocks);
         ExprTraits flags = stNode.Flags;
         TermNodes.At(curNodes, TermNodes.Step * (uint)idCount - blockBase) = new Node(ExprKind.Proj, BinderInfo.Default, flags, stNode.LooseBVars, stNode.Reads, (uint)typeName.Value, (uint)idx, TermNodes.Step * uStruct);
-#if DIESIS_V5
         _exprs.NoteBulkProjection(TermNodes.Step * (uint)idCount);
-#endif
         return p + 3;
     }
 
@@ -3043,7 +3049,6 @@ public sealed class ExportReader
         for (uint rest = (uint)value; rest >= 10; rest /= 10) length++;
         return length;
     }
-#endif
 
     // Little-endian 8-byte constants for `{"app":{"arg":` (14 bytes).
     private const ulong AppPrefixLo = 0x227B3A2270706122UL; // `"app":{"` at bytes 1..8
@@ -3096,18 +3101,15 @@ public sealed class ExportReader
             case (byte)'b':
                 return TryConsumePlainBVarInPlace(span, ref pos, start, maxLineBytes);
 
-#if DIESIS_V5
             case (byte)'t':
             case (byte)'d':
                 return TryConsumePlainDeclInPlace(span, ref pos, start, maxLineBytes);
-#endif
 
             default:
                 return false;
         }
     }
 
-#if DIESIS_V5
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static bool TryParsePlainIntRef(ref byte s, int len, ref int pos, out int value)
     {
@@ -3151,6 +3153,16 @@ public sealed class ExportReader
     }
 
     private readonly ParameterText[] _parameterTexts = new ParameterText[1024];
+
+    // Through a span: a write to an array of a class that has subclasses asks for the type of the
+    // object every time, and the list has no other array than one of its own type.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private void AddDeclaration(ExportedDeclaration declaration)
+    {
+        int count = _decls.Count;
+        CollectionsMarshal.SetCount(_decls, count + 1);
+        CollectionsMarshal.AsSpan(_decls)[count] = declaration;
+    }
 
     /// <summary>
     /// A theorem or a definition in the exporter's own layout, naming only itself in its list,
@@ -3253,7 +3265,7 @@ public sealed class ExportReader
             || !_nameTable.TryGet((int)ids.A, out NameId id))
             goto general;
 
-        _decls.Add(theorem
+        AddDeclaration(theorem
             ? new ExportedTheorem(id, parameters, TermNodes.Nth(ids.B), TermNodes.Nth(ids.C))
             : new ExportedDefinition(id, parameters, TermNodes.Nth(ids.B), TermNodes.Nth(ids.C), hint, DefinitionSafety.Safe));
         _line++;
@@ -3426,7 +3438,7 @@ public sealed class ExportReader
         NameId[] parameters = lpCount == 0 ? [] : lpBuf[..lpCount].ToArray();
         ExprId t = TermNodes.Nth((uint)typeIdx);
         ExprId v = TermNodes.Nth((uint)valueIdx);
-        _decls.Add(theorem
+        AddDeclaration(theorem
             ? new ExportedTheorem(nameId, parameters, t, v, all)
             : new ExportedDefinition(nameId, parameters, t, v, hint, DefinitionSafety.Safe, all));
         _line++;
@@ -3434,7 +3446,6 @@ public sealed class ExportReader
         pos = start + p + 3;
         return true;
     }
-#endif
 
     private bool TryConsumePlainForallInPlace(ReadOnlySpan<byte> span, ref int pos, int start, int maxLineBytes)
     {
@@ -3582,7 +3593,6 @@ public sealed class ExportReader
         return true;
     }
 
-#if DIESIS_V5
     private const ulong NameStrText = 0x223A22727473222CUL;
     private const ulong NameNumPreSep = 0x003A22657270222CUL;
     private const ulong NameNumPreSepMask = 0x00FFFFFFFFFFFFFFUL;
@@ -4096,7 +4106,6 @@ public sealed class ExportReader
 
     // One line for which the loop has no room, or that has a long string, a longer number, or the
     // hash of an earlier name: the bytes used, or zero with nothing changed for any other line.
-    [MethodImpl(MethodImplOptions.NoInlining)]
     private int SlowName(ref byte line, nint kindAt, NameId[] items, int count, out NameId name)
     {
         name = default;
@@ -4126,7 +4135,6 @@ public sealed class ExportReader
         name = _names.StrUtf8Unchecked(prefix, MemoryMarshal.CreateReadOnlySpan(ref Unsafe.Add(ref line, textAt), length));
         return end + 4;
     }
-#endif
 
     private bool TryConsumePlainNameInPlace(ReadOnlySpan<byte> span, ref int pos, int start, int maxLineBytes)
     {
@@ -4150,12 +4158,7 @@ public sealed class ExportReader
             if (p + 3 > maxLineBytes) return false;
             if (!_nameTable.TryGet(pre, out NameId prefix)) return false;
 
-#if DIESIS_V5
             _nameTable.Define(index, _names.StrUtf8(prefix, span.Slice(strStart, p - strStart)));
-#else
-            string text = Encoding.ASCII.GetString(span.Slice(strStart, p - strStart));
-            _nameTable.Define(index, _names.Str(prefix, text));
-#endif
             _line++;
             PlainRecords++;
             pos = start + p + 4;
@@ -4807,7 +4810,6 @@ public sealed class ExportReader
             return;
         }
 
-#if DIESIS_V5
         // The remaining records in the writer's own layout. Not counted in PlainRecords,
         // which measures the six original direct readers.
         if (_options.ReadPlainRecords && TryReadDirectV5(line))
@@ -4815,7 +4817,6 @@ public sealed class ExportReader
             DirectRecords++;
             return;
         }
-#endif
 
         var r = new Utf8JsonReader(line, isFinalBlock: true, state: FreshState);
 
@@ -5777,10 +5778,8 @@ public sealed class ExportReader
         {
             if (Consume(ref line, ",\"hints\":\"abbrev\""u8))
                 hint = ReducibilityHint.Abbrev;
-#if DIESIS_V5
             else if (Consume(ref line, ",\"hints\":\"opaque\""u8))
                 hint = ReducibilityHint.Opaque;
-#endif
             else if (TryReadIndex(ref line, ",\"hints\":{\"regular\":"u8, out int height) && Consume(ref line, "}"u8))
                 hint = ReducibilityHint.Regular((uint)height);
             else
@@ -5817,7 +5816,7 @@ public sealed class ExportReader
         NameId n = ResolveName(name);
         ExprId t = ResolveExpr(type);
         ExprId v = ResolveExpr(value);
-        _decls.Add(theorem
+        AddDeclaration(theorem
             ? new ExportedTheorem(n, parameters, t, v, all)
             : new ExportedDefinition(n, parameters, t, v, hint, DefinitionSafety.Safe, all));
         _metAnnotation = false;
@@ -5831,7 +5830,6 @@ public sealed class ExportReader
         }
     }
 
-#if DIESIS_V5
     // ---- direct readers for the rest of the writer's layout ----------------
     //
     // The general reader below scans each line twice (once for the record kind, once for the
@@ -6252,7 +6250,6 @@ public sealed class ExportReader
         for (int i = 0; i < count; i++) names[i] = ResolveName(tape[t++]);
         return names;
     }
-#endif
 
     private void ReadDeclaration(ref Utf8JsonReader r, string discriminator)
     {
@@ -7013,34 +7010,22 @@ public sealed class ExportReader
     /// </remarks>
     private sealed class IndexTable<T>
     {
-#if DIESIS_V5
         private T[] _items = new T[16];
         private int _count;
-#else
-        private readonly List<T> _dense = [];
-#endif
         private Dictionary<int, T>? _sparse;
 
         public IndexTable() { }
 
         public IndexTable(T first) => AppendDense(first);
 
-#if DIESIS_V5
         /// <summary>The length of the consecutive run starting at zero.</summary>
         public int DenseCount => _count;
-#else
-        /// <summary>The length of the consecutive run starting at zero.</summary>
-        public int DenseCount => _dense.Count;
-
-        private void AppendDense(T value) => _dense.Add(value);
-#endif
 
         public bool IsSequentialNext(int index) => _sparse is null && index == DenseCount;
 
         public bool IsDefined(int index)
             => (uint)index < (uint)DenseCount || (_sparse is not null && _sparse.ContainsKey(index));
 
-#if DIESIS_V5
         public ReadOnlySpan<T> DenseSpan
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -7105,25 +7090,6 @@ public sealed class ExportReader
             value = default!;
             return false;
         }
-#else
-        public bool TryGet(int index, out T value)
-        {
-            if ((uint)index < (uint)_dense.Count)
-            {
-                value = _dense[index];
-                return true;
-            }
-
-            if (_sparse is not null && _sparse.TryGetValue(index, out T? found))
-            {
-                value = found;
-                return true;
-            }
-
-            value = default!;
-            return false;
-        }
-#endif
 
         public void Define(int index, T value)
         {

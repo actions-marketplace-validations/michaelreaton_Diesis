@@ -10,7 +10,7 @@
 <path d="M288.3 76h347.7a4 4 0 0 1 4 4v10a4 4 0 0 1 -4 4h-347.7z" fill="#d1d9e0"/>
 <text x="650" y="90" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#1f2328" text-anchor="start">39,636</text>
 <text x="706" y="90" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif" font-size="14" font-weight="400" fill="#59636e" text-anchor="start">20 %</text>
-<text x="0" y="124" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif" font-size="14" fill="#59636e"><tspan fill="#1f2328" font-weight="600">2.2.0</tspan>, not released yet</text>
+<text x="0" y="124" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif" font-size="14" fill="#59636e"><tspan fill="#1f2328" font-weight="600">2.2.0</tspan>, 31 December</text>
 <path d="M200 110h104.2v18h-104.2z" fill="#5b3fd6"/>
 <path d="M306.2 110h329.8a4 4 0 0 1 4 4v10a4 4 0 0 1 -4 4h-329.8z" fill="#d1d9e0"/>
 <text x="650" y="124" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#1f2328" text-anchor="start">47,873</text>

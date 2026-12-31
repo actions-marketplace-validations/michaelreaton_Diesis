@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using Diesis.Load;
 using Xunit;
 using static Diesis.Tests.TermArrays;
@@ -138,7 +139,6 @@ public sealed class Round35Slot263Tests
     }
 }
 
-#if DIESIS_V5
 /// <summary>
 /// The function that a loaded term gives under some registers is remembered by the name of the
 /// term's shape and the values it captures. It has to be the function the long way makes.
@@ -375,6 +375,44 @@ public sealed class Round35RevLambdaTests
         }
     }
 
+    private delegate uint FunctionInPlan(ExprId expr, byte flags, ref uint origin, uint sub);
+
+    // A plan takes a remembered function by a way of its own. A scratch store has numbers of its own,
+    // and the generation goes on, so there the table may neither answer nor be written.
+    [Fact]
+    public void A_plan_takes_and_leaves_no_remembered_function_on_a_scratch_store()
+    {
+        if (!ProcessorParts.NamesOfTerms) return;
+        var r = new Rig();
+        var inPlan = typeof(ValueChecker).GetMethod("ExecPlanLam", Hidden)!.CreateDelegate<FunctionInPlan>(r.Checker);
+        var readsFew = (byte)typeof(ValueChecker).GetField("ReadsFew", Hidden | BindingFlags.Static)!.GetRawConstantValue()!;
+        int tried = 0;
+        foreach (var (term, variables) in r.Terms)
+        {
+            if (variables.Distinct().Count() is < 1 or > 4) continue;
+            tried++;
+            r.Reset();
+            uint[] registers = r.Registers(3);
+            uint Run() => inPlan(term, readsFew, ref MemoryMarshal.GetReference(registers.AsSpan(registers.Length)), ValueStore.EmptySub);
+            uint function = r.Slow(term, registers, ValueStore.EmptySub, false);
+
+            CheckerWays.EnterScratch(r.Checker, 1);
+            Assert.Equal(function, Run());
+            Assert.Empty(r.Kept());
+            CheckerWays.EnterScratch(r.Checker, -1);
+
+            Assert.Equal(function, Run());
+            int place = Assert.Single(r.Kept());
+            r.Plant(place, "Lambda", function + 1);
+            Assert.Equal(function + 1, Run());
+            CheckerWays.EnterScratch(r.Checker, 1);
+            Assert.Equal(function, Run());
+            CheckerWays.EnterScratch(r.Checker, -1);
+            Assert.Equal(function + 1, r.Word(place, "Lambda"));
+        }
+        Assert.True(tried > 10);
+    }
+
     [Fact]
     public void A_substitution_is_part_of_the_key()
     {
@@ -428,4 +466,3 @@ public sealed class Round35RevLambdaTests
         }
     }
 }
-#endif

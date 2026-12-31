@@ -12,14 +12,14 @@ lean="${2:-4.36.0}"
 mkdir -- "$1"
 cd "$1"
 tar -C "$source" --exclude=./.git --exclude=./proving --exclude=bin --exclude=obj --exclude=./artifacts -c . | tar -x
-# What readers and releases see may name it. Code, tests and scripts may not.
+# What readers and releases see may name it, and what draws the pictures there and checks their numbers. Other code, tests and scripts may not.
 if grep -rnIE 'proving/|Diesis\.Proving|CodeProofs|CompiledCode|compiled-code|proved-tests|Diesis\.Samples|[Ll]argo|--claims|--prove|diesis --model' . \
-    | grep -vE '^\./((README|AGENTS|CONTRIBUTING)\.md|llms\.txt|\.github/ISSUE_TEMPLATE/method-without-model\.md|docs/(changes|nuget)\.md|\.github/workflows/(proving|publish-nuget)\.yml):'; then
+    | grep -vE '^\./((README|AGENTS|CONTRIBUTING)\.md|llms\.txt|\.github/ISSUE_TEMPLATE/method-without-model\.md|docs/(changes|nuget)\.md|docs/images/draw\.py|scripts/check-reports\.py|\.github/workflows/(proving|publish-nuget)\.yml):'; then
     echo "Diesis names the framework in these places." >&2
     exit 1
 fi
-dotnet build Diesis.slnx -c Release -p:LeanVersion="$lean" -p:DiesisV5=true -warnaserror --nologo -v:q
-dotnet pack src/Diesis.Kernel -c Release -p:LeanVersion="$lean" -p:DiesisV5=true -o packages --nologo -v:q
-if [[ "$lean" != 4.36.0 ]]; then dotnet pack src/Diesis.Cli -c Release -p:LeanVersion="$lean" -p:DiesisV5=true --no-build -o packages --nologo -v:q; fi
+dotnet build Diesis.slnx -c Release -p:LeanVersion="$lean" -warnaserror --nologo -v:q
+dotnet pack src/Diesis.Kernel -c Release -p:LeanVersion="$lean" -o packages --nologo -v:q
+if [[ "$lean" != 4.36.0 ]]; then dotnet pack src/Diesis.Cli -c Release -p:LeanVersion="$lean" --no-build -o packages --nologo -v:q; fi
 ls packages
-dotnet test tests/Diesis.Tests -c Release -p:LeanVersion="$lean" -p:DiesisV5=true --no-build --nologo ${3:+--filter "$3"}
+dotnet test tests/Diesis.Tests -c Release -p:LeanVersion="$lean" --no-build --nologo ${3:+--filter "$3"}

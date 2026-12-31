@@ -1,7 +1,6 @@
 // Copyright 2026 The Diesis contributors, https://github.com/michaelreaton/Diesis
 // SPDX-License-Identifier: Apache-2.0
 
-#if DIESIS_V2
 using System;
 using System.Diagnostics;
 using System.Numerics;
@@ -20,19 +19,16 @@ internal sealed partial class ValueChecker
     private struct CallLink
     {
         internal uint Generation, Expr, Parameters, Sub;
-#if DIESIS_V5
         internal int Order, TeleIndex;
 
         // Bits of every universe parameter set this link was validated
         // under, intersected. The parameters its levels mention all lie
         // in each of those sets, so they lie in this mask as well.
         internal ulong Proven;
-#endif
     }
 
     private uint _generation = 1;
 
-#if DIESIS_V5
     // The generation of the slots while an ordinary check runs on the main store, and zero
     // while levels need not be declared or a scratch store is in use. No slot is ever
     // written with zero, and no expression has the id zero that an empty slot has.
@@ -53,16 +49,10 @@ internal sealed partial class ValueChecker
         _mainGeneration = _scratchDepth == 0 ? _generation : 0;
         _stageLimit = ordinary ? TypeChecker.NoLimit : -1;
     }
-#endif
-#if DIESIS_V5
     private readonly CallLink[] _links;
-#else
-    private readonly CallLink[] _links = new CallLink[4096];
-#endif
 
-#if DIESIS_V5
     // Operand tag layout in TelescopeBinder.Operand:
-    //   0 .. AppDomainBase - 1            : BVar register index
+    //   0 .. AppDomainBase - 1            : BVar register index, always that of an earlier binder
     //   AppDomainBase .. PatDomainBase - 1: place in _teleApps, in words (flat App(Const, BVar..))
     //   PatDomainBase .. WrapperDomainBase - 1  : root index into _telePats (compiled pattern tree)
     //   WrapperDomainBase .. AppGeneralDomain - 1   : index into _teleWrappers (unwrapped domain)
@@ -72,11 +62,15 @@ internal sealed partial class ValueChecker
     //   GeneralFallbackDomain             : uncompilable non-App domain
     //   ArrowBVarBase .. +1023            : ForallE(BVar a, BVar b), a in 0..31, b in 1..32
     //   ArrowPropBase .. +31              : ForallE(BVar a, Sort 0), a in 0..31
-    //   SortDomain .. MonoDomain - 1      : Sort(operand ^ SortDomain)
+    //   SortDomain .. SortSuccParamDomain - 1      : Sort of the parameter with this name
+    //   SortSuccParamDomain .. SortConstDomain - 1 : Sort of its successor
+    //   SortConstDomain .. SortLevelDomain - 1     : Sort of this level, which has no parameter
+    //   SortLevelDomain .. MonoDomain - 1          : Sort of this level
     //   MonoDomain .. uint.MaxValue       : Const(operand ^ MonoDomain, [])
-    private const uint SortParamDomain = SortDomain + (1u << 28);
+    private const uint SortParamDomain = SortDomain;
     private const uint SortSuccParamDomain = SortParamDomain + (1u << 28);
     private const uint SortConstDomain = SortSuccParamDomain + (1u << 28);
+    private const uint SortLevelDomain = SortConstDomain + (1u << 28);
     private const uint SortPayloadMask = (1u << 28) - 1u;
     private const uint AppDomainBase = 1u << 28;
     private const uint PatDomainBase = AppDomainBase + (1u << 26);
@@ -272,6 +266,12 @@ internal sealed partial class ValueChecker
         ForallConst = 15,
         ForallDep = 16,
         Lam = 17,
+
+        // Added to one of the first six: the head has levels but no parameter, or no levels at all.
+        // Nothing added is a head with a level parameter, as most are.
+        FixedHead = 32,
+        MonoHead = 96,
+        Without = 31,
     }
 
     private readonly struct TeleOp(TeleOpKind kind, byte dst, byte arityOrFlags, byte arg0, uint a, uint b)
@@ -464,7 +464,7 @@ internal sealed partial class ValueChecker
         }
     }
 
-    [MethodImpl(MethodImplOptions.NoInlining)]
+    [MethodImpl(NativeCode.MayInlineOnlyThere)]
     private uint EvalTelescopeReturnSlow(int teleIndex, ReadOnlySpan<uint> revEnv, uint piSub, uint revEpoch)
     {
         ref TelescopeHeader tele = ref HeaderAt(teleIndex);
@@ -497,6 +497,9 @@ internal sealed partial class ValueChecker
         internal ref TeleOp Ops;
         // The term behind each temporary, for shared subterms.
         internal ref ulong Seen;
+        // The temporary made last for each place of the filter, then for each temporary the one made
+        // before it for the same place.
+        internal ref byte SeenLast;
         // Operands that still have to be compiled, a stack over all levels.
         internal ref uint Waiting;
         internal ulong SeenBloom;
@@ -512,6 +515,8 @@ internal sealed partial class ValueChecker
     private const int PlanArity = 32;
     private readonly uint[] _planWaiting = new uint[PlanDepth * PlanArity];
     private readonly ulong[] _planSeen = new ulong[TeleTempBase];
+    private const int SeenPlaces = 64;
+    private readonly byte[] _planSeenLast = new byte[SeenPlaces + TeleTempBase];
     private uint[] _planTempBuf = new uint[1024];
     private int _planTempTop;
 
@@ -631,11 +636,11 @@ internal sealed partial class ValueChecker
         // step counts. Keep the original path for explicit traversal limits.
         if (_maxTraverseSteps != TypeChecker.NoLimit) return ValueStore.DummyVal;
         TelePlan plan = Unsafe.Add(ref Table.First(in _telePlans), (nint)id);
-        int count = plan.MinRegs;
+        nint count = plan.MinRegs;
         if (count + plan.OpCount > NarrowEnvPlanWidth) return TryRunWideEnvPlan(in plan, envId, sub);
         Unsafe.SkipInit(out NarrowEnvPlanRegisters registers);
         ref uint first = ref Unsafe.As<NarrowEnvPlanRegisters, uint>(ref registers);
-        if (!base.TryReadBindings(envId, ref first, count, NarrowEnvPlanWidth)) return ValueStore.DummyVal;
+        if (!base.TryReadBindings(envId, ref first, (int)count, NarrowEnvPlanWidth)) return ValueStore.DummyVal;
         _traverseSteps += plan.OpCount;
         return ExecTelePlanUnified(in plan, sub, ref Unsafe.Add(ref first, count));
     }
@@ -668,6 +673,7 @@ internal sealed partial class ValueChecker
         c.Arena = _a;
         c.Ops = ref _teleOps[_teleOpCount];
         c.Seen = ref Table.First(in _planSeen);
+        c.SeenLast = ref Table.First(in _planSeenLast);
         c.Waiting = ref Table.First(in _planWaiting);
         TermUnit[] loaded = LoadedTerms;
         byte resSlot;
@@ -695,7 +701,6 @@ internal sealed partial class ValueChecker
     // byte and its depth into the rest.
     private const int PlanLevel = 1 << 8;
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static ref readonly Node PlanNode<T>(ref TermUnit loaded, ExprArena arena, uint expr) where T : struct
         => ref typeof(T) == typeof(LoadedPlan)
             ? ref TermNodes.At(ref loaded, (nint)expr)
@@ -739,23 +744,26 @@ internal sealed partial class ValueChecker
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static bool MaybeSeen(ref PlanCompiler c, uint expr)
-        => ((c.SeenBloom >> (int)((expr * 0x9E3779B1u) >> 26)) & 1) != 0 && c.LetCount == 0;
+        => ((c.SeenBloom >> (int)SeenPlace(expr)) & 1) != 0 && c.LetCount == 0;
 
-    // The first temporary that holds the term, or -1. Blocks reach past the
-    // used entries, where words of an earlier plan can match.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static nint SeenPlace(uint expr) => (nint)((expr * 0x9E3779B1u) >> 26);
+
+    // The temporary that holds the term, or -1. The filter has said that this plan made one for the same
+    // place. A link that this plan has not written can lead anywhere, but only to earlier temporaries,
+    // so the walk ends, and only the whole key makes a match.
     [MethodImpl(NativeCode.InlineOnlyThere)]
-    private static int FindSeen(ref PlanCompiler c, ulong key)
+    private static int FindSeen(ref PlanCompiler c, uint expr, int level)
     {
-        Vector256<ulong> wanted = Vector256.Create(key);
-        int count = c.TempCount;
-        for (int i = 0; i < count; i += Vector256<ulong>.Count)
+        ulong key = PlanKey(expr, level);
+        nint at = Unsafe.Add(ref c.SeenLast, SeenPlace(expr));
+        while (Unsafe.Add(ref c.Seen, at) != key)
         {
-            uint equal = Vector256.Equals(Vector256.LoadUnsafe(ref c.Seen, (nuint)i), wanted).ExtractMostSignificantBits();
-            if (equal == 0) continue;
-            i += BitOperations.TrailingZeroCount(equal);
-            return i < count ? i : -1;
+            nint before = Unsafe.Add(ref c.SeenLast, at + SeenPlaces);
+            if (before >= at) return -1;
+            at = before;
         }
-        return -1;
+        return (int)at;
     }
 
     [MethodImpl(NativeCode.Inline)]
@@ -770,7 +778,7 @@ internal sealed partial class ValueChecker
         if (node.Tag == ExprKind.BVar) return PlanVariable(ref c, node.A, level);
         if (MaybeSeen(ref c, expr))
         {
-            int known = FindSeen(ref c, PlanKey(expr, level));
+            int known = FindSeen(ref c, expr, level);
             if (known >= 0) return (byte)known;
         }
         return CompilePlanNode<T>(ref c, expr, level);
@@ -797,9 +805,11 @@ internal sealed partial class ValueChecker
         // arguments arrive, which leaves argument i in byte i. Bit i of the
         // pending mask marks an argument that still has to be compiled, or a
         // local variable. The first of those arrives last, so it ends on top
-        // of the stack. The loop calls nothing, so it runs in registers.
-        ulong slots = 0;
-        uint pending = 0;
+        // of the stack. The loop calls nothing, so it runs in registers, and its
+        // variables are its own: those that live on over the calls below would be
+        // written to memory in every round.
+        ulong gathered = 0;
+        uint open = 0;
         int argCount = 0;
         uint below = (byte)level;
         // An application records the head of its spine, so the loop need not keep the last term.
@@ -809,15 +819,15 @@ internal sealed partial class ValueChecker
         while (true)
         {
             ref readonly Node arg = ref OtherPlanNode<T>(c.Arena, last);
-            slots <<= 8;
-            pending <<= 1;
+            gathered <<= 8;
+            open <<= 1;
             argCount++;
             if (PlanPart<T>(ref loaded, last, in arg).Tag == ExprKind.BVar && PlanPart<T>(ref loaded, last, in arg).A - below < TeleTempBase)
                 // The low byte is empty and the register is below 128, so this puts its complement there.
-                slots = slots + byte.MaxValue - (PlanPart<T>(ref loaded, last, in arg).A - below);
+                gathered = gathered + byte.MaxValue - (PlanPart<T>(ref loaded, last, in arg).A - below);
             else
             {
-                pending |= 1;
+                open |= 1;
                 waiting = (uint)last;
                 waiting = ref Unsafe.Add(ref waiting, 1);
             }
@@ -829,15 +839,11 @@ internal sealed partial class ValueChecker
             }
             last = PlanPart<T>(ref loaded, function, in next).B;
             function = PlanPart<T>(ref loaded, function, in next).A;
-            if (argCount == PlanArity)
-            {
-                c.Failed = true;
-                return 0;
-            }
+            if (argCount == sizeof(ulong)) return CompilePlanWideApp<T>(ref c, expr, level, gathered, open, (uint)last, (uint)function);
         }
-        if (argCount > sizeof(ulong))
-            return CompilePlanWideApp<T>(ref c, expr, argCount, level);
 
+        ulong slots = gathered;
+        uint pending = open;
         c.WaitingTop += BitOperations.PopCount(pending);
         bool isConst = node.Tag == ExprKind.Const;
         byte headSlot = 0;
@@ -849,7 +855,7 @@ internal sealed partial class ValueChecker
         for (; pending != 0; pending &= pending - 1)
         {
             uint argument = Unsafe.Add(ref c.Waiting, --c.WaitingTop);
-            int slot = MaybeSeen(ref c, argument) ? FindSeen(ref c, PlanKey(argument, level)) : -1;
+            int slot = MaybeSeen(ref c, argument) ? FindSeen(ref c, argument, level) : -1;
             if (slot < 0)
             {
                 slot = CompilePlanNode<T>(ref c, argument, level + PlanLevel);
@@ -866,8 +872,8 @@ internal sealed partial class ValueChecker
             // AppConst1 to AppConst5 are numbered by arity and keep the
             // first slot apart from the other four.
             op = argCount <= 5
-                ? new TeleOp((TeleOpKind)(argCount - 1), dst, flags, (byte)slots, payload, (uint)(slots >> 8))
-                : new TeleOp(TeleOpKind.AppConstN, dst, (byte)(flags | argCount), 0, payload, AppendTeleArgOps(slots, argCount));
+                ? new TeleOp(PlanAppKind(argCount - 1, flags), dst, flags, (byte)slots, payload, (uint)(slots >> 8))
+                : new TeleOp(PlanAppKind((int)TeleOpKind.AppConstN, flags), dst, (byte)(flags | argCount), 0, payload, AppendTeleArgOps(slots, argCount));
         }
         else
             op = argCount <= 2
@@ -875,6 +881,10 @@ internal sealed partial class ValueChecker
                 : new TeleOp(TeleOpKind.AppValN, dst, (byte)argCount, headSlot, 0, AppendTeleArgOps(slots, argCount));
         return dst;
     }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static TeleOpKind PlanAppKind(int kind, byte flags)
+        => (TeleOpKind)(kind | ((flags ^ TeleFlagHasLevelParam) >> 1));
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static byte PlanHead(in Node head, uint expr, out uint payload)
@@ -890,43 +900,70 @@ internal sealed partial class ValueChecker
         return (byte)flags;
     }
 
-    // More operands than one word holds. Nothing of the caller's walk is kept.
+    // More operands than one word holds. The caller has walked over the last eight: it passes their slots,
+    // which of them still have to be compiled, the operand before them and the function of that one.
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private byte CompilePlanWideApp<T>(ref PlanCompiler c, uint expr, int argCount, int level) where T : struct
+    private byte CompilePlanWideApp<T>(ref PlanCompiler c, uint expr, int level, ulong slots, uint pending, uint last, uint function) where T : struct
     {
-        uint head = expr;
-        ref uint waiting = ref Unsafe.Add(ref c.Waiting, c.WaitingTop);
-        ref uint end = ref Unsafe.Add(ref waiting, argCount);
-        c.WaitingTop += argCount;
-        do
+        // Filled from the end, as the walk goes from the last operand to the first.
+        Unsafe.SkipInit(out PlanWideSlots buffer);
+        ref byte bytes = ref Unsafe.As<PlanWideSlots, byte>(ref buffer);
+        nint first = PlanArity - sizeof(ulong);
+        Unsafe.WriteUnaligned(ref Unsafe.Add(ref bytes, first), slots);
+        uint below = (byte)level;
+        ref uint waiting = ref Unsafe.Add(ref c.Waiting, c.WaitingTop + BitOperations.PopCount(pending));
+        while (true)
         {
-            ref readonly Node node = ref PlanNode<T>(ref c.Loaded, c.Arena, head);
-            waiting = node.B;
-            waiting = ref Unsafe.Add(ref waiting, 1);
-            head = node.A;
-        } while (Unsafe.IsAddressLessThan(ref waiting, ref end));
-        bool isConst = PlanNode<T>(ref c.Loaded, c.Arena, head).Tag == ExprKind.Const;
+            ref readonly Node arg = ref PlanNode<T>(ref c.Loaded, c.Arena, last);
+            pending <<= 1;
+            first--;
+            if (arg.Tag == ExprKind.BVar && arg.A - below < TeleTempBase)
+                Unsafe.Add(ref bytes, first) = (byte)~(arg.A - below);
+            else
+            {
+                pending |= 1;
+                waiting = last;
+                waiting = ref Unsafe.Add(ref waiting, 1);
+            }
+            ref readonly Node next = ref PlanNode<T>(ref c.Loaded, c.Arena, function);
+            if (next.Tag != ExprKind.App) break;
+            last = next.B;
+            function = next.A;
+            if (first == 0)
+            {
+                c.Failed = true;
+                return 0;
+            }
+        }
+
+        c.WaitingTop += BitOperations.PopCount(pending);
+        bool isConst = PlanNode<T>(ref c.Loaded, c.Arena, function).Tag == ExprKind.Const;
         byte headSlot = 0;
         if (!isConst)
         {
-            headSlot = CompilePlanOperand<T>(ref c, head, level + PlanLevel);
+            headSlot = CompilePlanOperand<T>(ref c, function, level + PlanLevel);
             if (c.Failed) return 0;
         }
-        Unsafe.SkipInit(out PlanWideSlots buffer);
-        Span<byte> slots = buffer;
-        slots = slots[..argCount];
-        for (int k = 0; k < slots.Length; k++)
+        for (; pending != 0; pending &= pending - 1)
         {
-            slots[k] = CompilePlanOperand<T>(ref c, Unsafe.Add(ref c.Waiting, --c.WaitingTop), level + PlanLevel);
-            if (c.Failed) return 0;
+            uint argument = Unsafe.Add(ref c.Waiting, --c.WaitingTop);
+            int slot = MaybeSeen(ref c, argument) ? FindSeen(ref c, argument, level) : -1;
+            if (slot < 0)
+            {
+                slot = CompilePlanNode<T>(ref c, argument, level + PlanLevel);
+                if (c.Failed) return 0;
+            }
+            Unsafe.Add(ref bytes, first + BitOperations.TrailingZeroCount(pending)) = (byte)slot;
         }
+
         ref TeleOp op = ref AddPlanOp(ref c, expr, level, out byte dst);
         if (c.Failed) return 0;
-        uint poolStart = (uint)AppendTeleArgOps(slots);
+        int argCount = PlanArity - (int)first;
+        uint poolStart = (uint)AppendTeleArgOps(((ReadOnlySpan<byte>)buffer)[(int)first..]);
         if (isConst)
         {
-            byte flags = PlanHead(in PlanNode<T>(ref c.Loaded, c.Arena, head), head, out uint payload);
-            op = new TeleOp(TeleOpKind.AppConstN, dst, (byte)(flags | argCount), 0, payload, poolStart);
+            byte flags = PlanHead(in PlanNode<T>(ref c.Loaded, c.Arena, function), function, out uint payload);
+            op = new TeleOp(PlanAppKind((int)TeleOpKind.AppConstN, flags), dst, (byte)(flags | argCount), 0, payload, poolStart);
         }
         else
             op = new TeleOp(TeleOpKind.AppValN, dst, (byte)argCount, headSlot, 0, poolStart);
@@ -1042,7 +1079,8 @@ internal sealed partial class ValueChecker
 
             case ExprKind.Lam when (byte)level == 0:
                 kind = TeleOpKind.Lam;
-                flags = (byte)(levels | ((node.Flags & NamesVariable) != 0 ? 2 : 0));
+                flags = (byte)(levels | ((node.Flags & NamesVariable) != 0 ? 2 : 0)
+                    | (node.Reads is not 0 and < Node.Far && BitOperations.PopCount(node.Reads) <= RevLambdaCaptures ? ReadsFew : 0));
                 break;
 
             default:
@@ -1071,13 +1109,16 @@ internal sealed partial class ValueChecker
         if (c.LetCount == 0)
         {
             Unsafe.Add(ref c.Seen, index) = PlanKey(expr, level);
-            c.SeenBloom |= 1UL << (int)((expr * 0x9E3779B1u) >> 26);
+            nint place = SeenPlace(expr);
+            c.SeenBloom |= 1UL << (int)place;
+            Unsafe.Add(ref c.SeenLast, index + SeenPlaces) = Unsafe.Add(ref c.SeenLast, place);
+            Unsafe.Add(ref c.SeenLast, place) = (byte)index;
         }
         else Unsafe.Add(ref c.Seen, index) = ulong.MaxValue;
         return ref Unsafe.Add(ref c.Ops, index);
     }
 
-    [MethodImpl(MethodImplOptions.NoInlining)]
+    [MethodImpl(NativeCode.MayInlineOnlyThere)]
     private int AppendTeleArgOps(ReadOnlySpan<byte> args)
     {
         int start = _teleArgOpCount;
@@ -1124,7 +1165,6 @@ internal sealed partial class ValueChecker
             : Unsafe.Add(ref tmpBase, (nint)s);
     }
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private uint EvalPlanConstHead(uint payload, byte flags, uint sub)
     {
         if ((flags & TeleFlagHasLevelParam) != 0)
@@ -1133,17 +1173,23 @@ internal sealed partial class ValueChecker
                 return cached;
             return EvalPlanConstSlow(new ExprId(payload), sub);
         }
-        if ((flags & TeleFlagMono) != 0)
-            return base.MkConstMono(new NameId((int)payload));
-        if (base.TryGetEvalConst(new ExprId(payload), ValueStore.EmptySub, out uint c0))
-            return c0;
-        return EvalPlanConstSlow(new ExprId(payload), ValueStore.EmptySub);
+        return (flags & TeleFlagMono) != 0
+            ? base.MkConstMono(new NameId((int)payload))
+            : EvalPlanFixedHead(new ExprId(payload));
     }
+
+    // A constant with levels, but without a level parameter.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private uint EvalPlanFixedHead(ExprId head)
+        => base.TryGetEvalConst(head, ValueStore.EmptySub, out uint known)
+            ? known
+            : EvalPlanConstSlow(head, ValueStore.EmptySub);
 
     private uint ExecTelePlan(in TelePlan plan, ExprId rootExpr, ReadOnlySpan<uint> revEnv, uint sub, uint revEpoch)
     {
-        int minRegs = plan.MinRegs;
-        if (revEnv.Length < minRegs)
+        nint minRegs = plan.MinRegs;
+        nint bound = revEnv.Length;
+        if (bound < minRegs)
         {
             if (revEpoch == 0) revEpoch = NextRevEpoch();
             return EvalRev(rootExpr, revEnv, sub, revEpoch);
@@ -1156,27 +1202,31 @@ internal sealed partial class ValueChecker
         {
             Unsafe.SkipInit(out PlanRegisters regs);
             ref uint origin = ref Unsafe.Add(ref Unsafe.As<PlanRegisters, uint>(ref regs), minRegs);
-            ref uint end = ref Unsafe.Add(ref MemoryMarshal.GetReference(revEnv), revEnv.Length);
+            ref uint end = ref Unsafe.Add(ref MemoryMarshal.GetReference(revEnv), bound);
             if (minRegs >= Vector128<uint>.Count)
             {
-                // Whole blocks from the last binding back. The one that ends
-                // the copy may overlap the block before it.
+                // Whole blocks from the first one used on. The one that ends the
+                // copy may overlap the block before it.
+                nint k = -minRegs;
+                do
+                {
+                    Vector128.LoadUnsafe(ref Unsafe.Add(ref end, k)).StoreUnsafe(ref Unsafe.Add(ref origin, k));
+                    k += Vector128<uint>.Count;
+                }
+                while (k < -Vector128<uint>.Count);
                 Vector128.LoadUnsafe(ref Unsafe.Add(ref end, -Vector128<uint>.Count)).StoreUnsafe(ref Unsafe.Add(ref origin, -Vector128<uint>.Count));
-                for (int k = 2 * Vector128<uint>.Count; k < minRegs; k += Vector128<uint>.Count)
-                    Vector128.LoadUnsafe(ref Unsafe.Add(ref end, -(nint)k)).StoreUnsafe(ref Unsafe.Add(ref origin, -(nint)k));
-                Vector128.LoadUnsafe(ref Unsafe.Add(ref end, -(nint)minRegs)).StoreUnsafe(ref Unsafe.Add(ref origin, -(nint)minRegs));
             }
             else if (minRegs != 0)
             {
                 Unsafe.Subtract(ref origin, 1) = Unsafe.Subtract(ref end, 1);
                 if (minRegs != 1)
                     Unsafe.WriteUnaligned(
-                        ref Unsafe.As<uint, byte>(ref Unsafe.Add(ref origin, -(nint)minRegs)),
-                        Unsafe.ReadUnaligned<ulong>(ref Unsafe.As<uint, byte>(ref Unsafe.Add(ref end, -(nint)minRegs))));
+                        ref Unsafe.As<uint, byte>(ref Unsafe.Add(ref origin, -minRegs)),
+                        Unsafe.ReadUnaligned<ulong>(ref Unsafe.As<uint, byte>(ref Unsafe.Add(ref end, -minRegs))));
             }
             return ExecTelePlanUnified(in plan, sub, ref origin);
         }
-        return ExecTelePlanHeap(plan, revEnv, sub, minRegs, opCount);
+        return ExecTelePlanHeap(plan, revEnv, sub, (int)minRegs, opCount);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -1222,6 +1272,9 @@ internal sealed partial class ValueChecker
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private uint ExecTelePlanUnified(in TelePlan plan, uint sub, ref uint origin)
     {
+        // Compared with each head under it at once, and its lower half is the substitution.
+        // The session cannot end while a plan runs: its registers hold values of it.
+        ulong stamped = base.Stamped(sub);
         // Compiled operations never change, and a table that grows leaves the
         // old one as it was. So this reference survives nested compilation.
         // Values are numbers of one store. A closed reduction on the way uses another one and
@@ -1229,79 +1282,52 @@ internal sealed partial class ValueChecker
         ref TeleOp op = ref Table.AtField(in _teleOps, plan.OpStart);
         while (true)
         {
+            Debug.Assert(stamped == base.Stamped(sub));
             uint val;
-            if (op.Kind <= TeleOpKind.AppConstN)
+            uint fn;
+            TeleOpKind kind = op.Kind;
+            if (kind <= TeleOpKind.AppConstN)
             {
-                uint fn = EvalPlanConstHead(op.A, op.ArityOrFlags, sub);
-                TeleOpKind kind = op.Kind;
-                if (kind == TeleOpKind.AppConst2)
-                {
-                    uint a0 = ReadSlot(op.Arg0, ref origin);
-                    uint a1 = ReadSlot((byte)op.B, ref origin);
-                    val = base.InternApp2(fn, a0, a1, headClosed: true);
-                }
-                else if (kind == TeleOpKind.AppConst3)
-                {
-                    uint a0 = ReadSlot(op.Arg0, ref origin);
-                    uint b = op.B;
-                    uint a1 = ReadSlot((byte)b, ref origin);
-                    uint a2 = ReadSlot((byte)(b >> 8), ref origin);
-                    val = base.InternApp3(fn, a0, a1, a2, headClosed: true);
-                }
-                else if (kind == TeleOpKind.AppConstN)
-                {
-                    val = ExecPlanAppConstNUnified(fn, (int)op.B, op.ArityOrFlags & TeleArityMask, ref origin);
-                }
-                else if (kind == TeleOpKind.AppConst4)
-                {
-                    uint a0 = ReadSlot(op.Arg0, ref origin);
-                    uint b = op.B;
-                    uint a1 = ReadSlot((byte)b, ref origin);
-                    uint a2 = ReadSlot((byte)(b >> 8), ref origin);
-                    uint a3 = ReadSlot((byte)(b >> 16), ref origin);
-                    val = base.InternApp4(fn, a0, a1, a2, a3, headClosed: true);
-                }
-                else if (kind == TeleOpKind.AppConst5)
-                {
-                    uint a0 = ReadSlot(op.Arg0, ref origin);
-                    uint b = op.B;
-                    uint a1 = ReadSlot((byte)b, ref origin);
-                    uint a2 = ReadSlot((byte)(b >> 8), ref origin);
-                    uint a3 = ReadSlot((byte)(b >> 16), ref origin);
-                    uint a4 = ReadSlot((byte)(b >> 24), ref origin);
-                    val = base.InternApp5(fn, a0, a1, a2, a3, a4, headClosed: true);
-                }
-                else // AppConst1
-                {
-                    uint a0 = ReadSlot(op.Arg0, ref origin);
-                    val = base.InternApp1(fn, a0, headClosed: true);
-                }
+                Debug.Assert((op.ArityOrFlags & TeleFlagHasLevelParam) != 0);
+                fn = base.TryGetEvalConst(new ExprId(op.A), stamped, out uint known)
+                    ? known
+                    : EvalPlanConstSlow(new ExprId(op.A), (uint)stamped);
+            }
+            else if (kind >= TeleOpKind.FixedHead)
+            {
+                fn = kind >= TeleOpKind.MonoHead
+                    ? base.MkConstMono(new NameId((int)op.A))
+                    : EvalPlanFixedHead(new ExprId(op.A));
+                kind &= TeleOpKind.Without;
+            }
+            else if (kind == TeleOpKind.AppVal1)
+            {
+                // The most frequent of the others, asked before the table of the switch is.
+                uint headVal = ReadSlot(op.Arg0, ref origin);
+                uint a0 = ReadSlot((byte)op.B, ref origin);
+                val = ExecPlanAppVal1(headVal, a0);
+                goto Computed;
+            }
+            else if (kind == TeleOpKind.Lam)
+            {
+                val = ExecPlanLam(new ExprId(op.A), op.ArityOrFlags, ref origin, (uint)stamped);
+                goto Computed;
             }
             else
             {
-                switch (op.Kind)
+                switch (kind)
                 {
-                    case TeleOpKind.AppVal1:
-                    {
-                        uint headVal = ReadSlot(op.Arg0, ref origin);
-                        uint a0 = ReadSlot((byte)op.B, ref origin);
-                        val = ExecPlanAppVal1(headVal, a0);
-                        break;
-                    }
-                    case TeleOpKind.Lam:
-                        val = ExecPlanLam(new ExprId(op.A), op.ArityOrFlags, ref origin, sub);
-                        break;
                     case TeleOpKind.MonoConst:
                         val = base.MkConstMono(new NameId((int)op.A));
                         break;
                     case TeleOpKind.Sort:
                         val = op.A == 0
                             ? PropVal()
-                            : MkSort(EvalLevel(new LevelId((int)op.A), sub));
+                            : MkSort(EvalLevel(new LevelId((int)op.A), (uint)stamped));
                         break;
                     case TeleOpKind.Closed:
                     {
-                        uint effSub = op.ArityOrFlags != 0 ? sub : ValueStore.EmptySub;
+                        uint effSub = op.ArityOrFlags != 0 ? (uint)stamped : ValueStore.EmptySub;
                         // The lookup takes the address of its answer, which
                         // must not pin the result of every operation to memory.
                         uint c1 = base.KnownClosed(new ExprId(op.A), effSub);
@@ -1328,16 +1354,16 @@ internal sealed partial class ValueChecker
                     case TeleOpKind.ForallDep:
                         val = ExecPlanForallDep(
                             ReadSlot(op.Arg0, ref origin),
-                            new ExprId(op.A), op.ArityOrFlags, ref origin, sub);
+                            new ExprId(op.A), op.ArityOrFlags, ref origin, (uint)stamped);
                         break;
                     case TeleOpKind.Proj:
                         val = base.MkProj(new NameId((int)op.A), op.B, ReadSlot(op.Arg0, ref origin));
                         break;
                     case TeleOpKind.PolyConst:
                     {
-                        uint effSub = op.ArityOrFlags != 0 ? sub : ValueStore.EmptySub;
-                        val = base.TryGetEvalConst(new ExprId(op.A), effSub, out uint known)
-                            ? known
+                        uint effSub = op.ArityOrFlags != 0 ? (uint)stamped : ValueStore.EmptySub;
+                        val = base.TryGetEvalConst(new ExprId(op.A), effSub, out uint alone)
+                            ? alone
                             : EvalPlanConstSlow(new ExprId(op.A), effSub);
                         break;
                     }
@@ -1348,7 +1374,51 @@ internal sealed partial class ValueChecker
                         break;
                     }
                 }
+                goto Computed;
             }
+            if (kind == TeleOpKind.AppConst2)
+            {
+                uint a0 = ReadSlot(op.Arg0, ref origin);
+                uint a1 = ReadSlot((byte)op.B, ref origin);
+                val = base.InternApp2(fn, a0, a1, headClosed: true);
+            }
+            else if (kind == TeleOpKind.AppConst3)
+            {
+                uint a0 = ReadSlot(op.Arg0, ref origin);
+                uint b = op.B;
+                uint a1 = ReadSlot((byte)b, ref origin);
+                uint a2 = ReadSlot((byte)(b >> 8), ref origin);
+                val = base.InternApp3(fn, a0, a1, a2, headClosed: true);
+            }
+            else if (kind == TeleOpKind.AppConstN)
+            {
+                val = ExecPlanAppConstNUnified(fn, (int)op.B, op.ArityOrFlags & TeleArityMask, ref origin);
+            }
+            else if (kind == TeleOpKind.AppConst4)
+            {
+                uint a0 = ReadSlot(op.Arg0, ref origin);
+                uint b = op.B;
+                uint a1 = ReadSlot((byte)b, ref origin);
+                uint a2 = ReadSlot((byte)(b >> 8), ref origin);
+                uint a3 = ReadSlot((byte)(b >> 16), ref origin);
+                val = base.InternApp4(fn, a0, a1, a2, a3, headClosed: true);
+            }
+            else if (kind == TeleOpKind.AppConst5)
+            {
+                uint a0 = ReadSlot(op.Arg0, ref origin);
+                uint b = op.B;
+                uint a1 = ReadSlot((byte)b, ref origin);
+                uint a2 = ReadSlot((byte)(b >> 8), ref origin);
+                uint a3 = ReadSlot((byte)(b >> 16), ref origin);
+                uint a4 = ReadSlot((byte)(b >> 24), ref origin);
+                val = base.InternApp5(fn, a0, a1, a2, a3, a4, headClosed: true);
+            }
+            else // AppConst1
+            {
+                uint a0 = ReadSlot(op.Arg0, ref origin);
+                val = base.InternApp1(fn, a0, headClosed: true);
+            }
+        Computed:
             nint target = op.Target;
             if (target < 0) return val;
             Unsafe.Add(ref origin, target) = val;
@@ -1359,6 +1429,7 @@ internal sealed partial class ValueChecker
     // Most heads are new under their substitution, while the level list is known from another
     // head and the constant from another term. That way needs no saved register, and the others
     // leave by a jump, which NoInlining would forbid. A head without levels never gets here.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private uint EvalPlanConstSlow(ExprId ce, uint effSub)
     {
         TermUnit[] loaded = LoadedTerms;
@@ -1367,9 +1438,9 @@ internal sealed partial class ValueChecker
         uint name = cn.A, list = cn.B;
         if (!base.TryGetLevelListSubst(effSub, list, out uint levels) || effSub == ValueStore.EmptySub)
             return EvalPlanConstNewList(ce, effSub);
-        return base.TryGetConstPoly(name, levels, out uint value)
-            ? base.PutEvalConst(ce, effSub, value)
-            : base.PutNewEvalConst(ce, effSub, name, levels);
+        uint first = base.ConstPolyAt(name, levels);
+        if (first == 0) return base.PutNewEvalConst(ce, effSub, name, levels);
+        return base.PutEvalConst(ce, effSub, first);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -1386,7 +1457,11 @@ internal sealed partial class ValueChecker
     // Not marked NoInlining: the runtime never leaves such a method by a jump, and
     // here every way out is one. So it needs no frame.
     private uint ExecPlanAppVal1(uint headVal, uint a0)
-        => base.ValueAt(headVal).Kind == ValKind.Lam ? ApplyPlanVal1(headVal, a0) : base.MkApp1(headVal, a0);
+    {
+        ValKind kind = base.ValueAt(headVal).Kind;
+        if (kind == ValKind.Lam) return ApplyPlanVal1(headVal, a0);
+        return kind == ValKind.NeuApp ? base.ExtendApp1(headVal, a0) : base.InternApp1(headVal, a0);
+    }
 
     private uint ApplyPlanVal1(uint headVal, uint a0)
     {
@@ -1409,7 +1484,7 @@ internal sealed partial class ValueChecker
         return EvalSingleBind(_a.BindingBody(new ExprId(lam.A)), lam.B, lam.C, a0);
     }
 
-    [MethodImpl(MethodImplOptions.NoInlining)]
+    [MethodImpl(NativeCode.MayInlineOnlyThere)]
     private uint ExecPlanAppVal2(uint headVal, uint a0, uint a1)
     {
         return base.ValueAt(headVal).Kind == ValKind.Lam
@@ -1436,8 +1511,21 @@ internal sealed partial class ValueChecker
     private uint ExecPlanLam(ExprId lamExpr, byte flags, ref uint origin, uint sub)
     {
         uint effSub = (flags & 1) != 0 ? sub : ValueStore.EmptySub;
-        return EvalRevLambda(lamExpr, PlanBindings(ref origin, (int)TermAt(lamExpr).Loose), effSub, (flags & 2) != 0);
+        uint number = ShapeNumber(lamExpr.Value);
+        // A term with a number is a loaded one. As the function names no variable by itself
+        // and has all of its registers, nothing else is left to ask.
+        if ((flags & (ReadsFew | 2)) != ReadsFew || (number & ShapeNumbers.Named) != 0 || _scratchDepth != 0)
+            return ExecPlanOtherLam(lamExpr, flags, ref origin, effSub);
+        ref readonly Node node = ref TermNodes.At(ref Table.First(in _shapeLoaded), (nint)lamExpr.Value);
+        return KeptRevLambda(lamExpr, number & ShapeNumbers.Name, node.Reads, PlanBindings(ref origin, (int)node.Loose), effSub);
     }
+
+    // Set for a function in a plan that reads one to four variables.
+    private const byte ReadsFew = 4;
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private uint ExecPlanOtherLam(ExprId lamExpr, byte flags, ref uint origin, uint effSub)
+        => EvalRevLambda(lamExpr, PlanBindings(ref origin, (int)TermAt(lamExpr).Loose), effSub, (flags & 2) != 0);
 
     [InlineArray(32)]
     private struct Spine32Val
@@ -1486,20 +1574,25 @@ internal sealed partial class ValueChecker
     }
 
     // Kept apart so that the usual lengths do not clear this buffer.
-    [MethodImpl(MethodImplOptions.NoInlining)]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private uint ExecPlanAppConstWide(uint fn, ref byte argBase, int arity, ref uint origin)
     {
         Span<uint> vals = _leafScratch.AsSpan(0, arity);
         var key = new ValueStore.SpineHash(fn, arity);
         ref uint dstBase = ref MemoryMarshal.GetReference(vals);
-        // An index as wide as an address needs no step of its own for each of the three uses.
-        nint count = arity;
-        for (nint k = 0; k < count; k++)
+        // Two at a time, counted from the end of the pairs up to zero: the addition is the test as well.
+        nint k = -(nint)(uint)(arity & ~1);
+        argBase = ref Unsafe.Subtract(ref argBase, k);
+        dstBase = ref Unsafe.Subtract(ref dstBase, k);
+        do
         {
-            uint v = ReadSlot(Unsafe.Add(ref argBase, k), ref origin);
-            Unsafe.Add(ref dstBase, k) = v;
-            key.Add(v);
-        }
+            ulong pair = ReadSlot(Unsafe.Add(ref argBase, k), ref origin)
+                | ((ulong)ReadSlot(Unsafe.Add(ref argBase, k + 1), ref origin) << 32);
+            Unsafe.As<uint, ulong>(ref Unsafe.Add(ref dstBase, k)) = pair;
+            key.AddPair(pair);
+            k += 2;
+        } while (k < 0);
+        if ((arity & 1) != 0) key.Add(dstBase = ReadSlot(argBase, ref origin));
         return base.InternSpine(fn, vals, key, headClosed: true);
     }
 
@@ -1627,7 +1720,7 @@ internal sealed partial class ValueChecker
         for (int pc = plan.OpStart; pc < end; pc++)
         {
             ref readonly TeleOp op = ref Unsafe.Add(ref opBase, pc);
-            switch (op.Kind)
+            switch (op.Kind & TeleOpKind.Without)
             {
                 case TeleOpKind.AppConst1:
                 {
@@ -1831,7 +1924,7 @@ internal sealed partial class ValueChecker
         for (int pc = plan.OpStart; pc < end; pc++)
         {
             ref readonly TeleOp op = ref Unsafe.Add(ref opBase, pc);
-            switch (op.Kind)
+            switch (op.Kind & TeleOpKind.Without)
             {
                 case TeleOpKind.AppConst1:
                 {
@@ -2158,8 +2251,11 @@ internal sealed partial class ValueChecker
                     }
                 }
             }
-            else if (d.Tag == ExprKind.BVar && d.A < AppDomainBase)
-                operand = d.A;
+            else if (d.Tag == ExprKind.BVar)
+                // An earlier register. There is no other variable in the type of a constant that was checked. But a
+                // constant can come into an Env unchecked, and a number beyond the registers would be read as a place
+                // in another table. Written out it is refused, as a loose variable.
+                operand = d.A < (uint)arity ? d.A : GeneralFallbackDomain;
             else if (d.Tag == ExprKind.Const && d.B == 0 && d.A < MonoDomain)
                 operand = MonoDomain | d.A;
             else
@@ -2176,7 +2272,7 @@ internal sealed partial class ValueChecker
         return arity;
     }
 
-    [MethodImpl(MethodImplOptions.NoInlining)]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private uint CompileOtherDomain(in Node d)
     {
         if (d.Tag == ExprKind.Sort)
@@ -2186,7 +2282,7 @@ internal sealed partial class ValueChecker
                 return SortConstDomain | d.A;
             if (_lv.TryGetParamOrSuccParam(lvl, out int pName, out bool isSucc) && (uint)pName < (1u << 28))
                 return (isSucc ? SortSuccParamDomain : SortParamDomain) | (uint)pName;
-            return d.A < (1u << 28) ? SortDomain | d.A : GeneralDomain;
+            return d.A < (1u << 28) ? SortLevelDomain | d.A : GeneralDomain;
         }
         if (d.Tag == ExprKind.ForallE)
         {
@@ -2313,7 +2409,7 @@ internal sealed partial class ValueChecker
     private bool MatchesLeafDomain(uint operand, ref TelescopeBinder binders, nint i, uint actual, uint sub)
     {
         // Three in four are a sort at a parameter, or at its successor.
-        if (operand - SortParamDomain < SortConstDomain - SortParamDomain)
+        if (operand < SortConstDomain)
         {
             if (base.ValueAt(actual).Kind != ValKind.Sort) return false;
             if (sub == ValueStore.EmptySub)
@@ -2333,9 +2429,9 @@ internal sealed partial class ValueChecker
             return base.ValueAt(actual).Kind == ValKind.NeuConst && base.ValueAt(actual).A == (operand ^ MonoDomain)
                 && base.ValueAt(actual).B == ValueStore.EmptyLevelList;
         if (base.ValueAt(actual).Kind != ValKind.Sort) return false;
-        if (operand >= SortConstDomain)
+        if (operand < SortLevelDomain)
             return base.ValueAt(actual).A == (operand ^ SortConstDomain);
-        return MatchesSortLevel(base.ValueAt(actual).A, new LevelId((int)(operand ^ SortDomain)), sub);
+        return MatchesSortLevel(base.ValueAt(actual).A, new LevelId((int)(operand ^ SortLevelDomain)), sub);
     }
 
     // Any domain that is not an earlier register, and conversion when the type
@@ -2345,7 +2441,7 @@ internal sealed partial class ValueChecker
         uint operand = binder.Operand;
         bool matched = operand >= SortDomain
             ? MatchesLeafDomain(operand, ref binder, 0, actual, piSub)
-            : operand - AppDomainBase < PatDomainBase - AppDomainBase
+            : operand < PatDomainBase
                 ? MatchBinderApp(binderIdx, operand, actual, arg, prior, piSub)
                 : MatchBinderGeneral(binderIdx, binder, actual, arg, prior, piSub);
         if (!matched) ConvertBinderMiss(_teleBinders[binderIdx], actual, arg, prior, piSub, revEpoch, prior.Length);
@@ -2354,9 +2450,9 @@ internal sealed partial class ValueChecker
     private bool MatchBinderGeneral(int binderIdx, TelescopeBinder b, uint actual, ExprId argExpr, ReadOnlySpan<uint> registers, uint sub)
     {
         uint operand = b.Operand;
-        if (operand - PatDomainBase < WrapperDomainBase - PatDomainBase)
+        if (operand < WrapperDomainBase)
             return MatchPatRoot((int)(operand - PatDomainBase), actual, registers, sub, argExpr);
-        if (operand - WrapperDomainBase < AppGeneralDomain - WrapperDomainBase)
+        if (operand < AppGeneralDomain)
             return MatchBinderWrapper((int)(operand - WrapperDomainBase), actual, argExpr, registers, sub);
         return MatchBinderOther(binderIdx, b, actual, argExpr, registers, sub);
     }
@@ -2508,7 +2604,7 @@ internal sealed partial class ValueChecker
             case ExprKind.Const when d.B == 0 && d.A < MonoDomain:
                 return MonoDomain | d.A;
             case ExprKind.Sort when d.A < (1u << 28):
-                return SortDomain | d.A;
+                return SortLevelDomain | d.A;
             case ExprKind.App:
             {
                 ApplicationCode code = Program(expr, in d);
@@ -2576,7 +2672,7 @@ internal sealed partial class ValueChecker
                 return value.Kind == ValKind.NeuConst && value.A == (inner ^ MonoDomain)
                     && value.B == ValueStore.EmptyLevelList;
             return value.Kind == ValKind.Sort
-                && MatchesSortLevel(value.A, new LevelId((int)(inner ^ SortDomain)), sub);
+                && MatchesSortLevel(value.A, new LevelId((int)(inner ^ SortLevelDomain)), sub);
         }
         if (inner >= AppDomainBase && inner < PatDomainBase)
             return MatchBinderApp(-1, inner, actual, argExpr, registers, sub);
@@ -2939,11 +3035,11 @@ internal sealed partial class ValueChecker
     private bool MatchPatRoot(int patIdx, uint actualVal, ReadOnlySpan<uint> revEnv, uint sub, ExprId argExpr)
     {
         ref TelePatNode pats = ref Table.First(in _telePats);
-        ref readonly TelePatNode p = ref Unsafe.Add(ref pats, (nint)patIdx);
+        ref readonly TelePatNode p = ref Unsafe.Add(ref pats, (nuint)(uint)patIdx);
         if (p.Kind != TelePatKind.AppConst) return MatchPat(patIdx, actualVal, revEnv, sub, allowIndConv: true, argExpr);
         ref NodeUnit nodes = ref Table.Before(in base.NodeUnits);
         ref readonly ValNode value = ref ValNodes.After(ref nodes, (nint)actualVal);
-        int arity = p.Aux & TeleArityMask;
+        nint arity = p.Aux & TeleArityMask;
         if (value.Kind != ValKind.NeuApp || value.C != (uint)arity) return false;
         ref readonly ValNode head = ref ValNodes.After(ref nodes, (nint)value.A);
         if (head.Kind != ValKind.NeuConst || head.A != p.C) return false;
@@ -2963,7 +3059,15 @@ internal sealed partial class ValueChecker
         ref uint regEnd = ref Unsafe.Add(ref MemoryMarshal.GetReference(revEnv), (nint)count);
         ref uint spine = ref Table.AtField(in base.SpinePool, (nint)value.B);
         ref TelePatNode child = ref Unsafe.Add(ref pats, (nint)p.B);
-        int k = 0;
+        nint k = 0;
+        // Mostly the first arguments, and often all, are variables with the very value that is
+        // wanted. This loop calls nothing, so all it needs stays in registers.
+        while (child.Kind == TelePatKind.BVar && child.A < count
+            && Unsafe.Add(ref spine, k) == Unsafe.Add(ref regEnd, ~(nint)child.A))
+        {
+            child = ref Unsafe.Add(ref child, 1);
+            if (++k == arity) return true;
+        }
         do
         {
             uint left = Unsafe.Add(ref spine, k);
@@ -2975,18 +3079,18 @@ internal sealed partial class ValueChecker
             }
             else if (child.Kind == TelePatKind.AppConst)
             {
-                if (!MatchPatExactly((int)p.B + k, left, ref regEnd, count, sub)) break;
+                if (!MatchPatExactly((int)p.B + (int)k, left, ref regEnd, count, sub)) break;
             }
             else if (child.Kind == TelePatKind.MonoConst)
             {
                 ref readonly ValNode constant = ref ValNodes.At(ref Table.First(in base.NodeUnits), (nint)left);
                 if (constant.Kind != ValKind.NeuConst || constant.A != child.A || constant.B != ValueStore.EmptyLevelList) break;
             }
-            else if (!MatchPat((int)p.B + k, left, revEnv, sub, allowIndConv: false, default)) break;
+            else if (!MatchPat((int)p.B + (int)k, left, revEnv, sub, allowIndConv: false, default)) break;
             child = ref Unsafe.Add(ref child, 1);
         } while (++k < arity);
         return k == arity
-            || ConvertMatchedPatInductive(p.C, levels, arity, k, value.B + (uint)k, (int)p.B, argExpr, revEnv, sub);
+            || ConvertMatchedPatInductive(p.C, levels, (int)arity, (int)k, value.B + (uint)k, (int)p.B, argExpr, revEnv, sub);
     }
 
     // The parts of a pattern that MatchPatExactly has not looked at yet. Between two calls
@@ -3017,7 +3121,7 @@ internal sealed partial class ValueChecker
         {
             ref TelePatNode pats = ref Table.First(in _telePats);
             ref readonly TelePatNode p = ref Unsafe.Add(ref pats, (nint)patIdx);
-            if (p.Kind != TelePatKind.AppConst) return MatchPatRest(patIdx, actualVal, ref regEnd, count, sub, (int)waiting);
+            if (p.Kind != TelePatKind.AppConst) goto Rest;
             ref NodeUnit nodes = ref Table.Before(in base.NodeUnits);
             ref readonly ValNode value = ref ValNodes.After(ref nodes, (nint)actualVal);
             nint arity = p.Aux & TeleArityMask;
@@ -3028,8 +3132,11 @@ internal sealed partial class ValueChecker
             if (p.Extra != 0)
             {
                 uint levelSub = (p.Aux & TeleFlagHasLevelParam) != 0 ? sub : ValueStore.EmptySub;
-                if (levelSub == ValueStore.EmptySub ? !base.TryGetIdentLevelList(p.Extra, out known) : !base.TryGetLevelListSubst(levelSub, p.Extra, out known))
-                    return MatchPatRest(patIdx, actualVal, ref regEnd, count, sub, (int)waiting);
+                if (levelSub == ValueStore.EmptySub)
+                {
+                    if (!base.TryGetIdentLevelList(p.Extra, out known)) goto Rest;
+                }
+                else if (!base.TryGetLevelListSubst(levelSub, p.Extra, out known)) goto Rest;
                 if (known != head.B) return false;
             }
             else if ((p.Aux & TeleFlagMono) != 0)
@@ -3038,8 +3145,7 @@ internal sealed partial class ValueChecker
             }
             else
             {
-                if (!base.TryGetEvalConst(new ExprId(p.A), (p.Aux & TeleFlagHasLevelParam) != 0 ? sub : ValueStore.EmptySub, out known))
-                    return MatchPatRest(patIdx, actualVal, ref regEnd, count, sub, (int)waiting);
+                if (!base.TryGetEvalConst(new ExprId(p.A), (p.Aux & TeleFlagHasLevelParam) != 0 ? sub : ValueStore.EmptySub, out known)) goto Rest;
                 if (known != value.A) return false;
             }
             ref uint spine = ref Table.AtField(in base.SpinePool, (nint)value.B);
@@ -3072,6 +3178,9 @@ internal sealed partial class ValueChecker
             patIdx = (int)(uint)next;
             actualVal = (uint)(next >> 32);
         }
+
+    Rest:
+        return MatchPatRest(patIdx, actualVal, ref regEnd, count, sub, (int)waiting);
     }
 
     // The same with every case, from a node on, with the first so many of the parts that wait.
@@ -3494,6 +3603,7 @@ internal sealed partial class ValueChecker
         }
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private void CheckOpenLamSingleArrowPat(
         ExprId term,
         in Node tn,
@@ -3827,6 +3937,7 @@ internal sealed partial class ValueChecker
         return true;
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private bool MatchBinderApp(int binderIdx, nuint operand, uint actualVal, ExprId argExpr, ReadOnlySpan<uint> registers, uint sub)
     {
         ref NodeUnit nodesBase = ref Table.Before(in base.NodeUnits);
@@ -3895,7 +4006,7 @@ internal sealed partial class ValueChecker
         return true;
     }
 
-    [MethodImpl(MethodImplOptions.NoInlining)]
+    [MethodImpl(NativeCode.MayInlineOnlyThere)]
     private bool TryUpgradeAppWrapper(int binderIdx, uint headName, uint actualVal, ExprId argExpr, ReadOnlySpan<uint> registers, uint sub)
     {
         // Most heads are known to be no wrapper.
@@ -4071,7 +4182,6 @@ internal sealed partial class ValueChecker
         internal uint PrefixType => (uint)TeleIndex;
     }
 
-    [MethodImpl(MethodImplOptions.NoInlining)]
     private bool TryReuseClosedPrefixSlot(
         ExprId prefixExpr,
         int suffixCount,
@@ -4132,9 +4242,9 @@ internal sealed partial class ValueChecker
     // Resolve a closed application prefix into (teleIndex, piSub, arity) with its
     // evaluated registers placed at revEnv[..arity]. Arity > 0 continues the
     // Const-head telescope loop at index `arity`; Arity == 0 leaves _outType.
-    // A prefix resolved under the same parameters, or under none, needs no frame. Every other
-    // one goes on by a jump. So this is not marked NoInlining, which would forbid the jump.
+    // In its callers: most prefixes were resolved under the same parameters, or under none.
     // The arguments collected so far stand in the frame from its word `first` on.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private int ResolveClosedPrefix(ExprId prefixExpr, in Node prefixNode, nint first, int demand, ref uint frame)
     {
         ref readonly ClosedPrefixSlot slot = ref Table.AtField(in _closedPrefixes, (nint)(prefixExpr.Value & ClosedPrefixMask));
@@ -4299,9 +4409,7 @@ internal sealed partial class ValueChecker
         }
         return new ResolvedPrefix((int)Infer(prefixExpr, ValueStore.EmptyEnv, ValueStore.EmptySub, checkMode: true), 0, 0);
     }
-#endif
 
-#if DIESIS_V5
     // The binder, application, call and projection codes hold syntax ids
     // only. Track one past the highest id stored so rollbacks that discard
     // only newer scratch terms preserve all compiled telescopes and plans.
@@ -4315,14 +4423,10 @@ internal sealed partial class ValueChecker
         uint next = id.Value + 1;
         if (next > _codeTop) _codeTop = next;
     }
-#endif
 
-#if DIESIS_V5
     internal int CompiledTelescopeCountForTesting => _telescopeCount;
     internal int CompiledPlanCountForTesting => _telePlanCount;
-#endif
 
-#if DIESIS_V5
     // The compiled code this checker has outgrown, given back between declarations.
     private readonly RetiredArrays _retired = new();
 
@@ -4379,14 +4483,12 @@ internal sealed partial class ValueChecker
         LargePages.Discard(_shapeChecks);
         LargePages.Discard(_familySlots);
     }
-#endif
 
     private void ResetPrograms()
     {
         if (++_generation == 0)
         {
             Array.Clear(_links);
-#if DIESIS_V5
             Array.Clear(_closedPrefixes);
             Array.Clear(_headResults);
             Array.Clear(_checkedLists);
@@ -4397,10 +4499,8 @@ internal sealed partial class ValueChecker
             Array.Clear(_wideRevApps);
             Array.Clear(_fieldReads);
             Array.Clear(_chainEnds);
-#endif
             _generation = 1;
         }
-#if DIESIS_V5
         RefreshOrdinary();
         if (ReferenceEquals(_codeArena, _a))
         {
@@ -4453,28 +4553,14 @@ internal sealed partial class ValueChecker
         Array.Clear(_planMemo);
         Array.Clear(_patternMemo);
         Array.Clear(_envPlans);
-#endif
-#if DIESIS_V3 && !DIESIS_V5
-        Array.Clear(_projections);
-#endif
-#if !DIESIS_V5
-        Array.Clear(_binders);
-#endif
-#if DIESIS_V5
         if (++_programStamp > _mask18)
         {
             Array.Clear(_programs);
             _programStamp = 1;
         }
-#else
-        Array.Clear(_programs);
-#endif
-#if DIESIS_V4
         Array.Clear(_calls);
-#endif
     }
 
-#if DIESIS_V5
     // Drops exactly the codes whose root a rollback discarded. The plan,
     // binder and pattern pools are append-only. What a dropped code owned
     // there stays unreachable until the next complete reset.
@@ -4537,7 +4623,7 @@ internal sealed partial class ValueChecker
         out int teleIndex, out uint piSub, out uint fallback)
     {
         uint parameters = (node.Flags & ExprTraits.HasLevelParam) != 0 ? _currentUParamSetId : 0;
-        ref CallLink slot = ref Table.AtField(in _links, (nint)(head.Value & _mask19));
+        ref CallLink slot = ref Table.AtField(in _links, (nint)(head.Value & _linkMask));
         // The same head under another declaration's parameter set hits too.
         // The substitution, order and telescope never depended on that set,
         // only the proof that its levels are declared did. A mask with the
@@ -4662,56 +4748,7 @@ internal sealed partial class ValueChecker
         _outType = 0;
         return true;
     }
-#else
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private bool TryLink(ExprId head, in Node node, uint sub, bool check,
-        out ExprId type, out uint piSub, out uint fallback)
-    {
-        bool link = check && sub == ValueStore.EmptySub && _checkDeclaredLevels && _scratchDepth == 0;
-        uint parameters = (node.Flags & ExprTraits.HasLevelParam) != 0 ? _currentUParamSetId : 0;
-        ref CallLink slot = ref _links[head.Value & (uint)(_links.Length - 1)];
-        if (link && slot.Generation == _generation && slot.Expr == head.Value && slot.Parameters == parameters)
-        {
-            type = RequireConstant(new NameId((int)node.A)).Type;
-            piSub = slot.Sub;
-            fallback = 0;
-            return true;
-        }
-        return LinkSlow(head, new NameId((int)node.A), sub, check, link, parameters, ref slot,
-            out type, out piSub, out fallback);
-    }
 
-    private bool LinkSlow(ExprId head, NameId name, uint sub, bool check, bool link, uint parameters, ref CallLink slot,
-        out ExprId type, out uint piSub, out uint fallback)
-    {
-        ReadOnlySpan<LevelId> levels = _a.ConstLevels(head);
-        if (check && sub == ValueStore.EmptySub)
-            foreach (LevelId level in levels) CheckLevelDeclared(level);
-        ConstantInfo info = RequireConstant(name);
-        if (levels.Length != info.LevelParams.Length)
-            throw new TypeCheckException(
-                $"Constant #{info.Name.Value} takes {info.LevelParams.Length} universe parameters, given {levels.Length}.");
-
-        uint list = EvalConstLevelList(head, sub);
-        type = info.Type;
-        ref readonly Node root = ref TermAt(type);
-        if (root.Tag != ExprKind.ForallE)
-        {
-            piSub = ValueStore.EmptySub;
-            fallback = GetConstType(info, list);
-            return false;
-        }
-        fallback = 0;
-        piSub = (root.Flags & ExprTraits.HasLevelParam) != 0
-            ? base.InternSubForConst(name, info.LevelParams, list)
-            : ValueStore.EmptySub;
-        if (link)
-            slot = new CallLink { Generation = _generation, Expr = head.Value, Parameters = parameters, Sub = piSub };
-        return true;
-    }
-#endif
-
-#if DIESIS_V4
     // Decode the lambda prefix once per source and supplied arity. No value
     // ids live in the code, so substitution and scratch stores stay separate.
     private struct CallCode(uint source, int arity, ExprId body, int count, uint reads)
@@ -4721,17 +4758,10 @@ internal sealed partial class ValueChecker
         internal readonly ExprId Body = body;
         internal readonly int Count = count;
         internal readonly uint Reads = reads;
-#if DIESIS_V5
         internal uint Plan = 0;
-#endif
     }
-#if DIESIS_V5
     private readonly CallCode[] _calls;
-#else
-    private readonly CallCode[] _calls = LargePages.NewArray<CallCode>(1 << 17);
-#endif
 
-#if DIESIS_V5
     [MethodImpl(NativeCode.Inline)]
     private uint EvalUnfoldBody(ExprId source, CallCode code, ReadOnlySpan<uint> revEnv, uint sub)
     {
@@ -4793,7 +4823,6 @@ internal sealed partial class ValueChecker
         if (compiled > 0) RecordCodeId(expr);
         return compiled > 0 ? (uint)compiled : 0;
     }
-#endif
 
     private CallCode Call(ExprId source, int arity)
     {
@@ -4816,15 +4845,11 @@ internal sealed partial class ValueChecker
             count++;
         }
         CallCode compiled = new(source.Value, arity, body, count, reads);
-#if DIESIS_V5
         if (source.Value < (uint)_a.ScratchStart)
         {
             RecordCodeId(source);
             code = compiled;
         }
-#else
-        code = compiled;
-#endif
         return compiled;
     }
 
@@ -4832,63 +4857,22 @@ internal sealed partial class ValueChecker
     {
         // Intern a complete environment so the normal closure graph can
         // share the body, even after the stack arguments have gone away.
-#if DIESIS_V5
         uint frame = base.TryRegisterFrame(args[..code.Count], code.Reads);
         return frame != ValueStore.EmptyEnv ? frame : BindCallSlow(code, args);
     }
 
     private uint BindCallSlow(CallCode code, ReadOnlySpan<uint> args)
     {
-#endif
         Span<uint> frame = stackalloc uint[code.Count];
         for (int i = 0; i < frame.Length; i++)
             frame[i] = ((code.Reads >> i) & 1) != 0 ? args[frame.Length - 1 - i] : ValueStore.DummyVal;
         return base.EnvFrame(frame);
     }
-#endif
 
-#if DIESIS_V5
     // Keep small register indices unchanged. Larger indices and level
     // ids that need the tag bits still use the general syntax matcher.
     private const uint SortDomain = 1u << 30;
     private const uint MonoDomain = 1u << 31;
-#else
-    // Code is shared between calls with different substitutions and captures.
-    // It contains syntax ids and register positions only. Compile a binder at
-    // a time, so a partial application never scans the unused telescope.
-    private readonly struct BinderCode(uint key, ExprId domain, uint next, uint register)
-    {
-        internal readonly uint Key = key;
-        internal readonly ExprId Domain = domain;
-        // ExprArena indexes with int. The high bit records whether the tail
-        // reads the just-checked argument.
-        private readonly uint _next = next;
-        internal ExprId Body => new(_next & int.MaxValue);
-        internal bool NeedsValue => (_next >> 31) != 0;
-        internal readonly uint Register = register;
-    }
-
-    private readonly BinderCode[] _binders = new BinderCode[4096];
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private BinderCode Binder(ExprId pi)
-    {
-        ref BinderCode slot = ref _binders[pi.Value & (uint)(_binders.Length - 1)];
-        if (slot.Key != pi.Value + 1) slot = CompileBinder(pi);
-        return slot;
-    }
-
-    private BinderCode CompileBinder(ExprId pi)
-    {
-        ref readonly Node node = ref TermAt(pi);
-        if (node.Tag != ExprKind.ForallE) return default;
-        ExprId domain = new(node.A);
-        ref readonly Node d = ref TermAt(domain);
-        uint next = node.B;
-        if (_a.UsesBVar0(new ExprId(next))) next |= 1u << 31;
-        return new BinderCode(pi.Value + 1, domain, next, d.Tag == ExprKind.BVar ? d.A : uint.MaxValue);
-    }
-#endif
 
     // A constant applied to bound variables is a gather from the caller's
     // registers followed by one neutral application. One byte per operand,
@@ -4902,48 +4886,29 @@ internal sealed partial class ValueChecker
         internal int Arity => sizeof(ulong) - (BitOperations.LeadingZeroCount(Operands) >> 3);
     }
 
-#if DIESIS_V5
     private readonly ApplicationCode[] _programs;
     private uint _programStamp = 1;
 
     // The slot index already checks the low bits of the expression id.
     // Use those bits for the syntax epoch and clear the table on wrap.
     private uint ProgramKey(ExprId expr) => (expr.Value & ~_mask18) | _programStamp;
-#else
-#if DIESIS_V5
-    private readonly ApplicationCode[] _programs = LargePages.NewArray<ApplicationCode>(32768);
-#else
-    private readonly ApplicationCode[] _programs = new ApplicationCode[4096];
-#endif
-    private static uint ProgramKey(ExprId expr) => expr.Value + 1;
-#endif
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private ApplicationCode Program(ExprId expr, in Node node)
     {
-#if DIESIS_V5
         ref ApplicationCode slot = ref Table.AtField(in _programs, (nint)(expr.Value & _mask18));
-#else
-        ref ApplicationCode slot = ref _programs[expr.Value & (uint)(_programs.Length - 1)];
-#endif
         if (slot.Key != ProgramKey(expr))
         {
             ApplicationCode compiled = CompileApplication(expr, in node);
-#if DIESIS_V5
             if (expr.Value < (uint)_a.ScratchStart)
             {
                 RecordCodeId(expr);
                 slot = compiled;
             }
-#else
-            slot = compiled;
-#endif
             return compiled;
         }
         return slot;
     }
 
-    [MethodImpl(NativeCode.Inline)]
     private ApplicationCode CompileApplication(ExprId expr, in Node root)
     {
         ExprId head = new(root.C);
@@ -4954,11 +4919,7 @@ internal sealed partial class ValueChecker
             while (true)
             {
                 ref readonly Node arg = ref TermAt(new ExprId(node.B));
-#if DIESIS_V5
                 if (arg.Tag != ExprKind.BVar || arg.A >= 126u || (operands >> 56) != 0)
-#else
-                if (arg.Tag != ExprKind.BVar || arg.A >= byte.MaxValue || (operands >> 56) != 0)
-#endif
                 {
                     operands = 0;
                     break;
@@ -4971,7 +4932,6 @@ internal sealed partial class ValueChecker
         return new ApplicationCode(ProgramKey(expr), head, operands);
     }
 
-#if DIESIS_V5
     private readonly struct FrameOperand { }
     private readonly struct RegisterOperand { }
 
@@ -4997,7 +4957,6 @@ internal sealed partial class ValueChecker
     }
 
     // The operands count the registers from the last one back.
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private uint GatherOperands(uint fn, ulong ops, ref uint regEnd)
     {
         uint a = Unsafe.Add(ref regEnd, -(nint)(byte)ops);
@@ -5168,34 +5127,4 @@ internal sealed partial class ValueChecker
         } while ((ops >>= 8) != 0);
         return base.InternSpine(fn, args[..count], key, headClosed: true);
     }
-#else
-    private uint RunApplication(ApplicationCode code, uint env, uint sub, ReadOnlySpan<uint> registers, bool reverse)
-    {
-        // EvalRev visits a closed constant twice, through Eval and EvalRev.
-        if (reverse) CountTraverse();
-        CountTraverse();
-        uint fn = EvalConst(code.Head, in TermAt(code.Head), sub);
-        Span<uint> args = stackalloc uint[sizeof(ulong)];
-        int count = 0;
-        for (ulong ops = code.Operands; ops != 0; ops >>= 8)
-        {
-            CountTraverse();
-            uint index = (byte)ops - 1u;
-            if (reverse && index >= (uint)registers.Length) return LooseArgument(index);
-            args[count++] = reverse ? registers[registers.Length - 1 - (int)index] : base.EnvLookup(env, index);
-        }
-#if DIESIS_V5
-        return base.ConstantApplication(fn, args[..count]);
-#else
-        return count switch
-        {
-            1 => base.MkApp1(fn, args[0]),
-            2 => base.MkApp2(fn, args[0], args[1]),
-            _ => base.MkApp(fn, args[..count]),
-        };
-#endif
-    }
-
-#endif
 }
-#endif
