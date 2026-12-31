@@ -278,10 +278,8 @@ internal sealed partial class CodeAssembly : IDisposable
     {
         if (instruction.Operation is not (ILOpCode.Ldsfld or ILOpCode.Ldsflda or ILOpCode.Ldtoken)) return null;
         EntityHandle token = CilStack.TokenOf(instruction);
-        // Another kind of name has a field of a generic type, which no model reads, or one of another assembly.
-        if (token.Kind == HandleKind.MemberReference && Metadata.GetMemberReference((MemberReferenceHandle)token) is var member && member.GetKind() == MemberReferenceKind.Field && member.Parent.Kind == HandleKind.TypeDefinition)
-            token = CodeTypes.FieldOf(this, token).Field;
-        return token.Kind == HandleKind.FieldDefinition ? (FieldDefinitionHandle)token : null;
+        bool isField = token.Kind == HandleKind.FieldDefinition || (token.Kind == HandleKind.MemberReference && Metadata.GetMemberReference((MemberReferenceHandle)token).GetKind() == MemberReferenceKind.Field);
+        return isField ? CodeTypes.OwnFieldOf(this, token) : null;
     }
 
     /// <summary>The own fields that instructions of some kind name, each with the number of these instructions.</summary>
@@ -419,6 +417,8 @@ internal sealed partial class CodeAssembly : IDisposable
     {
         TypeDefinition definition = Metadata.GetTypeDefinition(type);
         if ((definition.Attributes & TypeAttributes.Sealed) != 0) return true;
+        // Of an interface there is no object at all, only of the types that have it.
+        if ((definition.Attributes & TypeAttributes.Interface) != 0) return false;
         // Behind a generic class there may be any other.
         return definition.GetGenericParameters().Count == 0 && IsHidden(type) && (_bases ??= FindBases()) is { } bases && !bases.Contains(type);
     }
@@ -439,6 +439,17 @@ internal sealed partial class CodeAssembly : IDisposable
         }
         return bases;
     }
+
+    /// <summary>Whether .NET runs a method of a class at a time of its own, when nobody has the object any more. A base class can have one, too.</summary>
+    public bool HasFinalizer(TypeDefinition definition)
+    {
+        // A method with any name can say that it stands for another one. C# writes that for interfaces only, and for a method that gives a more special type.
+        return definition.GetMethods().Any(m => Metadata.StringComparer.Equals(Metadata.GetMethodDefinition(m).Name, "Finalize"))
+            || definition.GetMethodImplementations().Any(i => Metadata.StringComparer.Equals(NameOfMethod(Metadata.GetMethodImplementation(i).MethodDeclaration), "Finalize"));
+    }
+
+    private StringHandle NameOfMethod(EntityHandle method) => method.Kind == HandleKind.MethodDefinition
+        ? Metadata.GetMethodDefinition((MethodDefinitionHandle)method).Name : Metadata.GetMemberReference((MemberReferenceHandle)method).Name;
 
     /// <summary>Whether only the code of this assembly can name a type.</summary>
     private bool IsHidden(TypeDefinitionHandle type)

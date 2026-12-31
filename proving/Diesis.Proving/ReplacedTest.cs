@@ -176,6 +176,7 @@ internal sealed class ReplacedTest
                     MethodDefinition declared = Metadata.GetMethodDefinition(method);
                     if ((declared.Attributes & MethodAttributes.Virtual) != 0 || Metadata.StringComparer.Equals(declared.Name, ".cctor")) Reach(method);
                 }
+                foreach (EntityHandle method in FillersOf(_own, (TypeDefinitionHandle)type)) Member(method);
                 if (!definition.BaseType.IsNil) Mention(definition.BaseType);
                 foreach (InterfaceImplementationHandle filled in definition.GetInterfaceImplementations()) Mention(Metadata.GetInterfaceImplementation(filled).Interface);
                 break;
@@ -342,15 +343,19 @@ internal sealed class ReplacedTest
     {
         var filled = new HashSet<(string, int)>();
         foreach (TypeDefinitionHandle type in _ownTypes)
+        {
             foreach (MethodDefinitionHandle method in Metadata.GetTypeDefinition(type).GetMethods())
-                if (Metadata.GetMethodDefinition(method) is { RelativeVirtualAddress: not 0 } declared && (declared.Attributes & MethodAttributes.Virtual) != 0)
-                    filled.Add((LastPart(Metadata.GetString(declared.Name)), declared.GetParameters().Count(p => Metadata.GetParameter(p).SequenceNumber > 0)));
+                if ((Metadata.GetMethodDefinition(method).Attributes & MethodAttributes.Virtual) != 0) Fill(method);
+            foreach (EntityHandle method in FillersOf(_own, type))
+                if (method.Kind == HandleKind.MethodDefinition) Fill((MethodDefinitionHandle)method);
+        }
         foreach ((CodeAssembly assembly, TypeDefinitionHandle type) in _types)
         {
-            foreach (CilMethod method in CilMethod.OfType(assembly, type))
+            IEnumerable<CilMethod> named = FillersOf(assembly, type).Where(m => IsOfProject(assembly, m)).Select(m => CilMethod.Resolve(assembly, m, CilContext.None));
+            foreach (CilMethod method in CilMethod.OfType(assembly, type).Where(static m => m.IsVirtual).Concat(named))
             {
                 (string, int) key = (LastPart(method.Name), method.Signature.ParameterTypes.Length);
-                if (!method.IsVirtual || method.Address == 0 || !_calledByName.Contains(key)) continue;
+                if (method.Address == 0 || !_calledByName.Contains(key)) continue;
                 filled.Add(key);
                 Use(method);
             }
@@ -358,7 +363,20 @@ internal sealed class ReplacedTest
         // A method without a body stands for those that were just found.
         foreach ((string text, (string Name, int Parameters) key) in _abstract)
             if (filled.Contains(key)) _uses.Remove(text);
+
+        bool IsOfProject(CodeAssembly from, EntityHandle method) => method.Kind == HandleKind.MethodDefinition
+            || (GenericOf(from, from.Metadata.GetMemberReference((MemberReferenceHandle)method).Parent) is { IsNil: false } parent && _isProject(AssemblyOf(from, parent)));
+
+        void Fill(MethodDefinitionHandle method)
+        {
+            MethodDefinition declared = Metadata.GetMethodDefinition(method);
+            if (declared.RelativeVirtualAddress != 0) filled.Add((LastPart(Metadata.GetString(declared.Name)), declared.GetParameters().Count(p => Metadata.GetParameter(p).SequenceNumber > 0)));
+        }
     }
+
+    /// <summary>The methods that a type names for a place of an interface. A static one is not virtual, and nothing else tells what it is there for. It can be one of a base class.</summary>
+    private static IEnumerable<EntityHandle> FillersOf(CodeAssembly assembly, TypeDefinitionHandle type)
+        => assembly.Metadata.GetTypeDefinition(type).GetMethodImplementations().Select(i => assembly.Metadata.GetMethodImplementation(i).MethodBody);
 
     /// <summary>A method that fills a place of one interface only has the name of that interface before its own.</summary>
     private static string LastPart(string name) => name.LastIndexOf('.') is > 0 and int dot ? name[(dot + 1)..] : name;

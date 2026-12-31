@@ -172,7 +172,7 @@ internal sealed partial class ConstructorRun
             if (!isObject && ((level.Definition.Attributes & TypeAttributes.LayoutMask) == TypeAttributes.ExplicitLayout || assembly.HasAttribute(level.Definition.GetCustomAttributes(), "System.Runtime.CompilerServices.InlineArrayAttribute")))
                 throw Refuse("a type with a layout of its own");
             // The runtime would call it later, at a time of its own.
-            if (isObject && !level.IsCore("System.Object") && level.Definition.GetMethods().Any(m => assembly.Metadata.StringComparer.Equals(assembly.Metadata.GetMethodDefinition(m).Name, "Finalize"))) throw Refuse("an object with a finalizer");
+            if (isObject && !level.IsCore("System.Object") && assembly.HasFinalizer(level.Definition)) throw Refuse("an object with a finalizer");
             var context = new CilContext([.. level.Arguments.Select(static a => a.ToCilType())], []);
             foreach (FieldDefinitionHandle field in level.Definition.GetFields())
             {

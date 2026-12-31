@@ -37,6 +37,31 @@ internal sealed class OldTests
         Require(false);
     }
 
+    /// <summary>No instruction names the method that runs: the type is beside the test, and stands for a type parameter.</summary>
+    public static void SignThroughATypeParameter()
+    {
+        Sign();
+        Require(Through<Middle>(2) == 3);
+    }
+
+    /// <summary>Here the type has the method from the class above it.</summary>
+    public static void SignThroughAnInheritedMethod()
+    {
+        Sign();
+        Require(Through<InheritsTheMiddle>(2) == 3);
+    }
+
+    /// <summary>And here the type and the interface are of the project.</summary>
+    public static void SignThroughATypeOfTheProject()
+    {
+        Sign();
+        Require(Made<InterfaceCalls.MakesStruct>(2) == 7 && Made<InterfaceCalls.MakesOne>(2) == 3);
+    }
+
+    private static int Through<T>(int x) where T : IFind => T.Find(x);
+
+    private static int Made<T>(int x) where T : InterfaceCalls.IMakes<T> => T.Make(x);
+
     public static void Copied() => Require(Copy.Sign(-5) == -1);
 
     public static void InLambda() => Require(Enumerable.Range(-3, 7).All(static x => Integers.Sign(x) == Math.Sign(x)));
@@ -150,6 +175,23 @@ internal sealed class OldTests
     {
         public int Compare(int x, int y) => Integers.Sign(x).CompareTo(Integers.Sign(y));
     }
+
+    private interface IFind
+    {
+        static abstract int Find(int x);
+    }
+
+    private readonly struct Middle : IFind
+    {
+        public static int Find(int x) => Integers.Midpoint(x, 4);
+    }
+
+    private class HasTheMiddle
+    {
+        public static int Find(int x) => Integers.Midpoint(x, 4);
+    }
+
+    private sealed class InheritsTheMiddle : HasTheMiddle, IFind;
 
     private static class Expected
     {

@@ -97,6 +97,7 @@ internal sealed class OwnFields(CodeAssembly assembly)
     private static readonly HashSet<string> ForTools =
     [
         "System.ObsoleteAttribute", "System.CLSCompliantAttribute", "System.Reflection.DefaultMemberAttribute", "System.ComponentModel.EditorBrowsableAttribute", "System.ComponentModel.BrowsableAttribute",
+        "System.ComponentModel.DescriptionAttribute", "System.Runtime.Versioning.SupportedOSPlatformAttribute", "System.Runtime.Versioning.UnsupportedOSPlatformAttribute",
         "System.CodeDom.Compiler.GeneratedCodeAttribute", "System.Runtime.InteropServices.ComVisibleAttribute", "Microsoft.CodeAnalysis.EmbeddedAttribute",
     ];
 
@@ -214,16 +215,11 @@ internal sealed class OwnFields(CodeAssembly assembly)
         while (true)
         {
             TypeDefinition definition = assembly.Metadata.GetTypeDefinition(type);
-            if (definition.GetMethods().Any(m => assembly.Metadata.StringComparer.Equals(assembly.Metadata.GetMethodDefinition(m).Name, "Finalize"))) return false;
-            // A method with any name can say that it stands for another one. C# writes that for interfaces only, and for a method that gives a more special type.
-            if (definition.GetMethodImplementations().Any(i => NameOfMethod(assembly.Metadata.GetMethodImplementation(i).MethodDeclaration) == "Finalize")) return false;
+            if (assembly.HasFinalizer(definition)) return false;
             if (definition.BaseType.Kind != HandleKind.TypeDefinition) return !definition.BaseType.IsNil && assembly.NameOf(definition.BaseType) == "System.Object";
             type = (TypeDefinitionHandle)definition.BaseType;
         }
     }
-
-    private string NameOfMethod(EntityHandle method) => assembly.Metadata.GetString(method.Kind == HandleKind.MethodDefinition
-        ? assembly.Metadata.GetMethodDefinition((MethodDefinitionHandle)method).Name : assembly.Metadata.GetMemberReference((MemberReferenceHandle)method).Name);
 
     /// <summary>Whether a variable of some type can have an array or an object. A struct can have one in a field, but what is put there is given away.</summary>
     private static bool CanHave(CilType type) => type.Kind switch
@@ -520,8 +516,8 @@ internal sealed class OwnFields(CodeAssembly assembly)
 
             static bool IsIn(int offset, ExceptionRegion region) => offset >= region.TryOffset && offset < region.TryOffset + region.TryLength;
 
-            // A condition that says no, or fails, leads to the blocks that are asked after it for the same exception. They have what it wrote. So have the finally blocks further in: .NET asks all conditions before it runs the
-            // first of these.
+            // A condition that says no, or fails, leads to the blocks that are asked after it for the same exception. They have what it wrote. So have the finally and fault blocks further in: .NET asks
+            // the conditions, up to the first that says yes, before it runs one of these.
             static bool IsInCondition(int offset, ExceptionRegion region) => region.Kind == ExceptionRegionKind.Filter && offset >= region.FilterOffset && offset < region.HandlerOffset;
 
             static bool IsAlwaysRun(ExceptionRegion region) => region.Kind is ExceptionRegionKind.Finally or ExceptionRegionKind.Fault;

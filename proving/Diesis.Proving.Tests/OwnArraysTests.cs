@@ -285,7 +285,23 @@ public sealed class OwnArraysTests(ITestOutputHelper output)
         type.CreateType();
     }));
 
-    /// <summary>In CIL the fields of a type can have one name and different types. A generic class names its own fields without saying which definition is meant.</summary>
+    /// <summary>What tells only people and tools about a field gives the array to nobody. A serializer reads the others, and can put one array into two fields.</summary>
+    [Theory]
+    [InlineData(typeof(System.ComponentModel.DescriptionAttribute), true)]
+    [InlineData(typeof(System.Runtime.Versioning.SupportedOSPlatformAttribute), true)]
+    [InlineData(typeof(System.Runtime.Versioning.UnsupportedOSPlatformAttribute), true)]
+    [InlineData(typeof(ObsoleteAttribute), true)]
+    [InlineData(typeof(System.ComponentModel.DefaultValueAttribute), false)]
+    [InlineData(typeof(System.Xml.Serialization.XmlElementAttribute), false)]
+    public void An_attribute_for_tools_leaves_an_array_alone(Type attribute, bool isLeftAlone) => Assert.Equal(isLeftAlone, IsOwn("_one", module =>
+    {
+        TypeBuilder type = module.DefineType("Owner", TypeAttributes.Public | TypeAttributes.Sealed);
+        FieldBuilder one = type.DefineField("_one", typeof(int[]), FieldAttributes.Private);
+        one.SetCustomAttribute(new CustomAttributeBuilder(attribute.GetConstructor([typeof(string)])!, ["linux"]));
+        type.CreateType();
+    }));
+
+    /// <summary>In CIL the fields of a type can have one name and different types, and a name that does not say which definition is meant is one for both.</summary>
     [Theory]
     [InlineData("_other")]
     [InlineData("_one")]

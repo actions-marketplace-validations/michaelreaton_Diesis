@@ -35,16 +35,13 @@ and one of your own can throw or change something. The model said nothing of it.
 the condition `(keys : UsualKeys)` now, and the test `CodeProofs` names the methods that you have to state again. A dictionary that the method made itself
 needs nothing.
 
-**An array that a condition behind `catch` hands on** ([234](https://github.com/michaelreaton/Diesis/issues/234)). The condition of `catch (X) when (...)` can put
-an array into a variable. When it says no or fails, the next block that catches has the array then, and a `finally` further in has it in any case: .NET asks
-all conditions before it runs the first `finally`. Each of these can put the array into a second field. The model of another method of the class, which
-writes to one of the two fields, did not know that they can have the same array. It asks for different ones now. So does the model of a class whose private
-fields a serializer can fill, by `[JsonInclude]` on the field or `[Serializable]` on the class, since the file can say that two fields have one array.
-
 **A static method of an interface that is called for a type parameter** ([236](https://github.com/michaelreaton/Diesis/issues/236)). With `static virtual int
 Next(int x) => x + x;` in the interface, the type that stands for `T` can have another `Next`. `T.Next(x)` had the right model, but
-`new Func<int, int>(T.Next)` could have the method of the interface. That method also counted for the question whether `T.Take(row)` changes a
-`static readonly` array or keeps a private one.
+`new Func<int, int>(T.Next)` could have the method of the interface.
+
+**A method for which an `internal` or `private` interface has code** ([237](https://github.com/michaelreaton/Diesis/issues/237)). With
+`int Off(int price) => price - 1;` in the interface, `discount.Off(price)` had this code in the model, although the class of the object can have another
+`Off`. Such a call is refused now, as it was for a `public` interface.
 
 **A tool that ended with an error:** a method that carries a number in an object over a loop, as in `object box = x`, has a model now
 ([223](https://github.com/michaelreaton/Diesis/issues/223)).
@@ -60,7 +57,8 @@ meaning for these words behind the name of a definition. They stand in `«»` no
 ([190](https://github.com/michaelreaton/Diesis/issues/190)).
 
 **An old test that a class inherits:** with `Otherwise = new InvoiceTests().Total`, what the constructor of `InvoiceTests` calls counts now, also when the
-test itself stands in a class above it. Before, a claim could take the place of such a test without a word about these methods.
+test itself stands in a class above it. The same goes for `T.Next(x)` in a test: what the type that stands for `T` has for it counts. Before, a claim could take
+the place of such a test without a word about these methods.
 
 **New in models:**
 

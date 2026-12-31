@@ -816,6 +816,10 @@ public class CodeProofsTests
     [InlineData("WithObjectOfTheClass", "Diesis.Samples.Counter.Next()", "Diesis.Samples.Counter.new()")]
     // The test stands in the class above, and what is left out is called by the constructor of the class of the object.
     [InlineData("SignAfterMidpoint", "Diesis.Samples.Integers.Midpoint(int, int)")]
+    // Static methods of an interface, called for a type parameter. What fills their place is not virtual.
+    [InlineData("SignThroughATypeParameter", "Diesis.Samples.Integers.Midpoint(int, int)")]
+    [InlineData("SignThroughAnInheritedMethod", "Diesis.Samples.Integers.Midpoint(int, int)")]
+    [InlineData("SignThroughATypeOfTheProject", "Diesis.Samples.InterfaceCalls.MakesOne.Make(int)", "Diesis.Samples.InterfaceCalls.MakesStruct.Make(int)")]
     public void A_method_that_the_old_test_calls_and_the_theorem_leaves_out_is_named(string oldTest, params string[] left)
         => Assert.Equal(left, LeftOut(Replace(oldTest)));
 

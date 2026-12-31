@@ -705,7 +705,7 @@ internal sealed partial class StaticFields
             int number = called.Signature.ParameterTypes.Length + (called.IsStatic ? 0 : 1) - 1 - above;
             string type = CodeTypes.WithoutNumbers(called.Assembly.NameOf(called.DeclaringType)), name = $"{type}.{called.Name}";
             if (mayWrite && LeavesNothing(called, call.Operation == ILOpCode.Newobj)) return true;
-            if (lead == Lead.Place && at > 0 && code[at - 1].Operation == ILOpCode.Constrained) return number == 0 && IsAskedInPlace(CilStack.TokenOf(code[at - 1]), CilStack.TokenOf(call));
+            if (lead == Lead.Place && at > 0 && code[at - 1].Operation == ILOpCode.Constrained && !called.IsStatic) return number == 0 && IsAskedInPlace(CilStack.TokenOf(code[at - 1]), CilStack.TokenOf(call));
             // The span writes itself down: its letters, or the name of its type and its length.
             if (lead == Lead.PlaceOfSpan && at > 0 && code[at - 1].Operation == ILOpCode.Constrained) return number == 0 && name == "System.Object.ToString";
             if (called.Assembly.Name is "System.Private.CoreLib" or "System.Linq")
