@@ -105,7 +105,7 @@ internal static class Refused
     private static int s_calls;
 
     public static int Itself(int n) => n <= 1 ? 1 : n * RefusedRecursions.Turn(n - 1);
-    public static float Short(float x) => x + 1;
+    public static uint Short(float x) => (uint)x;
     public static int Static(int x) => x + s_calls++;
     public static int OfText(string x) => x.Length;
     public static string Text(int x) => x > 0 ? "yes" : "no";

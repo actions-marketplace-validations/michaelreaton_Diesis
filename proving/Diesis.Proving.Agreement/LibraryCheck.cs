@@ -133,7 +133,10 @@ internal sealed class LibraryCheck(string path, string report, int inputs, strin
         {
             // Something in the check itself, and no answer about the method.
             StackFrame? at = new StackTrace(problem).GetFrames().FirstOrDefault(static f => f.GetMethod()?.DeclaringType?.Assembly == typeof(LibraryCheck).Assembly);
-            return (runs > 0 ? Outcome.Same : Outcome.NotRun, runs, shared, $"{problem.GetType().Name} in {at?.GetMethod()?.Name}: {problem.Message}");
+            string said = $"{problem.GetType().Name} in {at?.GetMethod()?.Name}: {problem.Message}";
+            // A model that cannot be followed is a fault of ours, also when an earlier input went well.
+            if (new StackTrace(problem).GetFrames().Any(static f => f.GetMethod()?.DeclaringType is { } type && (type == typeof(ModelRunner) || type.DeclaringType == typeof(ModelRunner)))) return (Outcome.Broken, runs, shared, said);
+            return (runs > 0 ? Outcome.Same : Outcome.NotRun, runs, shared, said);
         }
     }
 

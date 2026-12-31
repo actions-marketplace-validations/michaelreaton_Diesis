@@ -1938,8 +1938,8 @@ internal sealed partial class MethodTranslator
         if (asked is not var (question, negated)) return null;
         ModelValue b = Pop(state, instruction);
         ModelValue a = Pop(state, instruction);
-        // "Not less, or not a number" is the opposite of "less" for a double, while for whole numbers the opposite of each question is one of the same kind.
-        if (negated && a.Type == ModelType.Double) question = question switch { ILOpCode.Clt => ILOpCode.Clt_un, ILOpCode.Clt_un => ILOpCode.Clt, ILOpCode.Cgt => ILOpCode.Cgt_un, ILOpCode.Cgt_un => ILOpCode.Cgt, _ => question };
+        // "Not less, or not a number" is the opposite of "less" for a double or float, while for whole numbers the opposite of each question is one of the same kind.
+        if (negated && a.Type.IsFloating) question = question switch { ILOpCode.Clt => ILOpCode.Clt_un, ILOpCode.Clt_un => ILOpCode.Clt, ILOpCode.Cgt => ILOpCode.Cgt_un, ILOpCode.Cgt_un => ILOpCode.Cgt, _ => question };
         ModelValue answer = Compare(question, a, b, state, instruction);
         return negated ? _values.Not(answer) : answer;
     }
@@ -1960,7 +1960,7 @@ internal sealed partial class MethodTranslator
             if (question is ILOpCode.Ceq) return _values.Not(exists);
             if (question is ILOpCode.Cgt_un && b == _null) return exists;
         }
-        if (a.Type == ModelType.Double && b.Type == ModelType.Double) return CompareReals(question, a, b);
+        if (a.Type.IsFloating && b.Type == a.Type) return CompareReals(question, a, b);
         if (question is ILOpCode.Ceq && IsKnownType(a) && IsKnownType(b)) return _values.Bool(a == b);
         if (question is ILOpCode.Ceq && AreOfOtherTypes(a, b)) return _values.False;
         if (question is ILOpCode.Ceq && AsksForOneObject(a, b)) return _values.Bool(_isOne);
@@ -2070,30 +2070,34 @@ internal sealed partial class MethodTranslator
                 Push(state, _values.Literal(64, (ulong)instruction.Operand));
                 return true;
             case ILOpCode.Ldc_r8:
-                Push(state, NumberInCode((ulong)instruction.Operand, instruction));
+                Push(state, NumberInCode(ModelType.Double, (ulong)instruction.Operand, instruction));
                 return true;
-            case ILOpCode.Ldind_r8 or ILOpCode.Ldelem_r8:
+            case ILOpCode.Ldc_r4:
+                Push(state, NumberInCode(ModelType.Single, (uint)instruction.Operand, instruction));
+                return true;
+            case ILOpCode.Ldind_r8 or ILOpCode.Ldelem_r8 or ILOpCode.Ldind_r4 or ILOpCode.Ldelem_r4:
             {
-                ModelValue? from = operation == ILOpCode.Ldind_r8 ? Pop(state, instruction) : ElementPlace(state, instruction, ref place);
+                ModelValue? from = operation is ILOpCode.Ldind_r8 or ILOpCode.Ldind_r4 ? Pop(state, instruction) : ElementPlace(state, instruction, ref place);
                 if (from is null) return false;
                 ModelValue number = Read(state, from, instruction);
-                Push(state, number.Type == ModelType.Double ? number : throw Refuse("a value of another size than its place", instruction));
+                Push(state, number.Type == (operation is ILOpCode.Ldind_r8 or ILOpCode.Ldelem_r8 ? ModelType.Double : ModelType.Single) ? number : throw Refuse("a value of another size than its place", instruction));
                 return true;
             }
-            case ILOpCode.Stind_r8 or ILOpCode.Stelem_r8:
+            case ILOpCode.Stind_r8 or ILOpCode.Stelem_r8 or ILOpCode.Stind_r4 or ILOpCode.Stelem_r4:
             {
+                ModelType size = operation is ILOpCode.Stind_r8 or ILOpCode.Stelem_r8 ? ModelType.Double : ModelType.Single;
                 ModelValue number = Pop(state, instruction);
-                ModelValue? into = operation == ILOpCode.Stind_r8 ? Pop(state, instruction) : ElementPlace(state, instruction, ref place);
+                ModelValue? into = operation is ILOpCode.Stind_r8 or ILOpCode.Stind_r4 ? Pop(state, instruction) : ElementPlace(state, instruction, ref place);
                 if (into is null) return false;
-                if (number.Type != ModelType.Double || TypeOfValueAt(into) != ModelType.Double) throw Refuse("a value of another size than its place", instruction);
+                if (number.Type != size || TypeOfValueAt(into) != size) throw Refuse("a value of another size than its place", instruction);
                 Write(state, into, number, instruction);
                 return true;
             }
-            case ILOpCode.Add or ILOpCode.Sub or ILOpCode.Mul or ILOpCode.Div or ILOpCode.Rem or ILOpCode.Neg when state.Stack.Count > 0 && state.Stack[^1].Type == ModelType.Double:
+            case ILOpCode.Add or ILOpCode.Sub or ILOpCode.Mul or ILOpCode.Div or ILOpCode.Rem or ILOpCode.Neg when state.Stack.Count > 0 && state.Stack[^1].Type.IsFloating:
                 CalculateReal(operation, state, instruction);
                 return true;
-            case ILOpCode.Conv_r8 or ILOpCode.Conv_r_un:
-                Push(state, ToDouble(Pop(state, instruction), operation == ILOpCode.Conv_r_un, instruction));
+            case ILOpCode.Conv_r4 or ILOpCode.Conv_r8 or ILOpCode.Conv_r_un:
+                Push(state, ToReal(Pop(state, instruction), instruction));
                 return true;
 
             case ILOpCode.Ldstr:
@@ -2602,10 +2606,10 @@ internal sealed partial class MethodTranslator
 
     private bool Convert(Conversion to, CilInstruction instruction, CodeState state, ref StepPlace? place)
     {
-        if (state.Stack.Count > 0 && state.Stack[^1].Type == ModelType.Double)
+        if (state.Stack.Count > 0 && state.Stack[^1].Type is { IsFloating: true } type)
         {
-            if (to is not { Signed: true, Checked: false, Width: 32 or 64 }) throw Refuse($"the instruction {instruction.Name} with a double", instruction);
-            Push(state, _values.Calculate(RealFunction.Of(ModelType.Double, to.Width == 32 ? "toInt32" : "toInt64"), Pop(state, instruction)));
+            if (to is not { Signed: true, Checked: false, Width: 32 or 64 }) throw Refuse($"the instruction {instruction.Name} with a {(type == ModelType.Double ? "double" : "float")}", instruction);
+            Push(state, _values.Calculate(RealFunction.Of(type, to.Width == 32 ? "toInt32" : "toInt64"), Pop(state, instruction)));
             return true;
         }
         ModelValue a = PopNumber(state, instruction);
@@ -2743,7 +2747,7 @@ internal sealed partial class MethodTranslator
         if (CallOfLinq(callee, instruction, state, ref place) is { } walked) return walked;
         if (CallOfKnownConstant(callee, instruction, state) is { } isAsked) return isAsked;
         if (CallOfDateTime(callee, instruction, state, ref place) is { } date) return date;
-        if ((CallOfList(callee, instruction, state, ref place) ?? CallOfDictionary(callee, instruction, state, ref place) ?? CallOfComparer(callee, instruction, state) ?? CallOfReals(callee, instruction, state, ref place) ?? CallOfWide(callee, instruction, state, ref place) ?? CallOfBits(callee, instruction, state) ?? CallOfBigInteger(callee, instruction, state, ref place)) is { } done) return done;
+        if ((CallOfList(callee, instruction, state, ref place) ?? CallOfDictionary(callee, instruction, state, ref place) ?? CallOfComparer(callee, instruction, state, ref place) ?? CallOfReals(callee, instruction, state, ref place) ?? CallOfWide(callee, instruction, state, ref place) ?? CallOfBits(callee, instruction, state) ?? CallOfBigInteger(callee, instruction, state, ref place)) is { } done) return done;
         if (CallOfInterface(callee, instruction, state) is { } known) return known;
         // Nothing is derived from a struct, which generic code calls in this way too, nor from a last class.
         if (instruction.Operation == ILOpCode.Callvirt && callee.IsOverridable) callee = Overriding(callee, instruction, state);

@@ -101,6 +101,11 @@ internal static class RuntimeOrderSamples
     public static double MaxArrSecond(double[] a, int i) => Math.Max(double.NaN, a[i]);
     public static double DoubleMinArrFirst(double[] a, int i) => double.Min(a[i], double.NaN);
     public static double DoubleMaxArrSecond(double[] a, int i) => double.Max(double.NaN, a[i]);
+    public static float SingleMinArrFirst(float[] a, int i) => MathF.Min(a[i], float.NaN);
+    public static float SingleMaxArrSecond(float[] a, int i) => Math.Max(float.NaN, a[i]);
+    public static float SingleOfItsType(float[] a, int i) => float.Min(a[i], float.NaN);
+    public static float SingleMinDivZero(int x, int y) => MathF.Min(x / y, float.NaN);
+    public static float SingleNaNOfBits(float[] a, int i) => MathF.Max(BitConverter.Int32BitsToSingle(-1), a[i]);
     public static double MinDivZero(int x, int y) => Math.Min((double)(x / y), double.NaN);
     public static double MinCheckedOverflow(int x, int y) => Math.Min((double)checked(x + y), double.NaN);
     public static double MinThrowingHelper(double[] a, int i) => Math.Min(ReadElement(a, i), double.NaN);
@@ -140,6 +145,17 @@ internal static class RuntimeOrderSamples
     public static double MinSelfRecursive(int n) => n == 0 ? 1.0 : Math.Min(MinSelfRecursive(unchecked(n - 1)), double.NaN);
 
     // ---- The same beside a NaN that .NET finds out while it compiles (must be refused) ----
+
+    public static float SingleNegated(float[] a) { float none = float.NaN; return MathF.Max(-none, a[0]); }
+    public static float SingleOfADouble(float[] a) { double none = double.NaN; return MathF.Max((float)none, a[0]); }
+    public static double SingleAsADouble(double[] a) { float none = float.NaN; return Math.Max(none, a[0]); }
+    public static float SingleOfInfinities(float[] a) { float most = float.PositiveInfinity; return MathF.Min(most - most, a[0]); }
+    public static float SingleOfTooLarge(float[] a) => SingleNothingOf(1e300, a);
+    public static float SingleInACall(float[] a) => SingleWithFirst(float.NaN, a);
+    public static float SingleOfALengthOfEither(bool first, int[] b, int[] c, float[] a) => SingleWithFirst(SingleWeightOfEither(float.NaN, first, b, c), a);
+    private static float SingleWithFirst(float x, float[] a) => MathF.Max(x, a[0]);
+    private static float SingleNothingOf(double x, float[] a) => MathF.Max((float)x - (float)x, a[0]);
+    private static float SingleWeightOfEither(float weight, bool first, int[] b, int[] c) { int n = (first ? b : c).Length; return weight * n; }
 
     public static double MaxNegated(double[] a) { double none = double.NaN; return Math.Max(-none, a[0]); }
     public static double MaxPlusOne(double[] a) { double none = double.NaN; return Math.Max(a[0], none + 1); }
@@ -198,6 +214,12 @@ internal static class RuntimeOrderSamples
 
     public static double MinParamWithNaN(double x) => Math.Min(x, double.NaN);
     public static double MaxNaNWithExpr(double x) => Math.Max(double.NaN, x + 1.0);
+    public static float SingleParamWithNaN(float x) => MathF.Min(x, float.NaN);
+    public static float SingleLargest(float[] a) { float best = float.NegativeInfinity; for (int i = 0; i < a.Length; i++) best = MathF.Max(best, a[i]); return best; }
+    public static float SingleAtLeastARoot(float[] a) => MathF.Max(MathF.Sqrt(2), a[0]);
+    public static float SingleAtLeastAnInfinity(float[] a) => SingleWithFirst((float)LargeNumber(), a);
+    private static double LargeNumber() => 1e300;
+    public static float SingleArrWithNumberOfBits(float[] a, int i) => MathF.Min(a[i], BitConverter.Int32BitsToSingle(1));
     public static double MinArrWithNumberOfBits(double[] a, int i) => Math.Min(a[i], BitConverter.Int64BitsToDouble(1));
     public static double MinArrWithVar(double[] a, int i, double y) => Math.Min(a[i], y);
     public static double MinWriteWithVar(CounterBox box, double y) => Math.Min(Bump(box), y);
@@ -848,6 +870,18 @@ public class RuntimeOrderTests
     [InlineData(nameof(RuntimeOrderSamples.MaxArrSecond))]
     [InlineData(nameof(RuntimeOrderSamples.DoubleMinArrFirst))]
     [InlineData(nameof(RuntimeOrderSamples.DoubleMaxArrSecond))]
+    [InlineData(nameof(RuntimeOrderSamples.SingleMinArrFirst))]
+    [InlineData(nameof(RuntimeOrderSamples.SingleMaxArrSecond))]
+    [InlineData(nameof(RuntimeOrderSamples.SingleOfItsType))]
+    [InlineData(nameof(RuntimeOrderSamples.SingleMinDivZero))]
+    [InlineData(nameof(RuntimeOrderSamples.SingleNaNOfBits))]
+    [InlineData(nameof(RuntimeOrderSamples.SingleNegated))]
+    [InlineData(nameof(RuntimeOrderSamples.SingleOfADouble))]
+    [InlineData(nameof(RuntimeOrderSamples.SingleAsADouble))]
+    [InlineData(nameof(RuntimeOrderSamples.SingleOfInfinities))]
+    [InlineData(nameof(RuntimeOrderSamples.SingleOfTooLarge))]
+    [InlineData(nameof(RuntimeOrderSamples.SingleInACall))]
+    [InlineData(nameof(RuntimeOrderSamples.SingleOfALengthOfEither))]
     [InlineData(nameof(RuntimeOrderSamples.MinDivZero))]
     [InlineData(nameof(RuntimeOrderSamples.MinCheckedOverflow))]
     [InlineData(nameof(RuntimeOrderSamples.MinThrowingHelper))]
@@ -1175,6 +1209,11 @@ public class RuntimeOrderTests
     [InlineData(nameof(RuntimeOrderSamples.MinParamWithNaN))]
     [InlineData(nameof(RuntimeOrderSamples.MaxNaNWithExpr))]
     [InlineData(nameof(RuntimeOrderSamples.MinArrWithNumberOfBits))]
+    [InlineData(nameof(RuntimeOrderSamples.SingleParamWithNaN))]
+    [InlineData(nameof(RuntimeOrderSamples.SingleLargest))]
+    [InlineData(nameof(RuntimeOrderSamples.SingleAtLeastARoot))]
+    [InlineData(nameof(RuntimeOrderSamples.SingleAtLeastAnInfinity))]
+    [InlineData(nameof(RuntimeOrderSamples.SingleArrWithNumberOfBits))]
     [InlineData(nameof(RuntimeOrderSamples.MinArrWithVar))]
     [InlineData(nameof(RuntimeOrderSamples.MinWriteWithVar))]
     [InlineData(nameof(RuntimeOrderSamples.MinAfterSeparateRead))]

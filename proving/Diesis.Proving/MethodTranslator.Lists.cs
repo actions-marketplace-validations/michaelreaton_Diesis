@@ -211,14 +211,28 @@ internal sealed partial class MethodTranslator
                 Write(state, list, _values.Append(content, others), instruction);
                 return true;
             }
-            case "Sort" when count == 0 && element == ModelType.Double:
+            case "Sort" when count == 0 && element.IsFloating:
                 Pop(state, instruction);
-                Write(state, list, _values.Calculate(RealFunction.Of(ModelType.Double, "sort"), content), instruction);
+                Write(state, list, _values.Calculate(RealFunction.Of(element, "sort"), content), instruction);
                 return true;
             case "Clear":
                 Pop(state, instruction);
                 Write(state, list, _values.EmptyArray(element), instruction);
                 return true;
+            case "Reverse" when count == 0:
+                if (element.IsReference || element.HasReferences) throw Refuse("a change in a list of objects that can change", instruction);
+                Pop(state, instruction);
+                Write(state, list, _values.Reverse(content), instruction);
+                return true;
+            case "IndexOf" or "LastIndexOf" or "Contains" when count == 1:
+            {
+                ModelValue wanted = IsString(listed) ? PopText(state, instruction) : NarrowTo(Pop(state, instruction));
+                Pop(state, instruction);
+                if (place is null) return false;
+                ModelValue number = NumberOf(callee.Name == "LastIndexOf" ? "LastIndexOf" : "IndexOf", callee, listed, content, wanted, instruction, ref place);
+                Push(state, callee.Name == "Contains" ? _values.FromBool(_values.Not(_values.Equal(number, _values.Literal(32, NotFound)))) : number);
+                return true;
+            }
             case "ToArray":
                 Pop(state, instruction);
                 Make(content, callee.Signature.ReturnType, instruction, state);
@@ -276,6 +290,60 @@ internal sealed partial class MethodTranslator
                 Pop(state, instruction);
                 Write(state, first, _values.Fill(Elements(first), Cleared(Elements(first).Type.Element!, instruction)), instruction);
                 return true;
+            case ("Clear", 3) when types[1].Is(PrimitiveTypeCode.Int32) && types[2].Is(PrimitiveTypeCode.Int32):
+            {
+                (ModelValue start, ModelValue many) = PopPair();
+                Pop(state, instruction);
+                ModelValue content = Elements(first), nothing = Cleared(content.Type.Element!, instruction);
+                if (!Fails(_values.Or(_values.Or(IsNegative(start), IsNegative(many)), IsShorter(content, start, many)), "System.IndexOutOfRangeException", ref place)) return false;
+                if (place is null) return true;
+                bool isAll = start.IsLiteral && start.Literal == 0 && many == _values.Length(content);
+                Write(state, first, isAll ? _values.Fill(content, nothing) : _values.Copy(_values.Fill(_values.NewArray(nothing.Type, many), nothing), _values.Literal(32, 0), content, start, many), instruction);
+                return true;
+            }
+            case ("Reverse", 1):
+                Pop(state, instruction);
+                Write(state, first, _values.Reverse(Elements(first)), instruction);
+                return true;
+            case ("Reverse", 3):
+            {
+                (ModelValue start, ModelValue many) = PopPair();
+                Pop(state, instruction);
+                ModelValue content = Elements(first);
+                if (!Fails(_values.Or(IsNegative(start), IsNegative(many)), outside, ref place)) return false;
+                if (place is null) return true;
+                if (!Fails(IsShorter(content, start, many), "System.ArgumentException", ref place)) return false;
+                if (place is null) return true;
+                ModelValue part = _values.Copy(content, start, _values.NewArray(content.Type.Element!, many), _values.Literal(32, 0), many);
+                Write(state, first, _values.Copy(_values.Reverse(part), _values.Literal(32, 0), content, start, many), instruction);
+                return true;
+            }
+            case ("IndexOf" or "LastIndexOf", 2) when callee.TypeArguments is [var element]:
+            {
+                ModelValue wanted = Wanted(element);
+                Pop(state, instruction);
+                ModelValue content = Elements(first);
+                if (place is null) return false;
+                Push(state, NumberOf(callee.Name, callee, element, content, wanted, instruction, ref place));
+                return true;
+            }
+            case ("IndexOf", 3 or 4) when callee.TypeArguments is [var element]:
+            {
+                if (place is null) return false;
+                ModelValue? told = types.Length == 4 ? PopNumber(state, instruction) : null;
+                ModelValue start = PopNumber(state, instruction), wanted = Wanted(element);
+                Pop(state, instruction);
+                ModelValue content = Elements(first), length = _values.Length(content), rest = _values.Binary(ModelOperation.Subtract, length, start);
+                ModelValue isOutside = _values.Compare(ModelOperation.UnsignedLess, length, start);
+                if (told is not null) isOutside = _values.Or(isOutside, _values.Compare(ModelOperation.UnsignedLess, rest, told));
+                if (!Fails(isOutside, outside, ref place)) return false;
+                if (place is null) return true;
+                ModelValue many = told ?? rest;
+                ModelValue part = _values.Copy(content, start, _values.NewArray(content.Type.Element!, many), _values.Literal(32, 0), many);
+                ModelValue number = NumberOf("IndexOf", callee, element, part, wanted, instruction, ref place), none = _values.Literal(32, NotFound);
+                Push(state, _values.Select(_values.Equal(number, none), none, _values.Binary(ModelOperation.Add, start, number)));
+                return true;
+            }
             case ("Copy", 3) when types[2].Is(PrimitiveTypeCode.Int32):
             {
                 ModelValue many = PopNumber(state, instruction);
@@ -299,15 +367,17 @@ internal sealed partial class MethodTranslator
                 Pop(state, instruction);
                 return CopyElements(first, _values.Literal(32, 0), into, at, _values.Length(Elements(first)), ref place);
             }
-            case ("Sort", 1) when callee.TypeArguments is [var element] && element.Is(PrimitiveTypeCode.Double):
+            case ("Sort", 1) when callee.TypeArguments is [{ Kind: CilTypeKind.Primitive, Primitive: PrimitiveTypeCode.Double or PrimitiveTypeCode.Single } element]:
                 Pop(state, instruction);
-                Write(state, first, _values.Calculate(RealFunction.Of(ModelType.Double, "sort"), Elements(first)), instruction);
+                Write(state, first, _values.Calculate(RealFunction.Of(CodeTypes.Of(element), "sort"), Elements(first)), instruction);
                 return true;
-            case ("Fill" or "Clear" or "Copy" or "CopyTo" or "Sort", _):
+            case ("Fill" or "Clear" or "Copy" or "CopyTo" or "Sort" or "IndexOf" or "LastIndexOf", _):
                 throw Refuse($"the method {callee.Display}", instruction);
             default:
                 return null;
         }
+
+        ModelValue Wanted(CilType element) => IsString(element) ? PopText(state, instruction) : Narrow(state, Pop(state, instruction), element, instruction);
 
         (ModelValue, ModelValue) PopPair()
         {
@@ -330,9 +400,9 @@ internal sealed partial class MethodTranslator
             if (source.Type != content.Type || !TypeAt(from, instruction).Element!.SameAs(TypeAt(into, instruction).Element!)) throw Refuse("a copy into an array of another type", instruction);
             // What one array has fits into itself.
             if (from != into) RequireExactArray(into, content, instruction);
-            // .NET is done with the first array before it looks at the place in the second one. Two numbers that are not negative have a sum below 2 to the 32nd.
+            // .NET is done with the first array before it looks at the place in the second one.
             if (!Fails(_values.Or(IsNegative(many), IsNegative(start)), outside, ref place)) return false;
-            ModelValue tooLong = IsShorter(source, start), negative = IsNegative(at);
+            ModelValue tooLong = IsShorter(source, start, many), negative = IsNegative(at);
             if (negative != _values.False)
             {
                 if (place is null) return true;
@@ -342,22 +412,23 @@ internal sealed partial class MethodTranslator
                 tooLong = _values.False;
             }
             if (place is null) return true;
-            if (!Fails(_values.Or(tooLong, IsShorter(content, at)), "System.ArgumentException", ref place)) return false;
+            if (!Fails(_values.Or(tooLong, IsShorter(content, at, many)), "System.ArgumentException", ref place)) return false;
             // Where both are one array, .NET copies as if it had put the elements aside first.
             if (place is not null) Write(state, into, _values.Copy(source, start, content, at, many), instruction);
             return true;
+        }
 
-            ModelValue IsNegative(ModelValue number)
-            {
-                if (number.Type != ModelType.Bits32) throw Refuse("an index of another size", instruction);
-                return (number.IsLiteral && number.Literal <= int.MaxValue) || number.Operation == ModelOperation.Length ? _values.False : _values.Compare(ModelOperation.SignedLess, number, _values.Literal(32, 0));
-            }
+        ModelValue IsNegative(ModelValue number)
+        {
+            if (number.Type != ModelType.Bits32) throw Refuse("an index of another size", instruction);
+            return (number.IsLiteral && number.Literal <= int.MaxValue) || number.Operation == ModelOperation.Length ? _values.False : _values.Compare(ModelOperation.SignedLess, number, _values.Literal(32, 0));
+        }
 
-            ModelValue IsShorter(ModelValue array, ModelValue from)
-            {
-                ModelValue end = from.IsLiteral && from.Literal == 0 ? many : _values.Binary(ModelOperation.Add, from, many);
-                return end == _values.Length(array) ? _values.False : _values.Compare(ModelOperation.UnsignedLess, _values.Length(array), end);
-            }
+        // Whether an array ends before a part of it does. Neither number is negative, so their sum is below 2 to the 32nd.
+        ModelValue IsShorter(ModelValue array, ModelValue from, ModelValue many)
+        {
+            ModelValue end = from.IsLiteral && from.Literal == 0 ? many : _values.Binary(ModelOperation.Add, from, many);
+            return end == _values.Length(array) ? _values.False : _values.Compare(ModelOperation.UnsignedLess, _values.Length(array), end);
         }
     }
 
@@ -449,24 +520,60 @@ internal sealed partial class MethodTranslator
     }
 
     /// <summary>
-    /// The comparison that .NET has for every type, for a number or a <c>bool</c>: the compiler uses it in <c>Equals</c> of a record, and generic code does. It is that of the type itself.
+    /// The comparison that .NET has for every type: the compiler uses it in <c>Equals</c> of a record, and generic code does. For a number, a <c>bool</c> or a text it is that of the type itself, and two texts that are null are
+    /// equal. A struct or a class that has an <c>Equals</c> for its own type, as every record has, is asked that. For any other class .NET asks whether both are one object, and no model says that.
     /// </summary>
-    private bool? CallOfComparer(CilMethod callee, CilInstruction instruction, CodeState state)
+    private bool? CallOfComparer(CilMethod callee, CilInstruction instruction, CodeState state, ref StepPlace? place)
     {
         if (callee.Assembly.Name != "System.Private.CoreLib" || callee.Context.OfType is not [var type] || callee.Assembly.NameOf(callee.DeclaringType) != "System.Collections.Generic.EqualityComparer`1") return null;
         ModelType compared = TypeOf(type, instruction);
-        if (!compared.IsBits && compared != ModelType.Bool && compared != ModelType.Decimal) throw Refuse($"the method {callee.Display}", instruction);
+        bool isValue = compared.IsBits || compared == ModelType.Bool || compared == ModelType.Decimal || IsString(type);
+        CilMethod? own = isValue ? null : OwnEquality(callee.Assembly, compared, type) ?? throw Refuse($"the method {callee.Display}", instruction);
         if (callee.Name == "get_Default")
         {
             Push(state, _comparer);
             return true;
         }
         if (callee.Name != "Equals" || callee.Signature.ParameterTypes.Length != 2) throw Refuse($"the method {callee.Display}", instruction);
-        ModelValue b = Narrow(state, Pop(state, instruction), type, instruction);
-        ModelValue a = Narrow(state, Pop(state, instruction), type, instruction);
+        ModelValue b = Compared(), a = Compared();
         if (Pop(state, instruction) != _comparer) throw Refuse("a comparer that is not that of .NET", instruction);
-        Push(state, _values.FromBool(compared == ModelType.Decimal ? Calculate(compared, "eq", instruction, a, b) : _values.Equal(a, b)));
-        return true;
+        if (own is null)
+        {
+            Push(state, _values.FromBool(compared == ModelType.Decimal ? Calculate(compared, "eq", instruction, a, b) : _values.Equal(a, b)));
+            return true;
+        }
+
+        if (CodeTypes.IsStruct(own.Assembly, own.DeclaringType))
+        {
+            Make(a, type, instruction, state);
+        }
+        else
+        {
+            // With null on one side .NET knows the answer without a call.
+            bool isA = Exists(a, state, instruction), isB = Exists(b, state, instruction);
+            if (!isA || !isB)
+            {
+                Push(state, _values.FromBool(_values.Bool(isA == isB)));
+                return true;
+            }
+
+            // A class below can have another method for the interface, also when this one is not virtual.
+            if (ContentOf((a.Place is null ? a : Read(state, a, instruction)).Type) != compared) throw Refuse(AnotherMethod, instruction);
+            TakeAsExact(a, compared.Record!, instruction);
+            Push(state, a);
+        }
+        Push(state, b);
+        return Call(own, false, instruction, state, ref place);
+
+        ModelValue Compared() => IsString(type) ? PopText(state, instruction) : own is null || compared.Record!.IsObject == false ? Narrow(state, Pop(state, instruction), type, instruction) : Pop(state, instruction);
+    }
+
+    /// <summary>What a struct or a class has for <c>IEquatable</c> of itself. Null when it has nothing, and for every other type.</summary>
+    private static CilMethod? OwnEquality(CodeAssembly core, ModelType compared, CilType type)
+    {
+        if (compared.Record is not { IsInterface: false, Definition: { } from } || !core.TryFindType("System.IEquatable`1", out TypeDefinitionHandle equatable)) return null;
+        MethodDefinitionHandle asked = core.Metadata.GetTypeDefinition(equatable).GetMethods().Single();
+        return CilMethod.InsteadOf(from.Assembly, from.Type, type.Arguments, new CilMethod(core, asked, new CilContext([type], [])));
     }
 
     private bool MoveNext(CilInstruction instruction, CodeState state, StepPlace? place)

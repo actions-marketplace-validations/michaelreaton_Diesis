@@ -60,7 +60,7 @@ public class CompiledCodeTests
     private const string Spans = "Diesis.Samples.Spans";
 
     /// <summary>What .NET does to whole arrays.</summary>
-    private const string ArrayMethods = "Diesis.Samples.ArrayMethods";
+    private const string ArrayMethods = "Diesis.Samples.ArrayMethods Diesis.Samples.SearchedArrays";
 
     /// <summary>Fields that are written once, and arrays that begin with bytes of the file.</summary>
     private const string Statics = "Diesis.Samples.StaticFields Diesis.Samples.StaticNumbers Diesis.Samples.Exact Diesis.Samples.ChosenTables";
@@ -91,8 +91,8 @@ public class CompiledCodeTests
     /// <summary>Structs and an object that say where their fields lie.</summary>
     private const string Placed = "Diesis.Samples.LongKey Diesis.Samples.KeyRange Diesis.Samples.PlacedCounter";
 
-    /// <summary>Calculations with <c>double</c> and <c>decimal</c>.</summary>
-    private const string Reals = "Diesis.Samples.Doubles Diesis.Samples.Decimals Diesis.Samples.Batch Diesis.Samples.Mean Diesis.Samples.SortedNumbers Diesis.Samples.StaticReals Diesis.Samples.Rounding Diesis.Samples.SpansOfReals";
+    /// <summary>Calculations with <c>double</c>, <c>float</c> and <c>decimal</c>.</summary>
+    private const string Reals = "Diesis.Samples.Doubles Diesis.Samples.Decimals Diesis.Samples.Batch Diesis.Samples.Mean Diesis.Samples.SortedNumbers Diesis.Samples.StaticReals Diesis.Samples.Rounding Diesis.Samples.SpansOfReals Diesis.Samples.Floats Diesis.Samples.Dot";
     private const string BigIntegers = "Diesis.Samples.BigIntegers";
 
     /// <summary>What a dictionary has for a key. The model of a method that is given the dictionary has a condition.</summary>
@@ -444,16 +444,20 @@ public class CompiledCodeTests
         });
     }
 
-    /// <summary>Many bits stand for no number, and in Lean they are different values. Only those that C# writes for <c>double.NaN</c> are shown so.</summary>
+    /// <summary>Many bits stand for no number, and in Lean they are different values. Only those that C# writes for <c>double.NaN</c> and <c>float.NaN</c> are shown so.</summary>
     [Theory]
-    [InlineData(0x3ff4000000000000UL, "1.25d")]
-    [InlineData(0xfff8000000000000UL, "NaNd")]
-    [InlineData(0x7ff8000000000000UL, null)]
-    [InlineData(0x7ff0000000000001UL, null)]
-    public void A_double_is_shown_as_the_number_that_its_bits_stand_for(ulong bits, string? shown)
+    [InlineData("Double", 0x3ff4000000000000UL, "1.25d")]
+    [InlineData("Double", 0xfff8000000000000UL, "NaNd")]
+    [InlineData("Double", 0x7ff8000000000000UL, null)]
+    [InlineData("Double", 0x7ff0000000000001UL, null)]
+    [InlineData("Single", 0x3fa00000UL, "1.25f")]
+    [InlineData("Single", 0xffc00000UL, "NaNf")]
+    [InlineData("Single", 0x7fc00000UL, null)]
+    [InlineData("Single", 0x7f800001UL, null)]
+    public void A_double_or_float_is_shown_as_the_number_that_its_bits_stand_for(string type, ulong bits, string? shown)
         => CompiledCodeSupport.WithExport(CompiledCodeSupport.LibraryExport, export =>
         {
-            LeanTerm number = LeanTerm.Apply(LeanTerm.Const("Dotnet.Double.mk"), LeanTerm.Apply(LeanTerm.Const("BitVec.ofNat"), LeanSyntax.Nat(64), LeanSyntax.Nat((System.Numerics.BigInteger)bits)));
+            LeanTerm number = LeanTerm.Apply(LeanTerm.Const($"Dotnet.{type}.mk"), LeanTerm.Apply(LeanTerm.Const("BitVec.ofNat"), LeanSyntax.Nat(type == "Double" ? 64 : 32), LeanSyntax.Nat((System.Numerics.BigInteger)bits)));
             string text = new StatementText(export.File.Exprs, export.File.Names, static _ => null).Of(new KernelTerms(export.File.Exprs, export.File.Names).Of(number));
             if (shown is null) Assert.DoesNotContain("NaN", text, StringComparison.Ordinal);
             else Assert.Equal(shown, text);
@@ -515,7 +519,7 @@ public class CompiledCodeTests
 
     [Theory]
     [InlineData("Itself", "a method that calls itself")]
-    [InlineData("Short", "the type float")]
+    [InlineData("Short", "the instruction conv.u4 with a float")]
     [InlineData("Static", "a static field that can change")]
     [InlineData("Try", "a catch block with a condition")]
     [InlineData("Generic", "a generic method or type without its type arguments")]
@@ -555,7 +559,6 @@ public class CompiledCodeTests
     [InlineData("SameObject", "a comparison of objects")]
     [InlineData("ByReference", "a comparison of objects")]
     [InlineData("Compared", "a comparison of objects")]
-    [InlineData("Alike", "the method System.Collections.Generic.EqualityComparer<string>.get_Default()")]
     [InlineData("Shared", "a method that the runtime replaces")]
     [InlineData("Interned", "a method that the runtime replaces")]
     [InlineData("ComparedToo", "the method System.String.CompareTo(string)")]
@@ -706,9 +709,15 @@ public class CompiledCodeTests
     [InlineData("WithFriendly", "a call that may be of another method")]
     [InlineData("CountIfSame", "two references that may be to one place")]
     [InlineData("OfOdd", "a record that may not be equal to itself")]
-    [InlineData("OfText", "the method System.Collections.Generic.EqualityComparer<string>.get_Default()")]
+    [InlineData("OfUnknownText", "a text that is not known")]
     [InlineData("OfReal", "the method System.Collections.Generic.EqualityComparer<double>.get_Default()")]
-    [InlineData("Nested", "the method System.Collections.Generic.EqualityComparer<Diesis.Samples.Price>.get_Default()")]
+    [InlineData("WithAnArray", "the method System.Collections.Generic.EqualityComparer<int[]>.get_Default()")]
+    [InlineData("WithAnObject", "the method System.Collections.Generic.EqualityComparer<Diesis.Samples.Envelope>.get_Default()")]
+    [InlineData("OfAClassBelow", "the method System.Collections.Generic.EqualityComparer<Diesis.Samples.Farthing>.get_Default()")]
+    [InlineData("UnderTheNameAbove", "a call that may be of another method")]
+    [InlineData("MadeUnderTheNameAbove", "a call that may be of another method")]
+    [InlineData("HandedOverUnderTheNameAbove", "a call that may be of another method")]
+    [InlineData("WithAnOdd", "a record that may not be equal to itself")]
     public void What_a_model_cannot_say_about_a_record_is_refused_by_name(string method, string construct)
     {
         foreach (bool optimized in new[] { true, false })
@@ -820,6 +829,17 @@ public class CompiledCodeTests
     [InlineData("IntoTheCallers", "two references that may be to one place")]
     [InlineData("AddsRows", "an array or object that others have in a list or dictionary")]
     [InlineData("AddsSacks", "an array or object that others have in a list or dictionary")]
+    [InlineData("FindsARow", "a new array of objects")]
+    [InlineData("FindsMoney", "the method System.Array.IndexOf<Diesis.Samples.Money>(Diesis.Samples.Money[], Diesis.Samples.Money)")]
+    [InlineData("FindsANumber", "the method System.Array.IndexOf<double>(double[], double)")]
+    [InlineData("FindsAnObject", "the method System.Array.IndexOf(System.Array, object)")]
+    [InlineData("FindsTheLastBefore", "the method System.Array.LastIndexOf<int>(int[], int, int)")]
+    [InlineData("TurnsRows", "a new array of objects")]
+    [InlineData("TurnsAListOfRows", "a change in a list of objects that can change")]
+    [InlineData("ClearsRows", "a new array of objects")]
+    [InlineData("TurnsASlice", "a part of an array in a method that changes such an array")]
+    [InlineData("HasASack", "a copy of a struct that has an array or object")]
+    [InlineData("WhileWalking", "a change in a list while a loop goes through it")]
     public void What_a_method_of_an_array_does_that_has_no_exact_model_is_refused_by_name(string method, string construct)
     {
         foreach (bool optimized in new[] { true, false })

@@ -99,7 +99,7 @@ internal sealed partial class MethodTranslator
     /// <summary>Whether a static constructor has made a number of bits that may stand for no number. A constant in it that is a signalling NaN is refused where its code is read.</summary>
     private static bool HasNumberOfBits(ModelValue value) => value.Type.Kind == ModelTypeKind.Array && value.Type.Element!.IsBits ? false : value.Operation switch
     {
-        ModelOperation.Calculate when RealFunction.All[(int)value.Literal].Name == "Dotnet.Double.ofBits" => MayBeNoNumber(value.Arguments[0]),
+        ModelOperation.Calculate when RealFunction.All[(int)value.Literal].Name is "Dotnet.Double.ofBits" or "Dotnet.Single.ofBits" => MayBeNoNumber(value.Type, value.Arguments[0]),
         _ => value.Arguments.Any(HasNumberOfBits),
     };
 
@@ -132,7 +132,7 @@ internal sealed partial class MethodTranslator
     private int SizeOf(ModelType element, CilType listed, CilInstruction instruction)
     {
         CilType type = CodeTypes.Underlying(listed);
-        return element == ModelType.Bool ? 1 : element == ModelType.Double ? 8 : type.Kind == CilTypeKind.Primitive && element.IsBits ? element.Width / 8 : throw Refuse("an array with bytes of the file", instruction);
+        return element == ModelType.Bool ? 1 : element.IsFloating ? element.Width / 8 : type.Kind == CilTypeKind.Primitive && element.IsBits ? element.Width / 8 : throw Refuse("an array with bytes of the file", instruction);
     }
 
     /// <summary>The numbers that begin at a field with bytes of the file.</summary>
@@ -146,7 +146,7 @@ internal sealed partial class MethodTranslator
         {
             ulong number = 0;
             for (int k = size - 1; k >= 0; k--) number = number << 8 | bytes[i * size + k];
-            elements[i] = element == ModelType.Double ? NumberInCode((ulong)number, instruction)
+            elements[i] = element.IsFloating ? NumberInCode(element, number, instruction)
                 : element == ModelType.Bool ? number <= 1 ? _values.Bool(number == 1) : throw Refuse("code that cannot be read", instruction) : _values.Literal(size * 8, number);
         }
         return elements;

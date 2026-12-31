@@ -1366,4 +1366,81 @@ def lookup {K V : Type} [DecidableEq K] (pairs : Array (K × V)) (key : K) : Opt
 changes nothing. -/
 opaque UsualKeys : Prop
 
+/-! ### `float`
+
+What is said above about a `double` goes for a `float`, too: its calculations are unknown, and only that they are the same ones can be proved. .NET rounds each step to a `float`.
+-/
+
+/-- A `float` by its bits. As with a `double`, many of them stand for no number, and nothing here says which of these a calculation gives. -/
+structure Single where
+  bits : BitVec 32
+
+instance : Inhabited Single := ⟨⟨0#32⟩⟩
+
+/-- A `float` as a `double`. -/
+opaque Double.ofSingle (a : Single) : Double
+
+namespace Single
+opaque add (a b : Single) : Single
+opaque sub (a b : Single) : Single
+opaque mul (a b : Single) : Single
+opaque div (a b : Single) : Single
+opaque rem (a b : Single) : Single
+opaque neg (a : Single) : Single
+opaque eq (a b : Single) : Bool
+opaque lt (a b : Single) : Bool
+/-- Whether one of the two is not a number. -/
+opaque unordered (a b : Single) : Bool
+/-- Whether it is a number, and not without an end. -/
+opaque isFinite (a : Single) : Bool
+opaque ofInt64 (n : BitVec 64) : Single
+opaque ofUInt64 (n : BitVec 64) : Single
+opaque toInt32 (a : Single) : BitVec 32
+opaque toInt64 (a : Single) : BitVec 64
+/-- The nearest one: what `(float)x` gives for a `double`. -/
+opaque ofDouble (a : Double) : Single
+opaque abs (a : Single) : Single
+opaque sqrt (a : Single) : Single
+opaque floor (a : Single) : Single
+opaque ceiling (a : Single) : Single
+opaque truncate (a : Single) : Single
+opaque round (a : Single) : Single
+opaque exp (a : Single) : Single
+opaque log (a : Single) : Single
+opaque log10 (a : Single) : Single
+opaque pow (a b : Single) : Single
+opaque roundTo (a : Single) (digits : BitVec 32) : Outcome Single
+opaque max (a b : Single) : Single
+opaque min (a b : Single) : Single
+opaque sin (a : Single) : Single
+opaque cos (a : Single) : Single
+opaque tan (a : Single) : Single
+opaque asin (a : Single) : Single
+opaque acos (a : Single) : Single
+opaque atan (a : Single) : Single
+opaque sinh (a : Single) : Single
+opaque cosh (a : Single) : Single
+opaque tanh (a : Single) : Single
+opaque cbrt (a : Single) : Single
+opaque log2 (a : Single) : Single
+opaque atan2 (a b : Single) : Single
+
+/-- What `Array.Sort` makes of an array. Nothing is known of the order, only that the same array always gives the same, and that it has the same elements. -/
+opaque sorted (a : Array Single) : { b : Array Single // b.toList.Perm a.toList } := ⟨a, .refl _⟩
+
+/-- The elements of an array in the order in which `Array.Sort` puts them. -/
+def sort (a : Array Single) : Array Single := (sorted a).val
+
+theorem sort_perm (a : Array Single) : (sort a).toList.Perm a.toList := (sorted a).property
+
+@[simp] theorem size_sort (a : Array Single) : (sort a).size = a.size := by simpa using (sort_perm a).length_eq
+
+end Single
+
+/-- What bits that stand for no number give. Nothing else is known of it, not even whether other such bits give the same: `MathF.Pow` can tell. -/
+opaque Single.noNumber (n : BitVec 32) : { a : Single // 0x7f800000#32 < a.bits &&& 0x7fffffff#32 } := ⟨⟨0xffc00000#32⟩, by decide⟩
+
+/-- What `BitConverter.UInt32BitsToSingle` gives. -/
+def Single.ofBits (n : BitVec 32) : Single := if 0x7f800000#32 < n &&& 0x7fffffff#32 then (Single.noNumber n).val else ⟨n⟩
+
 end Dotnet

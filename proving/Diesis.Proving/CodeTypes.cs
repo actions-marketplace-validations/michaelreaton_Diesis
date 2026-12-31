@@ -28,6 +28,7 @@ internal static partial class CodeTypes
                     PrimitiveTypeCode.Int32 or PrimitiveTypeCode.UInt32 => ModelType.Bits32,
                     PrimitiveTypeCode.Int64 or PrimitiveTypeCode.UInt64 => ModelType.Bits64,
                     PrimitiveTypeCode.Double => ModelType.Double,
+                    PrimitiveTypeCode.Single => ModelType.Single,
                     PrimitiveTypeCode.String => ModelType.Characters,
                     _ => throw new NotModeledException($"the type {number.Text}"),
                 };

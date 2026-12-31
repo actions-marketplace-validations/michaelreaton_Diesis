@@ -116,7 +116,7 @@ public class BitOperationsTests
     public void The_kernel_counts_bits_as_dotnet_does(bool optimized)
     {
         string path = CompiledCodeSupport.Samples(optimized);
-        CodeModels models = CompiledCodeTests.ModelsOf(path, "Diesis.Samples.Bits Diesis.Samples.DoublesOfBits.Of Diesis.Samples.DoublesOfBits.OfSigned");
+        CodeModels models = CompiledCodeTests.ModelsOf(path, "Diesis.Samples.Bits Diesis.Samples.DoublesOfBits.Of Diesis.Samples.DoublesOfBits.OfSigned Diesis.Samples.DoublesOfBits.Short Diesis.Samples.DoublesOfBits.ShortOfSigned");
         var context = new System.Runtime.Loader.AssemblyLoadContext("samples", isCollectible: true);
         Assembly loaded = context.LoadFromAssemblyPath(path);
         var wrong = new List<string>();
@@ -139,7 +139,8 @@ public class BitOperationsTests
                     (LeanTerm got, LeanTerm expected) = CompiledCodeSupport.Run(model, name, compiled, input, static _ => { });
                     runs++;
                     // Of what bits give that stand for no number, a model says no more than that it is no number.
-                    bool isKnown = compiled is not MethodInfo { ReturnType: var given } || given != typeof(double) || double.IsFinite(BitConverter.UInt64BitsToDouble(bits)) || double.IsInfinity(BitConverter.UInt64BitsToDouble(bits));
+                    Type? given = (compiled as MethodInfo)?.ReturnType;
+                    bool isKnown = given == typeof(double) ? !double.IsNaN(BitConverter.UInt64BitsToDouble(bits)) : given != typeof(float) || !float.IsNaN(BitConverter.UInt32BitsToSingle((uint)bits));
                     if (checker.IsDefEq(terms.Of(got), terms.Of(expected)) != isKnown) wrong.Add($"{model.Method.Display} on ({string.Join(", ", input)}) gives {expected.Write()}");
                 }
             }
@@ -165,7 +166,8 @@ public class BitOperationsTests
     [Theory]
     [InlineData("Of", "System.BitConverter.DoubleToUInt64Bits")]
     [InlineData("SignedOf", "System.BitConverter.DoubleToInt64Bits")]
-    [InlineData("Single", "System.BitConverter.UInt32BitsToSingle")]
+    [InlineData("OfShort", "System.BitConverter.SingleToUInt32Bits")]
+    [InlineData("SignedOfShort", "System.BitConverter.SingleToInt32Bits")]
     [InlineData("Checksum", "System.Numerics.BitOperations.Crc32C")]
     [InlineData("OfNative", "nuint")]
     [InlineData("Power", "Math.Pow in a method that makes a number of bits")]
@@ -173,6 +175,9 @@ public class BitOperationsTests
     [InlineData("PowerInACall", "Math.Pow in a method that makes a number of bits")]
     [InlineData("PowerOfAConstant", "Math.Pow in a method that makes a number of bits")]
     [InlineData("PowerOfAField", "Math.Pow in a method that makes a number of bits")]
+    [InlineData("PowerOfShort", "Math.Pow in a method that makes a number of bits")]
+    [InlineData("PowerOfAShortField", "Math.Pow in a method that makes a number of bits")]
+    [InlineData("PowerOfAShortAsLong", "Math.Pow in a method that makes a number of bits")]
     public void What_a_model_cannot_say_about_bits_is_refused_by_name(string method, string named)
     {
         foreach (bool optimized in (bool[])[true, false])
@@ -186,13 +191,19 @@ public class BitOperationsTests
 
     /// <summary><c>Math.Pow</c> tells the bits that are called signalling from other ones, and a model has one value for a constant that is no number. C# writes no such constant.</summary>
     [Theory]
-    [InlineData(0x7ff8000000000000, true)]
-    [InlineData(-0x0008000000000000, true)]
-    [InlineData(-1, true)]
-    [InlineData(0x7ff0000000000000, true)]
-    [InlineData(0x7ff0000000000001, false)]
-    [InlineData(-0x000fffffffffffff, false)]
-    public void A_constant_that_is_a_signalling_NaN_is_refused(long bits, bool hasModel)
+    [InlineData(0x7ff8000000000000, false, true)]
+    [InlineData(-0x0008000000000000, false, true)]
+    [InlineData(-1, false, true)]
+    [InlineData(0x7ff0000000000000, false, true)]
+    [InlineData(0x7ff0000000000001, false, false)]
+    [InlineData(-0x000fffffffffffff, false, false)]
+    [InlineData(0x7fc00000, true, true)]
+    [InlineData(-0x00400000, true, true)]
+    [InlineData(-1, true, true)]
+    [InlineData(0x7f800000, true, true)]
+    [InlineData(0x7f800001, true, false)]
+    [InlineData(-0x007fffff, true, false)]
+    public void A_constant_that_is_a_signalling_NaN_is_refused(long bits, bool isShort, bool hasModel)
     {
         string folder = Directory.CreateTempSubdirectory("diesis-bits-").FullName;
         try
@@ -200,10 +211,12 @@ public class BitOperationsTests
             string path = Path.Combine(folder, "ConstantOfBits.dll");
             var assembly = new PersistedAssemblyBuilder(new AssemblyName("ConstantOfBits"), typeof(object).Assembly);
             TypeBuilder type = assembly.DefineDynamicModule("ConstantOfBits").DefineType("ConstantOfBits.Case", TypeAttributes.Public | TypeAttributes.Abstract | TypeAttributes.Sealed);
-            ILGenerator code = type.DefineMethod("Power", MethodAttributes.Public | MethodAttributes.Static, typeof(double), [typeof(double)]).GetILGenerator();
+            Type number = isShort ? typeof(float) : typeof(double);
+            ILGenerator code = type.DefineMethod("Power", MethodAttributes.Public | MethodAttributes.Static, number, [number]).GetILGenerator();
             code.Emit(OpCodes.Ldarg_0);
-            code.Emit(OpCodes.Ldc_R8, BitConverter.Int64BitsToDouble(bits));
-            code.Emit(OpCodes.Call, typeof(Math).GetMethod("Pow")!);
+            if (isShort) code.Emit(OpCodes.Ldc_R4, BitConverter.Int32BitsToSingle((int)bits));
+            else code.Emit(OpCodes.Ldc_R8, BitConverter.Int64BitsToDouble(bits));
+            code.Emit(OpCodes.Call, (isShort ? typeof(MathF) : typeof(Math)).GetMethod("Pow")!);
             code.Emit(OpCodes.Ret);
             type.CreateType();
             assembly.Save(path);

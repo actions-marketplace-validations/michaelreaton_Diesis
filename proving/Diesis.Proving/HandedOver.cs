@@ -73,7 +73,7 @@ internal sealed class HandedOver
                 return (last, null);
             case ILOpCode.Box:
                 return After(1) is { } boxed ? (boxed, Boxed(MetadataTokens.EntityHandle((int)one.Operand))) : null;
-            case ILOpCode.Ldfld or ILOpCode.Ldobj or ILOpCode.Neg or ILOpCode.Not or ILOpCode.Ldlen or ILOpCode.Conv_i4 or ILOpCode.Conv_i8 or ILOpCode.Conv_u1 or ILOpCode.Conv_u8 or ILOpCode.Conv_r8 or ILOpCode.Castclass or ILOpCode.Isinst:
+            case ILOpCode.Ldfld or ILOpCode.Ldobj or ILOpCode.Neg or ILOpCode.Not or ILOpCode.Ldlen or ILOpCode.Conv_i4 or ILOpCode.Conv_i8 or ILOpCode.Conv_u1 or ILOpCode.Conv_u8 or ILOpCode.Conv_r4 or ILOpCode.Conv_r8 or ILOpCode.Castclass or ILOpCode.Isinst:
                 return After(1) is { } from ? (from, null) : null;
             case ILOpCode.Add or ILOpCode.Sub or ILOpCode.Mul or ILOpCode.Div or ILOpCode.Rem or ILOpCode.And or ILOpCode.Or or ILOpCode.Xor or ILOpCode.Ceq or ILOpCode.Cgt or ILOpCode.Clt:
                 return After(2) is { } both ? (both, null) : null;

@@ -39,6 +39,9 @@ public sealed class ShownTests
     [InlineData("NumbersOfCharacters", "all", "shown")]
     [InlineData("BytesOfTruth", "all", "shown")]
     [InlineData("BytesOfDoubles", "all", "shown")]
+    [InlineData("BytesOfFloats", "all", "shown")]
+    [InlineData("NumbersOfFloats", "all", "shown")]
+    [InlineData("FloatsOfDoubles", "all", "shown")]
     [InlineData("BytesOfHiddenFields", "all", "shown")]
     [InlineData("BytesInAnObject", "all", "shown.Some")]
     [InlineData("MemoryInAnObject", "all", "shown.Some")]
@@ -79,7 +82,6 @@ public sealed class ShownTests
 
     /// <summary>What has a span or a reference in a field shows other things too. It has no model, so nothing can be said about it that is wrong.</summary>
     [Theory]
-    [InlineData("BytesOfFloats", "the type float")]
     [InlineData("InAStruct", "the field Some (a span in a field)")]
     [InlineData("InAStructAsReference", "the field One (a reference, a pointer or a type parameter)")]
     [InlineData("MemoryInAStruct", "a change in a struct that has an array or object")]

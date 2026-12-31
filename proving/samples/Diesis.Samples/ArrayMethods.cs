@@ -27,6 +27,41 @@ internal static class ArrayMethods
     public static List<int> AddsToNew(IReadOnlyList<int> values) { var all = new List<int>(); all.AddRange(values); all.AddRange(new List<int>()); return all; }
 }
 
+/// <summary>The searches of <c>System.Array</c> and <c>List</c>, elements in the other order, and a part that is cleared. .NET runs them with vector instructions.</summary>
+internal static class SearchedArrays
+{
+    public enum Colour : byte { Red, Green, Blue }
+
+    public static int Finds(int[] values, int x) => Array.IndexOf(values, x);
+    public static int FindsTheLast(sbyte[] values, sbyte x) => Array.LastIndexOf(values, x);
+    public static int FindsBehind(short[] values, short x, int start) => Array.IndexOf(values, x, start);
+    public static int FindsInAPart(byte[] values, byte x, int start, int count) => Array.IndexOf(values, x, start, count);
+    public static int FindsAName(string?[] names, string? name) => Array.IndexOf(names, name);
+    public static int FindsNull(string?[] names) => Array.IndexOf(names, null);
+    public static int FindsAColour(Colour[] colours, Colour colour) => Array.IndexOf(colours, colour);
+    public static bool FindsOneOfMany(ulong[] values, ulong x) { values[0]++; return Array.IndexOf(values, x) >= 0 && Array.IndexOf(values, x, 1) < 0; }
+    public static int FindsOr(char[] letters, char letter, int start) { try { return Array.IndexOf(letters, letter, start); } catch (ArgumentOutOfRangeException) { return -2; } }
+    public static int InAList(List<int> values, int x) => values.IndexOf(x) - values.LastIndexOf(x);
+    public static bool IsInAList(List<string?> names, string? name) => names.Contains(name);
+    public static void AddsIfNew(List<long> values, long x) { if (!values.Contains(x)) values.Add(x); }
+    public static bool IsFlag(List<bool> flags, bool flag) => flags.Contains(flag);
+
+    public static void Turns(int[] values) => Array.Reverse(values);
+    public static void TurnsAPart(short[] values, int start, int count) => Array.Reverse(values, start, count);
+    public static void TurnsTwice(byte[] values) { Array.Reverse(values); Array.Reverse(values); }
+    public static void TurnsNames(string?[] names) => Array.Reverse(names);
+    public static void TurnsStructs(Money[] values) => Array.Reverse(values);
+    public static void TurnsASpan(Span<int> values) { values.Reverse(); if (values.Length > 0) values[0]++; }
+    public static List<int> TurnsAList(List<int> values) { values.Reverse(); values.Add(values.Count); return values; }
+    public static int[] Turned(int[] values) { var turned = new int[values.Length]; Array.Copy(values, turned, values.Length); Array.Reverse(turned); return turned; }
+
+    public static void ClearsAPart(int[] values, int start, int count) => Array.Clear(values, start, count);
+    public static void ClearsAll(long[] values) => Array.Clear(values, 0, values.Length);
+    public static void ClearsTheEnd(byte[] values, int start) { if ((uint)start < (uint)values.Length) Array.Clear(values, start, values.Length - start); }
+    public static int ClearsOr(bool[] values, int start, int count) { try { Array.Clear(values, start, count); return 0; } catch (IndexOutOfRangeException) { return -1; } }
+    public static void ClearsStructs(Money[] values, int start) => Array.Clear(values, start, 1);
+}
+
 /// <summary>The same with <c>double</c>, and the calculations of which a model only says that they are made.</summary>
 internal static class SortedNumbers
 {
@@ -50,4 +85,15 @@ internal static class RefusedArrayMethods
     public static void IntoTheCallers(int[] from, int[] into) => Array.Copy(from, into, from.Length);
     public static void AddsRows(List<int[]> rows, List<int[]> more) => rows.AddRange(more);
     public static void AddsSacks(List<Sack> sacks, List<Sack> more) => sacks.AddRange(more);
+    public static int FindsARow(int[][] rows, int[] row) => Array.IndexOf(rows, row);
+    public static int FindsMoney(Money[] values, Money x) => Array.IndexOf(values, x);
+    public static int FindsANumber(double[] values, double x) => Array.IndexOf(values, x);
+    public static int FindsAnObject(int[] values, object x) => Array.IndexOf(values, x);
+    public static int FindsTheLastBefore(int[] values, int x, int start) => Array.LastIndexOf(values, x, start);
+    public static void TurnsRows(int[][] rows) => Array.Reverse(rows);
+    public static void TurnsAListOfRows(List<int[]> rows) => rows.Reverse();
+    public static void ClearsRows(int[][] rows) => Array.Clear(rows, 0, 1);
+    public static void TurnsASlice(Span<int> values) => values[1..].Reverse();
+    public static bool HasASack(List<Sack> sacks, Sack sack) => sacks.Contains(sack);
+    public static int WhileWalking(List<int> values) { int sum = 0; foreach (int x in values) { sum += x; values.Reverse(); } return sum; }
 }

@@ -9,9 +9,10 @@ using System.Reflection.Metadata;
 namespace Diesis.Proving;
 
 /// <remarks>
-/// Of a <c>double</c> and a <c>decimal</c> the model says which calculations are made with them, and in which order. What a calculation with a <c>double</c> gives is an unknown
+/// Of a <c>double</c>, a <c>float</c> and a <c>decimal</c> the model says which calculations are made with them, and in which order. What a calculation with a <c>double</c> or <c>float</c> gives is an unknown
 /// function of its operands: the same numbers give the same result, and nothing else is known. What most calculations with a <c>decimal</c> give is written out in the Lean library.
-/// Nothing here is simplified, not even <c>x == x</c>.
+/// Nothing here is simplified, not even <c>x == x</c>. By the standard a <c>float</c> may be longer on the stack until <c>conv.r4</c> cuts it. .NET calculates each step with the size of the operands, so that
+/// instruction does nothing to a <c>float</c> here.
 /// </remarks>
 internal sealed partial class MethodTranslator
 {
@@ -27,7 +28,7 @@ internal sealed partial class MethodTranslator
             _ => _values.Or(Ask("lt", b, a), Ask("unordered", a, b)),
         };
 
-        ModelValue Ask(string function, ModelValue x, ModelValue y) => _values.Calculate(RealFunction.Of(ModelType.Double, function), x, y);
+        ModelValue Ask(string function, ModelValue x, ModelValue y) => _values.Calculate(RealFunction.Of(a.Type, function), x, y);
     }
 
     private ModelValue Calculate(ModelType type, string name, CilInstruction instruction, params ModelValue[] arguments)
@@ -41,12 +42,12 @@ internal sealed partial class MethodTranslator
         ModelValue b = Pop(state, instruction);
         if (operation == ILOpCode.Neg)
         {
-            Push(state, _values.Calculate(RealFunction.Of(ModelType.Double, "neg"), b));
+            Push(state, _values.Calculate(RealFunction.Of(b.Type, "neg"), b));
             return;
         }
         ModelValue a = Pop(state, instruction);
-        if (a.Type != ModelType.Double) throw Refuse("arithmetic with numbers of two sizes", instruction);
-        Push(state, _values.Calculate(RealFunction.Of(ModelType.Double, operation switch
+        if (a.Type != b.Type) throw Refuse("arithmetic with numbers of two sizes", instruction);
+        Push(state, _values.Calculate(RealFunction.Of(a.Type, operation switch
         {
             ILOpCode.Add => "add",
             ILOpCode.Sub => "sub",
@@ -56,20 +57,34 @@ internal sealed partial class MethodTranslator
         }), a, b));
     }
 
-    private ModelValue ToDouble(ModelValue number, bool isUnsigned, CilInstruction instruction)
+    /// <summary>What <c>conv.r4</c>, <c>conv.r8</c> and <c>conv.r.un</c> make of a number.</summary>
+    private ModelValue ToReal(ModelValue number, CilInstruction instruction)
     {
-        if (number.Type == ModelType.Double && !isUnsigned) return number;
+        bool isUnsigned = instruction.Operation == ILOpCode.Conv_r_un;
+        // There is no instruction that makes a float of a number without a sign. Compilers write two, conv.r.un and conv.r4, and .NET takes them as one: it rounds once, not first to a double and then again.
+        bool isShort = instruction.Operation == ILOpCode.Conv_r4;
+        if (isUnsigned && _blocks.Following(instruction.Offset) is ({ Operation: ILOpCode.Conv_r4 }, var isEntered))
+        {
+            // It does so even where another way leads to the second one. No compiler writes that.
+            if (isEntered) throw Refuse("a jump into a conversion to a float", instruction);
+            isShort = true;
+        }
+        ModelType to = isShort ? ModelType.Single : ModelType.Double;
+        if (number.Type.IsFloating && !isUnsigned) return number.Type == to ? number : _values.Calculate(RealFunction.Of(to, isShort ? "ofDouble" : "ofSingle"), number);
         if (!number.Type.IsBits) throw Refuse("arithmetic with objects", instruction);
-        return _values.Calculate(RealFunction.Of(ModelType.Double, isUnsigned ? "ofUInt64" : "ofInt64"), _values.Resize(number, 64, !isUnsigned));
+        return _values.Calculate(RealFunction.Of(to, isUnsigned ? "ofUInt64" : "ofInt64"), _values.Resize(number, 64, !isUnsigned));
     }
 
-    /// <summary>A <c>double</c> that stands in the code or in the bytes of the file. C# writes none with the bits that <c>Math.Pow</c> tells from other ones.</summary>
-    private ModelValue NumberInCode(ulong bits, CilInstruction? instruction)
-        => IsSignalling(bits) ? throw Refuse("a constant that is a signalling NaN", instruction) : _values.Real(ModelType.Double, bits);
+    /// <summary>A <c>double</c> or <c>float</c> that stands in the code or in the bytes of the file. C# writes none with the bits that <c>Math.Pow</c> tells from other ones.</summary>
+    private ModelValue NumberInCode(ModelType type, ulong bits, CilInstruction? instruction)
+        => IsSignalling(type, bits) ? throw Refuse("a constant that is a signalling NaN", instruction) : _values.Real(type, bits);
 
-    private static bool IsSignalling(ulong bits) => double.IsNaN(BitConverter.UInt64BitsToDouble(bits)) && (bits & 0x0008000000000000) == 0;
+    private static bool IsSignalling(ModelType type, ulong bits) => double.IsNaN(NumberOf(type, bits)) && (bits & (type == ModelType.Double ? 0x0008000000000000UL : 0x00400000)) == 0;
 
-    private static bool MayBeNoNumber(ModelValue bits) => !bits.IsLiteral || double.IsNaN(BitConverter.UInt64BitsToDouble((ulong)bits.Literal));
+    private static bool MayBeNoNumber(ModelType type, ModelValue bits) => !bits.IsLiteral || double.IsNaN(NumberOf(type, (ulong)bits.Literal));
+
+    /// <summary>The number with these bits. A <c>float</c> is a <c>double</c> with the same value.</summary>
+    public static double NumberOf(ModelType type, ulong bits) => type == ModelType.Double ? BitConverter.UInt64BitsToDouble(bits) : BitConverter.UInt32BitsToSingle((uint)bits);
 
     /// <summary>The operands of <c>Math.Max</c> and <c>Math.Min</c> where the code of one of the two does something.</summary>
     private readonly List<ModelValue> _besideEffects = [];
@@ -137,11 +152,11 @@ internal sealed partial class MethodTranslator
         return _values.Calculate(RealFunction.Of(ModelType.Decimal, isUnsigned ? "ofUInt64" : "ofInt64"), whole);
     }
 
-    /// <summary>A call of a method that is a calculation with <c>double</c> or <c>decimal</c>. Null when it is anything else.</summary>
+    /// <summary>A call of a method that is a calculation with <c>double</c>, <c>float</c> or <c>decimal</c>. Null when it is anything else.</summary>
     private bool? CallOfReals(CilMethod callee, CilInstruction instruction, CodeState state, ref StepPlace? place)
     {
         bool isOfDecimal = IsDecimal(callee);
-        if (!callee.IsStatic || (!isOfDecimal && (callee.TypeName is not ("System.Math" or "System.Double") || callee.Assembly.Name != "System.Private.CoreLib"))) return null;
+        if (!callee.IsStatic || (!isOfDecimal && (callee.TypeName is not ("System.Math" or "System.MathF" or "System.Double" or "System.Single") || callee.Assembly.Name != "System.Private.CoreLib"))) return null;
         CilType[] types = [.. callee.Signature.ParameterTypes];
         if (isOfDecimal && callee.Name == "op_Implicit" && types[0].Kind == CilTypeKind.Primitive)
         {
@@ -149,7 +164,7 @@ internal sealed partial class MethodTranslator
             return true;
         }
         if (types.Length == 0 || TypeOrNull(types[0]) is not { Kind: ModelTypeKind.Real } type) return isOfDecimal ? throw Refuse($"the method {callee.Display}", instruction) : null;
-        if (type == ModelType.Double && types.Length == 1 && callee.Name is "IsNaN" or "IsFinite" or "IsInfinity" or "IsPositiveInfinity" or "IsNegativeInfinity" or "IsInteger")
+        if (type.IsFloating && types.Length == 1 && callee.Name is "IsNaN" or "IsFinite" or "IsInfinity" or "IsPositiveInfinity" or "IsNegativeInfinity" or "IsInteger")
         {
             ModelValue asks = Pop(state, instruction);
             Push(state, _values.FromBool(callee.Name switch
@@ -158,12 +173,12 @@ internal sealed partial class MethodTranslator
                 "IsFinite" => Calculate(type, "isFinite", instruction, asks),
                 "IsInteger" => _values.And(Calculate(type, "isFinite", instruction, asks), Calculate(type, "eq", instruction, asks, Calculate(type, "truncate", instruction, asks))),
                 "IsInfinity" => _values.Not(_values.Or(Calculate(type, "isFinite", instruction, asks), Calculate(type, "unordered", instruction, asks, asks))),
-                _ => Calculate(type, "eq", instruction, asks, _values.Real(type, BitConverter.DoubleToUInt64Bits(callee.Name == "IsPositiveInfinity" ? double.PositiveInfinity : double.NegativeInfinity))),
+                _ => Calculate(type, "eq", instruction, asks, _values.Real(type, Infinity(callee.Name == "IsNegativeInfinity"))),
             }));
             return true;
         }
         bool isPair = types.Length == 2 && TypeOrNull(types[1]) == type;
-        if (type == ModelType.Double && isPair && callee.Name is "op_LessThanOrEqual" or "op_GreaterThanOrEqual")
+        if (type.IsFloating && isPair && callee.Name is "op_LessThanOrEqual" or "op_GreaterThanOrEqual")
         {
             // Both are false when one of the two is not a number: what the compiler writes for a <= b asks whether a > b does not hold, with the comparison that is true there.
             ModelValue right = Pop(state, instruction);
@@ -184,7 +199,7 @@ internal sealed partial class MethodTranslator
             ("op_Inequality", 2) when isPair => ("eq", false, true),
             ("op_LessThan", 2) when isPair => ("lt", false, false),
             ("op_GreaterThan", 2) when isPair => ("lt", true, false),
-            // A decimal is always a number. Those of a double are above.
+            // A decimal is always a number. Those of a double and a float are above.
             ("op_LessThanOrEqual", 2) when isPair && isOfDecimal => ("lt", true, true),
             ("op_GreaterThanOrEqual", 2) when isPair && isOfDecimal => ("lt", false, true),
             ("op_Explicit" or "ToInt32", 1) when callee.Signature.ReturnType.Is(PrimitiveTypeCode.Int32) => ("toInt32", false, false),
@@ -200,7 +215,7 @@ internal sealed partial class MethodTranslator
             ("Log", 1) => ("log", false, false),
             ("Log10", 1) => ("log10", false, false),
             ("Pow", 2) when isPair => ("pow", false, false),
-            ("Sin" or "Cos" or "Tan" or "Asin" or "Acos" or "Atan" or "Sinh" or "Cosh" or "Tanh" or "Cbrt" or "Log2", 1) when type == ModelType.Double => (callee.Name.ToLowerInvariant(), false, false),
+            ("Sin" or "Cos" or "Tan" or "Asin" or "Acos" or "Atan" or "Sinh" or "Cosh" or "Tanh" or "Cbrt" or "Log2", 1) when type.IsFloating => (callee.Name.ToLowerInvariant(), false, false),
             ("Atan2", 2) when isPair => ("atan2", false, false),
             ("Max" or "Min", 2) when isPair => (callee.Name == "Max" ? "max" : "min", false, false),
             _ => null,
@@ -220,7 +235,7 @@ internal sealed partial class MethodTranslator
         }
         RealFunction function = RealFunction.Of(type, name);
         var arguments = new ModelValue[types.Length];
-        if (type == ModelType.Double && name is "min" or "max" && state.Stack.Count >= 2)
+        if (type.IsFloating && name is "min" or "max" && state.Stack.Count >= 2)
         {
             ModelValue[] operands = [.. state.Stack.TakeLast(2)];
             if (state.HasEffectOfTheOneBelow) _besideEffects.Add(operands[1]);
@@ -229,7 +244,7 @@ internal sealed partial class MethodTranslator
         }
         for (int i = arguments.Length - 1; i >= 0; i--) arguments[i] = Pop(state, instruction);
         if (turned) Array.Reverse(arguments);
-        _hasPower |= type == ModelType.Double && name == "pow";
+        _hasPower |= type.IsFloating && name == "pow";
         if (!arguments.Select(static a => a.Type).SequenceEqual(function.Arguments)) throw Refuse("a value of another type than its place", instruction);
         if (!function.CanFail)
         {
@@ -245,6 +260,9 @@ internal sealed partial class MethodTranslator
         place = rest;
         Push(state, given);
         return true;
+
+        UInt128 Infinity(bool isNegative) => type == ModelType.Double ? BitConverter.DoubleToUInt64Bits(isNegative ? double.NegativeInfinity : double.PositiveInfinity)
+            : BitConverter.SingleToUInt32Bits(isNegative ? float.NegativeInfinity : float.PositiveInfinity);
 
         static ModelType? TypeOrNull(CilType type)
         {

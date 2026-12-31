@@ -198,6 +198,10 @@ internal sealed class CodeBlocks
         bool IsToTheNext(int index) => _code[index].Operation is ILOpCode.Br or ILOpCode.Br_s && index + 1 < _code.Count && (int)_code[index].Operand == _code[index + 1].Offset;
     }
 
+    /// <summary>What stands behind an instruction in the code, and whether it begins a block, so that another way can lead there too. Null for the last one.</summary>
+    public (CilInstruction Instruction, bool BeginsBlock)? Following(int offset)
+        => _indexAt[offset] + 1 is int next && next < _code.Count ? (_code[next], _starts.Contains(next)) : null;
+
     private IEnumerable<CilInstruction> From(int index)
     {
         for (int i = index; ; i++)

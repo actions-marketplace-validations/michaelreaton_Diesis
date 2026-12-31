@@ -41,15 +41,18 @@ internal sealed partial class MethodTranslator
             throw Refuse($"{callee.Name} beside a variable that another operand may change", instruction);
     }
 
-    /// <summary>A call of a method that counts bits, or makes a <c>double</c> of them. Null when it is anything else.</summary>
+    /// <summary>A call of a method that counts bits, or makes a <c>double</c> or <c>float</c> of them. Null when it is anything else.</summary>
     private bool? CallOfBits(CilMethod callee, CilInstruction instruction, CodeState state)
     {
         if (!callee.IsStatic || callee.Assembly.Name != "System.Private.CoreLib" || callee.Signature.ParameterTypes is not [{ Kind: CilTypeKind.Primitive, Primitive: var given }]) return null;
         if (callee is { TypeName: "System.BitConverter", Name: "Int64BitsToDouble" or "UInt64BitsToDouble" })
         {
-            ModelValue bits = PopBits(64);
-            _makesOfBits |= MayBeNoNumber(bits);
-            Push(state, _values.Calculate(RealFunction.Of(ModelType.Double, "ofBits"), bits));
+            PushOfBits(ModelType.Double);
+            return true;
+        }
+        if (callee is { TypeName: "System.BitConverter", Name: "Int32BitsToSingle" or "UInt32BitsToSingle" })
+        {
+            PushOfBits(ModelType.Single);
             return true;
         }
         if (callee.TypeName != "System.Numerics.BitOperations" || given is not (PrimitiveTypeCode.UInt32 or PrimitiveTypeCode.UInt64)) return null;
@@ -82,6 +85,13 @@ internal sealed partial class MethodTranslator
         }
 
         ModelValue Count(string name, ModelValue number) => _values.Calculate(RealFunction.OfBits(name, width), number);
+
+        void PushOfBits(ModelType type)
+        {
+            ModelValue bits = PopBits(type.Width);
+            _makesOfBits |= MayBeNoNumber(type, bits);
+            Push(state, _values.Calculate(RealFunction.Of(type, "ofBits"), bits));
+        }
 
         ModelValue PopBits(int bits) => Pop(state, instruction) is var value && value.Type == ModelType.Bits(bits) ? value : throw Refuse("a value of another type than its place", instruction);
     }

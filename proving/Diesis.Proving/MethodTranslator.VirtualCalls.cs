@@ -47,11 +47,18 @@ internal sealed partial class MethodTranslator
             throw Refuse(problem.Construct, instruction);
         }
         if (found is null) throw Refuse(AnotherMethod, instruction);
-        if (found.IsFinal || from.Assembly.IsLast(from.Type) || (asked.Place is { Path.IsEmpty: true } made && _new.Contains(made.Variable))) return found;
-        // No object is exactly of such a class. What is said about all of them would say nothing.
-        if ((from.Assembly.Metadata.GetTypeDefinition(from.Type).Attributes & TypeAttributes.Abstract) != 0) throw Refuse(AnotherMethod, instruction);
-        _exact.Add(record);
+        if (!found.IsFinal) TakeAsExact(asked, record, instruction);
         return found;
+    }
+
+    /// <summary>From here on the model speaks only about objects that are of exactly the class under which this one is known, unless that is so for every one or is known of this one.</summary>
+    private void TakeAsExact(ModelValue asked, ModelRecord record, CilInstruction instruction)
+    {
+        (CodeAssembly assembly, TypeDefinitionHandle type) = record.Definition!.Value;
+        if (assembly.IsLast(type) || (asked.Place is { Path.IsEmpty: true } made && _new.Contains(made.Variable))) return;
+        // No object is exactly of such a class. What is said about all of them would say nothing.
+        if ((assembly.Metadata.GetTypeDefinition(type).Attributes & TypeAttributes.Abstract) != 0) throw Refuse(AnotherMethod, instruction);
+        _exact.Add(record);
     }
 
     /// <summary>
