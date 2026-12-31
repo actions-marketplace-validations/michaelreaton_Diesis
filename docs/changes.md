@@ -7,7 +7,7 @@ The newest come first. Lines about speed are explained in [performance](performa
 This version is about [proofs of C# methods](../proving/docs/compiled-code.md): more methods have a model, more claims are proved without help, and the
 models that 2.1.1 had wrong are refused.
 
-**Please update if you prove C# methods with 2.1.1 or older.** In three cases a proof could say something false about the method. We found them ourselves, by
+**Please update if you prove C# methods with 2.1.1 or older.** In four cases a proof could say something false about the method. We found them ourselves, by
 attacking our own models; no user has reported one.
 
 **An object that is not finished** ([217](https://github.com/michaelreaton/Diesis/issues/217)). We asked for a model of 161,766 methods of 85 public
@@ -34,6 +34,10 @@ every reference to such a field, to each place where it goes. It does not rely o
 and one of your own can throw or change something. The model said nothing of it. A theorem about a method that writes to a dictionary from somewhere else has
 the condition `(keys : UsualKeys)` now, and the test `CodeProofs` names the methods that you have to state again. A dictionary that the method made itself
 needs nothing.
+
+**An array that a condition behind `catch` hands on** ([234](https://github.com/michaelreaton/Diesis/issues/234)). The condition of `catch (X) when (...)` can put
+an array into a variable and then say no, or fail. The next block that catches has the array then, and can put it into a second field. The model of another
+method of the class, which writes to one of the two fields, did not know that they can have the same array. It asks for different ones now.
 
 **A tool that ended with an error:** a method that carries a number in an object over a loop, as in `object box = x`, has a model now
 ([223](https://github.com/michaelreaton/Diesis/issues/223)).

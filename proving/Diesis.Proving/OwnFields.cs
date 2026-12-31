@@ -496,11 +496,18 @@ internal sealed class OwnFields(CodeAssembly assembly)
         {
             foreach (ExceptionRegion region in _regions)
             {
-                if (instruction.Offset < region.TryOffset || instruction.Offset >= region.TryOffset + region.TryLength) continue;
+                if (!IsIn(instruction.Offset, region) && !_regions.Any(r => IsInCondition(instruction.Offset, r) && IsAround(region, r))) continue;
                 bool hasException = region.Kind is ExceptionRegionKind.Catch or ExceptionRegionKind.Filter;
                 Enter(region.HandlerOffset, state.With(hasException ? [Other] : []));
                 if (region.Kind == ExceptionRegionKind.Filter) Enter(region.FilterOffset, state.With([Other]));
             }
+
+            static bool IsIn(int offset, ExceptionRegion region) => offset >= region.TryOffset && offset < region.TryOffset + region.TryLength;
+
+            // A condition that says no, or fails, leads to the blocks that are asked after it for the same exception. They have what it wrote.
+            static bool IsInCondition(int offset, ExceptionRegion region) => region.Kind == ExceptionRegionKind.Filter && offset >= region.FilterOffset && offset < region.HandlerOffset;
+
+            static bool IsAround(ExceptionRegion outer, ExceptionRegion inner) => outer.TryOffset <= inner.TryOffset && outer.TryOffset + outer.TryLength >= inner.TryOffset + inner.TryLength;
         }
 
         private int? VariableOf(CilInstruction instruction)

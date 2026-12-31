@@ -156,6 +156,68 @@ public sealed class BehindTheEndOfABlock
     public int Write(int value) { _one[0] = value; return _two[0]; }
 }
 
+/// <summary>A condition behind <c>catch</c> takes the array and says no. The next block that catches has it.</summary>
+public sealed class InAConditionThatSaysNo
+{
+    private readonly int[] _one;
+    private readonly int[] _two;
+
+    public InAConditionThatSaysNo(int divisor)
+    {
+        var made = new int[2];
+        int[] next = new int[2];
+        try
+        {
+            next = new int[2 / divisor];
+        }
+        catch (DivideByZeroException) when ((next = made).Length == 3)
+        {
+            next = new int[2];
+        }
+        catch (ArithmeticException)
+        {
+            divisor = 1;
+        }
+        _one = made;
+        _two = next;
+    }
+
+    public static object[] Call() => [new InAConditionThatSaysNo(0), 7];
+
+    public int Write(int value) { _one[0] = value; return _two[0]; }
+}
+
+/// <summary>A condition behind <c>catch</c> takes the array and fails, which counts as no.</summary>
+public sealed class InAConditionThatFails
+{
+    private readonly int[] _one;
+    private readonly int[] _two;
+
+    public InAConditionThatFails(int divisor)
+    {
+        var made = new int[2];
+        int[] next = new int[2];
+        try
+        {
+            next = new int[2 / divisor];
+        }
+        catch (DivideByZeroException) when ((next = made)[divisor + 2] == 0)
+        {
+            next = new int[2];
+        }
+        catch (ArithmeticException)
+        {
+            divisor = 1;
+        }
+        _one = made;
+        _two = next;
+    }
+
+    public static object[] Call() => [new InAConditionThatFails(0), 7];
+
+    public int Write(int value) { _one[0] = value; return _two[0]; }
+}
+
 /// <summary>A condition behind <c>catch</c> takes the array.</summary>
 public sealed class InAConditionOfACatch
 {
