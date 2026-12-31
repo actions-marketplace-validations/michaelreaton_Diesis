@@ -87,7 +87,7 @@ public class ThrowMessageTests
         }
         context.Unload();
         Assert.True(wrong.Count == 0, $"{wrong.Count} of {runs}: {string.Join("\n", wrong.Take(5))}");
-        Assert.Equal(33, methods);
+        Assert.Equal(35, methods);
         Assert.True(runs > 1000, $"only {runs} runs");
     }
 
@@ -156,11 +156,9 @@ public class ThrowMessageTests
     [InlineData("CatchSameMethodReadsMessage")]
     [InlineData("CatchSameMethodReturnsMessage")]
     [InlineData("CatchSameMethodReadsParamName")]
-    [InlineData("CatchSameMethodWithFilter")]
     [InlineData("CatchSameMethodWithFilterOnMessage")]
     [InlineData("CatchFactoryReadsMessage")]
     [InlineData("CatchFactoryReadsParamName")]
-    [InlineData("CatchFactoryWithFilter")]
     [InlineData("CatchCallerCallReadsMessage")]
     [InlineData("CatchCallerCallReadsParamName")]
     [InlineData("CatchCallerCallWithFilter")]

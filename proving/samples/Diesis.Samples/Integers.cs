@@ -109,7 +109,6 @@ internal static class Refused
     public static int Static(int x) => x + s_calls++;
     public static int OfText(string x) => x.Length;
     public static string Text(int x) => x > 0 ? "yes" : "no";
-    public static int Try(int x) { try { return 10 / x; } catch (DivideByZeroException) when (x == 0) { return 0; } }
     public static T Generic<T>(T x) => x;
     public static ref int Reference(ref int x) => ref x;
     public static void MayBeOne(ref int a, ref int b) { a++; b++; }

@@ -489,6 +489,7 @@ internal sealed partial class StaticFields
     private static readonly HashSet<string> Readers =
     [
         "System.Array.get_Length", "System.Array.BinarySearch", "System.Array.IndexOf", "System.Array.LastIndexOf",
+        "System.String.IndexOfAny", "System.String.LastIndexOfAny", "System.String.Trim", "System.String.TrimStart", "System.String.TrimEnd",
         "System.Linq.Enumerable.Sum", "System.Linq.Enumerable.Max", "System.Linq.Enumerable.Min", "System.Linq.Enumerable.Average", "System.Linq.Enumerable.Contains", "System.Linq.Enumerable.Any",
         "System.Linq.Enumerable.All", "System.Linq.Enumerable.Count", "System.Linq.Enumerable.First", "System.Linq.Enumerable.Last", "System.Linq.Enumerable.Select", "System.Linq.Enumerable.Where",
         "System.Linq.Enumerable.ToArray", "System.Linq.Enumerable.ToList", "System.Linq.Enumerable.SequenceEqual",
@@ -730,7 +731,8 @@ internal sealed partial class StaticFields
                 if (type == Span && called.IsConstructor) return !isDeep && IsMadeToRead(method, code, at, called.Signature.ParameterTypes.Length);
                 // These could hand on what is in the array.
                 if (name == "System.Array.get_Length") return true;
-                if (isDeep || !(number == 0 || (number == 1 && called.Name == "SequenceEqual"))) return false;
+                // The text on which a method of string is called comes before the array.
+                if (isDeep || !(number == 0 || (number == 1 && (called.Name == "SequenceEqual" || type == "System.String")))) return false;
                 if (name == "System.Array.Copy") return true;
                 // With a method that says what to compare, that one is given copies of the elements.
                 return Readers.Contains(name) && (!Comparers.Contains(name) || called.Signature.ParameterTypes.Any(static p => p is { Kind: CilTypeKind.Generic, Element.Text: "System.Func`2" }) || (element is not null && StaysWhenAsked(element)));

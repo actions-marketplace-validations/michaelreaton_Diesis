@@ -402,6 +402,8 @@ public sealed class ProposeTests
     [InlineData("NoTextHasASpaceWrong", null, "NO: ProposedTexts.NoTextHasASpaceWrong(\"a \") returns false")]
     [InlineData("OneLengthIsEqualWrong", null, "\") returns false")]
     [InlineData("SameBeginningIsEqualWrong", null, "\") returns false")]
+    [InlineData("WhatContainsItBeginsWithItWrong", null, "\") returns false")]
+    [InlineData("TrimmedIsAsLongWrong", null, "\") returns false")]
     [InlineData("Parts", "PartsWrong", "NO: ProposedTexts.Parts(\"JPY\") gives 1, but PartsWrong gives 100")]
     [InlineData("Sum", "SumWrong", ") throws System.InvalidOperationException, but SumWrong gives new Diesis.Proving.Tests.Priced { Cents = 0, Currency = \"")]
     public void A_wrong_claim_about_texts_gets_an_example_with_texts(string first, string? second, string says)
@@ -415,7 +417,10 @@ public sealed class ProposeTests
     [Theory]
     [InlineData("Sum", "SumTurned")]
     [InlineData("Parts", "PartsByIf")]
+    [InlineData("HasAt", "HasAtByIndex")]
     [InlineData("HasParts", null)]
+    [InlineData("ACommentHasTwoSlashes", null)]
+    [InlineData("ASourceIsNotEmpty", null)]
     [InlineData("EqualBothWays", null)]
     [InlineData("EqualHaveOneLength", null)]
     [InlineData("EmptyIsNullOrEmpty", null)]
@@ -427,7 +432,7 @@ public sealed class ProposeTests
         Assert.Null(search.Run(20_000));
         Assert.True(search.Tried > 1000);
         // Only where a method asks for the length does it matter that no text is longer than an int can say.
-        Assert.Equal(first is "EqualHaveOneLength" or "EmptyIsNullOrEmpty", claim.InLean().Before.Contains(".units.size < 2147483648", StringComparison.Ordinal));
+        Assert.Equal(first is "EqualHaveOneLength" or "EmptyIsNullOrEmpty" or "HasAt" or "ACommentHasTwoSlashes" or "ASourceIsNotEmpty", claim.InLean().Before.Contains(".units.size < 2147483648", StringComparison.Ordinal));
     }
 
     public static TheoryData<string, string, string> WrongPairs => new()

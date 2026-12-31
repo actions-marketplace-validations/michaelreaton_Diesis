@@ -1584,7 +1584,138 @@ macro "way_by_way" : tactic => `(tactic|
 macro "counts" : tactic => `(tactic|
   (simp only [BitOperations.popCount32, BitOperations.popCount64, BitOperations.leadingZeros32, BitOperations.leadingZeros64, BitOperations.trailingZeros32, BitOperations.trailingZeros64] at *
    simp only [BitOperations.ones, BitOperations.zerosAbove, BitOperations.zerosBelow, Nat.reduceAdd, Nat.reducePow, Nat.reduceSub, Nat.zero_add] at *))
-macro "by_its_bits" : tactic => `(tactic| (way_by_way <;> (try limits) <;> (first | done | ((try counts) <;> bit_by_bit))))
+/-! ### Tables in the code -/
+
+end Dotnet
+
+namespace Dotnet.Table
+open Lean Meta Simp
+
+/-- What stands at a place of a list, asked bit by bit: the bits `b` are those of the place, from the highest one down. -/
+def pick {α : Type} (d : α) (b : Nat → Bool) : Nat → List α → α
+  | _, [] => d
+  | 0, a :: _ => a
+  | k + 1, a :: as => bif b k then pick d b k ((a :: as).drop (2 ^ k)) else pick d b k ((a :: as).take (2 ^ k))
+
+/-- The same for a place with more bits than the list has places. -/
+def above {α : Type} (d : α) (b : Nat → Bool) (n : Nat) (low : α) : Nat → α
+  | 0 => low
+  | m + 1 => bif b (n + m) then d else above d b n low m
+
+theorem mod_two_pow_succ (x k : Nat) : x % 2 ^ (k + 1) = x % 2 ^ k + (bif x.testBit k then 2 ^ k else 0) := by
+  rw [Nat.mod_pow_succ, Nat.testBit_eq_decide_div_mod_eq]
+  rcases Nat.mod_two_eq_zero_or_one (x / 2 ^ k) with h | h <;> rw [h] <;> simp
+
+theorem pick_eq {α : Type} (d : α) (x : Nat) : ∀ k (l : List α), pick d x.testBit k l = if l.length ≤ x % 2 ^ k then d else l.getD (x % 2 ^ k) d := by
+  intro k
+  induction k with
+  | zero => intro l; cases l <;> simp [pick, Nat.mod_one]
+  | succ k ih =>
+    intro l
+    cases l with
+    | nil => simp [pick]
+    | cons a as =>
+      rw [pick, mod_two_pow_succ]
+      have small : x % 2 ^ k < 2 ^ k := Nat.mod_lt _ (Nat.two_pow_pos k)
+      cases x.testBit k with
+      | true =>
+        simp only [Bits.pick_true, ih, List.length_drop, List.getD_eq_getElem?_getD, List.getElem?_drop, Nat.add_comm (2 ^ k)]
+        congr 1
+        simp only [eq_iff_iff]; omega
+      | false =>
+        simp only [Bits.pick_false, ih, List.length_take, List.getD_eq_getElem?_getD, Nat.add_zero, List.getElem?_take, small, ite_true]
+        congr 1
+        simp only [eq_iff_iff]; omega
+
+theorem pick_right {α : Type} (d : α) (x : Nat) (k : Nat) (l : List α) : pick d x.testBit k l = l.getD (x % 2 ^ k) d := by
+  rw [pick_eq]
+  split
+  · rename_i h; rw [List.getD_eq_getElem?_getD, List.getElem?_eq_none h]; rfl
+  · rfl
+
+theorem above_right {α : Type} (d low : α) (x n : Nat) : ∀ m, above d x.testBit n low m = if x % 2 ^ (n + m) < 2 ^ n then low else d := by
+  intro m
+  induction m with
+  | zero => simp [above, Nat.mod_lt _ (Nat.two_pow_pos n)]
+  | succ m ih =>
+    rw [above, ← Nat.add_assoc, mod_two_pow_succ, ih]
+    have : 2 ^ n ≤ 2 ^ (n + m) := Nat.pow_le_pow_right (by decide) (by omega)
+    cases x.testBit (n + m) with
+    | true => simp only [Bits.pick_true]; split
+              · omega
+              · rfl
+    | false => simp only [Bits.pick_false, Nat.add_zero]
+
+/-- Reading a table is a choice by the bits of the place. -/
+theorem read {α : Type} {w : Nat} (t : Array α) (l : List α) (x : BitVec w) (d r : α) (n m : Nat) (is : t = l.toArray) (wide : Nat.beq (n + m) w = true) (long : Nat.ble l.length (2 ^ n) = true)
+    (k : above d x.getLsbD n (pick d x.getLsbD n l) m = r) : t.getD x.toNat d = r := by
+  subst is
+  have wide : n + m = w := Nat.eq_of_beq_eq_true wide
+  have long : l.length ≤ 2 ^ n := Nat.le_of_ble_eq_true long
+  have small : x.toNat < 2 ^ (n + m) := by rw [wide]; exact x.isLt
+  have bits : x.getLsbD = x.toNat.testBit := by funext i; exact (BitVec.testBit_toNat x).symm
+  rw [← k, bits, pick_right, above_right, Nat.mod_eq_of_lt small]
+  simp only [Array.getD_eq_getD_getElem?, List.getElem?_toArray, ← List.getD_eq_getElem?_getD]
+  split
+  · rename_i h; rw [Nat.mod_eq_of_lt h]
+  · rename_i h; rw [List.getD_eq_getElem?_getD, List.getElem?_eq_none (by omega)]; rfl
+
+theorem joined {α : Type} {a b : Array α} {l m r : List α} (ha : a = l.toArray) (hb : b = m.toArray) (k : l ++ m = r) : a.append b = r.toArray := by
+  subst ha hb k; simp [Array.append_eq_append]
+
+theorem size {α : Type} {t : Array α} {l : List α} (n : Nat) (is : t = l.toArray) (k : Nat.beq l.length n = true) : t.size = n := by
+  subst is; simpa using Nat.eq_of_beq_eq_true k
+
+/-- The parts of a table in the code, with the proof that they are the list. -/
+partial def parts? (type : Expr) (t : Expr) : MetaM (Option (Array Expr × Expr × Expr)) := do
+  match t.getAppFnArgs with
+  | (``List.toArray, #[_, l]) =>
+    let some (_, all) := l.listLit? | return none
+    return some (all.toArray, l, mkApp2 (mkConst ``Eq.refl [1]) (mkApp (mkConst ``Array [0]) type) t)
+  | (``Array.append, #[_, a, b]) =>
+    let some (as, l, ha) ← parts? type a | return none
+    let some (bs, m, hb) ← parts? type b | return none
+    let all := as ++ bs
+    if all.size > 4096 then return none
+    let r ← mkListLit type all.toList
+    let same := mkApp2 (mkConst ``Eq.refl [1]) (mkApp (mkConst ``List [0]) type) r
+    return some (all, r, mkAppN (mkConst ``joined) #[type, a, b, l, m, r, ha, hb, same])
+  | _ => return none
+
+def yes : Expr := mkApp2 (mkConst ``Eq.refl [1]) (mkConst ``Bool) (mkConst ``Bool.true)
+
+/-- How many places a table in the code has. -/
+simproc_decl tableSize (Array.size _) := fun e => do
+  let (``Array.size, #[type, t]) := e.getAppFnArgs | return .continue
+  let some (all, l, is) ← parts? type t | return .continue
+  let n := mkNatLit all.size
+  return .done { expr := n, proof? := some (mkAppN (mkConst ``size) #[type, t, l, n, is, yes]) }
+
+/-- A read from a table in the code. The highest bits come first, and those that no place of the table has lead to what is there beside it. -/
+simproc_decl tableRead (Array.getD _ _ _) := fun e => do
+  let (``Array.getD, #[type, t, i, d]) := e.getAppFnArgs | return .continue
+  let (``BitVec.toNat, #[w, x]) := i.getAppFnArgs | return .continue
+  let some width ← getNatValue? w | return .continue
+  let some (all, l, is) ← parts? type t | return .continue
+  if all.size > 1024 then return .continue
+  let n := min width (if all.size ≤ 1 then 0 else (all.size - 1).log2 + 1)
+  if all.size > 2 ^ n then return .continue
+  let bit k := mkApp3 (mkConst ``BitVec.getLsbD) w x (mkNatLit k)
+  let choose k a b := mkApp4 (mkConst ``cond [1]) type (bit k) a b
+  let rec tree (k : Nat) (all : Array Expr) : Expr := if h : all.size = 0 then d else match k with
+    | 0 => all[0]
+    | k + 1 => choose k (tree k (all.extract (2 ^ k) all.size)) (tree k (all.extract 0 (2 ^ k)))
+  let r := (List.range (width - n)).foldl (fun low m => choose (n + m) d low) (tree n all)
+  let same := mkApp2 (mkConst ``Eq.refl [1]) type r
+  return .done { expr := r, proof? := some (mkAppN (mkConst ``read) #[type, w, t, l, x, d, r, mkNatLit n, mkNatLit (width - n), is, yes, yes, same]) }
+end Dotnet.Table
+
+namespace Dotnet
+/-- What a method reads from a table in its code becomes a choice by the bits of the place. -/
+macro "tables" : tactic => `(tactic| simp only [Table.tableSize, Table.tableRead] at *)
+/-- What white space is becomes comparisons of numbers. -/
+macro "white_space" : tactic => `(tactic| simp only [Unicode.isWhiteSpace] at *)
+macro "by_its_bits" : tactic => `(tactic| ((try simp only [Outcome.value_bind, Outcome.throws_bind]) <;> (try tables) <;> way_by_way <;> (try limits) <;> (first | done | ((try white_space) <;> (try counts) <;> bit_by_bit))))
 
 theorem Text.is_null (t : Text) : (t = .null) = (t.isNull = true) := by cases t <;> simp
 theorem Text.is_empty (t : Text) (small : t.units.size < 2147483648) : (t = .of #[]) = (t.isNull = false ∧ BitVec.ofNat 32 t.units.size = 0#32) := by

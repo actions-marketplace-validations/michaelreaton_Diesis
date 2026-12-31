@@ -94,7 +94,11 @@ internal sealed partial class MethodTranslator
     {
         CilType type = TypeIn(instruction);
         ModelValue value = Pop(state, instruction);
-        if (value != _null)
+        if (value.Type.Kind == ModelTypeKind.Exception)
+        {
+            if (!IsExceptionOfType(value, type, instruction)) value = _null;
+        }
+        else if (value != _null)
         {
             if (IsNotOfType(value, type)) value = _null;
             else if (!IsOfType(value, type)) throw Refuse("the instruction isinst", instruction);
@@ -107,7 +111,11 @@ internal sealed partial class MethodTranslator
     {
         CilType type = TypeIn(instruction);
         ModelValue value = Pop(state, instruction);
-        if (value != _null)
+        if (value.Type.Kind == ModelTypeKind.Exception)
+        {
+            if (!IsExceptionOfType(value, type, instruction)) return Fails(_values.True, "System.InvalidCastException", ref place);
+        }
+        else if (value != _null)
         {
             if (_ofOtherType.ContainsKey(value) && IsNotOfType(value, type)) return Fails(_values.True, "System.InvalidCastException", ref place);
             if (!IsOfType(value, type)) throw Refuse("the instruction castclass", instruction);
@@ -123,6 +131,14 @@ internal sealed partial class MethodTranslator
         if (value == _null) return Fails(_values.True, "System.NullReferenceException", ref place);
         // An enum in a box can be taken out as its number, and a number as the enum, though "is" says no to both.
         return _ofOtherType.ContainsKey(value) && IsNotOfType(value, type) && !known.IsEnum && !known.IsPrimitive ? Fails(_values.True, "System.InvalidCastException", ref place) : null;
+    }
+
+    /// <summary>Whether an exception is of a type or of one derived from it. Of an exception that was made or caught here the type is known, and so the answer is, for every class.</summary>
+    private bool IsExceptionOfType(ModelValue exception, CilType type, CilInstruction instruction)
+    {
+        if (type.Is(PrimitiveTypeCode.Object)) return true;
+        if (type.Kind != CilTypeKind.Named || !IsExceptionType(type)) throw Refuse("a test of an exception for a type that is no exception", instruction);
+        return IsOrDerivesFrom(exception.Type.Name!, type.Assembly!.Resolve(type.Handle), instruction);
     }
 
     private CilType TypeIn(CilInstruction instruction)

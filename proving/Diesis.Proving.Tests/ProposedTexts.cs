@@ -33,6 +33,18 @@ public static class ProposedTexts
     public static bool SameBeginningIsEqualWrong(string a, string b) => a is null || b is null || a.Length < 2 || b.Length < 2 || a[..2] != b[..2] || a == b;
     public static bool NothingIsQuotedWrong(string? a) => a != "a \"b\"";
 
+    public static bool HasAt(string address) => address.Contains('@');
+    public static bool HasAtByIndex(string address)
+    {
+        int at = address.IndexOf('@');
+        return at switch { < 0 => false, _ => true };
+    }
+
+    public static bool ACommentHasTwoSlashes(string? line) => line is null || !line.StartsWith("//", StringComparison.Ordinal) || (line.Length >= 2 && line[0] == '/' && line[1] == '/');
+    public static bool ASourceIsNotEmpty(string? file) => file is null || !file.EndsWith(".cs", StringComparison.Ordinal) || file.Length > 2;
+    public static bool WhatContainsItBeginsWithItWrong(string? line) => line is null || !line.Contains("ab") || line.StartsWith("ab", StringComparison.Ordinal);
+    public static bool TrimmedIsAsLongWrong(string? line) => line is null || line.Trim().Length == line.Length;
+
     /// <summary>In capital letters, for ASCII alone.</summary>
     public static char Capital(char c) => c is >= 'a' and <= 'z' ? (char)(c - 32) : c;
     public static bool CapitalOnce(char c) => Capital(Capital(c)) == Capital(c);

@@ -114,6 +114,7 @@ compares with `==`. Before, a claim could take the place of such a test without 
 
 - Calls of `virtual` methods. Where the code does not say which class the object has, the theorem states it: `(exact : ExactClass "Shop.Invoice")`.
 - A choice between two arrays, objects, places or delegates, as in `(isLeap ? Leap : Usual)[month]`.
+- `catch (X) when (...)` and `throw;`, also in a loop that tries again ([140](https://github.com/michaelreaton/Diesis/issues/140)).
 - `goto` into the middle of a loop and out of several loops ([176](https://github.com/michaelreaton/Diesis/issues/176)).
 - `DateTime.AddDays` and its relatives, and `TimeSpan.FromDays` and its relatives, with a whole number
   ([177](https://github.com/michaelreaton/Diesis/issues/177)).
@@ -125,6 +126,15 @@ compares with `==`. Before, a claim could take the place of such a test without 
   ([122](https://github.com/michaelreaton/Diesis/issues/122)).
 - `float`, in the same way as `double`: a model says which calculations are made, in which order and in which size
   ([125](https://github.com/michaelreaton/Diesis/issues/125)).
+- `char.IsLetter`, `IsDigit`, `IsWhiteSpace` and their relatives, and `string.IsNullOrWhiteSpace`. The first 128 or 256 characters are known, and white space for all of
+  them. About the others a model says only that the same character has the same answer each time
+  ([228](https://github.com/michaelreaton/Diesis/issues/228)).
+- Searches in a text by the numbers of its characters: `IndexOf`, `LastIndexOf`, `Contains`, `StartsWith`, `EndsWith` and `Replace`, for a text with
+  `StringComparison.Ordinal`. Also `Trim`, `Remove`, `Insert`, `PadLeft`, `PadRight` and `new string(c, count)`. `LastIndexOf` with a start is still refused
+  ([227](https://github.com/michaelreaton/Diesis/issues/227)).
+- `IndexOfAny` of a text, `Trim` with several characters, and the methods of `System.Text.Ascii`. `ToLowerInvariant` and `ToUpperInvariant` have a model where the text is
+  known to be ASCII, as in `Ascii.IsValid(s) ? s.ToLowerInvariant() : null`. For others the answer depends on the machine.
+- `Path.GetFileName`, `GetExtension` and `GetFileNameWithoutExtension` on Linux and macOS. A proof with one of them does not count on Windows, and the old test runs there.
 - An object that keeps an array, a list or another object that it is given.
 - `Equals(object? obj)` and other methods that test an object for one type.
 - Texts with values in them, such as `$"no row {row}"`, as the message of an exception. What such a text says is still not in a model

@@ -34,11 +34,22 @@ internal sealed partial class MethodTranslator
     /// </summary>
     private bool CallOfMessage(CilMethod callee, CilInstruction instruction, CodeState state)
     {
-        if (callee is not { TypeName: "System.SR", IsStatic: true, Assembly.IsPartOfDotnet: true } || !callee.Signature.ReturnType.Is(PrimitiveTypeCode.String)) return false;
+        if (callee is not { TypeName: "System.SR", IsStatic: true, Assembly.IsPartOfDotnet: true } && !IsNameOfArgument(callee)) return false;
+        if (!callee.Signature.ReturnType.Is(PrimitiveTypeCode.String)) return false;
         for (int i = 0; i < callee.Signature.ParameterTypes.Length; i++) Pop(state, instruction);
         Push(state, _opaque);
         return true;
     }
+
+    /// <summary>
+    /// Whether a method is the one with which .NET finds the name of an argument for an exception. It is a long list, and each version of .NET has another one. Its code is looked at: when it only chooses between texts,
+    /// and never goes back, it ends for every argument, throws nothing and changes nothing.
+    /// </summary>
+    private static bool IsNameOfArgument(CilMethod callee)
+        => callee is { TypeName: "System.ThrowHelper", Name: "GetArgumentName", IsStatic: true, Assembly.IsPartOfDotnet: true, Address: not 0 }
+            && CilCode.Read(callee.Assembly.BodyAt(callee.Address).GetILReader(), callee.Display).TrueForAll(static i => i.Targets.All(to => to > i.Offset) && (!i.IsBranch || i.Operand > i.Offset)
+                && i.Operation is ILOpCode.Nop or ILOpCode.Ldarg_0 or ILOpCode.Sub or ILOpCode.Switch or ILOpCode.Ldstr or ILOpCode.Ret or ILOpCode.Br or ILOpCode.Br_s or ILOpCode.Stloc_0 or ILOpCode.Ldloc_0
+                    or (>= ILOpCode.Ldc_i4_m1 and <= ILOpCode.Ldc_i4) or (>= ILOpCode.Brfalse_s and <= ILOpCode.Blt_un_s) or (>= ILOpCode.Brfalse and <= ILOpCode.Blt_un));
 
     /// <summary>Whether a type is a reference or has one in it. The runtime answers that for each type when it compiles the method. For a struct the question stays refused.</summary>
     private bool CallOfReferenceQuestion(CilMethod callee, CodeState state)
