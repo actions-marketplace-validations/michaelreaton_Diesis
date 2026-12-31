@@ -343,7 +343,7 @@ internal sealed partial class MethodTranslator
     /// <param name="roundsMeet">Whether ways out of different loops meet also where the model has few copies without that.</param>
     public static MethodModel Translate(CilMethod method, Func<CilMethod, MethodModel> models, bool roundsMeet = false)
     {
-        if (SpanSearchModel(method) is { } search) return search;
+        if ((SpanSearchModel(method) ?? ChangedTextModel(method)) is { } known) return known;
         MethodTranslator translator;
         MethodModel? model = null;
         bool asksForNull = false;
@@ -2657,7 +2657,7 @@ internal sealed partial class MethodTranslator
             Push(state, _opaque);
             return true;
         }
-        if (NewText(constructor, instruction, state) is { } text) return text;
+        if (NewText(constructor, instruction, state, ref place) is { } text) return text;
         if (NewInterpolation(constructor, instruction, state)) return true;
         if (IsDecimal(constructor)) return NewDecimal(constructor, instruction, state);
         if (IsWide(constructor)) return NewWide(constructor, instruction, state);
@@ -2747,7 +2747,7 @@ internal sealed partial class MethodTranslator
         if (CallOfLinq(callee, instruction, state, ref place) is { } walked) return walked;
         if (CallOfKnownConstant(callee, instruction, state) is { } isAsked) return isAsked;
         if (CallOfDateTime(callee, instruction, state, ref place) is { } date) return date;
-        if ((CallOfList(callee, instruction, state, ref place) ?? CallOfDictionary(callee, instruction, state, ref place) ?? CallOfComparer(callee, instruction, state, ref place) ?? CallOfReals(callee, instruction, state, ref place) ?? CallOfWide(callee, instruction, state, ref place) ?? CallOfBits(callee, instruction, state) ?? CallOfBigInteger(callee, instruction, state, ref place)) is { } done) return done;
+        if ((CallOfList(callee, instruction, state, ref place) ?? CallOfDictionary(callee, instruction, state, ref place) ?? CallOfComparer(callee, instruction, state, ref place) ?? CallOfReals(callee, instruction, state, ref place) ?? CallOfWide(callee, instruction, state, ref place) ?? CallOfBits(callee, instruction, state) ?? CallOfLetters(callee, instruction, state) ?? CallOfBigInteger(callee, instruction, state, ref place)) is { } done) return done;
         if (CallOfInterface(callee, instruction, state) is { } known) return known;
         // Nothing is derived from a struct, which generic code calls in this way too, nor from a last class.
         if (instruction.Operation == ILOpCode.Callvirt && callee.IsOverridable) callee = Overriding(callee, instruction, state);

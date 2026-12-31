@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Numerics;
 using System.Runtime.CompilerServices;
@@ -296,6 +297,8 @@ internal sealed class ModelRunner(CodeModels models)
         "Dotnet.Single.ofBits" => BitConverter.UInt32BitsToSingle((uint)Low(a[0])),
         "Dotnet.Single.toInt32" => (UInt128)(ulong)(uint)(int)(float)a[0],
         "Dotnet.Single.toInt64" => (UInt128)(ulong)(long)(float)a[0],
+        "Dotnet.Unicode.category" => (UInt128)(uint)CharUnicodeInfo.GetUnicodeCategory((int)(uint)Low(a[0])),
+        "Dotnet.Unicode.isWhiteSpace" => char.IsWhiteSpace((char)Low(a[0])),
         "Dotnet.BitOperations.popCount32" => (UInt128)(uint)BitOperations.PopCount((uint)Low(a[0])),
         "Dotnet.BitOperations.popCount64" => (UInt128)(uint)BitOperations.PopCount(Low(a[0])),
         "Dotnet.BitOperations.leadingZeros32" => (UInt128)(uint)BitOperations.LeadingZeroCount((uint)Low(a[0])),

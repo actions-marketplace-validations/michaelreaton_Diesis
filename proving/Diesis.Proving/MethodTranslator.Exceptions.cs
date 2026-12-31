@@ -321,6 +321,12 @@ internal sealed partial class MethodTranslator
         }
     }
 
+    /// <summary>The same for a text, which a method makes of one character as often as it is told.</summary>
+    private void RequireRoomForText(ModelValue length, CilInstruction instruction)
+    {
+        if (_handled.Count > 0 && !IsShort(length) && CatchesEndOfMemory(instruction)) throw Refuse("a new text of any length where the end of the memory is caught", instruction);
+    }
+
     private const string AnyLength = "a new array of any length where the end of the memory is caught";
 
     private static bool IsShort(ModelValue length) => length is { IsLiteral: true } && length.Literal <= 1 << 20;

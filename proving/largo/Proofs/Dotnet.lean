@@ -1443,4 +1443,19 @@ opaque Single.noNumber (n : BitVec 32) : { a : Single // 0x7f800000#32 < a.bits 
 /-- What `BitConverter.UInt32BitsToSingle` gives. -/
 def Single.ofBits (n : BitVec 32) : Single := if 0x7f800000#32 < n &&& 0x7fffffff#32 then (Single.noNumber n).val else ⟨n⟩
 
+/-! ### Characters
+
+`char.IsLetter` and its relatives have a table for the first characters, and that is in the model of a method that asks them. For all others .NET has tables that grow with Unicode, from one version to the next.
+-/
+
+namespace Unicode
+/-- The number of the `UnicodeCategory` that .NET has for the character with this number. Only that it is always the same is known. -/
+opaque category (code : BitVec 32) : BitVec 32
+
+/-- Which characters are white space, for all of them. -/
+def isWhiteSpace (c : BitVec 16) : Bool :=
+  (0x9#16).ule c && c.ule 0xd#16 || c == 0x20#16 || c == 0x85#16 || c == 0xa0#16 || c == 0x1680#16 || (0x2000#16).ule c && c.ule 0x200a#16 ||
+    c == 0x2028#16 || c == 0x2029#16 || c == 0x202f#16 || c == 0x205f#16 || c == 0x3000#16
+end Unicode
+
 end Dotnet

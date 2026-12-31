@@ -145,11 +145,11 @@ public static class RefusedTexts
     public static string Upper(string a) => a.ToUpper();
     public static string UpperInvariant(string a) => a.ToUpperInvariant();
     public static char UpperOfOne(char c) => char.ToUpperInvariant(c);
-    public static string Trimmed(string a) => a.Trim();
+    public static string Trimmed(string a) => a.Trim('x', 'y');
     public static int Hashed(string a) => a.GetHashCode();
     public static string Made(int x) => $"{x} items";
     public static string OfNumber(int x) => x.ToString();
-    public static string Repeated(char c, int n) => new(c, n);
+    public static string Repeated(char[] c, int n) => new(c, n, 1);
     public static object AsObject(string a) => a;
     public static bool IsText(object a) => a is string;
     public static string FromObject(object a) => (string)a;

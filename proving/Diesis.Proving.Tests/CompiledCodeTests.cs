@@ -91,8 +91,8 @@ public class CompiledCodeTests
     /// <summary>Structs and an object that say where their fields lie.</summary>
     private const string Placed = "Diesis.Samples.LongKey Diesis.Samples.KeyRange Diesis.Samples.PlacedCounter";
 
-    /// <summary>Calculations with <c>double</c>, <c>float</c> and <c>decimal</c>.</summary>
-    private const string Reals = "Diesis.Samples.Doubles Diesis.Samples.Decimals Diesis.Samples.Batch Diesis.Samples.Mean Diesis.Samples.SortedNumbers Diesis.Samples.StaticReals Diesis.Samples.Rounding Diesis.Samples.SpansOfReals Diesis.Samples.Floats Diesis.Samples.Dot";
+    /// <summary>Calculations with <c>double</c>, <c>float</c> and <c>decimal</c>, and questions about characters.</summary>
+    private const string Reals = "Diesis.Samples.Doubles Diesis.Samples.Decimals Diesis.Samples.Batch Diesis.Samples.Mean Diesis.Samples.SortedNumbers Diesis.Samples.StaticReals Diesis.Samples.Rounding Diesis.Samples.SpansOfReals Diesis.Samples.Floats Diesis.Samples.Dot Diesis.Samples.Letters Diesis.Samples.Names";
     private const string BigIntegers = "Diesis.Samples.BigIntegers";
 
     /// <summary>What a dictionary has for a key. The model of a method that is given the dictionary has a condition.</summary>
@@ -566,11 +566,11 @@ public class CompiledCodeTests
     [InlineData("ByLanguage", "the method System.String.Equals(string, System.StringComparison) with another comparison than StringComparison.Ordinal")]
     [InlineData("BySomeRule", "the method System.String.Equals(string, string, System.StringComparison) with another comparison than StringComparison.Ordinal")]
     [InlineData("Starts", "the method System.String.StartsWith(string)")]
-    [InlineData("StartsByLanguage", "the method System.String.StartsWith(string, System.StringComparison)")]
+    [InlineData("StartsByLanguage", "the method System.String.StartsWith(string, System.StringComparison) with another comparison than StringComparison.Ordinal")]
     [InlineData("Upper", "the method System.String.ToUpper()")]
     [InlineData("UpperInvariant", "the method System.String.ToUpperInvariant()")]
-    [InlineData("Trimmed", "the method System.String.Trim()")]
-    [InlineData("Repeated", "the method System.String.new(char, int)")]
+    [InlineData("Trimmed", "the method System.String.Trim(char[])")]
+    [InlineData("Repeated", "the method System.String.new(char[], int, int)")]
     [InlineData("UpperOfOne", "a type with a static constructor")]
     [InlineData("Hashed", "a call that may be of another method")]
     [InlineData("HashOf", "the method System.Collections.Generic.EqualityComparer<System.Type>.get_Default()")]

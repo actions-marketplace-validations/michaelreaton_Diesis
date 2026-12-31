@@ -42,7 +42,7 @@ public sealed class KnownByNameTests(Xunit.Abstractions.ITestOutputHelper output
         ["short"] = ([typeof(short), typeof(ushort)], 1787),
         ["byte"] = ([typeof(byte), typeof(sbyte)], 1780),
         ["nint"] = ([typeof(nint), typeof(nuint)], 3),
-        ["char"] = ([typeof(char), typeof(bool)], 993),
+        ["char"] = ([typeof(char), typeof(bool), typeof(System.Globalization.CharUnicodeInfo)], 993),
         ["string"] = ([typeof(string)], 467),
         ["bits"] = ([typeof(BitOperations), typeof(BitConverter), typeof(BinaryPrimitives)], 349),
         // On Windows, a DateTime with a time of day asks the system whether it counts leap seconds, and that is refused.

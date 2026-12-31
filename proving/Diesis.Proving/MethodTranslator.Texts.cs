@@ -193,6 +193,7 @@ internal sealed partial class MethodTranslator
             if (place is null) return false;
             if (Known(_values.IsNull(called), place) != _values.False) throw Refuse("a method of string that is called without asking for null", instruction);
         }
+        if (!callee.IsStatic && SearchInText(callee, types, instruction, state, ref place) is { } searched) return searched;
         switch (callee.Name)
         {
             case "get_Length":
@@ -263,6 +264,42 @@ internal sealed partial class MethodTranslator
                 Push(state, _values.TextOf(_values.Copy(units, start, _values.NewArray(ModelType.Bits16, many), _values.Literal(32, 0), many)));
                 return true;
             }
+            case "Remove" when types.Length is 1 or 2 && types.All(static t => t.Is(PrimitiveTypeCode.Int32)):
+            {
+                ModelValue? told = types.Length == 2 ? PopNumber(state, instruction) : null;
+                ModelValue start = PopNumber(state, instruction);
+                if (UnitsOf(PopText(state, instruction), ref place) is not { } units) return false;
+                ModelValue length = _values.Length(units), rest = _values.Binary(ModelOperation.Subtract, length, start), many = told ?? rest, zero = _values.Literal(32, 0);
+                ModelValue isOutside = told is null ? _values.Compare(ModelOperation.UnsignedLess, length, start)
+                    : _values.Or(_values.Or(_values.Compare(ModelOperation.SignedLess, start, zero), _values.Compare(ModelOperation.SignedLess, told, zero)), _values.Compare(ModelOperation.SignedLess, rest, told));
+                if (!Fails(isOutside, "System.ArgumentOutOfRangeException", ref place)) return false;
+                ModelValue before = PartOf(_values, units, zero, start);
+                Push(state, _values.TextOf(told is null ? before : _values.Append(before, PartOf(_values, units, _values.Binary(ModelOperation.Add, start, many), _values.Binary(ModelOperation.Subtract, rest, many)))));
+                return true;
+            }
+            case "Insert" when types.Length == 2:
+            {
+                ModelValue other = PopText(state, instruction), start = PopNumber(state, instruction);
+                if (UnitsOf(PopText(state, instruction), ref place) is not { } units) return false;
+                if (!Fails(_values.IsNull(other), "System.ArgumentNullException", ref place)) return false;
+                if (!Fails(_values.Compare(ModelOperation.UnsignedLess, _values.Length(units), start), "System.ArgumentOutOfRangeException", ref place)) return false;
+                ModelValue before = PartOf(_values, units, _values.Literal(32, 0), start), after = PartOf(_values, units, start, _values.Binary(ModelOperation.Subtract, _values.Length(units), start));
+                Push(state, _values.TextOf(_values.Append(_values.Append(before, _values.Units(other)), after)));
+                return true;
+            }
+            case "PadLeft" or "PadRight" when types.Length is 1 or 2:
+            {
+                ModelValue letter = types.Length == 2 ? _values.Resize(PopNumber(state, instruction), 16, signed: false) : _values.Literal(16, ' '), wide = PopNumber(state, instruction);
+                if (UnitsOf(PopText(state, instruction), ref place) is not { } units) return false;
+                ModelValue zero = _values.Literal(32, 0);
+                if (!Fails(_values.Compare(ModelOperation.SignedLess, wide, zero), "System.ArgumentOutOfRangeException", ref place)) return false;
+                RequireRoomForText(wide, instruction);
+                ModelValue missing = _values.Binary(ModelOperation.Subtract, wide, _values.Length(units));
+                missing = _values.Select(_values.Compare(ModelOperation.SignedLess, zero, missing), missing, zero);
+                ModelValue room = _values.Fill(_values.NewArray(ModelType.Bits16, missing), letter);
+                Push(state, _values.TextOf(callee.Name == "PadLeft" ? _values.Append(room, units) : _values.Append(units, room)));
+                return true;
+            }
             case "Concat" when callee.IsStatic && types.All(IsString) && state.Stack.TakeLast(types.Length).Any(IsAnyText):
             {
                 foreach (CilType _ in types)
@@ -323,10 +360,18 @@ internal sealed partial class MethodTranslator
         if (!comparison.IsLiteral || comparison.Literal != Ordinal) throw Refuse($"the method {callee.Display} with another comparison than StringComparison.Ordinal", instruction);
     }
 
-    /// <summary>A new text from an array or span of characters. Null when it is made in another way.</summary>
-    private bool? NewText(CilMethod constructor, CilInstruction instruction, CodeState state)
+    /// <summary>A new text from an array or span of characters, or from one that is repeated. Null when it is made in another way.</summary>
+    private bool? NewText(CilMethod constructor, CilInstruction instruction, CodeState state, ref StepPlace? place)
     {
         if (constructor.TypeName != "System.String" || constructor.Assembly.Name != "System.Private.CoreLib") return null;
+        if (constructor.Signature.ParameterTypes is [var letter, var times] && letter.Is(PrimitiveTypeCode.Char) && times.Is(PrimitiveTypeCode.Int32))
+        {
+            ModelValue many = PopNumber(state, instruction), one = _values.Resize(PopNumber(state, instruction), 16, signed: false);
+            if (!Fails(_values.Compare(ModelOperation.SignedLess, many, _values.Literal(32, 0)), "System.ArgumentOutOfRangeException", ref place)) return false;
+            RequireRoomForText(many, instruction);
+            Push(state, _values.TextOf(_values.Fill(_values.NewArray(ModelType.Bits16, many), one)));
+            return true;
+        }
         if (constructor.Signature.ParameterTypes is [var spanType] && CodeTypes.ElementOfSpan(spanType) is { } spanElem && spanElem.Is(PrimitiveTypeCode.Char))
         {
             ModelValue span = SpanOf(Pop(state, instruction), state, instruction);

@@ -238,6 +238,8 @@ Dotnet.Text.isNull
 Dotnet.Text.null
 Dotnet.Text.of
 Dotnet.Text.units
+Dotnet.Unicode.category
+Dotnet.Unicode.isWhiteSpace
 Dotnet.UsualKeys
 Dotnet.copy
 Dotnet.instDecidableEqText

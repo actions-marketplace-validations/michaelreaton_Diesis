@@ -19,6 +19,11 @@ internal sealed partial class ClaimSearch
 
     private const int MostSimpler = 1_000;
 
+    /// <summary>
+    /// White space, letters, digits and signs, with some above the first 256 of each kind that <c>char</c> has a question for. A character that is drawn blindly is seldom one of them.
+    /// </summary>
+    private static readonly UInt128[] OfEachKind = [.. " \t\u00850a_-+(\u00a0\u00e9\u00c9\u0301\u03a3\u03c3\u0663\u1680\u2003\u2014\u2028\u20ac\u2167\u3000\u4e2d".Select(static c => (UInt128)c)];
+
     private readonly MethodClaim _claim;
     private readonly Random _random = new(20_26);
     private readonly List<UInt128> _numbers = [];
@@ -33,6 +38,7 @@ internal sealed partial class ClaimSearch
             if (value.IsLiteral) numbers.Add(value.Literal);
             else if (value.Operation == ModelOperation.Real && value.Type == ModelType.Double) _reals.Add(BitConverter.UInt64BitsToDouble((ulong)value.Arguments[0].Literal));
             else if (value.Operation == ModelOperation.Real && value.Type == ModelType.Single) _reals.Add(BitConverter.UInt32BitsToSingle((uint)value.Arguments[0].Literal));
+            else if (value.Operation == ModelOperation.Calculate && RealFunction.All[(int)value.Literal] is var asked && (asked == RealFunction.IsWhiteSpace || asked == RealFunction.UnicodeCategory)) numbers.UnionWith(OfEachKind);
             else if (value is { Operation: ModelOperation.Text, Name: { } text } && value.Type == ModelType.Characters) _texts.Add(text);
         }
         foreach (ClaimLimit limit in claim.Limits)

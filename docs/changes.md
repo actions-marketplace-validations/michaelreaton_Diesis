@@ -125,6 +125,12 @@ compares with `==`. Before, a claim could take the place of such a test without 
   ([122](https://github.com/michaelreaton/Diesis/issues/122)).
 - `float`, in the same way as `double`: a model says which calculations are made, in which order and in which size
   ([125](https://github.com/michaelreaton/Diesis/issues/125)).
+- `char.IsLetter`, `IsDigit`, `IsWhiteSpace` and their relatives, and `string.IsNullOrWhiteSpace`. The first 128 or 256 characters are known, and white space for all of
+  them. About the others a model says only that the same character has the same answer each time
+  ([228](https://github.com/michaelreaton/Diesis/issues/228)).
+- Searches in a text by the numbers of its characters: `IndexOf`, `LastIndexOf`, `Contains`, `StartsWith`, `EndsWith` and `Replace`, for a text with
+  `StringComparison.Ordinal`. Also `Trim`, `Remove`, `Insert`, `PadLeft`, `PadRight` and `new string(c, count)`
+  ([227](https://github.com/michaelreaton/Diesis/issues/227)).
 - An object that keeps an array, a list or another object that it is given.
 - `Equals(object? obj)` and other methods that test an object for one type.
 - Texts with values in them, such as `$"no row {row}"`, as the message of an exception. What such a text says is still not in a model
