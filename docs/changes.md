@@ -10,11 +10,14 @@ models that 2.1.1 had wrong are refused. The kernel does the same checks with [f
 **Please update, whatever you use Diesis for.** This version repairs a wrong verdict of the kernel, and models of C# methods that did not say what .NET does.
 
 **Several workers could accept a proof of `False`.** When more than one worker checks an exported file, 2.0.0, 2.1.0 and 2.1.1 can accept a false theorem without
-naming an axiom. Several workers check with `--jobs`, and with `--changed`, which takes up to eight by itself. The file has to be made by hand: with 1.4 million terms or more, none of them in
-its last 64 KB. Diesis gives every loaded term a number, so that it knows quickly which terms are the same. Without a term near the end it guesses from the size of the file how
-many there are. It guessed too many here, and the places that were left over stood for terms that it made later, all with one number.
+naming an axiom. Several workers check with `--jobs`, with `--changed`, in the [GitHub Action](github-action.md), and in the library with `Threads`. `--changed` and
+the action take up to eight by themselves. The file has to be made for it: with 1.4 million terms or more, and none of them in its last 64 KB. Diesis gives every
+loaded term a number, so that it knows quickly which terms are the same. Without a term near the end it guesses from the size of the file how many there are. It
+guessed too many here, and the places that were left over stood for terms that it made later, all with one number.
 
-- Lean and `lean4export` write no such file that we know of. For `Init` and for the first 100,000 declarations of Mathlib every number belongs to a loaded term.
+- Lean's own exporter can write a file that ends like that, if its last declaration is a type with several hundred constructors: with 900 of them, the last 133 KB had no term. So somebody who
+  wants to mislead you may get there with a Lean project as well. We have not built one. The verdict on an honest file was right all the same: where every proof is right, there is nothing
+  wrong to accept. For `Init` and for the first 100,000 declarations of Mathlib every number belongs to a loaded term.
 - One worker refuses the file, and so does 1.7.4, the version before 2.0.0. The second kernel refuses it too, but 2.1.1 asks it about a file of this size only with `--second all`.
 - `diesis` in a project folder is not affected. It reads what Lean has compiled, without these numbers.
 
