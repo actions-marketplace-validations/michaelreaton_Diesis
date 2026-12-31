@@ -14,6 +14,7 @@
 
 **[Prove a C# method](#prove-a-c-method)** ·
 **[Bugs it found](#bugs-found-with-diesis)** ·
+**[Progress](#what-it-can-read)** ·
 **[Check a Lean project](#check-a-lean-project)** ·
 **[Speed](#speed)** ·
 **[What it does not tell you](#what-it-does-not-tell-you)** ·
@@ -88,7 +89,15 @@ tests needs no Lean.
 ### What it can read
 
 Before Diesis can prove anything about a method, it needs a *model* of it: what the compiled code does, written in Lean.
-In 99 public .NET libraries, version 2.1.0 has one for **39,682 of 202,185 methods, about one in five**. Version 2.0.0 had 30,648.
+We want one for all C# code that has a definite meaning. This is how far we are, in 99 public .NET libraries:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/progress-dark.svg">
+  <img alt="Methods with a model, of 202,185 in 99 public .NET libraries. Version 2.0.0: 30,648, 15 %. Version 2.1.1: 39,636, 20 %. Version 2.2.0, not released yet: 47,873, 24 %." src="docs/images/progress-light.svg" width="816">
+</picture>
+
+**[The progress report](proving/docs/progress.md)** has the count for each library, what stops the other methods, and what comes next. We count again for
+each release.
 
 | | What has a model |
 |---|---|
@@ -151,10 +160,24 @@ Diesis writes, are repaired as well: Neo merged [both](https://github.com/neo-pr
 **[All 21 reports, and what became of them](proving/docs/bugs-found.md)**, also those that came out of the same search without Diesis. Nine are
 repaired so far.
 
-**Diesis uses this on itself.** Four of the kernel's own calculations, such as the keys under which it
-remembers answers, are [proved for every input](proving/kernel/README.md). Every test run compares these
-proofs with the compiled kernel, and Lean's own kernel checks them too, so Diesis is not its own judge. This
-is about four small calculations, and not Diesis as a whole.
+<a id="know-thyself"></a>
+
+### Know thyself: Diesis on its own kernel
+
+The kernel that checks the proofs is C# as well. We want to prove one day that it never accepts a proof of `False`. For that Diesis has to read every one of its methods first, and then
+the proofs have to be written. This is how far we are:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/kernel-dark.svg">
+  <img alt="Of the 2,629 methods of Diesis's own kernel, 535 have a model in Lean, 20 %, and 7 have a proof about their answers." src="docs/images/kernel-light.svg" width="816">
+</picture>
+
+- **Proved so far:** [four small calculations](proving/kernel/README.md) in seven methods, for every input that the kernel can give them. Among them are the keys under which the kernel remembers answers. Every test run compares these
+  proofs with the compiled kernel, and Lean's own kernel checks them too, so Diesis is not its own judge.
+- **What stops most of the others:** the kernel is written for speed. Several names lead to one piece of memory, and it reads the same bytes in more than one way. We are
+  building a kind of model that can say this ([255](https://github.com/michaelreaton/Diesis/issues/255)).
+- **What this does not say:** that Diesis is proved correct. It is not, and the proofs are the longer part of the way.
+  [Diesis Largo](proving/largo/README.md), our slower checker, does have a proof of consistency.
 
 ## Check a Lean project
 
@@ -252,7 +275,7 @@ have no wrong verdict either and use fewer instructions; by time on the clock, f
 
 | | |
 |---|---|
-| **Prove C#** | [Your first proof](proving/docs/first-proof.md) · [Compiled code and its models](proving/docs/compiled-code.md) · [A calendar proved for every tick](proving/docs/calendar.md) · [Two example projects](proving/example/README.md) |
+| **Prove C#** | [Your first proof](proving/docs/first-proof.md) · [Compiled code and its models](proving/docs/compiled-code.md) · [How much C# it can read](proving/docs/progress.md) · [A calendar proved for every tick](proving/docs/calendar.md) · [Two example projects](proving/example/README.md) |
 | **Check Lean** | [All commands](docs/commands.md) · [GitHub Action](docs/github-action.md) · [Lean versions](docs/lean-versions.md) · [The tools on NuGet](docs/nuget.md) |
 | **For AI agents** | [llms.txt](llms.txt), to use Diesis · [AGENTS.md](AGENTS.md), to work on it |
 | **Build on it** | [.NET library](docs/library.md) · [Build from source](docs/building.md) · [Contributing](CONTRIBUTING.md) · [Changes in each release](docs/changes.md) |
@@ -279,7 +302,8 @@ that Diesis cannot read, or a right proof that it refuses? [Open an issue](https
 *accepts* something wrong, please [tell us in private](SECURITY.md). To change something yourself, begin with
 [CONTRIBUTING.md](CONTRIBUTING.md) and the [good first issues](https://github.com/michaelreaton/Diesis/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22).
 
-If Diesis is useful to you, you can also [sponsor the work on it](https://github.com/sponsors/michaelreaton).
+<a id="sponsor-the-work"></a>**[Sponsor the work](https://github.com/sponsors/michaelreaton).** Diesis is free for everybody, companies too, under Apache-2.0. If it saved
+you a bug, or if you want more C# code to become provable, a sponsorship helps us to go on.
 
 ## How this was written
 
