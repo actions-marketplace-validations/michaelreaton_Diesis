@@ -160,10 +160,24 @@ Diesis writes, are repaired as well: Neo merged [both](https://github.com/neo-pr
 **[All 21 reports, and what became of them](proving/docs/bugs-found.md)**, also those that came out of the same search without Diesis. Nine are
 repaired so far.
 
-**Diesis uses this on itself.** Four of the kernel's own calculations, such as the keys under which it
-remembers answers, are [proved for every input](proving/kernel/README.md). Every test run compares these
-proofs with the compiled kernel, and Lean's own kernel checks them too, so Diesis is not its own judge. This
-is about four small calculations, and not Diesis as a whole.
+<a id="know-thyself"></a>
+
+### Know thyself: Diesis on its own kernel
+
+The kernel that checks the proofs is C# as well. We want to prove one day that it never accepts a proof of `False`. For that Diesis has to read every one of its methods first, and then
+the proofs have to be written. This is how far we are:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/kernel-dark.svg">
+  <img alt="Of the 2,629 methods of Diesis's own kernel, 535 have a model in Lean, 20 %, and 7 have a proof about their answers." src="docs/images/kernel-light.svg" width="816">
+</picture>
+
+- **Proved so far:** [four small calculations](proving/kernel/README.md) in seven methods, for every input that the kernel can give them. Among them are the keys under which the kernel remembers answers. Every test run compares these
+  proofs with the compiled kernel, and Lean's own kernel checks them too, so Diesis is not its own judge.
+- **What stops most of the others:** the kernel is written for speed. Several names lead to one piece of memory, and it reads the same bytes in more than one way. We are
+  building a kind of model that can say this ([255](https://github.com/michaelreaton/Diesis/issues/255)).
+- **What this does not say:** that Diesis is proved correct. It is not, and the proofs are the longer part of the way.
+  [Diesis Largo](proving/largo/README.md), our slower checker, does have a proof of consistency.
 
 ## Check a Lean project
 
