@@ -108,6 +108,25 @@ dotnet test Cash.Tests
 
 Commit the folder `Proofs`. Nobody else needs Lean until the method changes.
 
+## With NUnit or MSTest
+
+`Proofs.Verify` is an ordinary call, so everything on this page is the same there, but for the attribute. `diesis --prove` prints `[Fact]`. In NUnit, write `[Test]`:
+
+```csharp
+[Test]
+public void IsNearest_holds() => Proofs.Verify(new CodeClaim { … });
+```
+
+In MSTest, write `[TestMethod]`, in a class with `[TestClass]`:
+
+```csharp
+[TestMethod]
+public void IsNearest_holds() => Proofs.Verify(new CodeClaim { … });
+```
+
+The old test loses its `[Test]` or `[TestMethod]`, as it does its `[Fact]` in xUnit. We went through this page with NUnit 4.6.1 and MSTest 4.5.2 on .NET 11: the proof counts, the old test runs with a warning after a change of the method, and with `CI=true` the test fails in that case
+and says what is different.
+
 ## When somebody changes the method
 
 The proof no longer fits, whether the change is right or wrong. **Then the old test runs in its place**, and `dotnet test` ends with a warning that names the method:
@@ -116,7 +135,10 @@ The proof no longer fits, whether the change is right or wrong. **Then the old t
 warning DIESIS001: NOT PROVED: IsNearest_holds is not proved for this code, and the old test ran instead, …
 ```
 
-On a build server, where `CI` is `true`, it is a failure. To prove the new code:
+On a build server, where `CI` is `true`, it is a failure. If `global.json` names `Microsoft.Testing.Platform` as the runner, `dotnet test` does not show the warning yet ([238](https://github.com/michaelreaton/Diesis/issues/238)). Set `DIESIS_PROOFS_REQUIRED` to `1` there, and it
+is a failure on your machine too.
+
+To prove the new code:
 
 ```sh
 dotnet build Cash.Tests -c Release
