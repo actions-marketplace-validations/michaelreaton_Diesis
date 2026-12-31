@@ -733,7 +733,7 @@ internal sealed partial class StaticFields
                 return Readers.Contains(name) && (!Comparers.Contains(name) || called.Signature.ParameterTypes.Any(static p => p is { Kind: CilTypeKind.Generic, Element.Text: "System.Func`2" }) || (element is not null && StaysWhenAsked(element)));
             }
             if (called.Assembly.IsPartOfDotnet) return lead == Lead.Place && OnlyReadsPlace(called, number);
-            if (called.Address == 0 || (called.IsVirtual && call.Operation == ILOpCode.Callvirt) || (call.Operation == ILOpCode.Newobj && number == 0)) return false;
+            if (called.Address == 0 || (called.IsVirtual && (called.IsStatic || call.Operation == ILOpCode.Callvirt)) || (call.Operation == ILOpCode.Newobj && number == 0)) return false;
             return IsOnlyReadIn(called, number, lead);
         }
 

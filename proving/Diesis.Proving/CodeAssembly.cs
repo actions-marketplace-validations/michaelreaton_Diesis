@@ -242,7 +242,7 @@ internal sealed partial class CodeAssembly : IDisposable
             HashSet<int>? targets = null;
             for (int i = 0; i < code.Count; i++)
             {
-                if (code[i].Operation != ILOpCode.Stsfld || OwnField(CilStack.TokenOf(code[i])) is not { } field) continue;
+                if (code[i].Operation != ILOpCode.Stsfld || CodeTypes.OwnFieldOf(this, CilStack.TokenOf(code[i])) is not { } field) continue;
                 (long, long)? value = null;
                 if (i >= 4 && code[i - 4].Operation == ILOpCode.Ldnull && code[i - 3].Operation == ILOpCode.Ldftn && code[i - 2].Operation == ILOpCode.Newobj && code[i - 1].Operation == ILOpCode.Dup)
                 {
@@ -254,20 +254,6 @@ internal sealed partial class CodeAssembly : IDisposable
         }
         // A generic type has such a field for each choice of its type arguments.
         return [.. written.Where(f => f.Value is not null && !ReferredFields.Contains(f.Key) && Metadata.GetTypeDefinition(Metadata.GetFieldDefinition(f.Key).GetDeclaringType()).GetGenericParameters().Count == 0).Select(static f => f.Key)];
-
-        FieldDefinitionHandle? OwnField(EntityHandle token)
-        {
-            try
-            {
-                (CodeAssembly owner, FieldDefinitionHandle field) = CodeTypes.FieldOf(this, token);
-                return owner == this ? field : null;
-            }
-            catch (NotModeledException)
-            {
-                // It belongs to another assembly, which is not there.
-                return null;
-            }
-        }
     }
 
     private Dictionary<FieldDefinitionHandle, HashSet<MethodDefinitionHandle>> FindUsesOfStaticFields()
@@ -312,16 +298,8 @@ internal sealed partial class CodeAssembly : IDisposable
         var found = new Dictionary<FieldDefinitionHandle, int>();
         foreach ((EntityHandle token, int count) in tokens)
         {
-            try
-            {
-                // A field of a generic class has the name of the class with its type arguments in front of it.
-                (CodeAssembly owner, FieldDefinitionHandle field) = CodeTypes.FieldOf(this, token);
-                if (owner == this) found[field] = found.GetValueOrDefault(field) + count;
-            }
-            catch (NotModeledException)
-            {
-                // It belongs to another assembly, which is not there.
-            }
+            // A field of a generic class has the name of the class with its type arguments in front of it.
+            if (CodeTypes.OwnFieldOf(this, token) is { } field) found[field] = found.GetValueOrDefault(field) + count;
         }
         return found;
     }
@@ -422,7 +400,9 @@ internal sealed partial class CodeAssembly : IDisposable
     }
 
     public bool HasAttribute(CustomAttributeHandleCollection attributes, string name)
-        => attributes.Any(a => AttributeName(Metadata.GetCustomAttribute(a).Constructor) == name);
+        => attributes.Any(a => AttributeName(a) == name);
+
+    public string AttributeName(CustomAttributeHandle attribute) => AttributeName(Metadata.GetCustomAttribute(attribute).Constructor);
 
     /// <summary>Whether a type is one that the compiler has written, such as that behind an iterator, or stands inside of one.</summary>
     public bool IsMadeByCompiler(TypeDefinitionHandle type)

@@ -366,7 +366,8 @@ in which the two are one**, and Diesis does not look for such calls: a method th
 the same method or by one that gives a new one, and goes into this one field; and what is in the field is never given back, put into another field, an array, a struct or a lambda, handed to code that may keep it, or reached by a reference
 to the field. Then no other field can have the same array, and no array of a caller can be it, so a model says nothing about them. `diesis --model` finds this out by itself. If a condition about such a field is still there, look for
 the place that hands the array out: a property that gives it, `Array.Resize(ref _items, n)`, `_items.AsSpan()` or a LINQ query is enough. The same field of two objects is still asked for, unless one of the two objects is itself in such a field.
-Reflection, `Unsafe` and an `UnsafeAccessor` in another assembly can break this rule as they can break every other one of C#.
+Reflection, `Unsafe` and an `UnsafeAccessor` in another assembly can break this rule as they can break every other one of C#. An attribute can invite them: a field with one that is not for the compiler or for tools, such as `[JsonInclude]`, does not
+count, and neither do the fields of a class that has such an attribute or `[Serializable]`.
 
 ### An object behind an interface
 

@@ -73,14 +73,32 @@ internal sealed class OwnFields(CodeAssembly assembly)
         TypeDefinition definition = assembly.Metadata.GetTypeDefinition(type);
         // Every variable with a struct has a copy of it, with the same arrays. With a layout of its own two fields can be one place.
         if (CodeTypes.IsStruct(assembly, type) || (definition.Attributes & TypeAttributes.LayoutMask) == TypeAttributes.ExplicitLayout) yield break;
+        if ((definition.Attributes & Serializable) != 0 || TellsOthers(definition.GetCustomAttributes())) yield break;
         foreach (FieldDefinitionHandle handle in definition.GetFields())
         {
             FieldDefinition field = assembly.Metadata.GetFieldDefinition(handle);
+            if (TellsOthers(field.GetCustomAttributes())) continue;
             if ((field.Attributes & (FieldAttributes.FieldAccessMask | FieldAttributes.Static)) != FieldAttributes.Private) continue;
             CilType content = field.DecodeSignature(assembly.Types, CilContext.None);
             if (content.Kind == CilTypeKind.Array || (content is { Kind: CilTypeKind.Named, IsValueType: false } && content.Handle.Kind == HandleKind.TypeDefinition)) yield return handle;
         }
     }
+
+    /// <summary>
+    /// Whether an attribute tells other code about a field, or about all fields of a type. A serializer, for one, puts there what it likes, such as one array into two fields. The attributes of the compiler and those for the
+    /// programmer's tools do not.
+    /// </summary>
+    private bool TellsOthers(CustomAttributeHandleCollection attributes) => attributes.Any(a =>
+        assembly.AttributeName(a) is var name && !name.StartsWith("System.Runtime.CompilerServices.", StringComparison.Ordinal) && !name.StartsWith("System.Diagnostics.", StringComparison.Ordinal) && !ForTools.Contains(name));
+
+    /// <summary>What the compiler makes of <c>[Serializable]</c>. .NET has a name for it that is not to be used any more.</summary>
+    private const TypeAttributes Serializable = (TypeAttributes)0x2000;
+
+    private static readonly HashSet<string> ForTools =
+    [
+        "System.ObsoleteAttribute", "System.CLSCompliantAttribute", "System.Reflection.DefaultMemberAttribute", "System.ComponentModel.EditorBrowsableAttribute", "System.ComponentModel.BrowsableAttribute",
+        "System.CodeDom.Compiler.GeneratedCodeAttribute", "System.Runtime.InteropServices.ComVisibleAttribute", "Microsoft.CodeAnalysis.EmbeddedAttribute",
+    ];
 
     private Dictionary<FieldDefinitionHandle, HashSet<MethodDefinitionHandle>> FindNames()
     {
@@ -112,14 +130,7 @@ internal sealed class OwnFields(CodeAssembly assembly)
         if (token.Kind == HandleKind.FieldDefinition) return (FieldDefinitionHandle)token;
         if (token.Kind != HandleKind.MemberReference || assembly.Metadata.GetMemberReference((MemberReferenceHandle)token).GetKind() != MemberReferenceKind.Field) return null;
         if (_others.TryGetValue(token, out FieldDefinitionHandle? known)) return known;
-        try
-        {
-            known = CodeTypes.FieldOf(assembly, token) is var (home, field) && home == assembly ? field : null;
-        }
-        catch (NotModeledException)
-        {
-            // It belongs to another assembly, which is not there.
-        }
+        known = CodeTypes.OwnFieldOf(assembly, token);
         _others.Add(token, known);
         return known;
     }
@@ -159,9 +170,9 @@ internal sealed class OwnFields(CodeAssembly assembly)
             CilMethod method = CilMethod.Resolve(assembly, CilStack.TokenOf(call), CilContext.None);
             if (method.Assembly != assembly || method.Address == 0 || (method.Implementation & (MethodImplAttributes.CodeTypeMask | MethodImplAttributes.Unmanaged)) != 0) return null;
             if (method.Signature.Header.CallingConvention == SignatureCallingConvention.VarArgs) return null;
-            // A call of a virtual method can run that of a derived class, and one of an interface that of any class.
-            if (call.Operation == ILOpCode.Callvirt && method.IsVirtual
-                && (method.IsOverridable || (assembly.Metadata.GetTypeDefinition(method.DeclaringType).Attributes & TypeAttributes.Interface) != 0)) return null;
+            // A call of a virtual method can run that of a derived class, and one of an interface that of any class. A static one is called for a type parameter, and runs that of the type which stands for it.
+            if (method.IsVirtual && (method.IsStatic
+                || (call.Operation == ILOpCode.Callvirt && (method.IsOverridable || (assembly.Metadata.GetTypeDefinition(method.DeclaringType).Attributes & TypeAttributes.Interface) != 0)))) return null;
             return method;
         }
         catch (NotModeledException)
@@ -204,10 +215,15 @@ internal sealed class OwnFields(CodeAssembly assembly)
         {
             TypeDefinition definition = assembly.Metadata.GetTypeDefinition(type);
             if (definition.GetMethods().Any(m => assembly.Metadata.StringComparer.Equals(assembly.Metadata.GetMethodDefinition(m).Name, "Finalize"))) return false;
+            // A method with any name can say that it stands for another one. C# writes that for interfaces only, and for a method that gives a more special type.
+            if (definition.GetMethodImplementations().Any(i => NameOfMethod(assembly.Metadata.GetMethodImplementation(i).MethodDeclaration) == "Finalize")) return false;
             if (definition.BaseType.Kind != HandleKind.TypeDefinition) return !definition.BaseType.IsNil && assembly.NameOf(definition.BaseType) == "System.Object";
             type = (TypeDefinitionHandle)definition.BaseType;
         }
     }
+
+    private string NameOfMethod(EntityHandle method) => assembly.Metadata.GetString(method.Kind == HandleKind.MethodDefinition
+        ? assembly.Metadata.GetMethodDefinition((MethodDefinitionHandle)method).Name : assembly.Metadata.GetMemberReference((MemberReferenceHandle)method).Name);
 
     /// <summary>Whether a variable of some type can have an array or an object. A struct can have one in a field, but what is put there is given away.</summary>
     private static bool CanHave(CilType type) => type.Kind switch
@@ -496,7 +512,7 @@ internal sealed class OwnFields(CodeAssembly assembly)
         {
             foreach (ExceptionRegion region in _regions)
             {
-                if (!IsIn(instruction.Offset, region) && !_regions.Any(r => IsInCondition(instruction.Offset, r) && IsAround(region, r))) continue;
+                if (!IsIn(instruction.Offset, region) && !_regions.Any(r => IsInCondition(instruction.Offset, r) && (IsAround(region, r) || (IsAlwaysRun(region) && IsAround(r, region))))) continue;
                 bool hasException = region.Kind is ExceptionRegionKind.Catch or ExceptionRegionKind.Filter;
                 Enter(region.HandlerOffset, state.With(hasException ? [Other] : []));
                 if (region.Kind == ExceptionRegionKind.Filter) Enter(region.FilterOffset, state.With([Other]));
@@ -504,8 +520,11 @@ internal sealed class OwnFields(CodeAssembly assembly)
 
             static bool IsIn(int offset, ExceptionRegion region) => offset >= region.TryOffset && offset < region.TryOffset + region.TryLength;
 
-            // A condition that says no, or fails, leads to the blocks that are asked after it for the same exception. They have what it wrote.
+            // A condition that says no, or fails, leads to the blocks that are asked after it for the same exception. They have what it wrote. So have the finally blocks further in: .NET asks all conditions before it runs the
+            // first of these.
             static bool IsInCondition(int offset, ExceptionRegion region) => region.Kind == ExceptionRegionKind.Filter && offset >= region.FilterOffset && offset < region.HandlerOffset;
+
+            static bool IsAlwaysRun(ExceptionRegion region) => region.Kind is ExceptionRegionKind.Finally or ExceptionRegionKind.Fault;
 
             static bool IsAround(ExceptionRegion outer, ExceptionRegion inner) => outer.TryOffset <= inner.TryOffset && outer.TryOffset + outer.TryLength >= inner.TryOffset + inner.TryLength;
         }

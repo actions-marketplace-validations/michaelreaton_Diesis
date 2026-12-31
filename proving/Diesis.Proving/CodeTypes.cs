@@ -383,16 +383,46 @@ internal static partial class CodeTypes
     public static (CodeAssembly Assembly, FieldDefinitionHandle Field) FieldOf(CodeAssembly from, EntityHandle token)
     {
         if (token.Kind == HandleKind.FieldDefinition) return (from, (FieldDefinitionHandle)token);
+        (CodeAssembly assembly, TypeDefinitionHandle type) = OwnerOfField(from, token);
+        return (assembly, FieldNamed(from, token, assembly, type));
+    }
+
+    /// <summary>The field of an assembly that a token of the same assembly names. Null when it is one of another assembly, which does not have to be there.</summary>
+    public static FieldDefinitionHandle? OwnFieldOf(CodeAssembly assembly, EntityHandle token)
+    {
+        if (token.Kind == HandleKind.FieldDefinition) return (FieldDefinitionHandle)token;
+        (CodeAssembly Assembly, TypeDefinitionHandle Type) owner;
+        try
+        {
+            owner = OwnerOfField(assembly, token);
+        }
+        catch (NotModeledException)
+        {
+            return null;
+        }
+        return owner.Assembly == assembly ? FieldNamed(assembly, token, assembly, owner.Type) : null;
+    }
+
+    private static (CodeAssembly Assembly, TypeDefinitionHandle Type) OwnerOfField(CodeAssembly from, EntityHandle token)
+    {
         if (token.Kind != HandleKind.MemberReference) throw new NotModeledException("a damaged token");
-        MemberReference reference = from.Metadata.GetMemberReference((MemberReferenceHandle)token);
-        CilType owner = CilMethod.TypeAt(from, reference.Parent, CilContext.None);
+        CilType owner = CilMethod.TypeAt(from, from.Metadata.GetMemberReference((MemberReferenceHandle)token).Parent, CilContext.None);
         if (owner.Kind == CilTypeKind.Generic) owner = owner.Element!;
         if (owner.Kind != CilTypeKind.Named) throw new NotModeledException("a damaged token");
-        (CodeAssembly assembly, TypeDefinitionHandle type) = owner.Assembly!.Resolve(owner.Handle);
-        string name = from.Metadata.GetString(reference.Name);
-        foreach (FieldDefinitionHandle field in assembly.Metadata.GetTypeDefinition(type).GetFields())
-            if (assembly.Metadata.GetString(assembly.Metadata.GetFieldDefinition(field).Name) == name) return (assembly, field);
-        throw new NotModeledException($"the missing field {assembly.NameOf(type)}.{name}");
+        return owner.Assembly!.Resolve(owner.Handle);
+    }
+
+    private static FieldDefinitionHandle FieldNamed(CodeAssembly from, EntityHandle token, CodeAssembly assembly, TypeDefinitionHandle type)
+    {
+        string name = from.Metadata.GetString(from.Metadata.GetMemberReference((MemberReferenceHandle)token).Name);
+        FieldDefinitionHandle[] fields = [.. assembly.Metadata.GetTypeDefinition(type).GetFields().Where(f => assembly.Metadata.StringComparer.Equals(assembly.Metadata.GetFieldDefinition(f).Name, name))];
+        return fields.Length switch
+        {
+            1 => fields[0],
+            0 => throw new NotModeledException($"the missing field {assembly.NameOf(type)}.{name}"),
+            // C# has no such type. In CIL the type of the field says which one is meant.
+            _ => throw new NotModeledException($"one of several fields with the name {assembly.NameOf(type)}.{name}"),
+        };
     }
 
     /// <summary>Whether other code than that of the assembly itself could make a reference to a field, or the assembly does so anywhere.</summary>

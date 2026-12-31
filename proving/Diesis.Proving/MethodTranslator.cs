@@ -2058,7 +2058,9 @@ internal sealed partial class MethodTranslator
                 Push(state, _null);
                 return true;
             case ILOpCode.Ldftn:
-                Push(state, _values.Function(ModelType.Opaque, Resolve(instruction), null));
+                // The delegate of a static method of an interface runs that of the type which stands for the type parameter.
+                Push(state, _values.Function(ModelType.Opaque, Resolve(instruction, _constrained), null));
+                _constrained = null;
                 return true;
             case ILOpCode.Box:
                 BoxValue(instruction, state);

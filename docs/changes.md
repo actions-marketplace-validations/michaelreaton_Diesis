@@ -7,7 +7,7 @@ The newest come first. Lines about speed are explained in [performance](performa
 This version is about [proofs of C# methods](../proving/docs/compiled-code.md): more methods have a model, more claims are proved without help, and the
 models that 2.1.1 had wrong are refused.
 
-**Please update if you prove C# methods with 2.1.1 or older.** In four cases a proof could say something false about the method. We found them ourselves, by
+**Please update if you prove C# methods with 2.1.1 or older.** In five cases a proof could say something false about the method. We found them ourselves, by
 attacking our own models; no user has reported one.
 
 **An object that is not finished** ([217](https://github.com/michaelreaton/Diesis/issues/217)). We asked for a model of 161,766 methods of 85 public
@@ -36,8 +36,15 @@ the condition `(keys : UsualKeys)` now, and the test `CodeProofs` names the meth
 needs nothing.
 
 **An array that a condition behind `catch` hands on** ([234](https://github.com/michaelreaton/Diesis/issues/234)). The condition of `catch (X) when (...)` can put
-an array into a variable and then say no, or fail. The next block that catches has the array then, and can put it into a second field. The model of another
-method of the class, which writes to one of the two fields, did not know that they can have the same array. It asks for different ones now.
+an array into a variable. When it says no or fails, the next block that catches has the array then, and a `finally` further in has it in any case: .NET asks
+all conditions before it runs the first `finally`. Each of these can put the array into a second field. The model of another method of the class, which
+writes to one of the two fields, did not know that they can have the same array. It asks for different ones now. So does the model of a class whose private
+fields a serializer can fill, by `[JsonInclude]` on the field or `[Serializable]` on the class, since the file can say that two fields have one array.
+
+**A static method of an interface that is called for a type parameter** ([236](https://github.com/michaelreaton/Diesis/issues/236)). With `static virtual int
+Next(int x) => x + x;` in the interface, the type that stands for `T` can have another `Next`. `T.Next(x)` had the right model, but
+`new Func<int, int>(T.Next)` could have the method of the interface. That method also counted for the question whether `T.Take(row)` changes a
+`static readonly` array or keeps a private one.
 
 **A tool that ended with an error:** a method that carries a number in an object over a loop, as in `object box = x`, has a model now
 ([223](https://github.com/michaelreaton/Diesis/issues/223)).

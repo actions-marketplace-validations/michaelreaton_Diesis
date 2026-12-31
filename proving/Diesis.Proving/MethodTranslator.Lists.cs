@@ -88,11 +88,11 @@ internal sealed partial class MethodTranslator
         _followsFields |= value.Type.CanBeNull && value.Operation != ModelOperation.Variable;
     }
 
-    private CilMethod Resolve(CilInstruction instruction)
+    private CilMethod Resolve(CilInstruction instruction, CilType? constrained = null)
     {
         try
         {
-            return CilMethod.Resolve(_assembly, Token(instruction), _method.Context);
+            return constrained is null ? CilMethod.Resolve(_assembly, Token(instruction), _method.Context) : CilMethod.ResolveIn(constrained, _assembly, Token(instruction), _method.Context);
         }
         catch (NotModeledException problem)
         {

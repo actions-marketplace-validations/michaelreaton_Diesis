@@ -219,6 +219,110 @@ public sealed class OwnArraysTests(ITestOutputHelper output)
         }
     }
 
+    /// <summary>C# writes no <c>fault</c> block here. It runs when there is an exception, after the condition further out was asked.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_fault_block_has_what_a_condition_further_out_took(bool isTaken) => Assert.Equal(!isTaken, IsOwn("_one", module =>
+    {
+        TypeBuilder type = module.DefineType("Owner", TypeAttributes.Public | TypeAttributes.Sealed);
+        FieldBuilder one = type.DefineField("_one", typeof(int[]), FieldAttributes.Private);
+        FieldBuilder box = type.DefineField("Box", typeof(int[]), FieldAttributes.Public | FieldAttributes.Static);
+        ILGenerator code = type.DefineMethod("Give", MethodAttributes.Public, typeof(void), [typeof(int)]).GetILGenerator();
+        LocalBuilder next = code.DeclareLocal(typeof(int[]));
+        code.BeginExceptionBlock();
+        code.BeginExceptionBlock();
+        code.Emit(OpCodes.Ldc_I4_1);
+        code.Emit(OpCodes.Ldarg_1);
+        code.Emit(OpCodes.Div);
+        code.Emit(OpCodes.Pop);
+        code.BeginFaultBlock();
+        code.Emit(OpCodes.Ldloc, next);
+        code.Emit(OpCodes.Stsfld, box);
+        code.EndExceptionBlock();
+        code.BeginExceptFilterBlock();
+        code.Emit(OpCodes.Pop);
+        if (isTaken)
+        {
+            code.Emit(OpCodes.Ldarg_0);
+            code.Emit(OpCodes.Ldfld, one);
+            code.Emit(OpCodes.Stloc, next);
+        }
+        code.Emit(OpCodes.Ldc_I4_0);
+        code.BeginCatchBlock(null!);
+        code.Emit(OpCodes.Pop);
+        code.EndExceptionBlock();
+        code.Emit(OpCodes.Ret);
+        type.CreateType();
+    }));
+
+    /// <summary>In CIL a method with any name can be the finalizer, which has the object when nobody else has it any more.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_finalizer_with_another_name_is_one(bool isFinalizer) => Assert.Equal(!isFinalizer, IsOwn("_part", module =>
+    {
+        TypeBuilder part = module.DefineType("Part", TypeAttributes.Public | TypeAttributes.Sealed);
+        ConstructorBuilder made = part.DefineDefaultConstructor(MethodAttributes.Public);
+        FieldBuilder last = part.DefineField("Last", part, FieldAttributes.Public | FieldAttributes.Static);
+        MethodBuilder end = part.DefineMethod("End", MethodAttributes.Private | MethodAttributes.Virtual | MethodAttributes.NewSlot | MethodAttributes.HideBySig, typeof(void), []);
+        ILGenerator code = end.GetILGenerator();
+        code.Emit(OpCodes.Ldarg_0);
+        code.Emit(OpCodes.Stsfld, last);
+        code.Emit(OpCodes.Ret);
+        if (isFinalizer) part.DefineMethodOverride(end, typeof(object).GetMethod("Finalize", BindingFlags.Instance | BindingFlags.NonPublic)!);
+        part.CreateType();
+
+        TypeBuilder type = module.DefineType("Owner", TypeAttributes.Public | TypeAttributes.Sealed);
+        FieldBuilder field = type.DefineField("_part", part, FieldAttributes.Private);
+        code = type.DefineConstructor(MethodAttributes.Public, CallingConventions.Standard, []).GetILGenerator();
+        code.Emit(OpCodes.Ldarg_0);
+        code.Emit(OpCodes.Call, typeof(object).GetConstructor([])!);
+        code.Emit(OpCodes.Ldarg_0);
+        code.Emit(OpCodes.Newobj, made);
+        code.Emit(OpCodes.Stfld, field);
+        code.Emit(OpCodes.Ret);
+        type.CreateType();
+    }));
+
+    /// <summary>In CIL the fields of a type can have one name and different types. A generic class names its own fields without saying which definition is meant.</summary>
+    [Theory]
+    [InlineData("_other")]
+    [InlineData("_one")]
+    public void One_of_two_fields_with_the_same_name_is_not_known(string other) => Assert.Equal(other != "_one", IsOwn("_one", module =>
+    {
+        TypeBuilder type = module.DefineType("Owner", TypeAttributes.Public | TypeAttributes.Sealed);
+        GenericTypeParameterBuilder[] of = type.DefineGenericParameters("T");
+        type.DefineField(other, typeof(string), FieldAttributes.Private);
+        FieldBuilder one = type.DefineField("_one", typeof(int[]), FieldAttributes.Private);
+        FieldBuilder plain = type.DefineField("_plain", typeof(int[]), FieldAttributes.Private);
+        ILGenerator code = type.DefineMethod("All", MethodAttributes.Public, typeof(int[]), []).GetILGenerator();
+        code.Emit(OpCodes.Ldarg_0);
+        // With two of them, a method gives one away. With one, it gives another field away.
+        code.Emit(OpCodes.Ldfld, TypeBuilder.GetField(type.MakeGenericType(of), other == "_one" ? one : plain));
+        code.Emit(OpCodes.Ret);
+        type.CreateType();
+    }));
+
+    /// <summary>Whether a field with an array or an object counts as one of which nobody else has it, in an assembly that is written here.</summary>
+    private static bool IsOwn(string field, Action<ModuleBuilder> write)
+    {
+        var written = new PersistedAssemblyBuilder(new AssemblyName("Written"), typeof(object).Assembly);
+        write(written.DefineDynamicModule("Written"));
+        string path = Path.Combine(Directory.CreateTempSubdirectory().FullName, "Written.dll");
+        try
+        {
+            written.Save(path);
+            using CodeLibrary library = CodeLibrary.Beside(path);
+            CodeAssembly read = library.Open(path);
+            return read.OwnFields.IsOwn(read.Metadata.FieldDefinitions.Last(f => read.Metadata.StringComparer.Equals(read.Metadata.GetFieldDefinition(f).Name, field)));
+        }
+        finally
+        {
+            Directory.Delete(Path.GetDirectoryName(path)!, recursive: true);
+        }
+    }
+
     private void ForEach(bool optimized, string kind, int atLeast, Func<CodeModels, CilMethod, MethodInfo, object[], string?> problemOf)
     {
         string path = Path.Combine(Path.GetDirectoryName(CompiledCodeSupport.Samples(optimized))!, "Diesis.Samples.Ways.dll");
