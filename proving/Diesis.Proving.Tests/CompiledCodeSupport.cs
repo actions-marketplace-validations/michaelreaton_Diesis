@@ -13,6 +13,7 @@ using System.Reflection.Metadata.Ecma335;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
+using System.Runtime.Loader;
 using System.Threading;
 using Diesis.Cli;
 using Diesis.Load;
@@ -33,6 +34,13 @@ internal static class CompiledCodeSupport
 
     /// <summary>The definitions that models are written with, exported by the version of Lean that this build is for.</summary>
     public static string LibraryExport => Fixture($"library-{LeanProfile.Version}.ndjson.gz");
+
+    /// <summary>Loads a library from memory. Windows does not delete a file from which something is loaded, and a test deletes what it has written.</summary>
+    public static Assembly LoadCopy(AssemblyLoadContext context, string path)
+    {
+        using var file = new MemoryStream(File.ReadAllBytes(path));
+        return context.LoadFromStream(file);
+    }
 
     /// <summary>Checks an export and hands it over with the checker that holds its declarations.</summary>
     public static void WithExport(string path, Action<AcceptedExport> then)
