@@ -21,7 +21,7 @@ public class InterfaceCallTests
         + "OfOverridesAlike OfForInt OfForAny OfForAnyByName OfForAnyAndInt OfForAnyAndIntWithLong OfOverridesGeneric OfGivesText OfGivesTextAndObject OfGivesObjectAndText "
         + "OfGivesObjectAboveTextAsObject OfGivesObjectTwice OfTakesTextAboveObjectAsText OfReplacesTheCode OfReplacesTheCodeBelow OfMakesOne OfMakesByName OfMakesStruct OfHashForAnother "
         + "OfOwnHash OfStructHash OfStructHidesHash OfEqualAndNot OfComparedAbove OfANumber OfTwoNumbers OfComparedNumbers OfNumberAbove DirectlyOfInherits OfHidesVirtual OfAboveBetween "
-        + "OfOverridesTheNewPlace OfTakesAlikeVirtual OfHidesGeneric OfListsAnotherArgument OfInheritsHash OfHidesHash DirectlyOfOverrides DirectlyOfHidesVirtual DirectlyOfSquare";
+        + "OfOverridesTheNewPlace OfTakesAlikeVirtual OfHidesGeneric OfOwnEquals OfListsAnotherArgument OfInheritsHash OfHidesHash DirectlyOfOverrides DirectlyOfHidesVirtual DirectlyOfSquare";
 
     /// <summary>
     /// The samples without a model: a type is named that can have others below it, the code stands in the interface itself, a type stands for another
@@ -30,7 +30,7 @@ public class InterfaceCallTests
     private const string Refused =
         "OfOneThatIsNotSealed OfListsWithoutAMethod OfGivesTextAsObject OfGivesObjectAboveText OfTakesObjectAboveText OfTakesTextAboveObject OfGivesTextAboveObject OfLeavesTheCode "
         + "OfLeavesTheCodeAndLooksAlike OfLeavesTheCodeStruct OfTheCodeOfMakesOne OfHashForAnotherAsObject HashForAnotherIsNotThatOfTheObject StructHashIsNotThatOfTheObject OfSquare OfCircle "
-        + "OfOwnEquals OfHasGenericMethod DirectlyThroughTheInterface";
+        + "OfHasGenericMethod DirectlyThroughTheInterface";
 
     /// <summary>The same for methods that only the type arguments make alike.</summary>
     private const string ModeledAlike =

@@ -241,6 +241,8 @@ internal static class Overridden
     public static int InheritedOnGiven(LocalTariff tariff, int amount) => tariff.Total(amount);
 
     public static bool OfOpenRecords(Open a, Open b) => a == b;
+    public static bool OfARecordInARecord(Parcelled a, Parcelled b) => a == b;
+    public static bool OfTwoPennies(Penny a, Penny b) => OfAnyType.AreEqual(a, b);
     public static Open WithAnOpenRecord(Open a) => a with { Number = a.Number + 1 };
     public static int Throws(Tariff tariff, int amount) => amount > 5 ? throw tariff.Problem(amount) : amount;
     public static int ThrowsOverACall(Tariff tariff, int amount) => amount > 5 ? throw tariff.WorstOf(amount) : amount;
@@ -371,3 +373,6 @@ internal static class RefusedOverridden
     public static int Hash(NightTariff tariff) => tariff.GetHashCode();
     public static int ByAFunction(Tariff tariff) { Func<int, int> price = tariff.Price; return price(1); }
 }
+
+/// <summary>A record that others may be derived from, with another one in it.</summary>
+public record Parcelled(Open Inner, int Number);

@@ -555,7 +555,6 @@ public class CompiledCodeTests
     [InlineData("SameObject", "a comparison of objects")]
     [InlineData("ByReference", "a comparison of objects")]
     [InlineData("Compared", "a comparison of objects")]
-    [InlineData("Alike", "the method System.Collections.Generic.EqualityComparer<string>.get_Default()")]
     [InlineData("Shared", "a method that the runtime replaces")]
     [InlineData("Interned", "a method that the runtime replaces")]
     [InlineData("ComparedToo", "the method System.String.CompareTo(string)")]
@@ -706,9 +705,15 @@ public class CompiledCodeTests
     [InlineData("WithFriendly", "a call that may be of another method")]
     [InlineData("CountIfSame", "two references that may be to one place")]
     [InlineData("OfOdd", "a record that may not be equal to itself")]
-    [InlineData("OfText", "the method System.Collections.Generic.EqualityComparer<string>.get_Default()")]
+    [InlineData("OfUnknownText", "a text that is not known")]
     [InlineData("OfReal", "the method System.Collections.Generic.EqualityComparer<double>.get_Default()")]
-    [InlineData("Nested", "the method System.Collections.Generic.EqualityComparer<Diesis.Samples.Price>.get_Default()")]
+    [InlineData("WithAnArray", "the method System.Collections.Generic.EqualityComparer<int[]>.get_Default()")]
+    [InlineData("WithAnObject", "the method System.Collections.Generic.EqualityComparer<Diesis.Samples.Envelope>.get_Default()")]
+    [InlineData("OfAClassBelow", "the method System.Collections.Generic.EqualityComparer<Diesis.Samples.Farthing>.get_Default()")]
+    [InlineData("UnderTheNameAbove", "a call that may be of another method")]
+    [InlineData("MadeUnderTheNameAbove", "a call that may be of another method")]
+    [InlineData("HandedOverUnderTheNameAbove", "a call that may be of another method")]
+    [InlineData("WithAnOdd", "a record that may not be equal to itself")]
     public void What_a_model_cannot_say_about_a_record_is_refused_by_name(string method, string construct)
     {
         foreach (bool optimized in new[] { true, false })

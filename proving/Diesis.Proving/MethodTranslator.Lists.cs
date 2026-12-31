@@ -449,24 +449,60 @@ internal sealed partial class MethodTranslator
     }
 
     /// <summary>
-    /// The comparison that .NET has for every type, for a number or a <c>bool</c>: the compiler uses it in <c>Equals</c> of a record, and generic code does. It is that of the type itself.
+    /// The comparison that .NET has for every type: the compiler uses it in <c>Equals</c> of a record, and generic code does. For a number, a <c>bool</c> or a text it is that of the type itself, and two texts that are null are
+    /// equal. A struct or a class that has an <c>Equals</c> for its own type, as every record has, is asked that. For any other class .NET asks whether both are one object, and no model says that.
     /// </summary>
-    private bool? CallOfComparer(CilMethod callee, CilInstruction instruction, CodeState state)
+    private bool? CallOfComparer(CilMethod callee, CilInstruction instruction, CodeState state, ref StepPlace? place)
     {
         if (callee.Assembly.Name != "System.Private.CoreLib" || callee.Context.OfType is not [var type] || callee.Assembly.NameOf(callee.DeclaringType) != "System.Collections.Generic.EqualityComparer`1") return null;
         ModelType compared = TypeOf(type, instruction);
-        if (!compared.IsBits && compared != ModelType.Bool && compared != ModelType.Decimal) throw Refuse($"the method {callee.Display}", instruction);
+        bool isValue = compared.IsBits || compared == ModelType.Bool || compared == ModelType.Decimal || IsString(type);
+        CilMethod? own = isValue ? null : OwnEquality(callee.Assembly, compared, type) ?? throw Refuse($"the method {callee.Display}", instruction);
         if (callee.Name == "get_Default")
         {
             Push(state, _comparer);
             return true;
         }
         if (callee.Name != "Equals" || callee.Signature.ParameterTypes.Length != 2) throw Refuse($"the method {callee.Display}", instruction);
-        ModelValue b = Narrow(state, Pop(state, instruction), type, instruction);
-        ModelValue a = Narrow(state, Pop(state, instruction), type, instruction);
+        ModelValue b = Compared(), a = Compared();
         if (Pop(state, instruction) != _comparer) throw Refuse("a comparer that is not that of .NET", instruction);
-        Push(state, _values.FromBool(compared == ModelType.Decimal ? Calculate(compared, "eq", instruction, a, b) : _values.Equal(a, b)));
-        return true;
+        if (own is null)
+        {
+            Push(state, _values.FromBool(compared == ModelType.Decimal ? Calculate(compared, "eq", instruction, a, b) : _values.Equal(a, b)));
+            return true;
+        }
+
+        if (CodeTypes.IsStruct(own.Assembly, own.DeclaringType))
+        {
+            Make(a, type, instruction, state);
+        }
+        else
+        {
+            // With null on one side .NET knows the answer without a call.
+            bool isA = Exists(a, state, instruction), isB = Exists(b, state, instruction);
+            if (!isA || !isB)
+            {
+                Push(state, _values.FromBool(_values.Bool(isA == isB)));
+                return true;
+            }
+
+            // A class below can have another method for the interface, also when this one is not virtual.
+            if (ContentOf((a.Place is null ? a : Read(state, a, instruction)).Type) != compared) throw Refuse(AnotherMethod, instruction);
+            TakeAsExact(a, compared.Record!, instruction);
+            Push(state, a);
+        }
+        Push(state, b);
+        return Call(own, false, instruction, state, ref place);
+
+        ModelValue Compared() => IsString(type) ? PopText(state, instruction) : own is null || compared.Record!.IsObject == false ? Narrow(state, Pop(state, instruction), type, instruction) : Pop(state, instruction);
+    }
+
+    /// <summary>What a struct or a class has for <c>IEquatable</c> of itself. Null when it has nothing, and for every other type.</summary>
+    private static CilMethod? OwnEquality(CodeAssembly core, ModelType compared, CilType type)
+    {
+        if (compared.Record is not { IsInterface: false, Definition: { } from } || !core.TryFindType("System.IEquatable`1", out TypeDefinitionHandle equatable)) return null;
+        MethodDefinitionHandle asked = core.Metadata.GetTypeDefinition(equatable).GetMethods().Single();
+        return CilMethod.InsteadOf(from.Assembly, from.Type, type.Arguments, new CilMethod(core, asked, new CilContext([type], [])));
     }
 
     private bool MoveNext(CilInstruction instruction, CodeState state, StepPlace? place)

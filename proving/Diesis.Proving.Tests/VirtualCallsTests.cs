@@ -118,6 +118,8 @@ public class VirtualCallsTests
     [InlineData("NewOrGiven", "Medal")]
     [InlineData("InheritedOnGiven", "LocalTariff")]
     [InlineData("OfOpenRecords", "Open")]
+    [InlineData("OfARecordInARecord", "Open; Parcelled")]
+    [InlineData("OfTwoPennies", "Penny")]
     [InlineData("WithAnOpenRecord", "Open")]
     [InlineData("Throws", "Tariff")]
     [InlineData("ThrowsOverACall", "Tariff")]
