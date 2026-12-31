@@ -33,6 +33,11 @@
     <RuntimeHostConfigurationOption Include="System.Runtime.TieredCompilation.CallCountThreshold" Value="4096" />
   </ItemGroup>
 
+  <!-- It is compiled into the test programs of others. -->
+  <ItemGroup>
+    <Compile Remove="build/**" />
+  </ItemGroup>
+
   <!-- What the models of compiled code are written with, and what it is in each version of Lean. -->
   <ItemGroup>
     <EmbeddedResource Include="*.lean;*.txt;*.gz" LogicalName="%(Filename)%(Extension)" />

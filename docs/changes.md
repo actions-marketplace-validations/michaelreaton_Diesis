@@ -60,6 +60,11 @@ meaning for these words behind the name of a definition. They stand in `«»` no
 **A message that charged the wrong test:** when `CheckByRunning` names a method that another test may have called at the same time, it says so
 ([190](https://github.com/michaelreaton/Diesis/issues/190)).
 
+**No warning with the newer test runner** ([238](https://github.com/michaelreaton/Diesis/issues/238)). With `Microsoft.Testing.Platform` as the runner in
+`global.json`, the old test ran in place of a proof that does not fit any more, and `dotnet test` did not say so. It does now, for test projects in C#,
+from version 2.3 of the platform and the SDK of .NET 11 on. Older ones do not pass on what a passing test program says, and `DIESIS_PROOFS_REQUIRED=1` helps
+there. A build server was not affected: the test fails there, with every runner.
+
 **An old test that a class inherits:** with `Otherwise = new InvoiceTests().Total`, what the constructor of `InvoiceTests` calls counts now, also when the
 test itself stands in a class above it. The same goes for `T.Next(x)` in a test: what the type that stands for `T` has for it counts. Three more things count:
 code that an interface has for a method of another interface, the value of a `static` property, and the `Equals` that you wrote for a record that a test

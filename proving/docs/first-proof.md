@@ -135,8 +135,8 @@ The proof no longer fits, whether the change is right or wrong. **Then the old t
 warning DIESIS001: NOT PROVED: IsNearest_holds is not proved for this code, and the old test ran instead, …
 ```
 
-On a build server, where `CI` is `true`, it is a failure. If `global.json` names `Microsoft.Testing.Platform` as the runner, `dotnet test` does not show the warning yet ([238](https://github.com/michaelreaton/Diesis/issues/238)). Set `DIESIS_PROOFS_REQUIRED` to `1` there, and it
-is a failure on your machine too.
+On a build server, where `CI` is `true`, it is a failure. If `global.json` names `Microsoft.Testing.Platform` as the runner, `dotnet test` shows the warning from Diesis 2.2.0, version 2.3 of that platform and the SDK of .NET 11
+on. With an older one of these, or a test project that is not in C#, set `DIESIS_PROOFS_REQUIRED` to `1`, and it is a failure on your machine too.
 
 To prove the new code:
 

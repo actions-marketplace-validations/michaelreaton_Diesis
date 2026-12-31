@@ -186,7 +186,14 @@ public class CodeProofsTests
         // It is there before the old test begins, which may never end.
         Assert.Equal([note], before);
         // What makes warnings of the notes looks into this folder.
-        Assert.Contains("$(TargetDir)diesis-not-proved/*.txt", File.ReadAllText(CompiledCodeSupport.Fixture("Diesis.Proving.targets")), StringComparison.Ordinal);
+        string targets = File.ReadAllText(CompiledCodeSupport.Fixture("Diesis.Proving.targets")), warning = File.ReadAllText(CompiledCodeSupport.Fixture("NotProvedWarning.cs"));
+        Assert.Contains("$(TargetDir)diesis-not-proved/*.txt", targets, StringComparison.Ordinal);
+        // A test program that runs itself shows those of its own process, so that two runs at once do not take them from each other.
+        Assert.Contains(note.TrimEnd(), Assert.IsType<string[]>(AppDomain.CurrentDomain.GetData(NotProvedNote.Data)));
+        Assert.Contains($"GetData(\"{NotProvedNote.Data}\")", warning, StringComparison.Ordinal);
+        Assert.DoesNotContain("System.IO", warning, StringComparison.Ordinal);
+        Assert.Contains("<TypeFullName>Diesis.Proving.TestingPlatform.NotProvedWarning</TypeFullName>", targets, StringComparison.Ordinal);
+        Assert.Contains("namespace Diesis.Proving.TestingPlatform", warning, StringComparison.Ordinal);
     }
 
     /// <summary>On a build server nobody sees that the old test has run in place of a proof.</summary>
