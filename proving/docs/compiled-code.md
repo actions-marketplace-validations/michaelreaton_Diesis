@@ -75,7 +75,7 @@ warning DIESIS001: NOT PROVED: Shop.clamp_moves_into_the_range is not proved for
 ```
 
 The build files of the package make it from notes in the folder `diesis-not-proved` beside the test program, for runners show nothing of a test that passes. Whoever starts the tests in another
-way, such as `dotnet test Shop.Tests.dll` or from an editor, sees no warning. The note is in the output of the test then, if the runner keeps that.
+way, such as `dotnet test Shop.Tests.dll`, with the runner `Microsoft.Testing.Platform` ([238](https://github.com/michaelreaton/Diesis/issues/238)) or from an editor, sees no warning. The note is in the output of the test then, if the runner keeps that.
 
 **On a build server the old test does not stand in.** Where `CI` or `TF_BUILD` is `true`, as on GitHub, GitLab and Azure, `Verify` fails in place of running the old test, and says what is
 different. `DIESIS_PROOFS_REQUIRED` decides it where you want something else: `1` for such a failure on any machine, `0` for the old test on the build server too. The check refuses
