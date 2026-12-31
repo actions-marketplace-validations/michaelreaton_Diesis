@@ -95,6 +95,8 @@ internal sealed partial class MethodTranslator
                 continue;
             }
             if (region.TryLength <= 0 || region.HandlerLength <= 0 || !starts.IsSupersetOf([region.TryOffset, tryEnd, region.HandlerOffset, handlerEnd])) throw Refuse("a damaged try block", handler);
+            RequireOneWayIn(region.HandlerOffset, handlerEnd, [.. code.Take(count)], handler);
+            RequireDepths([.. code.Take(count).Where(i => i.Offset >= region.HandlerOffset && i.Offset < handlerEnd)], region.Kind == ExceptionRegionKind.Finally ? 0 : 1, handler);
             switch (region.Kind)
             {
                 case ExceptionRegionKind.Catch:
@@ -231,13 +233,42 @@ internal sealed partial class MethodTranslator
         return found.ToLookup(static f => f.Region, static f => f.Offset);
     }
 
-    /// <summary>C# has no other way into a block that catches, or into its condition, than an exception. With one, nothing would be put aside.</summary>
+    /// <summary>
+    /// .NET reads a block that handles an exception also when none ever comes to it, and runs nothing of the method when an instruction in it takes more from the stack than there is, or when two ways to one place bring a
+    /// different number of values.
+    /// </summary>
+    /// <param name="block">Its instructions.</param>
+    /// <param name="depth">How many values there are at its beginning: the exception, or nothing.</param>
+    /// <param name="handler">The first of them.</param>
+    private void RequireDepths(CilInstruction[] block, int depth, CilInstruction handler)
+    {
+        const string Damaged = "a damaged block for an exception";
+        Dictionary<int, CilInstruction> at = block.ToDictionary(static i => i.Offset);
+        var depths = new Dictionary<int, int> { [handler.Offset] = depth };
+        var open = new Stack<int>([handler.Offset]);
+        while (open.TryPop(out int offset))
+        {
+            // What a call through a pointer takes, only its signature says. No model has one.
+            if (!at.TryGetValue(offset, out CilInstruction instruction) || instruction.Operation == ILOpCode.Calli) continue;
+            if (instruction.Operation is ILOpCode.Ret or ILOpCode.Jmp or ILOpCode.Endfilter) throw Refuse(Damaged, handler);
+            (int takes, int puts) = CilStack.Of(_assembly, instruction);
+            if (takes > depths[offset]) throw Refuse(Damaged, handler);
+            int after = instruction.Operation is ILOpCode.Leave or ILOpCode.Leave_s ? 0 : depths[offset] - takes + puts;
+            foreach (int next in (IEnumerable<int>)[.. instruction.IsBranch ? [(int)instruction.Operand] : instruction.Targets, .. instruction.FallsThrough ? [instruction.Next] : Array.Empty<int>()])
+            {
+                if (depths.TryAdd(next, after)) open.Push(next);
+                else if (depths[next] != after) throw Refuse(Damaged, handler);
+            }
+        }
+    }
+
+    /// <summary>C# has no other way into a block that handles an exception, or into its condition, than an exception. .NET takes the code for damaged when another one leads there.</summary>
     private void RequireOneWayIn(int first, int end, List<CilInstruction> code, CilInstruction handler)
     {
         foreach (CilInstruction instruction in code)
         {
             if (instruction.Offset >= first && instruction.Offset < end) continue;
-            if ((instruction.IsBranch && IsWithin(instruction.Operand)) || instruction.Targets.Any(t => IsWithin(t)) || (instruction.FallsThrough && instruction.Next == first)) throw Refuse("a jump into a catch block", handler);
+            if ((instruction.IsBranch && IsWithin(instruction.Operand)) || instruction.Targets.Any(t => IsWithin(t)) || (instruction.FallsThrough && instruction.Next == first)) throw Refuse("a jump into a block for an exception", handler);
         }
 
         bool IsWithin(long offset) => offset >= first && offset < end;
@@ -386,7 +417,7 @@ internal sealed partial class MethodTranslator
         LeaveRegions(instruction with { Operand = handler }, state);
         int block = _blocks.BlockAt(handler);
         // Most blocks do not look at the exception. Then all that are caught there are one.
-        bool isUnused = kind is HandlerKind.Catch or HandlerKind.FailedCondition && _blocks.Instructions(block).First(static i => i.Operation != ILOpCode.Nop).Operation == ILOpCode.Pop;
+        bool isUnused = kind is HandlerKind.Catch or HandlerKind.FailedCondition && _blocks.Instructions(block).FirstOrDefault(static i => i.Operation != ILOpCode.Nop).Operation == ILOpCode.Pop;
         string name = isUnused ? "System.Exception" : exception;
         if (!_caught.TryGetValue(name, out ModelValue? caught))
             _caught.Add(name, caught = MakeExceptionValue(name, isUnused ? null : knownType));
@@ -441,7 +472,10 @@ internal sealed partial class MethodTranslator
         {
             foreach (StepPlace place in EveryPlace(called.Root))
             {
-                if (place.Step is ThrowStep end) thrown.Add((end.Exception, end.Type ?? TryGetExceptionType(called, end.Exception)));
+                if (place.Step is ThrowStep end)
+                {
+                    if (!end.IsAskedBefore) thrown.Add((end.Exception, end.Type ?? TryGetExceptionType(called, end.Exception)));
+                }
                 else if (place.Step is CallStep { Function: not null })
                     foreach (string name in OfCalculations) thrown.Add((name, null));
             }
@@ -492,7 +526,7 @@ internal sealed partial class MethodTranslator
     {
         if (!CatchesEndOfMemory(instruction)) return;
         var seen = new HashSet<ModelValue>();
-        var open = new Stack<ModelValue>(WithCallees(model).SelectMany(static m => EveryPlace(m.Root)).SelectMany(static p => p.Step.Values));
+        var open = new Stack<ModelValue>(WithCallees(model).Where(static m => !m.MakesNoLonger).SelectMany(static m => EveryPlace(m.Root)).SelectMany(static p => p.Step.Values));
         while (open.TryPop(out ModelValue? value))
         {
             if (!seen.Add(value)) continue;
@@ -509,7 +543,8 @@ internal sealed partial class MethodTranslator
 
     private const string AnyLength = "a new array of any length where the end of the memory is caught";
 
-    private static bool IsShort(ModelValue length) => length is { IsLiteral: true } && length.Literal <= 1 << 20;
+    /// <summary>With a number that is less than zero nothing is made: that was asked before.</summary>
+    private static bool IsShort(ModelValue length) => length is { IsLiteral: true } && (length.Literal <= 1 << 20 || length.Literal >> (length.Type.Width - 1) != 0);
 
     private bool CatchesEndOfMemory(CilInstruction instruction)
         => HandledAt(instruction.Offset).Any(h => h.Kind != HandlerKind.Finally && (h.Type is not { } caught || IsOrDerivesFrom("System.OutOfMemoryException", caught, instruction)));

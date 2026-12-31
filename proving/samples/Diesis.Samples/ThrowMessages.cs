@@ -421,6 +421,35 @@ public static class ThrowMessages
             throw new ArgumentException($"bad {x:D}");
         return x;
     }
+
+    // The condition does not ask for the message.
+    public static int CatchSameMethodWithFilter(int x)
+    {
+        try
+        {
+            if (x < 0)
+                throw new ArgumentOutOfRangeException(nameof(x), x, $"bad {x}");
+            return x;
+        }
+        catch (ArgumentOutOfRangeException) when (x < -10)
+        {
+            return -1;
+        }
+    }
+
+    public static int CatchFactoryWithFilter(int x)
+    {
+        try
+        {
+            if (x < 0)
+                throw ThrowMessageHelpers.MakeOutOfRange(x);
+            return x;
+        }
+        catch (ArgumentOutOfRangeException) when (x < -10)
+        {
+            return -1;
+        }
+    }
 }
 
 internal sealed class ThrowingFormatter(int value)
@@ -673,20 +702,6 @@ public static class RefusedThrowMessages
         }
     }
 
-    public static int CatchSameMethodWithFilter(int x)
-    {
-        try
-        {
-            if (x < 0)
-                throw new ArgumentOutOfRangeException(nameof(x), x, $"bad {x}");
-            return x;
-        }
-        catch (ArgumentOutOfRangeException) when (x < -10)
-        {
-            return -1;
-        }
-    }
-
     public static int CatchSameMethodWithFilterOnMessage(int x)
     {
         try
@@ -726,20 +741,6 @@ public static class RefusedThrowMessages
         catch (ArgumentOutOfRangeException e)
         {
             return e.ParamName is null ? 0 : 1;
-        }
-    }
-
-    public static int CatchFactoryWithFilter(int x)
-    {
-        try
-        {
-            if (x < 0)
-                throw ThrowMessageHelpers.MakeOutOfRange(x);
-            return x;
-        }
-        catch (ArgumentOutOfRangeException) when (x < -10)
-        {
-            return -1;
         }
     }
 

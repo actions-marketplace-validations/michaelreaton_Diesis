@@ -468,6 +468,10 @@ internal sealed partial class MethodTranslator
             Push(state, result.Type == ModelType.Bool ? _values.FromBool(result) : result);
             return true;
         }
+        if (CallOfMemoryTrim(callee, types, returns, instruction, state, ref place) is { } trimmed)
+            return trimmed;
+        if (CallOfAsciiMemoryInvariant(callee, types, instruction, state, ref place) is { } asciiCased)
+            return asciiCased;
         return null;
 
         static bool IsCharReadOnlySpan(CilType type)

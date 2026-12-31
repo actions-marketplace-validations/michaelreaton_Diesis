@@ -44,6 +44,8 @@ public class Valve
 /// <summary>Methods with a condition behind <c>catch</c>, and methods that throw a caught exception again.</summary>
 public static class Conditions
 {
+    public static int TenBy(int x) { try { return 10 / x; } catch (DivideByZeroException) when (x == 0) { return 0; } }
+
     private static bool Note(ref int seen, int what, bool answer)
     {
         seen = (seen * 10) + what;

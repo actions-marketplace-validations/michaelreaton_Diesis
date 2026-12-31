@@ -269,6 +269,8 @@ public class CompiledCodeTests
     [InlineData(Texts, false, 1000, 25000)]
     [InlineData(LongSwitch, true, 1000, 250)]
     [InlineData(LongSwitch, false, 1000, 500)]
+    [InlineData("Diesis.Samples.LettersOfAText", true, 1000, 1000)]
+    [InlineData("Diesis.Samples.LettersOfAText", false, 1000, 1000)]
     public void Following_a_model_with_the_numbers_of_dotnet_gives_what_the_compiled_method_gives(string type, bool optimized, int inputs, int atLeast)
     {
         string path = CompiledCodeSupport.Samples(optimized);
@@ -527,7 +529,6 @@ public class CompiledCodeTests
     [InlineData("Itself", "a method that calls itself")]
     [InlineData("Short", "the instruction conv.u4 with a float")]
     [InlineData("Static", "a static field that can change")]
-    [InlineData("Try", "a catch block with a condition")]
     [InlineData("Generic", "a generic method or type without its type arguments")]
     [InlineData("Reference", "a reference, a pointer or a type parameter")]
     [InlineData("MayBeOne", "two references that may be to one place")]
@@ -575,7 +576,6 @@ public class CompiledCodeTests
     [InlineData("StartsByLanguage", "the method System.String.StartsWith(string, System.StringComparison) with another comparison than StringComparison.Ordinal")]
     [InlineData("Upper", "the method System.String.ToUpper()")]
     [InlineData("UpperInvariant", "the method System.String.ToUpperInvariant()")]
-    [InlineData("Trimmed", "the method System.String.Trim(char[])")]
     [InlineData("Repeated", "the method System.String.new(char[], int, int)")]
     [InlineData("UpperOfOne", "a type with a static constructor")]
     [InlineData("Hashed", "a call that may be of another method")]

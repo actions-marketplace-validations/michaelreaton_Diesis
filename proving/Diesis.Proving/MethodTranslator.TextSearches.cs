@@ -100,14 +100,14 @@ internal sealed partial class MethodTranslator
 
     /// <summary>
     /// The model of a method that makes a text out of another one, or null when it is not one of these. The text on which it is called stands in it as an array of characters: who calls it has asked whether it is
-    /// null, and whether the text to replace is null or empty.
+    /// null, and whether the text to replace is null.
     /// </summary>
     private static MethodModel? ChangedTextModel(CilMethod method)
     {
         if (method is not { IsStatic: false, TypeName: "System.String" } || method.Assembly.Name != "System.Private.CoreLib") return null;
         CilType[] types = [.. method.Signature.ParameterTypes];
         bool isPlain = types.Length == 0 || (types.Length == 1 && types[0].Is(PrimitiveTypeCode.Char));
-        return method.Name switch
+        MethodModel? model = method.Name switch
         {
             "Replace" when types.Length == 2 && types.All(static t => t.Is(PrimitiveTypeCode.Char)) => BuildReplace(method),
             "Replace" when types.Length == 2 && types.All(IsString) => BuildReplaceText(method),
@@ -116,6 +116,8 @@ internal sealed partial class MethodTranslator
             "TrimEnd" when isPlain => BuildTrim(method, atStart: false, atEnd: true),
             _ => null,
         };
+        // Only a text in place of another one can make it longer.
+        return model is null || (method.Name == "Replace" && IsString(types[0])) ? model : model with { MakesNoLonger = true };
     }
 
     private static MethodModel BuildReplace(CilMethod method)
@@ -167,7 +169,11 @@ internal sealed partial class MethodTranslator
         looking.Step = new ChoiceStep(values.And(values.InRange(at, known[0]), values.Equal(values.Element(known[0], at), values.Element(known[1], j))), same, other);
         same.Step = new NextStep(loop, [pos, values.Binary(ModelOperation.Add, j, one), made]);
         other.Step = new NextStep(loop, [values.Binary(ModelOperation.Add, pos, one), zero, values.Push(made, values.Element(known[0], pos))]);
-        root.Step = loop;
+        // Who calls it has asked this before. A theorem about the method itself is told.
+        StepPlace isEmpty = root.Below(), has = root.Below();
+        root.Step = new ChoiceStep(values.Equal(values.Length(parameters[1]), zero), isEmpty, has);
+        isEmpty.Step = new ThrowStep("System.ArgumentException") { IsAskedBefore = true };
+        has.Step = loop;
         return new MethodModel(method, parameters, ModelType.Characters, root, parameters, [], false, false, [], []);
     }
 

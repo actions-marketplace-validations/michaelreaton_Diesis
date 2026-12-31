@@ -37,7 +37,7 @@ public static class ProposedTexts
     public static bool HasAtByIndex(string address)
     {
         int at = address.IndexOf('@');
-        return at >= 0;
+        return at switch { < 0 => false, _ => true };
     }
 
     public static bool ACommentHasTwoSlashes(string? line) => line is null || !line.StartsWith("//", StringComparison.Ordinal) || (line.Length >= 2 && line[0] == '/' && line[1] == '/');

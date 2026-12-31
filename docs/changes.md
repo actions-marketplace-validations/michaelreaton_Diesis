@@ -130,8 +130,11 @@ compares with `==`. Before, a claim could take the place of such a test without 
   them. About the others a model says only that the same character has the same answer each time
   ([228](https://github.com/michaelreaton/Diesis/issues/228)).
 - Searches in a text by the numbers of its characters: `IndexOf`, `LastIndexOf`, `Contains`, `StartsWith`, `EndsWith` and `Replace`, for a text with
-  `StringComparison.Ordinal`. Also `Trim`, `Remove`, `Insert`, `PadLeft`, `PadRight` and `new string(c, count)`
+  `StringComparison.Ordinal`. Also `Trim`, `Remove`, `Insert`, `PadLeft`, `PadRight` and `new string(c, count)`. `LastIndexOf` with a start is still refused
   ([227](https://github.com/michaelreaton/Diesis/issues/227)).
+- `IndexOfAny` of a text, `Trim` with several characters, and the methods of `System.Text.Ascii`. `ToLowerInvariant` and `ToUpperInvariant` have a model where the text is
+  known to be ASCII, as in `Ascii.IsValid(s) ? s.ToLowerInvariant() : null`. For others the answer depends on the machine.
+- `Path.GetFileName`, `GetExtension` and `GetFileNameWithoutExtension` on Linux and macOS. A proof with one of them does not count on Windows, and the old test runs there.
 - An object that keeps an array, a list or another object that it is given.
 - `Equals(object? obj)` and other methods that test an object for one type.
 - Texts with values in them, such as `$"no row {row}"`, as the message of an exception. What such a text says is still not in a model

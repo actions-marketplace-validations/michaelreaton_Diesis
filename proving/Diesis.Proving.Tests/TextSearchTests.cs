@@ -55,7 +55,7 @@ public class TextSearchTests(Xunit.Abstractions.ITestOutputHelper output)
         }
         context.Unload();
         output.WriteLine($"{methods} methods, {runs} runs, {failed} of them with an exception");
-        Assert.Equal(49, methods);
+        Assert.Equal(48, methods);
         Assert.True(failed > 1000, $"{failed} runs with an exception");
     }
 
@@ -69,7 +69,6 @@ public class TextSearchTests(Xunit.Abstractions.ITestOutputHelper output)
     [InlineData("AsToldThen", "the method System.String.Contains(string, System.StringComparison) with another comparison than StringComparison.Ordinal")]
     [InlineData("ReplacesInAnyCase", "the method System.String.Replace(string, string, System.StringComparison) with another comparison than StringComparison.Ordinal")]
     [InlineData("TheLastBefore", "the method System.String.LastIndexOf(char, int)")]
-    [InlineData("OneOfSome", "the method System.String.Trim(char[])")]
     [InlineData("InCapitals", "the method System.String.ToUpperInvariant()")]
     [InlineData("BehindAnEffect", "string.EndsWith with a constant text after an operand that has an effect")]
     [InlineData("BehindAnEffectAtTheStart", "string.StartsWith with a constant text after an operand that has an effect")]
@@ -83,6 +82,39 @@ public class TextSearchTests(Xunit.Abstractions.ITestOutputHelper output)
     {
         foreach (bool optimized in (bool[])[true, false])
             Assert.Equal(construct, Assert.Throws<NotModeledException>(() => CompiledCodeTests.ModelsOf(CompiledCodeSupport.Samples(optimized), $"{Samples}.Refused.{method}")).Construct);
+    }
+
+    /// <summary>A theorem can name the method of .NET itself. Its model is given the characters of the text.</summary>
+    [Theory]
+    [InlineData("Trim", 2)]
+    [InlineData("TrimStart", 2)]
+    [InlineData("TrimEnd", 2)]
+    [InlineData("Replace", 2)]
+    public void The_model_of_a_method_of_dotnet_gives_what_it_gives(string name, int count)
+    {
+        string path = typeof(string).Assembly.Location;
+        using CodeLibrary library = CodeLibrary.Beside(path);
+        var random = new Random(250);
+        int methods = 0, failed = 0;
+        foreach (CilMethod method in CodeModels.Find(library.Open(path), "System.String." + name))
+        {
+            if (!method.Signature.ParameterTypes.All(static t => t.Text is "char" or "string")) continue;
+            var models = new CodeModels();
+            models.Add(method);
+            MethodModel model = CodeModels.ModelOf(method);
+            MethodBase compiled = CompiledCodeSupport.Loaded(typeof(string).Assembly, method);
+            var runner = new ModelRunner(models);
+            foreach (object?[] leaves in CompiledCodeSupport.InputsFor(model, compiled, random, 3000))
+            {
+                (ModelValue[] given, ModelValue? result, string? exception) = CompiledCodeSupport.RunCompiled(model, compiled, leaves, static place => Assert.Fail(place));
+                Assert.True(runner.Agrees(model, given, result, exception, out string ends), $"{method.Display} on ({string.Join(", ", given.Select(static g => ModelRunner.Text(ModelRunner.OfConstant(g))))}): the model gives {ends}, .NET {exception ?? result?.ToString()}");
+                if (exception is not null) failed++;
+            }
+            methods++;
+        }
+        Assert.Equal(count, methods);
+        // With an empty text to replace.
+        Assert.Equal(name == "Replace", failed > 0);
     }
 
     private static IEnumerable<object?[]> Inputs(Type[] types, Random random)

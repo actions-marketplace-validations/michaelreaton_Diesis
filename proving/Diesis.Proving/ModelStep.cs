@@ -98,6 +98,9 @@ internal sealed class ThrowStep(string exception, (CodeAssembly Assembly, System
 
     /// <summary>The defining assembly and type handle of the exception, when known.</summary>
     public (CodeAssembly Assembly, System.Reflection.Metadata.TypeDefinitionHandle Type)? Type { get; } = type;
+
+    /// <summary>Whether every method that calls this one has asked before, so that no call ends here.</summary>
+    public bool IsAskedBefore { get; init; }
 }
 
 internal sealed class ChoiceStep(ModelValue condition, StepPlace first, StepPlace second) : ModelStep

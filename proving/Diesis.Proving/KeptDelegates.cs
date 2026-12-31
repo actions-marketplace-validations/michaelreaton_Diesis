@@ -30,13 +30,14 @@ internal static partial class KeptDelegates
         {
             int address = assembly.Metadata.GetMethodDefinition(handle).RelativeVirtualAddress;
             if (address == 0) continue;
-            List<CilInstruction> code = CilCode.Read(assembly.BodyAt(address).GetILReader(), "");
+            MethodBodyBlock body = assembly.BodyAt(address);
+            List<CilInstruction> code = CilCode.Read(body.GetILReader(), "");
             HashSet<int>? targets = null;
             for (int i = 0; i < code.Count; i++)
             {
                 // The compiler names a static field with the first two only. The others may do so, too, and leave the object alone.
                 if (code[i].Operation is not (ILOpCode.Ldsfld or ILOpCode.Stsfld or ILOpCode.Ldfld or ILOpCode.Stfld) || OwnField(assembly, CilStack.TokenOf(code[i])) is not { } field) continue;
-                targets ??= TargetsIn(code);
+                targets ??= TargetsIn(body, code);
                 if (code[i].Operation == ILOpCode.Ldsfld)
                 {
                     if (!IsAskedAt(code, i, targets)) others.Add(field);
@@ -62,10 +63,26 @@ internal static partial class KeptDelegates
         => i + 8 < code.Count && code[i].Operation == ILOpCode.Ldsfld && code[i + 1].Operation == ILOpCode.Dup && code[i + 2].Operation is ILOpCode.Brtrue or ILOpCode.Brtrue_s && code[i + 3].Operation == ILOpCode.Pop
             && code[i + 8].Operation == ILOpCode.Stsfld && code[i + 8].Operand == code[i].Operand && MadeAt(code, i + 8, targets) is not null
             // Behind it both ways meet, or the second one jumps to where the first one is.
-            && (code[i + 2].Operand == code[i + 8].Next || (i + 9 < code.Count && code[i + 9].Operation is ILOpCode.Br or ILOpCode.Br_s && code[i + 9].Operand == code[i + 2].Operand))
+            && (code[i + 2].Operand == code[i + 8].Next || (i + 9 < code.Count && code[i + 9].Operation is ILOpCode.Br or ILOpCode.Br_s && code[i + 9].Operand == code[i + 2].Operand) || IsPassedOverAt(code, i, targets))
             && !Enumerable.Range(i + 1, 4).Any(k => targets.Contains(code[k].Offset));
 
-    public static HashSet<int> TargetsIn(List<CilInstruction> code) => [.. code.Where(static c => c.IsBranch).Select(static c => (int)c.Operand).Concat(code.SelectMany(static c => c.Targets))];
+    /// <summary>
+    /// Whether a new delegate goes through a variable, which the way of the one that is there passes over. The compiler does so with some types that can be null. What the variable has then depends on the way, so nobody may
+    /// read it but right behind such a write.
+    /// </summary>
+    private static bool IsPassedOverAt(List<CilInstruction> code, int i, HashSet<int> targets)
+    {
+        if (i + 10 >= code.Count || !IsWritten(i + 9) || code[i + 2].Operand != code[i + 10].Next || CilStack.LocalOf(code[i + 9]) is not { } variable) return false;
+        // The last one of these is the variable of this place: it is read there, and has just been written.
+        return CilStack.LocalOf(code[i + 10]) == variable && Enumerable.Range(0, code.Count).Where(k => CilStack.LocalOf(code[k]) == variable && !IsWritten(k))
+            .All(k => k > 0 && code[k].Operation is not (ILOpCode.Ldloca or ILOpCode.Ldloca_s) && IsWritten(k - 1) && CilStack.LocalOf(code[k - 1]) == variable && !targets.Contains(code[k].Offset));
+
+        bool IsWritten(int k) => CilStack.LocalOf(code[k]) is not null && CilStack.IsStore(code[k].Operation);
+    }
+
+    /// <summary>Where a method can go on in another way than from the instruction before: where a branch goes to, and where a block begins that handles an exception, or its condition.</summary>
+    public static HashSet<int> TargetsIn(MethodBodyBlock body, List<CilInstruction> code)
+        => [.. code.Where(static c => c.IsBranch).Select(static c => (int)c.Operand).Concat(code.SelectMany(static c => c.Targets)).Concat(body.ExceptionRegions.SelectMany(static r => new[] { r.HandlerOffset, r.FilterOffset }))];
 
     /// <summary>What an instruction writes to a field, when that is a new delegate, which is then used. Null when it is anything else.</summary>
     private static Made? MadeAt(List<CilInstruction> code, int i, HashSet<int> targets)

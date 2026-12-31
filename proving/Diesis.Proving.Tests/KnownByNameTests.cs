@@ -13,6 +13,7 @@ using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
 using System.Reflection.PortableExecutable;
 using System.Runtime.Loader;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
@@ -58,6 +59,8 @@ public sealed class KnownByNameTests(Xunit.Abstractions.ITestOutputHelper output
         ["Convert"] = ([typeof(Convert)], 555),
         ["MemoryExtensions"] = ([typeof(MemoryExtensions)], 1389),
         ["Enumerable"] = ([typeof(Enumerable)], 197),
+        ["Ascii"] = ([typeof(Ascii)], 40),
+        ["Path"] = ([typeof(Path)], OperatingSystem.IsWindows() ? 0 : 60),
     };
 
     public static TheoryData<string> Names => [.. Groups.Keys];

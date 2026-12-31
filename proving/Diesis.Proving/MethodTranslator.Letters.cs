@@ -22,6 +22,7 @@ internal sealed partial class MethodTranslator
             case "GetUnicodeCategoryNoBoundsChecks" when callee.Signature.ParameterTypes is [var code] && code.Is(PrimitiveTypeCode.UInt32):
                 Push(state, _values.Calculate(RealFunction.UnicodeCategory, _values.Resize(PopNumber(state, instruction), 32, signed: false)));
                 return true;
+            // char.IsWhiteSpace has a model of its own. Rune.IsWhiteSpace asks here.
             case "GetIsWhiteSpace" when callee.Signature.ParameterTypes is [var letter] && letter.Is(PrimitiveTypeCode.Char):
                 Push(state, _values.FromBool(_values.Calculate(RealFunction.IsWhiteSpace, _values.Resize(PopNumber(state, instruction), 16, signed: false))));
                 return true;

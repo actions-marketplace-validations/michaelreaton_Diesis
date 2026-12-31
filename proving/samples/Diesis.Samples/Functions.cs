@@ -34,6 +34,8 @@ internal static class Takers
     internal static int Through(int x, Func<int, int> f) => Twice(x, f) + 1;
     internal static int AtTwoPlaces(int x, Func<int, int> f) => f(x) + f(x + 1);
     internal static T Next<T>(T item, Func<T, T> next) => next(item);
+    internal static int OfAText(string text, Func<string, int> f) => f(text);
+    internal static int OfATextOrNull(string? text, Func<string?, int> f) => f(text);
     internal static T Itself<T>(T item) => item;
     /// <summary>The compiler keeps one delegate for each T, and names its field twice here.</summary>
     internal static T NextTwice<T>(T item) => Next(Next(item, Itself), Itself);
@@ -50,6 +52,10 @@ internal static class Functions
     public static int Named(int x) => Twice(x, Half) + Twice(x, Math.Abs);
     private static int Half(int x) => x / 2;
     public static long NamedTwice(int x, long y) => NextTwice(x) ^ NextTwice(y);
+    /// <summary>The compiler has one field for both delegates, and the code around it is another one for <c>Func&lt;string?, int&gt;</c>.</summary>
+    public static int LettersOf(string text) => OfAText(text, Letters);
+    public static int LettersOrNone(string? text) => OfATextOrNull(text, Letters);
+    private static int Letters(string? text) => text is null ? -1 : text.Length;
     public static bool AnyIsNegative(int[] values) => AnyIs(values, v => v < 0);
     public static int Fails(int x) => Twice(x, y => 100 / y);
     public static int Asked(int x) => Checked(x, y => ~y);

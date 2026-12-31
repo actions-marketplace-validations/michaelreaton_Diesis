@@ -350,6 +350,7 @@ internal sealed partial class MethodTranslator
                 return true;
             }
             default:
+                if (CallOfStringOp(callee, types, instruction, state, ref place) is { } op) return op;
                 // What has an object reads the memory behind it. What has none may ask nothing but what is above.
                 return callee.IsStatic ? null : throw Refuse($"the method {callee.Display}", instruction);
         }

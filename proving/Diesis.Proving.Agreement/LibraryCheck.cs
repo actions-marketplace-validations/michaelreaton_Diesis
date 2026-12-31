@@ -223,7 +223,7 @@ internal sealed class LibraryCheck(string path, string report, int inputs, strin
                 if (changed is not null) return $"{call}: the method changes {changed}, and the model does not say so";
                 if (before!.Find() is { } place) return $"{call}: the method writes to {place}, and the model does not say so";
                 if (shares && sharing.FieldIsAlso(model) is { } two) return $"{call}: one object is left in {two}, and the model does not say so";
-                if (sharing.ResultIsAlso is { } also && !model.GivesOwn) return $"{call}: the result is also in {also}, and the model does not say so";
+                if (sharing.ResultIsAlso is { } also && !model.GivesOwn && !model.GivesPart) return $"{call}: the result is also in {also}, and the model does not say so";
                 object? there = result is null ? null : ModelRunner.OfConstant(result);
                 string wanted = ModelRunner.Text(end.Result), got = ModelRunner.Text(there);
                 if (wanted != got && !ModelRunner.AreSameByKeys(end.Result, there, model.Result)) return $"{call}: the model gives {wanted}, the method {got}";
