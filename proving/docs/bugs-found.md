@@ -3,10 +3,12 @@
 What the search for bugs in public .NET libraries with Diesis has found so far. Each line links to the public report, which has a small
 example. We repeated each bug in the running library, in its newest version of that day, before reporting it.
 
-So far there are 21 reports. Three are repaired, one of them in a version that is out. The other 18, all from 27 December 2026, have no answer yet.
+So far there are 21 reports. Nine are repaired, six of them in a version that is out, and one more is confirmed. For four of the other eleven, somebody has
+proposed a repair. We tried each repair that is out with the example of its report and with many other inputs, and found nothing wrong any more.
 
 **State** says what the maintainers have answered: *open* means that nobody has confirmed the report yet, *confirmed* that a maintainer
 agrees, *repaired* that the repair is in their source, *released* that a version with it is out, and *declined* that they see it as intended.
+Last looked at on 31 December 2026.
 
 ## Found in a model that Diesis wrote
 
@@ -26,12 +28,12 @@ the same wrong answer.
 
 | Library | What happens | Reported | State |
 |---|---|---|---|
-| DNTPersianUtils.Core | [The next Tuesday, or any other day, is always a Saturday](https://github.com/VahidN/DNTPersianUtils.Core/issues/120) | 27 Dec 2026 | open |
+| DNTPersianUtils.Core | [The next Tuesday, or any other day, is always a Saturday](https://github.com/VahidN/DNTPersianUtils.Core/issues/120) | 27 Dec 2026 | [released](https://www.nuget.org/packages/DNTPersianUtils.Core/7.1.2) in 7.1.2 on 28 Dec |
 | moment.net | [Adding five business days to a Saturday or Sunday gives a day on a weekend](https://github.com/bolorundurowb/moment.net/issues/34) | 27 Dec 2026 | open |
 | DateTimeExtensions | [Rounding up moves a time that is already round](https://github.com/joaomatossilva/DateTimeExtensions/issues/296) | 27 Dec 2026 | open |
-| Exceptionless.DateTimeExtensions | [Rounding up moves a time that is already round](https://github.com/exceptionless/Exceptionless.DateTimeExtensions/issues/184) | 27 Dec 2026 | open |
+| Exceptionless.DateTimeExtensions | [Rounding up moves a time that is already round](https://github.com/exceptionless/Exceptionless.DateTimeExtensions/issues/184) | 27 Dec 2026 | confirmed: marked as a bug with priority p0. A [repair](https://github.com/exceptionless/Exceptionless.DateTimeExtensions/pull/186) is proposed |
 | Horseshoe.NET | [An age is one year too low on the birthday itself](https://github.com/route595/Horseshoe.NET/issues/1) | 27 Dec 2026 | open |
-| Orbital7.Extensions | [The closest weekday is never found, and rounding up to a quarter of an hour can go back in time](https://github.com/orbital7/orbital7.extensions/issues/3) | 27 Dec 2026 | open |
+| Orbital7.Extensions | [The closest weekday is never found, and rounding up to a quarter of an hour can go back in time](https://github.com/orbital7/orbital7.extensions/issues/3) | 27 Dec 2026 | [released](https://www.nuget.org/packages/Orbital7.Extensions/11.0.1) in 11.0.1 on 28 Dec |
 | Math.NET Numerics | [A remainder is wrong for large divisors, because a sum overflows](https://github.com/mathnet/mathnet-numerics/issues/1176) | 27 Dec 2026 | open |
 | essentialMix | [The least common multiple of 1 and 6 is 1, and four more. Diesis found four of the five](https://github.com/asm2025/essentialMix/issues/9) | 27 Dec 2026 | open |
 
@@ -42,16 +44,16 @@ Diesis did not find them: for several of these methods it has no model.
 
 | Library | What happens | Reported | State |
 |---|---|---|---|
-| NPOI | [`DAYS` is one day short across the end of daylight saving time](https://github.com/nissl-lab/npoi/issues/2076) | 27 Dec 2026 | open |
+| NPOI | [`DAYS` is one day short across the end of daylight saving time](https://github.com/nissl-lab/npoi/issues/2076) | 27 Dec 2026 | [repaired](https://github.com/nissl-lab/npoi/pull/2077) on 29 Dec |
 | ClosedXML | [`MID` returns nothing when it starts at the last character](https://github.com/ClosedXML/ClosedXML/issues/2925) | 27 Dec 2026 | open |
-| NodaMoney | [Splitting an amount gives very unequal shares, and the last one can be negative](https://github.com/RemyDuijkeren/NodaMoney/issues/126) | 27 Dec 2026 | open |
+| NodaMoney | [Splitting an amount gives very unequal shares, and the last one can be negative](https://github.com/RemyDuijkeren/NodaMoney/issues/126) | 27 Dec 2026 | open. A [repair](https://github.com/RemyDuijkeren/NodaMoney/pull/128) is proposed |
 | NodaMoney | [A currency that is not registered ends the program with a stack overflow](https://github.com/RemyDuijkeren/NodaMoney/issues/127) | 27 Dec 2026 | open |
-| Math.NET Numerics | [The variance of an `int[]` overflows for ordinary values](https://github.com/mathnet/mathnet-numerics/issues/1177) | 27 Dec 2026 | open |
-| Qowaiv | [An age is wrong by a year around some birthdays when a leap year is involved](https://github.com/Qowaiv/Qowaiv/issues/832) | 27 Dec 2026 | open |
-| EWSoftware.PDI | [Days in January before week 1 are counted as week 1](https://github.com/EWSoftware/PDI/issues/28) | 27 Dec 2026 | open |
-| DateTimeExtensions | [Some public holidays of Ireland, Turkey and Britain count as working days](https://github.com/joaomatossilva/DateTimeExtensions/issues/297) | 27 Dec 2026 | open |
-| DNTPersianUtils.Core | [The question for the last day of a month is always answered with no](https://github.com/VahidN/DNTPersianUtils.Core/issues/121) | 27 Dec 2026 | open |
-| BigDecimal | [Equal values have different hash codes](https://github.com/AdamWhiteHat/BigDecimal/issues/98) | 27 Dec 2026 | open |
+| Math.NET Numerics | [The variance of an `int[]` overflows for ordinary values](https://github.com/mathnet/mathnet-numerics/issues/1177) | 27 Dec 2026 | open. A [repair](https://github.com/mathnet/mathnet-numerics/pull/1180) is proposed |
+| Qowaiv | [An age is wrong by a year around some birthdays when a leap year is involved](https://github.com/Qowaiv/Qowaiv/issues/832) | 27 Dec 2026 | open. A [repair](https://github.com/Qowaiv/Qowaiv/pull/839) is proposed |
+| EWSoftware.PDI | [Days in January before week 1 are counted as week 1](https://github.com/EWSoftware/PDI/issues/28) | 27 Dec 2026 | [released](https://github.com/EWSoftware/PDI/releases/tag/v2026.12.28.0) in 2026.12.28 the next day |
+| DateTimeExtensions | [Some public holidays of Ireland, Turkey and Britain count as working days](https://github.com/joaomatossilva/DateTimeExtensions/issues/297) | 27 Dec 2026 | open. Repairs are proposed for [Turkey](https://github.com/joaomatossilva/DateTimeExtensions/pull/298) and [Ireland](https://github.com/joaomatossilva/DateTimeExtensions/pull/299) |
+| DNTPersianUtils.Core | [The question for the last day of a month is always answered with no](https://github.com/VahidN/DNTPersianUtils.Core/issues/121) | 27 Dec 2026 | [released](https://www.nuget.org/packages/DNTPersianUtils.Core/7.1.2) in 7.1.2 on 28 Dec |
+| BigDecimal | [Equal values have different hash codes](https://github.com/AdamWhiteHat/BigDecimal/issues/98) | 27 Dec 2026 | [released](https://www.nuget.org/packages/ExtendedNumerics.BigDecimal/3005.0.0.362) in 3005.0.0.362 on 29 Dec |
 | Atc | [The last days of December are in week 53 in years that have 52](https://github.com/atc-net/atc/issues/386) | 27 Dec 2026 | [released](https://github.com/atc-net/atc/releases/tag/Atc%40v4.7.0) in 4.7.0 the same day |
 
 ## What this list does not say
