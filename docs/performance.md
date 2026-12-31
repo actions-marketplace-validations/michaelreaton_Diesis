@@ -67,7 +67,11 @@ profile of each version.
 | First 100,000 declarations, one worker | 9.21 billion | 8.67 billion | 5.9% |
 | `Init`, one worker | 5.17 billion | 4.89 billion | 5.4% |
 
-@TIMES@
+Times were taken on the machine named under 2.1.0, on eight of its cores, while the others were busy with other work. The versions took turns.
+
+| Run, eight workers | Pairs | 2.1.0, median | 2.2.0, median | 2.2.0 was faster in |
+| --- | ---: | ---: | ---: | ---: |
+| Init | 8 | 1.82 s | 1.69 s | 7 of 8 |
 
 2.1.1 has the kernel of 2.1.0. No rule for reusing a result was added, and no comparison is left out.
 

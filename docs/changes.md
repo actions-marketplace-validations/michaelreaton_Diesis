@@ -170,7 +170,7 @@ compares with `==`. Before, a claim could take the place of such a test without 
 
 Of the 202,185 methods of 99 public libraries, 47,873 have a model now, 8,237 more than with 2.1.1. 93 that had one are refused now, 66 of them for one struct of
 one library. The [progress report](../proving/docs/progress.md) has the count for each library. For 85 of them we ran the methods beside their models, 36,591 on .NET 11 and
-@RUN10@ on .NET 10, with more than two million inputs on each, and all gave the same. The others could not be run here, most of them because a library that they need was not there.
+36,450 on .NET 10, with more than two million inputs on each, and all gave the same. The others could not be run here, most of them because a library that they need was not there.
 
 **More claims proved without help.** The new tactic `by_its_walk` goes through a method in the order in which it runs, and finds by itself what holds before
 every round of a loop. Of 500 true claims about public libraries that we work with it proves 393, and of 113 others that we had kept aside 74
